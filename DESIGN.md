@@ -1080,6 +1080,17 @@ replaced nineteen duration literals (0.15s joined 0.16s); `--dim` replaced the 0
 step-backs; the collapsed rail is derived. The file panel's transfer progress now sends the
 transfers alone (`files-progress`), not the whole listing ten times a second.
 
+**Checked again on 2026-11-30.** Every token `ui/app.css` defines is used and every `var(--…)`
+in the stylesheets is defined; the frontmatter's colours, radii and sizes match the stylesheet.
+The light theme's `weak` and `warn` have moved since the note above (`#5f5f66`, `#a34800`; Themes
+has the ratios), and the select chevron's light stroke follows `weak`. The sidecar's motion list
+now names `--quick`, `--move` and `--glide` and no longer lists the sidebar search that is gone.
+The Co-op name tag's corner reads `--r-window`. Literals left on purpose: a folder caret's 0.12s
+turn, the Co-op pointer's 80ms move and 700ms ripple, the quota bar's 2px and the scheme
+swatches' 1px corners (thinner than `--r-control` allows), a disabled button's and an absent
+seat's 0.45, and the RDP view's own black (`#0c0c0c`, `#ccc`), which doesn't follow the theme.
+The open list below still stands as written.
+
 **Open, in the order worth doing.**
 1. Widths off the scale: the file panel 340px, the Settings pages 183px, menus 190px, the tasks
    menu 260px, the rename field 160px, tab titles 180px, the chord field 150px, the catalogue

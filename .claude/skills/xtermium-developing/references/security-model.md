@@ -40,7 +40,7 @@ The data folder is `~/.xtermium` (`%USERPROFILE%\.xtermium` on Windows) or `XTER
 ## The lock (`src/lock.rs`)
 
 - Methods: password, PIN, passkey (a security key or the computer's own), Windows Hello (face, fingerprint or Windows' PIN). Passkeys run in WebView2 at `http://tauri.localhost`; their signatures are checked with `ring`.
-- Locks when xtermium starts (if set), on Ctrl+Shift+K, on the lock button beside Settings, and after the chosen idle minutes (`GetLastInputInfo` on Windows, which is system-wide).
+- Locks when xtermium starts (if set), on Ctrl+Shift+K, on the lock button in the title bar, before the field (shown once a way to unlock is set), and after the chosen idle minutes (`GetLastInputInfo` on Windows, which is system-wide).
 - Locked: every window shows only the lock screen; sessions keep running.
 - Changing the lock takes an unlock first; wrong passwords and PINs make the next try wait. `lock.xtm` is never sent to the UI.
 - Automation gate: `unlocked()` runs at the top of `call()` in `src/automation.rs`, so every tool and CLI command answers "xtermium is locked. Unlock it on this computer to use the MCP server and the command line." The handshake (`initialize`, `ping`, `tools/list`) still answers. Test: `automation::tests::locked_xtermium_refuses_tools` (a wrong password doesn't open it; an unlock does).
@@ -49,7 +49,7 @@ The data folder is `~/.xtermium` (`%USERPROFILE%\.xtermium` on Windows) or `XTER
 
 | Check | Behaviour |
 |---|---|
-| Listener | `127.0.0.1:<port>` (default 8721), or `0.0.0.0:<port>` with Settings › MCP › Listen on the network |
+| Listener | `127.0.0.1:<port>` (default 8721), or `0.0.0.0:<port>` with Settings › MCP › Listen on: The network (0.0.0.0) |
 | TLS | network mode: HTTPS with a self-signed certificate (rcgen, kept in `automation-cert.xtm`), SHA-256 fingerprint shown; plain HTTP accepted only from a loopback peer (the CLI, agent tabs) |
 | Request head | at most 16 KiB; a line that never ends can't fill memory |
 | Body | `Content-Length` at most 1 MiB, else the connection is dropped |
@@ -66,7 +66,7 @@ Tests in the same file: `only_local_callers` (Host and Origin), the oversized-li
 ## Windows and webviews
 
 - CSP (`tauri.conf.json` `app.security.csp`): `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: https://cdn.jsdelivr.net; connect-src ipc: http://ipc.localhost; frame-ancestors 'none'`. `devCsp` adds `http://localhost:8400` for development. `https:` in `img-src` lets Co-op members' pictures load from wherever their account keeps them (images run no script).
-- Capabilities (`capabilities/default.json`): windows `main` and `tab-*` only; permissions `core:default`, `core:webview:allow-set-webview-zoom`, `core:window:allow-set-fullscreen`, `core:window:allow-is-fullscreen`, `core:window:allow-set-title`.
+- Capabilities (`capabilities/default.json`): windows `main` and `tab-*` only; permissions `core:default`, `core:webview:allow-set-webview-zoom`, `core:window:allow-set-fullscreen`, `core:window:allow-is-fullscreen`, `core:window:allow-set-title`, and for the app's own title bar `core:window:allow-start-dragging`, `allow-minimize`, `allow-toggle-maximize` and `allow-close`.
 - `ui/main.ts` throws unless `ownWindow(label, framed)` says the webview is `main` or `tab-*` and not framed: website tabs share the app's address (`http://tauri.localhost`) and command rights, so the interface refuses to start anywhere but xtermium's own unframed windows.
 - Website views step aside while a dialog or menu overlaps them; pages can't reach xtermium itself; BMC consoles and unsaved websites browse privately; saved websites keep their own profile.
 - Reload, print and find shortcuts and the webview's context menu are blocked in the interface (a reload would drop every session).
@@ -74,7 +74,7 @@ Tests in the same file: `only_local_callers` (Host and Origin), the oversized-li
 
 ## Network-facing pieces
 
-- SSH (`src/ssh.rs`): agent (OpenSSH, Pageant), keys with passphrase prompt, passwords, keyboard-interactive; agent forwarding per session, off by default; host keys trusted on first use, a changed key refuses; trusting a new key focuses Reject, so Enter never trusts; keepalives; connect timeouts for SSH and jump hosts.
+- SSH (`src/ssh.rs`): agent (OpenSSH, Pageant), keys with passphrase prompt, passwords, keyboard-interactive; agent forwarding per session, off by default; host keys trusted on first use, a changed key refuses; trusting a new key focuses Trust (as ssh's yes), and a changed key is refused whatever is answered; keepalives; connect timeouts for SSH and jump hosts.
 - Tunnels: local, remote, SOCKS5; new ones bind `127.0.0.1`; imported ones keep the file's bind address (often `0.0.0.0`).
 - RDP (`rdp/`, IronRDP): NLA/NTLM, server-key trust on first use; reconnects with the same trusted key and no prompt.
 - VNC (`src/vnc.rs`): unencrypted; the app says so over the desktop unless an SSH gateway or a tunnel carries it.

@@ -43,23 +43,22 @@ Kind hues (`--k-*`), read through a local `--kind`:
 - Accent presets: Brushed gold `#d8a84e` (the accent before the brand's), then the metals Platinum `#c3ccd8`, Bronze `#a99a78`, Rose gold `#e2a395`, each with a light-theme value (`ACCENTS` in `ui/lib/api.ts`); presets stay off the kind hues and the error red.
 - User marks (`COLORS` in `api.ts`: nine swatches, no amber) tint names (`.tinted`) and tab connector lines, never a session's icon.
 - The logo's own amber `#FFC20E` and `--mark` live only in the logo (`ui/lib/Logo.svelte`); the brand amber is never UI state.
-- The light theme (`:root[data-theme="light"]`) redefines every token with the same roles: neutral greys (window `#d8d8db`, panel `#e8e8ea`, line `#c9c9ce`), text in charcoal `#141414`, the accent `#754b00`, `--mark` `#141414`; values also in `.impeccable/design.json` (`colorMeta.*.light`).
+- The light theme (`:root[data-theme="light"]`) redefines every token with the same roles: a white window and ground, near-white panels (`247, 247, 248`), line `#b4b4bb`, text in charcoal `#141414`, the accent's text and lines charcoal too (`--gold` `#141414`) with the amber kept as a fill (`--gold-fill` `#ffb000`), `--mark` `#141414`; values also in `.impeccable/design.json` (`colorMeta.*.light`).
 
 ## Type
 
 | Role | Size | Use |
 |---|---|---|
 | Prompt | mono 400, `--t` 13px, `weak` | the start screen's `~/xtermium $` with an amber `$` and a blinking amber block cursor (decorative, hidden from assistive tech) |
-| Headline | mono 600, `--t-xl` 16.5px, -0.025em | the lead sentence under the logo |
-| Title | mono 600, `--t-l` 14.5px, -0.01em | dialog and page titles (`h2`); section heads (`h3`) are mono 600 at body size |
-| Short | mono 400, `--t` 13px, 1.4 | buttons |
-| Body | 400, `--t` 13px, 1.4, system face | fields, field labels, rows, menus |
+| Headline | system face 600, `--t-xl` 16.5px, -0.025em | the lead sentence under the logo |
+| Title | system face 600, `--t-l` 14.5px, -0.01em | dialog and page titles (`h2`); section heads (`h3`) are 600 at body size |
+| Body | 400, `--t` 13px, 1.4, system face | buttons, fields, field labels, rows, menus |
 | Prose | 400, 13px, line height φ (21px), 62–70ch | paragraphs and text areas |
-| Label | 400, `--t-s` 11.5px | counts (`tabular-nums`), hints in the system face; the status bar, tags and `kbd` in the mono |
+| Label | 400, `--t-s` 11.5px | counts (`tabular-nums`), hints, the status bar and tags in the system face; `kbd` in the mono |
 | Mono | 0.92em, JetBrains Mono | `code`, `kbd`, `pre`, tunnel addresses; always left to right |
 | `--t-xxl` 18.5px | | only the RDP connect/close status and the sign-in code |
 
-Short face (`--short`, `--mono`): JetBrains Mono Variable, the brand's face (the logo's wordmark is JetBrains Mono Bold), from `@fontsource-variable/jetbrains-mono`. Long face (`--ui`): Segoe UI Variable Text, Segoe UI, system-ui, -apple-system, Ubuntu. Short-in-Mono: titles, buttons, tags, keys, status lines and code in the mono; body text, prose, field labels, menus (`.menu button`), list rows (`button.item`), the Settings page list (`.pages button`) and the kind picker (`.kinds button`, five to a row) in the system face. For `lang` ar, hi, ja, zh `--short` falls back to `--ui` (JetBrains Mono has no glyphs for those scripts). The logo is drawn, not set: `min(377px, 100%)` wide on the start screen, 233px in About. The terminal's own font is the user's setting.
+Interface face (`--ui`): Segoe UI Variable Text, Segoe UI, system-ui, -apple-system, Ubuntu. Mono (`--mono`): JetBrains Mono Variable, the brand's face (the logo's wordmark is JetBrains Mono Bold), from `@fontsource-variable/jetbrains-mono`. Mono-for-Characters: only what is read character by character is in the mono (code, commands, `kbd`, fingerprints, passcodes); everything else is in the system face. The logo is drawn, not set: `min(377px, 100%)` wide on the start screen, 233px in About. The terminal's own font is the user's setting.
 
 ## Layout and sizes
 
@@ -75,7 +74,7 @@ Short face (`--short`, `--mono`): JetBrains Mono Variable, the brand's face (the
 |---|---|
 | One Accent | amber says "you are here" or "you picked this"; exceptions: the primary button's fill and folder tags |
 | Logo Colours | the logo's amber `#FFC20E` and `--mark` live only in the logo, never as UI state |
-| Short-in-Mono | short text in `var(--short)`; long text and lists (menus, rows, the Settings pages, the kind picker) in `var(--ui)` |
+| Mono-for-Characters | the interface in `var(--ui)`; `var(--mono)` only for code, commands, `kbd`, fingerprints and passcodes |
 | Cable Colour | a kind hue identifies a kind of connection and nothing else; state is `ok` / `warn` / `error` |
 | See-Through Chrome | chrome is `rgba(var(--…-rgb), var(--chrome-alpha))`, never an opaque hex |
 | Five Sizes | every `font-size` is a type token, `inherit`, an `em` or a `clamp()` (the test fails on raw px) |

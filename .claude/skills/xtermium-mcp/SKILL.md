@@ -141,7 +141,6 @@ $ xtermium close 2
 - Putting the network address in a Codex or VS Code config without the SSH port forward.
 - Skipping certificate checks without comparing the fingerprint the page shows.
 - Reading a "locked" answer as a broken server, or retrying the handshake in a loop.
-- Using `run --until` / `--wait` and trusting the empty output.
 - Clicking at picture pixels on a scaled screenshot instead of desktop pixels.
 - Looking for an agent's tab in `tabs` (it is invisible on purpose).
 - Sharing the token in a command line others can read; it acts as you.

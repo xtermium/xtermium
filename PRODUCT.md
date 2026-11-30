@@ -49,8 +49,8 @@ by hand and through an AI agent or script.
 ## Capabilities and Constraints
 
 - Cross-platform with equal priority: Windows, macOS and Linux. A few features exist on one
-  system only for now: screenshots of website tabs and File Explorer's "Open in xtermium" are
-  Windows only.
+  system only for now: screenshots of website tabs, sharing website tabs in Terminal Co-op,
+  unlocking with Windows Hello and File Explorer's "Open in xtermium" are Windows only.
 - Keyboard-first: every action is reachable from the keyboard and has a rebindable shortcut; the
   command palette reaches everything; dialogs hold the keyboard so nothing typed into them ever
   reaches a server.

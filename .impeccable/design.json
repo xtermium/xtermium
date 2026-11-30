@@ -518,29 +518,39 @@
         "purpose": "Arrivals: fast to where they land, then settle."
       },
       {
+        "name": "--quick",
+        "value": "0.1s",
+        "purpose": "An exit: a toast leaving, a drop zone lighting up."
+      },
+      {
+        "name": "--move",
+        "value": "0.16s",
+        "purpose": "An arrival or a move: float-in, fade-in."
+      },
+      {
+        "name": "--glide",
+        "value": "0.2s",
+        "purpose": "A glide between places: the focused pane's ring, a Co-op seat."
+      },
+      {
         "name": "float-in",
-        "value": "0.16s var(--ease-out)",
+        "value": "var(--move) var(--ease-out)",
         "purpose": "Dialogs, the palette, find and reconnect bars, toasts, the start screen's logo: a fade from 5px short of where they hang (--from, -5px for top-hung)."
       },
       {
         "name": "fade-in",
-        "value": "0.16s ease-out",
+        "value": "var(--move) var(--ease-out)",
         "purpose": "The scrim behind a dialog or the palette, and the lock screen."
       },
       {
         "name": "focus-ring",
-        "value": "left/top/width/height 0.2s var(--ease-out)",
+        "value": "left/top/width/height var(--glide) var(--ease-out)",
         "purpose": "The focused pane's ring glides to the next pane; no transition while an edge is dragged."
       },
       {
         "name": "toast-out",
-        "value": "fade 0.1s",
+        "value": "fade 100ms (the value of --quick)",
         "purpose": "A toast leaves faster than it came (Svelte out:fade, 0 under reduced motion)."
-      },
-      {
-        "name": "search-open",
-        "value": "0.14s ease-out",
-        "purpose": "The sidebar search field opens out from its button."
       },
       {
         "name": "caret",
@@ -548,13 +558,8 @@
         "purpose": "A folder's caret turning open or closed."
       },
       {
-        "name": "step-back",
-        "value": "opacity 0.15s",
-        "purpose": "Chrome dims to 45% while the sidebar search is open."
-      },
-      {
         "name": "drop-zone",
-        "value": "background 0.1s, border-color 0.1s",
+        "value": "background var(--quick), border-color var(--quick)",
         "purpose": "Pane drop zones lighting up under a dragged tab."
       },
       {
