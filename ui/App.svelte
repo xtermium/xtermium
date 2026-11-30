@@ -293,7 +293,6 @@
   /** Why a tab can't be shared, for the menu's tooltip; "" when it can. */
   function unshareable(t: Tab) {
     const k = t.session.kind.type;
-    if (k === "agent") return _("AI agent tabs can't be shared.");
     if (k === "browser" && app.os !== "windows") return _("Website tabs can be shared on Windows only.");
     return "";
   }

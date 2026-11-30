@@ -2132,13 +2132,13 @@ pub async fn coop_approve(user: String) -> Res<Payload> {
     decide(&user, "approved").await
 }
 
-/// Turns down a person who asked; they can't ask again for this ring.
+/// Turns down a person who asked; they can ask again with the passcode, and only the owner's yes lets them in.
 #[tauri::command]
 pub async fn coop_decline(user: String) -> Res<Payload> {
     decide(&user, "kicked").await
 }
 
-/// Removes a person from the ring: their connection closes and they can't come back.
+/// Removes a person from the ring: their connection closes, and they're back only if they ask again and the owner says yes.
 #[tauri::command]
 pub async fn coop_kick(user: String) -> Res<Payload> {
     let payload = decide(&user, "kicked").await?;
