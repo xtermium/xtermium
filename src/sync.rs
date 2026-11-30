@@ -480,6 +480,8 @@ impl Api {
             return Err(t.into());
         }
         match status {
+            // a refused request says why (docs/sync.md): show the server's sentence, not a bare status
+            400 if said(&body).is_some() => bail!("{}", said(&body).unwrap_or_default()),
             413 => bail!("{}", said(&body).unwrap_or_else(|| "The sync account's storage is full: nothing more syncs until it shrinks.".into())),
             _ => Ok((status, body)),
         }

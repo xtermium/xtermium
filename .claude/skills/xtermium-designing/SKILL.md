@@ -7,7 +7,7 @@ description: Use when changing anything people see in the xtermium app (Svelte c
 
 ## Overview
 
-The app's look is "The Operator's Rack": the brand's world (the website's operator's terminal and the brand kit) carried into a modern VS Code, dense, in golden-ratio proportions. Near-black neutral chrome in six tonal steps, one phosphor amber accent the user can change, a cable colour per kind of connection, JetBrains Mono for short text and the system face for long text, Fibonacci spacing and five type sizes enforced by a test. `DESIGN.md` is the full record (tokens in its front matter, components, named rules, do's and don'ts) and `ui/app.css` holds the live tokens. This skill is the map, the rules that are easy to break, the brand basics, the copy style and the screenshot rules.
+The app's look is "The Operator's Rack": the brand's world (the website's operator's terminal and the brand kit) carried into a modern VS Code, dense, in golden-ratio proportions. Near-black neutral chrome in six tonal steps, one phosphor amber accent the user can change, a cable colour per kind of connection, the system face for the interface and JetBrains Mono for what is read character by character, Fibonacci spacing and five type sizes enforced by a test. `DESIGN.md` is the full record (tokens in its front matter, components, named rules, do's and don'ts) and `ui/app.css` holds the live tokens. This skill is the map, the rules that are easy to break, the brand basics, the copy style and the screenshot rules.
 
 ## When to use
 
@@ -29,16 +29,16 @@ The app's look is "The Operator's Rack": the brand's world (the website's operat
 | Gap | `--gap` 5 px |
 | Dialog widths | 377, 610, 987 px; Settings is 987 × 610 |
 | Shadows | `--shadow-float`, `--shadow-menu`, `--shadow-dialog`, on floating layers only |
-| Accent | `var(--gold)`, phosphor amber (`#ffb000` dark, `#754b00` light, by default; the token keeps its old name; never hard-code it) |
+| Accent | `var(--gold)`, phosphor amber (`#ffb000` by default; on light its text and lines turn charcoal, `--gold` `#141414`, and the amber stays as a fill, `--gold-fill`; the token keeps its old name; never hard-code it) |
 | Long face (`--ui`) | Segoe UI Variable Text, Segoe UI, system-ui, -apple-system, Ubuntu; 13px; body text, prose, field labels, menus and lists |
-| Short face (`--short`, `--mono`) | JetBrains Mono Variable (`@fontsource-variable/jetbrains-mono`): titles, buttons, tags, the status bar, the start screen's lead, code and keys; `--short` falls back to `--ui` for ar, hi, ja, zh |
+| Mono (`--mono`) | JetBrains Mono Variable (`@fontsource-variable/jetbrains-mono`), only for what is read character by character: code, commands, `kbd`, fingerprints, passcodes; everything else is in the system face (`--ui`) |
 | Logo | `ui/lib/Logo.svelte` (`assets/logo-horizontal.svg`); its tiles and wordmark in `--mark` |
 
 | `DESIGN.md` section | For |
 |---|---|
 | Overview | the north star and key characteristics |
 | Colors (Primary, Secondary, Tertiary, Neutral, Named Rules) | phosphor amber, kind hues, status colours, near-black neutrals and `--mark`, the One Accent, Logo Colours, Cable Colour and See-Through Chrome rules |
-| Typography | faces, hierarchy, the Five Sizes, Golden Line and Short-in-Mono rules |
+| Typography | faces, hierarchy, the Five Sizes, Golden Line and Mono-for-Characters rules |
 | Layout | panels, padding pairs, heights, the start screen, forms, no breakpoints, the Fibonacci and Derived Value rules |
 | Elevation & Depth | tonal depth, the three shadows, the Float-Only Shadow rule |
 | Shapes | three corners, the Nested Curve rule |
@@ -53,13 +53,13 @@ The app's look is "The Operator's Rack": the brand's world (the website's operat
 - **See-through chrome.** Chrome is `rgba(var(--panel-rgb), var(--chrome-alpha))`, never an opaque hex, so the Transparent effect shows through. Any place is two layers, the window's ground and a panel or terminal on it, that together make the Opacity setting, so don't paint a third between them.
 - **Panels** are rounded and float a gap apart on a darker window, flat at rest. Only floating layers (menus, dialogs, palette, toasts, find and reconnect bars) cast a shadow, from the three tokens, and arrive with `float-in`; menus open instantly.
 - **Menus** end with their destructive item (`.danger`); `.sep` starts a group; items without an icon indent to line up; keyboard-driven.
-- **Dialogs** (`Modal.svelte`): 377 / 610 / 987 wide; they hold the keyboard; Escape closes the top one; one amber primary; a red danger primary only when yes ends or deletes something; long bodies put the buttons in a fixed `foot`. Enter focuses yes, except irreversible or security answers (trust a new host key, delete, restore, new automation token, discard), which focus Cancel or Reject.
+- **Dialogs** (`Modal.svelte`): 377 / 610 / 987 wide; they hold the keyboard; Escape closes the top one; one amber primary; a red danger primary only when yes ends or deletes something; long bodies put the buttons in a fixed `foot`. Enter focuses yes, except irreversible answers (delete, restore, new automation token, discard), which focus Cancel; trusting a first-seen key focuses Trust on purpose.
 - **Undo over asking**: something that can be put back just happens, and a toast offers Undo.
 - **Icons**: Boxicons SVGs in `assets/icons` through `Icon.svelte`; tool buttons are icon-only with a tooltip. Only session and folder icons (`SessionIcon.svelte`) animate (blink, flow, spin, bob), only while the pointer is over their row or tab, never under reduced motion, never on the interface's own buttons.
 - **Motion**: 0.1–0.2 s, arrivals on `--ease-out`, exits faster than entrances; CSS motion stops under `prefers-reduced-motion` through `ui/app.css`; a Svelte transition must check it itself (`duration: 0`).
 - **Right to left**: logical properties throughout (`inset-inline-*`, `margin-inline-*`), so Arabic mirrors for free.
-- **Short in mono.** Titles, buttons, tags, keys, the status bar and code are in `var(--short)` (JetBrains Mono); body text, prose, field labels, menus (`.menu button`), list rows (`button.item`), the Settings page list and the session editor's five-to-a-row kind picker stay in `var(--ui)`.
-- **Light theme** (`:root[data-theme="light"]`) redefines every token with the same roles, in neutral greys with charcoal `#141414` text; the amber deepens to `#754b00`.
+- **Mono for characters.** The interface is in `var(--ui)`, the system face; only what is read character by character is in `var(--mono)` (JetBrains Mono): code, commands, `kbd`, fingerprints, passcodes.
+- **Light theme** (`:root[data-theme="light"]`) redefines every token with the same roles, in neutral greys with charcoal `#141414` text; the accent's text and lines turn charcoal (`--gold` `#141414`) and the amber stays only as a fill (`--gold-fill` `#ffb000`).
 - **The logo and the prompt.** The start screen shows the website's prompt (`~/xtermium $`, an amber `$` and a blinking amber block cursor, hidden from assistive tech) above the brand kit's horizontal logo through `Logo.svelte`; Settings › About shows the logo at 233px. There is no gradient and no ASCII art.
 
 Tokens, kind hues, type roles and components condensed: `references/app-look.md`.
@@ -92,7 +92,7 @@ Tokens, kind hues, type roles and components condensed: `references/app-look.md`
 
 ## Screenshots and captures
 
-- **Show what is there.** A command, its output or a feature shown in a screenshot, the README or docs must have been seen working in the real app and is transcribed verbatim from a real run. Leave out anything broken or unverified even if the help text lists it: today that means `xtermium run --until` / `--wait` (empty output, `xtermium-mcp`), RDP against an xrdp server (renders sheared), and any feature you could not exercise (for example WinRM without a Windows host).
+- **Show what is there.** A command, its output or a feature shown in a screenshot, the README or docs must have been seen working in the real app and is transcribed verbatim from a real run. Leave out anything broken or unverified even if the help text lists it: today that means any feature you could not exercise (for example WinRM without a Windows host).
 - **Demo user `sotiris`**, never `demo`: SSH containers' user name, the VNC desktop's user, shared logins. Captions may still say "demo host".
 - **Demo data only**: local containers on 127.0.0.1 and reserved names and addresses (192.0.2.x, 2001:db8::, `home.arpa`); demo folder tags such as `prod`, `bmc`, `stg`, `lab`, `net`, `win`.
 - **The real app, never a mock**: captures come from a debug build with a throwaway `XTERMIUM_HOME`, driven over CDP (`xtermium-testing`). Never capture the desktop. When the real thing isn't on hand (a BMC), show the real app opening a local stand-in page and say so in the caption, rather than mocking an app screen.
@@ -122,10 +122,9 @@ Full keyboard operation (every action has a rebindable shortcut; the palette rea
 - A shadow on a resting panel, tab, row or button, or a new shadow value.
 - Animating the interface's own toolbar icons.
 - A menu whose destructive item isn't last.
-- Enter focused on yes in an irreversible or security dialog.
+- Enter focused on yes in an irreversible dialog (trusting a first-seen key focuses Trust on purpose).
 - Writing "Xtermium" or "XTERMIUM" in the app or README (it is `xtermium`), or using the brand amber as an app colour.
 - Recolouring, stretching or adding effects to the mark.
-- Setting a list, a menu or a five-to-a-row grid (the kind picker) in the mono: names stop fitting and it no longer reads down.
 - Using `#FFC20E` or `--mark` outside the logo.
 - A screenshot of a mocked screen, of the user `demo`, or of a broken command.
 

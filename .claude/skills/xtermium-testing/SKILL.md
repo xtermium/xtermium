@@ -29,12 +29,14 @@ Four commands cover the app: `npm run check` (types), `npm test` (UI and script 
 | `npm test` file | Fails when |
 |---|---|
 | `ui/lib/locales.test.ts` | a locale drops a `{placeholder}` of the English, keeps a key whose English the interface no longer has, or leaves one empty |
-| `ui/lib/scale.test.ts` | spacing (padding, margin, gap, inset, `top`/`left`/`right`/`bottom`, border-radius) in `ui/app.css`, `ui/App.svelte` or a `ui/lib/*.svelte` style block is off the Fibonacci scale, or a `font-size` is raw px |
+| `ui/lib/scale.test.ts` | spacing (padding, margin, gap, inset, `top`/`left`/`right`/`bottom`, border-radius) in `ui/app.css`, `ui/App.svelte` or a `ui/lib/*.svelte` style block is off the Fibonacci scale, or a `font-size` (or the `font` shorthand's size) is raw px |
 | `ui/lib/actions.test.ts` | shortcut chords, default-shortcut collisions, fuzzy matching, quick connect, snippet placeholders, tiling and pane focus or resize break |
 | `ui/lib/schemes.test.ts` | terminal.sexy or Windows Terminal scheme import breaks |
 | `ui/lib/dashicons.test.ts` | Dashboard Icons lookup breaks |
 | `ui/lib/serial.test.ts` | the one-run-at-a-time helper breaks |
 | `scripts/changelog.test.mjs` | commit bodies stop turning into release-note items |
+| `ui/lib/coop.test.ts` | Co-op passcodes, member colours, pacing, throttling or selection rows break |
+| `scripts/private.test.mjs` | a tracked file holds a home folder's path, a private key, a certificate or a token |
 
 ## What `cargo test` covers
 
@@ -47,6 +49,9 @@ Ignored tests (run by name with `-- --ignored --nocapture`):
 | Test | What | Run |
 |---|---|---|
 | `term::tests::bench_flood` | where a coloured log flood spends its time; measure before and after touching `frame()` or logging | `cargo test --release bench_flood -- --ignored --nocapture` |
+| `coop::tests::the_relay_lets_only_a_registered_key_in` | the Co-op relay turns away a key the server doesn't know | `XTERMIUM_COOP_RELAY=<url> cargo test the_relay_lets_only -- --ignored --nocapture` |
+| `coop::tests::loopback_streams_a_frame_end_to_end` | two endpoints on this computer pass one frame through a ring | `cargo test loopback_streams -- --ignored --nocapture` |
+| `ssh::tests::finds_the_shells_folder` | the shell's folder read over a real SSH connection | `XTERMIUM_TEST_SSH=<user@host> cargo test finds_the_shells_folder -- --ignored --nocapture` |
 | `ssh::tests::bench_ciphers` | throughput per SSH cipher, to choose the default order | `cargo test --release bench_ciphers -- --ignored --nocapture` |
 | `files::tests::smb_live` | SMB against a real Windows host with its saved RDP session's login; writes, reads back, renames and deletes one file in `C:\Windows\Temp` | `XT_SMB_HOST=<host> cargo test smb_live -- --ignored --nocapture` |
 

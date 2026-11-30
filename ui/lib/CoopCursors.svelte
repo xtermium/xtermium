@@ -84,7 +84,7 @@
   .name {
     display: block;
     padding: 0 3px;
-    border-radius: 8px;
+    border-radius: var(--r-window);
     color: #fff;
     background: var(--c);
     font-size: var(--t-s);

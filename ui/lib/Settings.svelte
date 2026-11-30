@@ -962,7 +962,7 @@
     <label class="check"><input type="checkbox" checked={s.automation} onchange={(e) => setAutomation((e.target as HTMLInputElement).checked)} />{_("Let AI assistants and scripts control xtermium")}</label>
     <p class="warn">
       {#if s.automation_network}
-        {_("Anything that has the token can open your sessions, type into your terminals and start tunnels, as you. On the network, any machine that can reach this one can try, and the token travels unencrypted: use it only on networks you trust, or through an SSH tunnel. Web pages are still refused.")}
+        {_("Anything that has the token can open your sessions, type into your terminals and start tunnels, as you. On the network, any machine that can reach this one can try, and the certificate is self-signed, so the assistant can't tell who answers: use it only on networks you trust, or through an SSH tunnel. Web pages are still refused.")}
       {:else}
         {_("Anything that has the token can open your sessions, type into your terminals and start tunnels, as you. xtermium only listens on this computer (127.0.0.1), and refuses web pages.")}
       {/if}
@@ -1720,7 +1720,7 @@ xtermium close 3`}</pre>
     </div>
     <h3>{_("Lock")}</h3>
     <p class="weak">
-      {_("For when you step away: the lock hides every xtermium window until you unlock it, and your sessions keep running. It locks when xtermium starts, when you press {keys} or click the lock beside Settings, and after the time below without input.", {
+      {_("For when you step away: the lock hides every xtermium window until you unlock it, and your sessions keep running. It locks when xtermium starts, when you press {keys} or click the lock in the title bar, and after the time below without input.", {
         keys: shortcut("lock") || _("its shortcut"),
       })}
     </p>

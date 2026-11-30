@@ -75,8 +75,8 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 
 ## Right to left
 
-- The Arabic locale with the new title bar, the sidebar row on the tab line and the
-  Getting started guide.
+- The Arabic locale with the title bar (Lock before the field), the activity bar down the
+  window's edge and the Getting started guide.
 - More tabs than fit in Arabic: the strip scrolls from the right, each arrow points and goes the
   way its end leads, and the All tabs list opens on screen.
 

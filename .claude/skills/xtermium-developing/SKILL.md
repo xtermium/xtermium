@@ -84,7 +84,7 @@ Rules from those sections that bite most often:
 - Menus: `.menu` + `{@attach menu(close, x, y)}` (keyboard-driven, kept on screen); items without an icon indent to line up; `.sep` starts a group; the destructive item (`.danger`) comes last.
 - Dialogs: `Modal.svelte` (takes the keyboard, Tab stays inside, Escape closes the top one). Menus and dialogs move to `<body>` while open (`portal` in `ui/lib/menu.ts`), so a stacking context can't hide them under the panes.
 - Terminals and RDP refuse keys while any dialog or the palette is open (`dialogTakesKeys`) and get the keyboard back only after it is gone (`refocus` waits a tick).
-- Enter does the obvious thing: a filter field acts on its first hit; a yes/no question focuses yes (`{@attach (el) => el.focus()}`), except when yes can't be undone or is a security call (trust a new host key, delete folders or sessions, restore, a new automation token, discard an edit): those focus Cancel or Reject. A handler that moves the keyboard to a terminal calls `e.preventDefault()`.
+- Enter does the obvious thing: a filter field acts on its first hit; a yes/no question focuses yes (`{@attach (el) => el.focus()}`), except when yes can't be undone (delete folders or sessions, restore, a new automation token, discard an edit): those focus Cancel. Trusting a host, RDP server or BMC seen for the first time focuses Trust, as ssh's yes; a changed key is refused whatever is answered. A handler that moves the keyboard to a terminal calls `e.preventDefault()`.
 - Text that names another place links to it: `openSettings(page)`, `button.link` or `button.link.quiet`; status messages naming a page use `tell(text, page)`; a moment's confirmation is `toast(text)` (`copyText` copies and says so).
 - Icons: Boxicons SVGs in `assets/icons` through `Icon.svelte`; only session and folder icons (`SessionIcon.svelte`) animate, on hover.
 
@@ -132,7 +132,7 @@ How the tools look from the outside: `xtermium-mcp`.
 | Automation | off by default; bearer token compared in constant time (`same()`); loopback: `Host` must be `127.0.0.1`/`localhost` with the port (DNS rebinding), a non-local `Origin` is refused (web pages); only `POST /mcp`; 16 KiB head and 1 MiB body caps; network mode is HTTPS with a self-signed certificate | `src/automation.rs` |
 | Single instance | loopback port plus a per-run secret on the next line of `instance.port`; a message without it is dropped | `src/instance.rs` |
 | Windows | CSP with `frame-ancestors 'none'`; the interface mounts only in `main` and `tab-*` windows, unframed (`ownWindow()`); capabilities limited to those windows | `tauri.conf.json`, `ui/main.ts`, `capabilities/default.json` |
-| SSH and RDP | host and server keys trusted on first use; a changed key refuses; trusting a new key focuses Reject | `src/ssh.rs`, `known.xtm` |
+| SSH and RDP | host and server keys trusted on first use; a changed key refuses; trusting a new key focuses Trust (as ssh's yes) | `src/ssh.rs`, `known.xtm` |
 | Tunnels | new tunnels bind `127.0.0.1` | `src/ssh.rs` |
 | BMC consoles | local relay on `127.0.0.1` with a token in the path; TLS to the BMC trusting only its pinned certificate | `src/kvm/relay.rs` |
 
