@@ -90,11 +90,12 @@ pub struct Settings {
     /// Highlight rules: text in the terminal's default colour that matches one is coloured.
     pub highlight: bool,
     pub highlights: Vec<Highlight>,
-    /// A picture or shader behind the text of terminal tabs (Settings > Terminal).
+    /// A picture or shader behind the whole window, its title bar included (Settings >
+    /// Appearance): the one every workspace shows unless it has its own.
     pub background: Background,
-    /// Behind the sidebar, and behind the tab bar with its buttons (Settings > Appearance).
-    pub sidebar_background: Background,
-    pub bar_background: Background,
+    /// A workspace's own, by the workspace's id: shown instead while that workspace is in use.
+    /// This device only, as each file is (`background-<id>.xtm`).
+    pub workspace_backgrounds: BTreeMap<String, Background>,
     pub scrollback: usize,
     /// New output brings a terminal scrolled back to the bottom; off, the screen stays put.
     pub scroll_on_output: bool,
@@ -234,8 +235,8 @@ pub struct Settings {
     pub workspace: String,
 }
 
-/// What's behind terminal text, the sidebar or the tab bar. The picture or shader itself is in
-/// its own file (main.rs `background_set`); only `show` changes with the other settings.
+/// What's behind the window. The picture or shader itself is in its own file (main.rs
+/// `background_set`); only `show` and `fit` change with the other settings.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Background {
@@ -243,23 +244,24 @@ pub struct Background {
     pub kind: String,
     /// Where it came from, to show: a file name or a link.
     pub name: String,
-    /// How much it shows through the terminal's colour, 0.05 to 0.95.
+    /// How much it shows through the window's colours, 0.05 to 0.95.
     pub show: f32,
-    /// How a picture fits the place: one of `FITS`.
+    /// How a picture fits the window: one of `FITS`.
     pub fit: String,
     /// When it was set (unix ms): windows fetch it again when this changes.
     pub stamp: u64,
 }
 
 impl Settings {
-    /// Where a background goes ("terminal", "sidebar", "bar"): its setting and its file's name.
-    pub fn background_of(&mut self, place: &str) -> Option<(&mut Background, &'static str)> {
-        Some(match place {
-            "terminal" => (&mut self.background, "background"),
-            "sidebar" => (&mut self.sidebar_background, "background-sidebar"),
-            "bar" => (&mut self.bar_background, "background-bar"),
-            _ => return None,
-        })
+    /// A background's setting and its file's name: every workspace's (`workspace` ""), or one
+    /// workspace's own (its id; an entry is made for one that has none yet, and `sanitize`
+    /// drops those still empty). None for anything that isn't an id: it names a file.
+    pub fn background_of(&mut self, workspace: &str) -> Option<(&mut Background, String)> {
+        if workspace.is_empty() {
+            return Some((&mut self.background, "background".into()));
+        }
+        let id = workspace.len() == 32 && workspace.bytes().all(|b| b.is_ascii_hexdigit());
+        id.then(|| (self.workspace_backgrounds.entry(workspace.into()).or_default(), format!("background-{workspace}")))
     }
 }
 
@@ -394,7 +396,7 @@ pub struct CustomIcon {
 /// Broadcast outline styles (ui/app.css `.outline`); "off" draws none.
 pub const OUTLINES: &[&str] = &["ring", "breathe", "fade", "static", "march", "rainbow", "off"];
 
-/// How a background picture fits its place (ui/lib/Backdrop.svelte): "fill" covers it, cut to
+/// How a background picture fits the window (ui/lib/Backdrop.svelte): "fill" covers it, cut to
 /// fit; "stretch" covers it, out of proportion; "fit" shows all of it; "tile" repeats it at its
 /// size; "center" shows it once at its size.
 pub const FITS: &[&str] = &["fill", "stretch", "fit", "tile", "center"];
@@ -418,8 +420,7 @@ impl Default for Settings {
             highlight: true,
             highlights: Highlight::defaults(),
             background: Background::default(),
-            sidebar_background: Background::default(),
-            bar_background: Background::default(),
+            workspace_backgrounds: BTreeMap::new(),
             scrollback: 20_000,
             scroll_on_output: false,
             copy_on_select: true,
@@ -538,7 +539,8 @@ impl Settings {
     /// Copies the fields that belong to this device from `from`: the account and what it syncs,
     /// automation, start at login and priority (a synced copy must not open a listener or change
     /// the OS here), the default SSH password (passwords travel only with the saved logins), the
-    /// window's layout, the kept custom.css, and what each background is (its own file).
+    /// window's layout, the kept custom.css, what the background is (its own file), and the
+    /// workspaces' own backgrounds.
     fn take_device_fields(&mut self, from: &Settings) {
         self.sync = from.sync;
         self.sync_token = from.sync_token.clone();
@@ -558,9 +560,9 @@ impl Settings {
         self.sidebar_width = from.sidebar_width;
         self.sidebar_collapsed = from.sidebar_collapsed;
         (self.guide, self.guide_done) = (from.guide, from.guide_done.clone());
-        for (b, f) in [(&mut self.background, &from.background), (&mut self.sidebar_background, &from.sidebar_background), (&mut self.bar_background, &from.bar_background)] {
-            (b.kind, b.name, b.stamp) = (f.kind.clone(), f.name.clone(), f.stamp);
-        }
+        let (b, f) = (&mut self.background, &from.background);
+        (b.kind, b.name, b.stamp) = (f.kind.clone(), f.name.clone(), f.stamp);
+        self.workspace_backgrounds = from.workspace_backgrounds.clone();
     }
 
     /// The copy of the settings that goes to the cloud when "Settings" is ticked: this device's

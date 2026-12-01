@@ -16,7 +16,8 @@ The data folder is `~/.xtermium` (`%USERPROFILE%\.xtermium` on Windows) or `XTER
 | `lock.xtm` | the lock: Argon2id hashes of password and PIN, the passkey's public key, when it locks | no |
 | `sync.xtm` | the revision this device last matched and a digest | no |
 | `tabs.xtm` | tabs to reopen | no |
-| `background.xtm`, `background-sidebar.xtm`, `background-bar.xtm` | backgrounds (a `data:` picture or shader source) | only when ticked |
+| `background.xtm` | the window's background every workspace shows (a `data:` picture or shader source) | only when ticked |
+| `background-<workspace id>.xtm` | a workspace's own background | no |
 | `automation-cert.xtm` | the self-signed certificate for network-mode automation | no |
 | `restore-points/<ms>-<reason>.xtm` | a full backup's text plus saved logins, sealed with the data key (re-sealed by `rekey`), newest 10 | no |
 | `websites/<profile>` | each saved website session's WebView2 data folder; unused ones swept at load | no |
@@ -74,7 +75,7 @@ Tests in the same file: `only_local_callers` (Host and Origin), the oversized-li
 
 ## Network-facing pieces
 
-- SSH (`src/ssh.rs`): agent (OpenSSH, Pageant), keys with passphrase prompt, passwords, keyboard-interactive; agent forwarding per session, off by default; host keys trusted on first use, a changed key refuses; trusting a new key focuses Trust (as ssh's yes), and a changed key is refused whatever is answered; keepalives; connect timeouts for SSH and jump hosts.
+- SSH (`src/ssh.rs`): agent (OpenSSH, Pageant), keys with passphrase prompt, passwords, keyboard-interactive; agent forwarding per session, off by default; host keys trusted on first use; a changed key is asked about (both fingerprints shown, Trust focused as ssh's yes, the owner's call 2026-12-02), and Reject or Esc refuses it; keepalives; connect timeouts for SSH and jump hosts.
 - Tunnels: local, remote, SOCKS5; new ones bind `127.0.0.1`; imported ones keep the file's bind address (often `0.0.0.0`).
 - RDP (`rdp/`, IronRDP): NLA/NTLM, server-key trust on first use; reconnects with the same trusted key and no prompt.
 - VNC (`src/vnc.rs`): unencrypted; the app says so over the desktop unless an SSH gateway or a tunnel carries it.

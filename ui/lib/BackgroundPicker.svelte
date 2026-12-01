@@ -1,33 +1,38 @@
 <script lang="ts">
-  // Picks what's behind a place (Settings: terminal, sidebar, tab bar), as rows of a `.form`
-  // grid: a picture or a shader from a file or a link, how a picture fits, and how much of it
-  // shows. Shaders are compiled first: one that doesn't compile isn't kept, and says why.
+  // Picks what's behind the window (Settings › Appearance), as rows of a `.form` grid: whose it is
+  // (every workspace's, or only the one in use), a picture or a shader from a file or a link, how
+  // a picture fits, and how much of it shows. Shaders are compiled first: one that doesn't compile
+  // isn't kept, and says why.
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { FITS, PLACES, type Place, type Settings } from "./api";
+  import { FITS, type Background, type Settings } from "./api";
   import Icon from "./Icon.svelte";
   import { compile } from "./shader";
   import { app, toast } from "./state.svelte";
   import { filled } from "./slider";
 
-  /** `label`: the first row's ("Behind the text"). */
-  let { place, label }: { place: Place; label: string } = $props();
-
-  const b = $derived(app.settings![PLACES[place]]);
+  /** Whose background the rows below set: every workspace's, or the one in use's own (it starts
+   *  on the one this window shows). */
+  let own = $state(!!app.settings!.workspace_backgrounds[app.store.id]?.kind);
+  /** Its id, as the backend takes it ("" for every workspace's). */
+  const of = $derived(own ? app.store.id : "");
+  /** A workspace with none of its own yet: nothing, at the starting strength. */
+  const none = $state<Background>({ kind: "", name: "", show: 0.25, fit: "fill", stamp: 0 });
+  const b = $derived(own ? (app.settings!.workspace_backgrounds[app.store.id] ?? none) : app.settings!.background);
   /** The strength a new background starts at (src/settings.rs `Background`), for its reset
    *  button: null while asking. */
   let start = $state<number | null>(null);
-  invoke<Settings>("default_settings").then((d) => (start = d[PLACES[place]].show));
+  invoke<Settings>("default_settings").then((d) => (start = none.show = d.background.show));
   const same = $derived(start === null || Math.abs(b.show - start) < 0.001);
   const title = $derived(start === null ? "" : _("Reset to {keys}", { keys: _("{n} %", { n: Math.round(start * 100) }) }));
 
   /** The strength back to its default, with an Undo, as Settings' other reset buttons do. The
    *  button hides now, so the keyboard goes to the slider beside it. */
   function resetShow(e: MouseEvent) {
-    const [was, slider] = [b.show, (e.currentTarget as HTMLElement).parentElement?.querySelector("input")];
+    const [it, was, slider] = [b, b.show, (e.currentTarget as HTMLElement).parentElement?.querySelector("input")];
     b.show = start!;
     slider?.focus();
-    toast(_("Back to the default."), { label: _("Undo"), run: () => (app.settings![PLACES[place]].show = was) });
+    toast(_("Back to the default."), { label: _("Undo"), run: () => (it.show = was) });
   }
   let url = $state("");
   let busy = $state(false);
@@ -40,7 +45,7 @@
       if (typeof made === "string") return void (error = _("The shader doesn't compile: {why}", { why: made }));
     }
     try {
-      app.settings = await invoke<Settings>("background_set", { place, kind, name, data });
+      app.settings = await invoke<Settings>("background_set", { workspace: of, kind, name, data });
       url = "";
     } catch (e) {
       error = String(e);
@@ -72,7 +77,12 @@
   }
 </script>
 
-<span>{label}</span>
+<span>{_("Show it in")}</span>
+<div class="row wrap" role="group" aria-label={_("Show it in")}>
+  <button class:selected={!own} aria-pressed={!own} onclick={() => (own = false)}>{_("Every workspace")}</button>
+  <button class:selected={own} aria-pressed={own} onclick={() => (own = true)} title={_("Only {name} shows it, instead of every workspace's", { name: app.workspace || _("Default") })}>{_("This workspace")}</button>
+</div>
+<span>{_("Behind the window")}</span>
 <div class="col">
   <div class="row">
     <span class="grow name" class:weak={!b.kind} title={b.name}>

@@ -451,12 +451,16 @@ Any place is two layers, the window's ground (`--window-alpha`) and a panel or t
 paint a third layer between them. The ground takes nearly all of it (it lets through
 `1 - Opacity` to the power 0.95, the panel the rest): it is the work area's own colour in both
 themes, so what sits on the ground alone, the title bar and the activity bar, looks the same as the
-work beside it, with or without a panel or terminal on it; their own colours are faint then. Two
-named exceptions are more solid than the setting: a background picture (Backdrop: terminal,
-sidebar, tab bar) keeps the strength of an even split (`--picture-alpha`, the power 0.5), so it
-doesn't fade on the glass; and a terminal in the other theme's colours (a dark scheme on light, a
+work beside it, with or without a panel or terminal on it; their own colours are faint then. The
+window's background (Backdrop, one fixed layer under the whole window) lies on the ground at
+`--picture-alpha` (its strength to the power 0.95), and the panels over it turn see-through the
+same way as on a Transparent window (`--chrome-alpha` is `1 - strength^0.05`, `--solid` 0,
+`data-see-through` on the root: `seeThrough` sets them, `alphas` in `ui/lib/backdrop.ts` works them
+out), so through any panel it shows at exactly the strength set; with the Transparent effect on as
+well, the panels let through whichever is more, the desktop or the picture. One named exception is
+more solid than the setting: a terminal in the other theme's colours (a dark scheme on light, a
 light one on dark) is painted at 0.9 or more (`--term-alpha`), since the ground under it is the
-theme's colour and its text would stand on the wrong ground. A floating layer is one layer at `--float-alpha`, over what's already there, as a window
+theme's colour and its text would stand on the wrong ground, so a picture hardly shows there. A floating layer is one layer at `--float-alpha`, over what's already there, as a window
 is over another: 0.98, and solid while the window is see-through, since on the glass even 2% lets
 the screen behind a dialog show through its text. The lock screen stays solid: it hides what's behind it. `--solid` (1, or 0 with
 the Transparent effect) switches off the active tab's and a detached window's own fill so the pane
@@ -981,14 +985,17 @@ other person has selected is drawn row by row in their ring colour at 30%, under
 (`CoopSelections.svelte`); everyone selects on their own and sees all of it.
 
 ### Backgrounds
-A picture or a GLSL shader behind the terminals, the sidebar or the tab bar (each its own),
-drawn under the place's own colour at the strength set (a range of 5–95% in steps of 5, 25% by
-default, with a reset button as other sliders have; `Backdrop.svelte`, `BackgroundPicker.svelte`).
-Over a picture, a flat button under the pointer (the sidebar's rows, the bars' tools) is
-`raised` at 60%. A picture
-fills its place by default, cut to fit; it can also stretch, fit whole, tile at its size, or sit
-centred at its size (`FITS`). A shader always fills. The place isolates its stacking, so the
-backdrop stays under everything in it.
+One picture or GLSL shader behind the whole window: title bar, activity bar, sidebar, tab bar,
+terminals and status bar alike, detached tab windows too. It is one fixed layer
+(`.window-backdrop`, z-index -1, mounted by `TitleBar.svelte`; `Backdrop.svelte` takes no props)
+and shows through the panels at the strength set (a range of 5–95% in steps of 5, 25% by
+default, with a reset button as other sliders have; `BackgroundPicker.svelte`, in Settings ›
+Appearance). It is every workspace's, or a workspace's own while you're in it (`backgroundOf` in
+`ui/lib/backdrop.ts`). A flat button under the pointer is the `raised` or `hover` tint, as on a
+Transparent window. A picture fills the window by default, cut to fit; it can also stretch, fit
+whole, tile at its size, or sit centred at its size (`FITS`). A shader always fills. The title
+bar's centre field is `rgba(var(--deep-rgb), var(--chrome-alpha))` in both themes, so it is
+see-through over a background like the panels.
 
 ### Session Icons
 Interface icons are Boxicons SVGs through `Icon.svelte`: 16–18px in controls, 13–15 in tabs and
@@ -1017,8 +1024,8 @@ buttons, and never under reduced motion.
 - **Do** focus the safe answer when yes can't be undone or is a security call (Cancel on a
   delete or restore, Keep editing on discard), so Enter never does the irreversible thing; an
   ordinary yes (Close tab, which Reopen can undo) keeps the focus. The one security call that
-  focuses yes is trusting a host, RDP server or BMC seen for the first time (Trust, as ssh's
-  "yes"); a key that changed is refused whatever is answered.
+  focuses yes is trusting a host, RDP server or BMC (Trust, as ssh's "yes"): seen for the first
+  time, or with a key that changed, which is asked about with both fingerprints.
 - **Do** make tool buttons icon-only with a tooltip.
 - **Do** keep motion to state and continuity, in three durations: `--quick` (0.1s) for an exit,
   `--move` (0.16s) for an arrival or a change of state, `--glide` (0.2s) for a thing moving to

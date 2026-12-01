@@ -1,0 +1,26 @@
+// The window's background and see-through, worked out (api.ts `seeThrough` and Backdrop.svelte
+// apply them). Nothing here touches the page, so `npm test` runs it.
+import type { Background, Settings } from "./api";
+
+/** How much of the see-through the window's ground takes: it lets through (1 - opacity) to this
+ *  power, the panel on it the rest. Nearly all of it: the ground is the work area's own colour in
+ *  both themes, so the title bar and activity bar look the same as the work beside them, with or
+ *  without a panel or terminal on it (their own colours are faint then). A terminal in the other
+ *  theme's colours paints itself near solid instead (Terminal.svelte `--term-alpha`). */
+export const GROUND = 0.95;
+
+/** The layers' opacities (`seeThrough`) for a window that lets `glass` of the desktop through
+ *  (0 = no window effect) and shows a background at strength `show` (0 = none): the ground's, the
+ *  panels' on it and the picture's. The panels let through the desktop or the picture, whichever
+ *  asks for more. */
+export function alphas(glass: number, show: number) {
+  const behind = Math.max(glass, show);
+  return { window: 1 - glass ** GROUND, chrome: behind ? 1 - behind ** (1 - GROUND) : 1, picture: show ** GROUND };
+}
+
+/** The background a window shows while `workspace` (its id) is in use: the workspace's own when
+ *  it has one, else every workspace's. `of` names whose it is, as `background_get` takes it. */
+export function backgroundOf(s: Settings, workspace: string): { of: string; b: Background } {
+  const own = s.workspace_backgrounds?.[workspace];
+  return own?.kind ? { of: workspace, b: own } : { of: "", b: s.background };
+}

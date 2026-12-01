@@ -1,20 +1,17 @@
 <script lang="ts">
-  // A place's background (Settings: terminal, sidebar, tab bar): its picture or shader, and over
-  // it `tint`, the place's own colour at the strength set. It goes in a parent that isolates its
-  // stacking (`isolation: isolate`), under everything else there. It stands in for the parent's
-  // own background, which it clears, and is see-through on a Transparent window (`--picture-alpha`,
-  // a little stronger than the parent's own fill so a picture doesn't fade): it mustn't make the
-  // window solid where it's shown.
-  import { PLACES, type Place } from "./api";
+  // The window's background (Settings › Appearance): one picture or shader behind everything, the
+  // title bar included, rather than one per panel. It lies on the window's ground (the body's
+  // colour) at `--picture-alpha`, and the panels over it are as see-through as on a Transparent
+  // window (api.ts `seeThrough`), so it shows at its strength everywhere. The workspace in use
+  // shows its own when it has one (backdrop.ts `backgroundOf`).
+  import { backgroundOf } from "./backdrop";
   import { show } from "./shader";
-  import { app, backdrops, loadBackdrop } from "./state.svelte";
+  import { app, backdrop, loadBackdrop } from "./state.svelte";
 
-  /** `tint(alpha)`: the place's colour, at that alpha. */
-  let { place, tint }: { place: Place; tint: (alpha: number) => string } = $props();
-
-  const b = $derived(app.settings?.[PLACES[place]]);
-  $effect(() => loadBackdrop(place, b));
-  const data = $derived(b?.kind ? backdrops[place] : "");
+  const mine = $derived(app.settings && backgroundOf(app.settings, app.store.id));
+  $effect(() => void (mine && loadBackdrop(mine.of, mine.b)));
+  const b = $derived(mine?.b);
+  const data = $derived(b?.kind ? backdrop.data : "");
   /** A picture's position, size and repeat for each way it fits (src/settings.rs `FITS`). */
   const FIT: Record<string, string> = {
     fill: "center / cover no-repeat",
@@ -26,44 +23,22 @@
 </script>
 
 {#if b && data}
-  <div class="place-backdrop">
-    <!-- the place's colour under a picture that doesn't cover it all (fit, centre) -->
-    <div class="layer" style:background={tint(1)}></div>
-    {#if b.kind === "image"}
-      <div class="layer" style:background="url('{data}') {FIT[b.fit] ?? FIT.fill}"></div>
-    {:else}
-      {#key data}<canvas class="layer" {@attach (el) => show(el, data)}></canvas>{/key}
-    {/if}
-    <div class="layer" style:background={tint(1 - b.show)}></div>
-  </div>
+  {#if b.kind === "image"}
+    <div class="window-backdrop" style:background="url('{data}') {FIT[b.fit] ?? FIT.fill}"></div>
+  {:else}
+    {#key data}<canvas class="window-backdrop" {@attach (el) => show(el, data)}></canvas>{/key}
+  {/if}
 {/if}
 
 <style>
-  /* one layer, see-through on a Transparent window at `--picture-alpha`: a little stronger than the
-     parent's own fill, so with the window's ground a place with a picture is a little more solid
-     than the Opacity setting, rather than the picture fading */
-  .place-backdrop {
-    position: absolute;
+  /* Under the page (no ancestor stacks, so -1 is over the body's ground only), the whole window. */
+  .window-backdrop {
+    position: fixed;
     inset: 0;
     z-index: -1;
-    /* as strong as before the ground took the larger share (api.ts `seeThrough`), on light too */
-    opacity: var(--picture-alpha);
-    pointer-events: none;
-  }
-  /* its colour is in the backdrop now: painted twice it would be more solid than set */
-  :global(:has(> .place-backdrop)) {
-    background: none !important;
-  }
-  /* a flat button under the pointer (the sidebar's rows, the bars' tools) lets the picture through
-     a little: its solid `raised` stood on it as a slab */
-  :global(:has(> .place-backdrop) button.flat:hover:not(:disabled)) {
-    background: color-mix(in srgb, var(--raised) 60%, transparent);
-  }
-  .layer {
-    position: absolute;
-    inset: 0;
     width: 100%;
     height: 100%;
+    opacity: var(--picture-alpha);
     pointer-events: none;
   }
 </style>

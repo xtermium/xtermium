@@ -7,6 +7,11 @@
   const firstField = (root: Element) =>
     [...root.querySelectorAll<HTMLElement>(FIELDS)].find((el) => el.checkVisibility() && !el.hasAttribute("data-not-first"));
 
+  /** Where a dialog's keyboard goes: its first field, else the button it marked as Enter's
+   *  (`data-enter`: Trust on a host-key question, which must still be Enter's after something
+   *  behind, a terminal reconnecting, took the keyboard and gave it back), else `or`. */
+  const homeOf = (root: Element, or: HTMLElement) => firstField(root) ?? root.querySelector<HTMLElement>("[data-enter]") ?? or;
+
   /** The dialogs open in this window, in the order they opened. */
   const opened: object[] = [];
 
@@ -16,7 +21,7 @@
   export function dialogTakesKeys(): boolean {
     const top = [...document.querySelectorAll<HTMLElement>(".backdrop")].at(-1);
     if (!top) return false;
-    if (!top.contains(document.activeElement)) (firstField(top) ?? top.querySelector<HTMLElement>("[tabindex]") ?? top).focus();
+    if (!top.contains(document.activeElement)) homeOf(top, top.querySelector<HTMLElement>("[tabindex]") ?? top).focus();
     return true;
   }
 </script>
@@ -54,7 +59,7 @@
   opened.push(me);
   onDestroy(() => void opened.splice(opened.indexOf(me), 1));
   const onTop = () => opened.at(-1) === me && win?.parentElement === [...document.querySelectorAll(".backdrop")].at(-1);
-  const home = () => (firstField(win) ?? win).focus();
+  const home = () => homeOf(win, win).focus();
 
   // The dialog takes the keyboard, or typing would go on into the terminal behind it: its first
   // field (unless one of its own took it already), else the dialog itself, so Enter confirms nothing.

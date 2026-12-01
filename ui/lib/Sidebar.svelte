@@ -872,11 +872,6 @@
   :global([dir="rtl"]) .item.current {
     box-shadow: inset -2px 0 0 var(--gold);
   }
-  /* over a background picture it lets the picture through a little, as a hovered row does
-     (Backdrop.svelte): solid, it stood on it as a slab */
-  :global(:has(> .place-backdrop)) .item.current {
-    background: color-mix(in srgb, var(--raised) 60%, transparent);
-  }
   /* the selection menu's colour row, lined up with the items' text */
   .tints {
     display: flex;

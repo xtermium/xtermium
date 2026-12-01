@@ -19,7 +19,7 @@
   import { onDestroy, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { ACTIONS, chord, defaultKeys, isWheel, keysOf, OS, score, shown, TERMINAL_KEYS, wheelChord } from "./actions";
-  import { ACCENTS, COLORS, css, openUrl, OUTLINES, PLACES, type CursorShape, type Login, type Scheme, type Settings } from "./api";
+  import { ACCENTS, COLORS, css, openUrl, OUTLINES, type CursorShape, type Login, type Scheme, type Settings } from "./api";
   import About from "./About.svelte";
   import BackgroundPicker from "./BackgroundPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -123,7 +123,10 @@
       N_("Opacity"),
       N_("Accent"),
       N_("Terminal colours"),
-      N_("Backgrounds"),
+      N_("Background"),
+      N_("Show it in"),
+      N_("Every workspace"),
+      N_("This workspace"),
       N_("Focused pane"),
       N_("Broadcast outline"),
       N_("Reset appearance and terminal settings"),
@@ -144,8 +147,6 @@
       N_("Show a scroll bar"),
       N_("Making a pane bigger or smaller with the keyboard changes it by"),
       N_("Scroll to the bottom on output"),
-      N_("Background"),
-      N_("Behind the text"),
       N_("Highlight rules"),
       N_("Colour words and addresses in terminal output"),
       N_("Logging"),
@@ -542,7 +543,8 @@
     const { theme, ui_scale, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, ...keep } =
       $state.snapshot(s);
     // The backgrounds' strengths have reset buttons too (BackgroundPicker); the pictures stay.
-    for (const f of Object.values(PLACES)) keep[f] = { ...keep[f], show: defaults ? defaults[f].show : keep[f].show };
+    const show = defaults?.background.show;
+    if (show !== undefined) for (const b of [keep.background, ...Object.values(keep.workspace_backgrounds)]) b.show = show;
     app.settings = await invoke<Settings>("save_settings", { settings: keep });
   }
 
@@ -1245,14 +1247,10 @@ xtermium close 3`}</pre>
         {/each}
       </div>
     {/if}
-    <h3>{_("Backgrounds")}</h3>
-    <div class="form">
-      <BackgroundPicker place="sidebar" label={_("Sidebar")} />
-      <BackgroundPicker place="bar" label={_("Tab bar")} />
-    </div>
+    <h3>{_("Background")}</h3>
+    <div class="form"><BackgroundPicker /></div>
     <p class="weak">
-      {_("A picture or an animated shader behind the sidebar or the tab bar, faded into their colour. For terminals, see")}
-      <button class="link" onclick={() => (page = "terminal")}>{_("Settings › Terminal")}</button>
+      {_("A picture (PNG, JPEG, GIF, WebP or SVG) or an animated GLSL shader, such as one from Shadertoy. It shows behind the whole window, the title bar, the sidebar and the terminals alike, faded into their colours by the strength you set. A workspace with its own shows that one while you're in it; the others show every workspace's.")}
     </p>
     <h3>{_("Focused pane")}</h3>
     <p class="weak">{_("The ring around the pane you type in, when the focus moves to another pane.")}</p>
@@ -1340,11 +1338,6 @@ xtermium close 3`}</pre>
         <label class="check"><input type="checkbox" bind:checked={s.strip_paste} />{_("Strip whitespace from the start and end of what you paste")}</label>
       </div>
     </div>
-    <h3>{_("Background")}</h3>
-    <div class="form"><BackgroundPicker place="terminal" label={_("Behind the text")} /></div>
-    <p class="weak">
-      {_("A picture (PNG, JPEG, GIF, WebP or SVG) or an animated GLSL shader, such as one from Shadertoy. It shows behind the text in terminal tabs, faded into the terminal's colour by the strength you set.")}
-    </p>
     <h3>{_("Highlight rules")}</h3>
     <label class="check"><input type="checkbox" bind:checked={s.highlight} />{_("Colour words and addresses in terminal output")}</label>
     <p class="weak">

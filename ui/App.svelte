@@ -7,10 +7,10 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { bindings, cell, chord, DIRECTIONS, EDGES, even, fill as fillIn, follow, MOVES, neighbour, nudge, resize as resized, placeholders, quickConnect, tile, tileRows, zoomed, type Filter, type Sizes } from "./lib/actions";
   import { addressSession, broadcasts, COLORS, isDesktop, joinsBroadcast, newSession, openUrl, seeThrough, type CoopRemote, type Meta, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
-  import Backdrop from "./lib/Backdrop.svelte";
   import Guide, { guideRows, type Step } from "./lib/Guide.svelte";
   import Logo from "./lib/Logo.svelte";
   import Account from "./lib/Account.svelte";
+  import { backgroundOf } from "./lib/backdrop";
   import Coop from "./lib/Coop.svelte";
   import Export from "./lib/Export.svelte";
   import Icon, { iconFile } from "./lib/Icon.svelte";
@@ -146,7 +146,7 @@
     const s = app.settings;
     if (!s) return;
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    seeThrough(s);
+    seeThrough(s, backgroundOf(s, app.store.id).b);
     accent(s.accent);
   });
   // Apart, so dragging the opacity slider or the accent picker doesn't call the backend each step.
@@ -1630,7 +1630,6 @@
     {/if}
     {#if showSidebar && !app.settings?.sidebar_collapsed}
       <aside class="rack" style:width="{app.settings?.sidebar_width ?? 280}px">
-        <Backdrop place="sidebar" tint={(a) => `rgba(var(--bg-rgb), ${a})`} />
         <Sidebar {live} {arrived} current={activeTab && !coopTab(activeTab) && activeTab.workspace === app.store.id ? sessionId(activeTab.session) : ""} onopen={open} onedit={(session, index) => (editor = { session, index })} onimport={() => (showImport = true)} />
         {#if app.status}
           <div class="status row" role="status">
@@ -1650,7 +1649,6 @@
 
     <main class="center">
       <header class="strip">
-        <Backdrop place="bar" tint={(a) => `rgba(var(--panel-rgb), ${a})`} />
         <!-- The arrows lie over the faded ends and take every click there: what shows of a tab
              past the edge is mostly its X, so a click meant to go back would close it. -->
         <div class="tabs-wrap">
@@ -2339,8 +2337,9 @@
         <div class="row"><button class="primary" onclick={() => answer(true)}>{_("Continue")}</button><button onclick={() => answer(false)}>{_("Cancel")}</button></div>
       {:else}
         <!-- Enter trusts a host, server or BMC seen for the first time, as ssh's "yes" does (the
-             owner's call). A key that changed is refused whatever is answered (ssh.rs, rdp.rs, kvm). -->
-        <div class="row"><button class="primary" {@attach (el) => el.focus()} onclick={() => answer(true)}>{_("Trust")}</button><button onclick={() => answer(false)}>{_("Reject")}</button></div>
+             owner's call), and the new key of one that changed, whose question shows the old and
+             the new fingerprint to compare first (ssh.rs, rdp.rs, kvm). -->
+        <div class="row"><button class="primary" data-enter {@attach (el) => el.focus()} onclick={() => answer(true)}>{_("Trust")}</button><button onclick={() => answer(false)}>{_("Reject")}</button></div>
       {/if}
     </Modal>
   {/if}
@@ -2422,7 +2421,6 @@
     display: flex;
     flex-direction: column;
     position: relative;
-    isolation: isolate; /* its Backdrop goes under the rest */
     min-width: 0;
     background: rgba(var(--bg-rgb), var(--chrome-alpha));
   }
@@ -2629,13 +2627,10 @@
     height: var(--control);
     border: 1px solid var(--field-line);
     border-radius: var(--r-control);
-    background: rgba(var(--deep-rgb), 1);
-    overflow: hidden;
-  }
-  /* See-through on light, a solid white field stood out as a slab on the bar the desktop greys:
-     it is the second layer over the bar's ground, as a panel is, and its text is ink (`--bar-ink`). */
-  :global(:root[data-theme="light"]) .field {
+    /* The second layer over the bar's ground, as a panel is: solid, it stood out as a slab on a
+       see-through window or over a background, on dark as on light. Its text is ink (`--bar-ink`). */
     background: rgba(var(--deep-rgb), var(--chrome-alpha));
+    overflow: hidden;
   }
   .field:hover {
     border-color: color-mix(in srgb, var(--fg) 25%, var(--field-line));
@@ -2682,10 +2677,9 @@
   }
   /* The workspace in use wears its colour here (the picker sets it): the field's edge, a faint
      wash and its arrow, so two workspaces aren't taken for each other at a glance. */
-  .tinted-field,
-  :global(:root[data-theme="light"]) .tinted-field {
+  .tinted-field {
     border-color: color-mix(in srgb, var(--ws) 55%, var(--field-line));
-    background: color-mix(in srgb, var(--ws) 13%, rgba(var(--deep-rgb), 1));
+    background: color-mix(in srgb, var(--ws) 13%, rgba(var(--deep-rgb), var(--chrome-alpha)));
   }
   .tinted-field .workspace {
     border-inline-start-color: color-mix(in srgb, var(--ws) 34%, var(--line));
@@ -2726,7 +2720,6 @@
   /* editor-style tab bar: flat 34px tabs split by lines; the active one joins its pane */
   .strip {
     position: relative;
-    isolation: isolate; /* its Backdrop goes under the tabs and tools */
     display: flex;
     align-items: stretch;
     gap: 8px;

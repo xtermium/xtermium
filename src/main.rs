@@ -471,6 +471,11 @@ fn workspace_op(app: &App, op: WorkspaceOp) -> Res<Workspaces> {
             if ws == name {
                 app.use_workspace(app.all(), "");
             }
+            // Its own background goes with it.
+            let id = app.rest.lock().unwrap().workspaces.iter().find(|w| w.name == name).map(|w| w.data.id.clone());
+            if let Some(id) = id.filter(|id| app.settings.lock().unwrap().workspace_backgrounds.remove(id).is_some()) {
+                config::remove(&format!("background-{id}"));
+            }
             app.rest.lock().unwrap().workspaces.retain(|w| w.name != name);
         }
         WorkspaceOp::Clone { name } => {
@@ -573,22 +578,28 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     }
     settings.ensure_token();
     // Only switching changes the workspace (`workspace`), never a copy of the settings; only
-    // `background_set` changes the terminal background (a copy can still change how much shows,
+    // `background_set` changes what a background is (a copy can still change how much shows,
     // and how a picture fits).
     settings.workspace = config::workspace();
-    let mut have = app.settings.lock().unwrap().clone();
+    let have = app.settings.lock().unwrap().clone();
     if settings.start_at_login != have.start_at_login {
         support::autostart(window.app_handle(), settings.start_at_login).map_err(|e| format!("Start at login: {e}"))?;
     }
     if settings.high_priority && !have.high_priority {
         support::priority()?;
     }
-    for place in ["terminal", "sidebar", "bar"] {
-        let (b, _) = settings.background_of(place).unwrap();
-        let (kept, _) = have.background_of(place).unwrap();
-        let fit = std::mem::take(&mut b.fit);
-        *b = settings::Background { show: b.show, fit, ..kept.clone() };
+    let theirs = std::mem::take(&mut settings.workspace_backgrounds);
+    settings.workspace_backgrounds = have.workspace_backgrounds.clone();
+    let looks = |b: &mut settings::Background, from: &settings::Background| (b.show, b.fit) = (from.show, from.fit.clone());
+    for (id, b) in &mut settings.workspace_backgrounds {
+        if let Some(t) = theirs.get(id) {
+            looks(b, t);
+        }
     }
+    let global = std::mem::replace(&mut settings.background, have.background.clone());
+    looks(&mut settings.background, &global);
+    // Again: a workspace's own that `background_set` just emptied goes here.
+    settings.sanitize();
     commit_settings(&app, window.app_handle(), settings)
 }
 
@@ -613,20 +624,20 @@ fn commit_settings(app: &App, handle: &AppHandle, settings: Settings) -> Res<Set
     Ok(settings)
 }
 
-/// A background's picture (a `data:` URL) or shader source, "" for none. `place`: "terminal",
-/// "sidebar" or "bar" (the tab bar).
+/// A background's picture (a `data:` URL) or shader source, "" for none. `workspace`: "" for
+/// the one every workspace shows, or the id of a workspace with its own.
 #[tauri::command]
-fn background_get(place: String) -> Res<String> {
-    let (_, file) = Settings::default().background_of(&place).ok_or("No such place.")?;
-    config::read(file, &[], |_| Ok(String::new())).map_err(fail)
+fn background_get(workspace: String) -> Res<String> {
+    let (_, file) = Settings::default().background_of(&workspace).ok_or("No such workspace.")?;
+    config::read(&file, &[], |_| Ok(String::new())).map_err(fail)
 }
 
-/// Sets what's behind `place` (as in `background_get`): `kind` "image" with a `data:` URL,
-/// "shader" with GLSL source (the UI compiled it already), or "" for nothing. Returns the
-/// settings as stored.
+/// Sets what's behind the window, for `workspace` (as in `background_get`): `kind` "image" with
+/// a `data:` URL, "shader" with GLSL source (the UI compiled it already), or "" for nothing (a
+/// workspace then shows every workspace's again). Returns the settings as stored.
 #[tauri::command]
-fn background_set(app: State<App>, window: tauri::Window, place: String, kind: String, name: String, data: String) -> Res<Settings> {
-    let file = Settings::default().background_of(&place).ok_or("No such place.")?.1;
+fn background_set(app: State<App>, window: tauri::Window, workspace: String, kind: String, name: String, data: String) -> Res<Settings> {
+    let file = Settings::default().background_of(&workspace).ok_or("No such workspace.")?.1;
     let data = match kind.as_str() {
         "" => String::new(),
         "image" => {
@@ -649,13 +660,18 @@ fn background_set(app: State<App>, window: tauri::Window, place: String, kind: S
         "shader" => data,
         _ => return Err("Pick a picture or a shader.".into()),
     };
-    config::write(file, &data).map_err(fail)?;
-    let mut settings = app.settings.lock().unwrap().clone();
-    let (b, _) = settings.background_of(&place).unwrap();
-    *b = settings::Background { kind, name, stamp: stamp(), ..b.clone() };
-    settings.sanitize();
+    if kind.is_empty() && !workspace.is_empty() {
+        config::remove(&file);
+    } else {
+        config::write(&file, &data).map_err(fail)?;
+    }
     // save_settings keeps the backgrounds it has: this one goes in first.
-    *app.settings.lock().unwrap().background_of(&place).unwrap().0 = settings.background_of(&place).unwrap().0.clone();
+    let settings = {
+        let mut have = app.settings.lock().unwrap();
+        let (b, _) = have.background_of(&workspace).unwrap();
+        *b = settings::Background { kind, name, stamp: stamp(), ..b.clone() };
+        have.clone()
+    };
     save_settings(app, window, settings)
 }
 
@@ -668,7 +684,7 @@ fn stamp() -> u64 {
 const BACKGROUND_MAX: usize = 5 << 19;
 const SHADER_MAX: usize = 256 << 10;
 
-/// Downloads a terminal background from a link: `["image", data URL]` for a picture, else
+/// Downloads a background from a link: `["image", data URL]` for a picture, else
 /// `["shader", source]` for text (a raw GLSL file).
 #[tauri::command]
 async fn fetch_background(url: String) -> Res<(String, String)> {
@@ -1069,7 +1085,7 @@ async fn sync_now(handle: AppHandle, passphrase: Option<String>, choice: Option<
 }
 
 /// Puts the optional files a sync brought in place: those in `now` that differ from what this
-/// device sent (`sent`). The saved logins and the backgrounds' files are written, then the
+/// device sent (`sent`). The saved logins and the background's file are written, then the
 /// settings are applied over this device's own (`Settings::applied_over`). Returns the settings
 /// when they changed.
 fn apply_pulled(app: &App, handle: &AppHandle, sent: &sync::Extras, now: &sync::Extras) -> Res<Option<Settings>> {
@@ -1082,14 +1098,12 @@ fn apply_pulled(app: &App, handle: &AppHandle, sent: &sync::Extras, now: &sync::
     }
     let have = app.settings.lock().unwrap().clone();
     let mut settings = have.clone();
-    for (i, place) in ["terminal", "sidebar", "bar"].into_iter().enumerate() {
-        let Some(data) = new(&now.backgrounds[i], &sent.backgrounds[i]) else { continue };
-        let (b, file) = settings.background_of(place).unwrap();
-        config::write(file, &data).map_err(fail)?;
+    if let Some(data) = new(&now.background, &sent.background) {
+        config::write("background", &data).map_err(fail)?;
         // The picture's own name and kind aren't synced (`Settings::for_cloud`): a picture is
         // a `data:` URL, anything else a shader.
         let kind = if data.is_empty() { "" } else if data.starts_with("data:") { "image" } else { "shader" };
-        *b = settings::Background { kind: kind.into(), name: String::new(), stamp: stamp(), ..b.clone() };
+        settings.background = settings::Background { kind: kind.into(), name: String::new(), stamp: stamp(), ..settings.background.clone() };
     }
     if let Some(theirs) = new(&now.settings, &sent.settings).and_then(|t| toml::from_str::<Settings>(&t).ok()) {
         settings = theirs.applied_over(&settings);

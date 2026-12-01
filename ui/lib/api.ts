@@ -1,5 +1,6 @@
 // Types mirroring the Rust side (src/config.rs, src/settings.rs) and thin command wrappers.
 
+import { alphas } from "./backdrop";
 import { invoke } from "@tauri-apps/api/core";
 import { N_ } from "./i18n.svelte";
 
@@ -143,10 +144,10 @@ export type Settings = {
   /** Highlight rules: text in the default colour matching a pattern (Rust regex) gets its colour. */
   highlight: boolean;
   highlights: { pattern: string; color: string }[];
-  /** Behind terminal text, the sidebar and the tab bar; the pictures or shaders come from `background_get`. */
+  /** Behind the whole window: every workspace's, and a workspace's own by its id (`backgroundOf`
+   *  picks); the pictures or shaders come from `background_get`. */
   background: Background;
-  sidebar_background: Background;
-  bar_background: Background;
+  workspace_backgrounds: Record<string, Background>;
   scrollback: number;
   /** Output brings a terminal scrolled back to the bottom; off, it stays where it is. */
   scroll_on_output: boolean;
@@ -264,14 +265,11 @@ export type Login = { id: string; password: string };
 /** A workspace as listed: the default one's name is "". */
 export type WorkspaceInfo = { id: string; name: string; color: string };
 export type Workspaces = { workspace_list: WorkspaceInfo[]; workspaces: string[]; workspace: string; store: Store };
-/** What's behind a place (src/settings.rs `Background`): a picture or a shader, how much shows. */
+/** What's behind the window (src/settings.rs `Background`): a picture or a shader, how much shows. */
 export type Background = { kind: "" | "image" | "shader"; name: string; show: number; fit: Fit; stamp: number };
-/** How a background picture fits its place (src/settings.rs `FITS`). */
+/** How a background picture fits the window (src/settings.rs `FITS`). */
 export type Fit = "fill" | "stretch" | "fit" | "tile" | "center";
 export const FITS: [Fit, string][] = [["fill", N_("Fill")], ["stretch", N_("Stretch")], ["fit", N_("Fit")], ["tile", N_("Tile")], ["center", N_("Centre")]];
-/** Where a background goes, and its setting. */
-export const PLACES = { terminal: "background", sidebar: "sidebar_background", bar: "bar_background" } as const;
-export type Place = keyof typeof PLACES;
 
 /** Broadcast outline styles (src/settings.rs `OUTLINES`). */
 export const OUTLINES: [string, string][] = [
@@ -352,28 +350,22 @@ export function fontStack(family: string): string {
   return family ? `"${family.replace(/"/g, "")}", ${DEFAULT_MONO}` : DEFAULT_MONO;
 }
 
-/** How much of the see-through the window's ground takes: it lets through (1 - opacity) to this
- *  power, the panel on it the rest. Nearly all of it: the ground is the work area's own colour in
- *  both themes, so the title bar and activity bar look the same as the work beside them, with or
- *  without a panel or terminal on it (their own colours are faint then). A terminal in the other
- *  theme's colours paints itself near solid instead (Terminal.svelte `--term-alpha`). */
-const GROUND = 0.95;
-
 /** Makes this window as see-through as the settings say. Two layers make up any place: the window's
  *  ground and the panel or terminal on it. The ground lets through (1 - opacity) to the power
- *  `GROUND` and the panel the rest, so together they're exactly the setting. Anything between them
- *  paints only `--solid`. */
-export function seeThrough(s: Settings) {
+ *  `GROUND` (backdrop.ts) and the panel the rest, so together they're exactly the setting. Anything between them
+ *  paints only `--solid`.
+ *  A background (`picture`, Backdrop.svelte) lies on the ground under every panel, the title bar
+ *  included, and is seen through them the same way: it shows at its strength to the power `GROUND`,
+ *  and the panels over it let through the rest, so anywhere in the window it is as strong as set. */
+export function seeThrough(s: Settings, picture?: Background) {
   const root = document.documentElement.style;
-  const through = (share: number) => String(s.effect === "None" ? 1 : 1 - (1 - s.opacity) ** share);
-  root.setProperty("--window-alpha", through(GROUND));
-  root.setProperty("--chrome-alpha", through(1 - GROUND));
-  // A background picture keeps the strength it had when the two layers split the opacity evenly,
-  // rather than the panel's small share, which made pictures fade on a see-through window.
-  root.setProperty("--picture-alpha", through(0.5));
-  root.setProperty("--solid", s.effect === "None" ? "1" : "0");
+  const { window, chrome, picture: shown } = alphas(s.effect === "None" ? 0 : 1 - s.opacity, picture?.kind ? picture.show : 0);
+  root.setProperty("--window-alpha", String(window));
+  root.setProperty("--chrome-alpha", String(chrome));
+  root.setProperty("--picture-alpha", String(shown));
+  root.setProperty("--solid", chrome < 1 ? "0" : "1");
   // For styles only a see-through window needs (app.css: stronger ink, tints, solid floats).
-  document.documentElement.toggleAttribute("data-see-through", s.effect !== "None");
+  document.documentElement.toggleAttribute("data-see-through", chrome < 1);
   // A floating layer (`--float-alpha`) goes solid with the flag (app.css): on the glass, anything
   // less and the screen behind a dialog or menu shows through its text.
 }

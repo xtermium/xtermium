@@ -319,7 +319,7 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
     }
     s.custom_icons.clear();
     s.open_folders.clear();
-    for b in [&mut s.background, &mut s.sidebar_background, &mut s.bar_background] {
+    for b in std::iter::once(&mut s.background).chain(s.workspace_backgrounds.values_mut()) {
         b.name = if b.name.is_empty() { String::new() } else { "(set)".into() };
     }
     write("settings.json", serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?)?;
