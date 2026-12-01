@@ -21,7 +21,6 @@
   import { contexts } from "./surface";
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
-  import Backdrop from "./Backdrop.svelte";
   import { app, coopColor } from "./state.svelte";
   /** `blink`: the cursor blinks while focused; `line`: line height as a multiple of the font's. */
   type Look = { font: string; size: number; cursor: "Block" | "Bar" | "Underline"; blink: boolean; line: number; fg: number; bg: number; cc: number };
@@ -903,9 +902,6 @@
 </script>
 
 <div class="term" class:light-ground={lightGround} bind:this={box} style:background={bg} style:--pad="{app.settings?.pane_padding ?? 5}px">
-  <!-- What's behind the text (Settings › Terminal), under the terminal's own colour; cells with
-       a colour of their own stay solid. -->
-  <Backdrop place="terminal" tint={(a) => css(base, a)} />
   {#key canvasKey}<canvas
     bind:this={canvas}
     onpointerdown={pointerdown}
@@ -991,7 +987,6 @@
     position: absolute;
     inset: 0;
     overflow: hidden;
-    isolation: isolate; /* the Backdrop goes under the text, over the background colour */
     --term-alpha: var(--chrome-alpha);
   }
   /* In the other theme's colours (a dark scheme on the light theme, a light one on dark), a

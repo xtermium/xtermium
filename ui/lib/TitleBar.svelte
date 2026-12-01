@@ -10,6 +10,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { OS } from "./actions";
+  import Backdrop from "./Backdrop.svelte";
   import { _ } from "./i18n.svelte";
   import Logo from "./Logo.svelte";
   import { menu } from "./menu";
@@ -46,6 +47,9 @@
 
 <svelte:window onclick={() => (winMenu = null)} />
 
+<!-- The window's background (Settings › Appearance) lies under the bar and all below it; here,
+     as every window has this bar. -->
+<Backdrop />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header class="titlebar" class:mac={OS === "macos"} class:away data-tauri-drag-region="deep" oncontextmenu={context}>
   <div class="start">

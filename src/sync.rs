@@ -50,14 +50,13 @@ impl Pick {
 
     /// Whether the file in slot `i` of `NAMES` is ticked.
     fn has(self, i: usize) -> bool {
-        [self.settings, self.logins, self.backgrounds, self.backgrounds, self.backgrounds][i]
+        [self.settings, self.logins, self.backgrounds][i]
     }
 }
 
 /// The optional vault files, in `Extras::slots` order, and the biggest sealed file the server
 /// takes of each (docs/sync.md "Caps").
-const NAMES: [(&str, usize); 5] =
-    [("settings", 256 << 10), ("logins", 1 << 20), ("background", BACKGROUND_CAP), ("background-sidebar", BACKGROUND_CAP), ("background-bar", BACKGROUND_CAP)];
+const NAMES: [(&str, usize); 3] = [("settings", 256 << 10), ("logins", 1 << 20), ("background", BACKGROUND_CAP)];
 
 /// 3.5 MiB: a 2.5 MB picture, the biggest the app takes, stored as a base64 `data:` URL and sealed.
 const BACKGROUND_CAP: usize = 7 << 19;
@@ -72,8 +71,11 @@ pub struct Extras {
     pub settings: Option<String>,
     /// `logins.xtm`'s text.
     pub logins: Option<String>,
-    /// `background.xtm`, `background-sidebar.xtm` and `background-bar.xtm`'s text.
-    pub backgrounds: [Option<String>; 3],
+    /// `background.xtm`'s text: the window's background every workspace shows. A workspace's
+    /// own stays on its device.
+    /// ponytail: one file in the contract; a file per workspace needs the server to take a
+    /// map of them, when someone wants theirs on every device.
+    pub background: Option<String>,
 }
 
 /// Sizes only: the saved logins are in here, and a debug print must not show passwords.
@@ -87,17 +89,15 @@ impl Extras {
     /// This device's copy of each ticked file; the others aren't even read.
     pub fn local(s: &Settings, pick: Pick) -> Self {
         let file = |i: usize| pick.has(i).then(|| crate::config::read_if(NAMES[i].0)).flatten();
-        Self { settings: pick.settings.then(|| toml::to_string_pretty(&s.for_cloud()).ok()).flatten(), logins: file(1), backgrounds: [file(2), file(3), file(4)] }
+        Self { settings: pick.settings.then(|| toml::to_string_pretty(&s.for_cloud()).ok()).flatten(), logins: file(1), background: file(2) }
     }
 
-    fn slots(&self) -> [&Option<String>; 5] {
-        let [a, b, c] = &self.backgrounds;
-        [&self.settings, &self.logins, a, b, c]
+    fn slots(&self) -> [&Option<String>; 3] {
+        [&self.settings, &self.logins, &self.background]
     }
 
-    fn slots_mut(&mut self) -> [&mut Option<String>; 5] {
-        let [a, b, c] = &mut self.backgrounds;
-        [&mut self.settings, &mut self.logins, a, b, c]
+    fn slots_mut(&mut self) -> [&mut Option<String>; 3] {
+        [&mut self.settings, &mut self.logins, &mut self.background]
     }
 
     /// Only the ticked files.
@@ -189,10 +189,6 @@ struct Files {
     logins: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background: Option<String>,
-    #[serde(default, rename = "background-sidebar", skip_serializing_if = "Option::is_none")]
-    background_sidebar: Option<String>,
-    #[serde(default, rename = "background-bar", skip_serializing_if = "Option::is_none")]
-    background_bar: Option<String>,
 }
 
 /// Who uploaded a revision, sealed with the data: the server never sees it.
@@ -630,16 +626,13 @@ fn seal(dev: &Device) -> Files {
     let file = |name, text: String| B64.encode(vault::seal(&dev.key, name, text.as_bytes()));
     let (device, os) = this_device();
     let x = dev.wanted();
-    let [background, background_sidebar, background_bar] = x.backgrounds;
     Files {
         sessions: file("sessions", toml::to_string_pretty(&dev.store).unwrap_or_default()),
         known: file("known", toml::to_string(&dev.known).unwrap_or_default()),
         meta: file("meta", toml::to_string(&Meta { device, os, at: now() }).unwrap_or_default()),
         settings: x.settings.map(|t| file("settings", t)),
         logins: x.logins.map(|t| file("logins", t)),
-        background: background.map(|t| file("background", t)),
-        background_sidebar: background_sidebar.map(|t| file("background-sidebar", t)),
-        background_bar: background_bar.map(|t| file("background-bar", t)),
+        background: x.background.map(|t| file("background", t)),
     }
 }
 
@@ -662,11 +655,7 @@ fn open(key: &Key, r: &Remote) -> Result<Opened> {
     let extras = Extras {
         settings: extra("settings", &r.files.settings),
         logins: extra("logins", &r.files.logins),
-        backgrounds: [
-            extra("background", &r.files.background),
-            extra("background-sidebar", &r.files.background_sidebar),
-            extra("background-bar", &r.files.background_bar),
-        ],
+        background: extra("background", &r.files.background),
     };
     let side = Side {
         at: r.updated.at.or((meta.at > 0).then_some(meta.at)),
@@ -919,12 +908,12 @@ mod tests {
 
     const ALL: Pick = Pick { settings: true, backgrounds: true, logins: true };
 
-    /// One of each file, the sidebar's background missing.
+    /// One of each file.
     fn texts() -> Extras {
         Extras {
             settings: Some("theme = \"Dark\"\n".into()),
             logins: Some("[[login]]\nid = \"u@h:22\"\npassword = \"p\"\n".into()),
-            backgrounds: [Some("data:image/png;base64,AA==".into()), None, Some("void main() {}".into())],
+            background: Some("data:image/png;base64,AA==".into()),
         }
     }
 
@@ -944,10 +933,9 @@ mod tests {
         // Everything ticked: what exists goes, under the contract's names; what doesn't, doesn't.
         let d = Device { pick: ALL, extras: texts(), ..device(&["a"]) };
         let f = sealed(&d);
-        for name in ["settings", "logins", "background", "background-bar"] {
+        for name in ["settings", "logins", "background"] {
             assert!(f[name].is_string(), "{name}");
         }
-        assert!(f.get("background-sidebar").is_none());
         let remote = |files: serde_json::Value| -> Remote {
             serde_json::from_value(json!({ "revision": 1, "files": files, "recovery": "" })).unwrap()
         };
@@ -971,7 +959,7 @@ mod tests {
         assert_ne!(edited.digest(), ticked.digest());
         // A background edited while only the settings are ticked is not a change either.
         let mut other = ticked.clone();
-        other.extras.backgrounds[0] = Some("void main() {}".into());
+        other.extras.background = Some("void main() {}".into());
         assert_eq!(other.digest(), ticked.digest());
 
         // A file over the server's cap stays home, and out of the digest, or it would look like
@@ -987,7 +975,7 @@ mod tests {
 
         // A background goes up to 3.5 MiB sealed: the biggest picture the app takes (2.5 MB) as a
         // data: URL fits, one byte more doesn't.
-        let background = |len: usize| Device { pick: ALL, extras: Extras { backgrounds: [Some("x".repeat(len)), None, None], ..Extras::default() }, ..base.clone() };
+        let background = |len: usize| Device { pick: ALL, extras: Extras { background: Some("x".repeat(len)), ..Extras::default() }, ..base.clone() };
         let picture = "data:image/png;base64,".len() + (5usize << 19).div_ceil(3) * 4;
         assert!(picture + SEALED <= 3_670_016, "a 2.5 MB picture fits");
         assert!(sealed(&background(3_670_016 - SEALED)).get("background").is_some());
@@ -1036,15 +1024,14 @@ mod tests {
         assert!(sync(&mut a, &api, None).await.unwrap().pushed);
         assert!(!sync(&mut a, &api, None).await.unwrap().pushed, "nothing new");
         let held = vault.lock().unwrap().as_ref().unwrap().1.clone();
-        assert!(held["settings"].is_string() && held["logins"].is_string() && held["background-bar"].is_string());
-        assert!(held.get("background-sidebar").is_none());
+        assert!(held["settings"].is_string() && held["logins"].is_string() && held["background"].is_string());
 
         // B syncs only the backgrounds: it takes those and leaves the rest of its own alone.
         let mut b = device(&["b1"]);
         b.pick = Pick { backgrounds: true, ..Pick::default() };
         let o = join(&mut b, &api, "correct horse battery", Some(Choice::Remote)).await.unwrap();
         assert!(o.pulled);
-        assert_eq!(b.extras.backgrounds, texts().backgrounds);
+        assert_eq!(b.extras.background, texts().background);
         assert!(b.extras.settings.is_none() && b.extras.logins.is_none());
 
         // Ticking the settings on B is a change of its own, and goes up. B doesn't sync the saved

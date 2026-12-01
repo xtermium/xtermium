@@ -15,7 +15,8 @@ All files are in the data folder (`~/.xtermium`, or `XTERMIUM_HOME`).
 | `recovery.key` | yes | the data key, sealed under a key derived from the recovery passphrase |
 | `settings.xtm` | only when ticked | this device's look and defaults (including the default SSH password); a copy without this device's own fields goes, see [Optional files](#optional-files) |
 | `logins.xtm` | only when ticked | passwords remembered at a prompt |
-| `background.xtm`, `background-sidebar.xtm`, `background-bar.xtm` | only when ticked | the terminal, sidebar and tab bar backgrounds (a `data:` picture or shader source) |
+| `background.xtm` | only when ticked | the window's background every workspace shows (a `data:` picture or shader source) |
+| `background-<workspace id>.xtm` | no | a workspace's own background; it stays on the device |
 | `sync.xtm` | no | the server revision this device last matched, and a digest of what was in sync then |
 
 The **data key** is 32 random bytes. Each device keeps it in its OS keychain under service `xtermium` and account `data-key-<first 8 bytes of SHA-256 of the config dir path, hex>`.
@@ -104,13 +105,13 @@ Three ticks in Settings › Account and sync (`sync_settings`, `sync_backgrounds
 |---|---|---|---|
 | `settings` | 256 KiB | Settings (look and defaults) | `settings.xtm`'s TOML without this device's own fields (below) |
 | `logins` | 1 MiB | Saved logins and passwords | `logins.xtm`'s TOML (`[[login]]` tables) |
-| `background`, `background-sidebar`, `background-bar` | 3.5 MiB each (3 670 016 bytes) | Backgrounds | the text of `background.xtm`, `background-sidebar.xtm` and `background-bar.xtm`: a `data:` URL or shader source, or empty for none |
+| `background` | 3.5 MiB (3 670 016 bytes) | Backgrounds | the text of `background.xtm`: a `data:` URL or shader source, or empty for none. `background-sidebar` and `background-bar` are no longer sent or read by the app |
 
 - **Absent means not synced by that device.** A file is in a `PUT` only when its tick is on and the file exists. The server keeps nothing for a missing one in the new revision (a revision is a whole snapshot, never a merge), and `GET` returns only the files the current revision has. So a device that leaves a tick off drops the cloud's copy of that file when it uploads; a device that has it ticked sends it again at its next sync.
 - **Pulling** takes the cloud's copy of each file the device has ticked and writes it under the same name, sealed with the device's data key. A ticked file the cloud lacks leaves the local one alone (nothing is deleted), and a file that doesn't open counts as absent. Settings are applied at once (terminals restyle, the other windows follow); a background gets a new `stamp` so windows fetch it again, its `kind` follows its data (`data:` is a picture, anything else a shader) and its `name` is cleared; saved logins replace the device's whole list.
 - **Digest:** a ticked file is part of the device's digest, so turning a tick on (or off) counts as a change of this device, and the next sync uploads. A file over its cap is not sent and is left out of the digest, so it never shows up as a change that can't sync. A background is a `data:` URL, a third bigger than the picture; the cap leaves room for the 2.5 MB picture the app takes at most.
 - **Quota:** these files count in `used` and in the total.
-- **The settings copy** has the device's own fields at their defaults, the same from any device, so applying it elsewhere is no change of that device's own and the copies don't trade back and forth. Those fields stay as they are on the pulling device: `sync`, `sync_token`, `sync_email`, `sync_pro`, `sync_settings`, `sync_backgrounds`, `sync_logins`, `automation`, `automation_port`, `automation_network`, `automation_token` (a pulled copy must not open a listener), `workspace`, `start_at_login`, `high_priority`, `custom_css`, `ssh_password` (passwords travel only in `logins`), `open_folders`, `sidebar_width`, `sidebar_collapsed`, `guide`, `guide_done`, and each background's `kind`, `name` and `stamp` (what is behind a place is its own file; `show` and `fit` do travel).
+- **The settings copy** has the device's own fields at their defaults, the same from any device, so applying it elsewhere is no change of that device's own and the copies don't trade back and forth. Those fields stay as they are on the pulling device: `sync`, `sync_token`, `sync_email`, `sync_pro`, `sync_settings`, `sync_backgrounds`, `sync_logins`, `automation`, `automation_port`, `automation_network`, `automation_token` (a pulled copy must not open a listener), `workspace`, `start_at_login`, `high_priority`, `custom_css`, `ssh_password` (passwords travel only in `logins`), `open_folders`, `sidebar_width`, `sidebar_collapsed`, `guide`, `guide_done`, `workspace_backgrounds` (a workspace's own background stays on its device, file and setting), and the background's `kind`, `name` and `stamp` (what is behind the window is its own file; `show` and `fit` do travel).
 
 ### Terminal Co-op
 

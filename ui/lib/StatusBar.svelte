@@ -5,7 +5,6 @@
   import { onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { host, isDesktop, type Session } from "./api";
-  import Backdrop from "./Backdrop.svelte";
   import SessionIcon from "./SessionIcon.svelte";
   import { folderTags, lookOf } from "./state.svelte";
 
@@ -69,8 +68,6 @@
 </script>
 
 <footer class="bar row">
-  <!-- The tab bar's background (Settings › Appearance) runs along the bottom bar too. -->
-  <Backdrop place="bar" tint={(a) => `rgba(var(--panel-rgb), ${a})`} />
   {#if tab && look}
     <span class="item" title={tab.session.name}><SessionIcon icon={look.icon} color={look.color} size={14} />{host(tab.session.kind) || tab.session.name}</span>
     {#if tab.session.folder}
@@ -99,7 +96,6 @@
 <style>
   .bar {
     position: relative;
-    isolation: isolate; /* its Backdrop goes under the text */
     flex: none;
     height: var(--row);
     gap: 13px;

@@ -7,6 +7,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { bindings, chord, zoomed } from "./actions";
+  import { backgroundOf } from "./backdrop";
   import { seeThrough, type Boot, type Session, type Settings } from "./api";
   import { _, setLanguage } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
@@ -37,6 +38,8 @@
   invoke<Boot>("boot").then(async (b) => {
     await setLanguage(b.settings.language);
     app.settings = b.settings;
+    // Whose background this window shows: the workspace in use when it opened.
+    app.store.id = b.store.id;
     lock.locked = b.lock;
     ready = true;
   });
@@ -49,7 +52,7 @@
     const s = app.settings;
     if (!s) return;
     document.documentElement.dataset.theme = s.theme === "Dark" || (s.theme === "System" && systemDark) ? "dark" : "light";
-    seeThrough(s);
+    seeThrough(s, backgroundOf(s, app.store.id).b);
     getCurrentWebview().setZoom(s.ui_scale).catch(() => {});
   });
 

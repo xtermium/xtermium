@@ -123,17 +123,21 @@ pub fn pem_fingerprint(pem: &str) -> Option<String> {
 }
 
 /// Trust on first use for a BMC's certificate (`id`: `host:port`), like SSH host keys: true when
-/// it's the one trusted before, or the person trusts it now. A changed one is refused.
+/// it's the one trusted before, or the person trusts it now (a changed one too, asked about with both fingerprints).
 pub async fn trust(prompter: &crate::prompt::Prompter, id: &str, fp: &str) -> Res<bool> {
     match Known::with(|k| k.https.get(id).cloned()).map_err(|e| e.to_string())? {
         Some(k) if k == fp => Ok(true),
-        Some(_) => {
+        // Asked about, as a changed SSH host key is (ssh.rs): no refuses.
+        Some(old) => {
             let text = format!(
-                "The certificate of {id} differs from the one you trusted before.\nThis may be an attack. Connection refused.\n\
-                 If the change is expected, remove the old one under Settings > Security."
+                "The certificate of {id} differs from the one you trusted before.\nThis may be an attack (a man-in-the-middle), or the BMC's certificate was renewed.\n\n\
+                 Trusted before, certificate SHA256:\n{old}\nPresented now, certificate SHA256:\n{fp}\n\nTrust the new certificate and forget the old one?"
             );
-            prompter.confirm("BMC certificate CHANGED", text).await;
-            Ok(false)
+            if !prompter.confirm("BMC certificate CHANGED", text).await {
+                return Ok(false);
+            }
+            Known::with(|k| k.https.insert(id.into(), fp.into())).map_err(|e| e.to_string())?;
+            Ok(true)
         }
         None => {
             let text = format!("{id}\ncertificate SHA256:\n{fp}\n\nTrust this BMC and remember its certificate?");

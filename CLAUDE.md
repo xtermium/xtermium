@@ -119,14 +119,18 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   first use). Shared logins (Credentials) are in the Store and sync.
 - `settings.xtm` = `Settings` (`src/settings.rs`, `#[serde(default)]`, device-only unless
   `sync_settings` is ticked: then `Settings::for_cloud` goes to the sync server and `applied_over`
-  applies a pulled copy over this device's own fields; the backgrounds' files travel with
-  `sync_backgrounds`; docs/sync.md "Optional files").
+  applies a pulled copy over this device's own fields; every workspace's background file travels
+  with `sync_backgrounds`, a workspace's own stays on the device; docs/sync.md "Optional files").
   `known.xtm` trusted host keys, `tabs.xtm` tabs to reopen, `sync.xtm` sync state, `lock.xtm`
   the lock's hashes and passkey (`src/lock.rs`; never sent to the UI, changed only after an unlock),
-  `background.xtm`, `background-sidebar.xtm`, `background-bar.xtm` the backgrounds of terminals,
-  the sidebar and the tab bar (a `data:` picture or shader source; `background_set` and a sync pull
-  are the only writers, `save_settings` keeps each `Settings::background_of` but its `show` and `fit`). `Backdrop.svelte`
-  draws one under a place (its parent isolates stacking), `BackgroundPicker.svelte` picks one.
+  `background.xtm` the window's background every workspace shows, and `background-<workspace id>.xtm`
+  a workspace's own (a `data:` picture or shader source; `Settings::background_of(workspace)` takes ""
+  or a workspace id and gives the setting and its file name; `background_set` and a sync pull of
+  `background.xtm` are the only writers, `save_settings` keeps what each is but its `show` and
+  `fit`; `config::files()` is the fixed `FILES` plus those per-workspace files). `Backdrop.svelte`
+  is one fixed layer under the whole window, mounted by `TitleBar.svelte` (`backgroundOf` and
+  `alphas` in `ui/lib/backdrop.ts`, `seeThrough` in `ui/lib/api.ts`); `BackgroundPicker.svelte`
+  picks one in Settings › Appearance.
   Shaders run in `ui/lib/shader.ts`: one WebGL 2 context per window compiles each once and draws
   one frame for every view showing it.
 - `restore-points/<ms>-<reason>.xtm` (`src/snapshot.rs`): a full backup's text plus saved logins,
@@ -178,7 +182,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   a folder or sessions, a restore, a new automation token, discarding an edit. Those focus Cancel
   (Keep editing), so Enter never does the irreversible thing. Trusting a host, RDP server or BMC
   seen for the first time focuses Trust, as ssh's "yes" (the owner's call, 2026-11-14); a key
-  that changed is refused whatever is answered. A handler that moves the keyboard to a terminal calls `e.preventDefault()`,
+  that changed is asked about too, both fingerprints shown, and also focuses Trust (the owner's
+  call, 2026-12-02); Esc or Reject refuses. A handler that moves the keyboard to a terminal calls `e.preventDefault()`,
   or the Enter's keypress lands in it.
 - **i18n**: all UI text through `_("…")` (or `N_("…")` in tables), keyed by the English;
   `ui/locales/<code>.json`: ar (right to left), de, el, es, fi, fr, hi, ja, nb, pl, sv, zh-CN;

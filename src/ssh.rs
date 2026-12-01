@@ -70,10 +70,22 @@ impl client::Handler for Client {
         let presented = line.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
         match config::Known::with(|k| k.ssh.get(&id).cloned())? {
             Some(known) if known == presented => Ok(true),
-            Some(_) => bail!(
-                "HOST KEY CHANGED for {id}. Possible man-in-the-middle. \
-                 If the change is expected, remove the old key under Settings > Security."
-            ),
+            // A key that changed is asked about, both fingerprints shown: a reinstalled server
+            // is the common case, an attack the one to look for. No is the old refusal.
+            Some(known) => {
+                let old = PublicKey::from_openssh(&known).map_or_else(|_| "unreadable".into(), |k| k.fingerprint(HashAlg::Sha256).to_string());
+                let msg = format!(
+                    "The key of {id} differs from the one you trusted before.\nThis may be an attack (a man-in-the-middle), or the server was reinstalled.\n\n\
+                     Trusted before, fingerprint:\n{old}\nPresented now, {} key fingerprint:\n{}\n\nTrust the new key and forget the old one?",
+                    key.algorithm(),
+                    key.fingerprint(HashAlg::Sha256)
+                );
+                if !self.prompt.confirm("SSH host key CHANGED", msg).await {
+                    bail!("HOST KEY CHANGED for {id}. Possible man-in-the-middle. The new key was not trusted.");
+                }
+                config::Known::with(|k| k.ssh.insert(id, presented))?;
+                Ok(true)
+            }
             None => {
                 let fp = key.fingerprint(HashAlg::Sha256);
                 let msg = format!(

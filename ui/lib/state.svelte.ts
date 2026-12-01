@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { keysOf, shown } from "./actions";
 import { listen } from "@tauri-apps/api/event";
 import { memberColor } from "./coop";
-import { COLORS, KIND_COLOR, KIND_ICON, OWNER_COLOR, system, type Background, type CoopClick, type CoopControl, type CoopCursor, type CoopEvent, type CoopSelection, type CoopRemote, type CoopRing, type Place, type Session, type Scheme, type Settings, type Store, type WorkspaceInfo, type Workspaces } from "./api";
+import { COLORS, KIND_COLOR, KIND_ICON, OWNER_COLOR, system, type Background, type CoopClick, type CoopControl, type CoopCursor, type CoopEvent, type CoopSelection, type CoopRemote, type CoopRing, type Session, type Scheme, type Settings, type Store, type WorkspaceInfo, type Workspaces } from "./api";
 import { _, setLanguage } from "./i18n.svelte";
 import { shrinkIcon } from "./images";
 import { oneAtATime } from "./serial";
@@ -352,15 +352,17 @@ export const sessionKey = (s: Session) => `${s.folder}\n${s.name}`;
  *  through a rename or a move ("" for one never saved). */
 export const sessionId = (s: Session) => s.id ?? "";
 
-/** Each place's background picture (a `data:` URL) or shader source, as Settings set them. */
-export const backdrops = $state<Record<Place, string>>({ terminal: "", sidebar: "", bar: "" });
-const stamps: Record<Place, number> = { terminal: -1, sidebar: -1, bar: -1 };
-/** Fetches a place's background when it changed (Backdrop.svelte calls it; once per change). */
-export function loadBackdrop(place: Place, b: Background | undefined) {
-  if (!b || b.stamp === stamps[place]) return;
-  stamps[place] = b.stamp;
-  if (!b.kind) return void (backdrops[place] = "");
-  invoke<string>("background_get", { place }).then((d) => b.stamp === stamps[place] && (backdrops[place] = d));
+/** The window's background picture (a `data:` URL) or shader source, as Settings set it. */
+export const backdrop = $state({ data: "" });
+let backdropKey = "";
+/** Fetches the window's background when it changed (Backdrop.svelte calls it; once per change):
+ *  `of` is whose it is, "" every workspace's or a workspace's id (api.ts `backgroundOf`). */
+export function loadBackdrop(of: string, b: Background) {
+  const key = `${of} ${b.stamp}`;
+  if (key === backdropKey) return;
+  backdropKey = key;
+  if (!b.kind) return void (backdrop.data = "");
+  invoke<string>("background_get", { workspace: of }).then((d) => key === backdropKey && (backdrop.data = d));
 }
 
 /** Addresses whose icon was asked for since the app started: one try each. */

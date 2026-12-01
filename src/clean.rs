@@ -357,7 +357,9 @@ impl Settings {
             h.pattern = text(&h.pattern).chars().take(300).collect();
         }
         self.highlights.truncate(50);
-        for b in [&mut self.background, &mut self.sidebar_background, &mut self.bar_background] {
+        // A workspace's own background is there only while it shows something.
+        self.workspace_backgrounds.retain(|id, b| !b.kind.is_empty() && id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()));
+        for b in std::iter::once(&mut self.background).chain(self.workspace_backgrounds.values_mut()) {
             if !["", "image", "shader"].contains(&b.kind.as_str()) {
                 b.kind.clear();
             }
@@ -449,6 +451,22 @@ impl Settings {
 mod tests {
     use super::*;
     use crate::config::{Session, Snippet, Ssh, Tunnel, TunnelKind};
+
+    /// A workspace's own background is kept by the workspace's id, which names its file: nothing
+    /// else gets one, and one that shows nothing is dropped.
+    #[test]
+    fn workspace_backgrounds_by_id() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let mut s = Settings::default();
+        assert_eq!(s.background_of("").unwrap().1, "background");
+        assert!(s.background_of("../known").is_none() && s.background_of("Work").is_none());
+        let (b, file) = s.background_of(id).unwrap();
+        assert_eq!(file, format!("background-{id}"));
+        b.kind = "image".into();
+        s.background_of(&id.replace('0', "f")).unwrap(); // looked at, never set
+        s.sanitize();
+        assert_eq!(s.workspace_backgrounds.keys().collect::<Vec<_>>(), [id]);
+    }
 
     #[test]
     fn cleans_names_paths_and_numbers() {

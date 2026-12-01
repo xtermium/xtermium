@@ -861,15 +861,16 @@ fn trust_certificate(host: &str, port: u16, key: &[u8], prompt: &Prompter) -> bo
     let Ok(known) = config::Known::with(|k| k.rdp.get(&id).cloned()) else { return false };
     match known {
         Some(k) if k == fp => true,
-        Some(_) => {
-            tauri::async_runtime::block_on(prompt.confirm(
+        // Asked about, as a changed SSH host key is (ssh.rs): no refuses.
+        Some(old) => {
+            let ok = tauri::async_runtime::block_on(prompt.confirm(
                 "RDP certificate CHANGED",
                 format!(
-                    "The key of {id} differs from the one you trusted before.\nThis may be an attack. Connection refused.\n\
-                     If the change is expected, remove the old key under Settings > Security."
+                    "The key of {id} differs from the one you trusted before.\nThis may be an attack (a man-in-the-middle), or the server was reinstalled.\n\n\
+                     Trusted before, server key SHA256:\n{old}\nPresented now, server key SHA256:\n{fp}\n\nTrust the new key and forget the old one?"
                 ),
             ));
-            false
+            ok && config::Known::with(|k| k.rdp.insert(id, fp)).is_ok()
         }
         None => {
             let ok = tauri::async_runtime::block_on(prompt.confirm(

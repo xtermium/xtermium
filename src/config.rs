@@ -798,8 +798,18 @@ fn sweep(base: &Path) {
 static KEY: Mutex<Option<Key>> = Mutex::new(None);
 
 /// Encrypted files: `<name>.xtm` in the config dir.
-const FILES: [&str; 11] =
-    ["sessions", "settings", "known", "tabs", "sync", "logins", "background", "background-sidebar", "background-bar", "automation-cert", "lock"];
+const FILES: [&str; 9] = ["sessions", "settings", "known", "tabs", "sync", "logins", "background", "automation-cert", "lock"];
+
+/// Every encrypted file there can be: `FILES`, and the workspaces' own backgrounds
+/// (`background-<workspace id>`, `Settings::background_of`).
+fn files() -> Vec<String> {
+    let own = std::fs::read_dir(dir()).into_iter().flatten().flatten().filter_map(|e| {
+        let name = e.file_name().to_string_lossy().strip_suffix(".xtm")?.to_string();
+        let id = name.strip_prefix("background-")?;
+        (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(name)
+    });
+    FILES.iter().map(|f| f.to_string()).chain(own).collect()
+}
 const RECOVERY: &str = "recovery.key";
 
 pub enum KeyState {
@@ -842,7 +852,7 @@ pub fn init_key() -> (KeyState, String) {
         set_key(k);
         return (KeyState::Ready, String::new());
     }
-    if FILES.iter().any(|f| path(f).exists()) {
+    if files().iter().any(|f| path(f).exists()) {
         return (KeyState::Locked { recoverable: has_recovery() }, String::new());
     }
     let k = vault::random::<32>();
@@ -898,12 +908,13 @@ pub fn set_recovery_text(text: &str) -> Result<()> {
 pub fn rekey(new: Key) -> Result<()> {
     let old = key()?;
     let mut plain = vec![];
-    for f in FILES.iter().filter(|f| path(f).exists()) {
-        plain.push((*f, vault::open(&old, f, &std::fs::read(path(f))?)?));
+    for f in files().into_iter().filter(|f| path(f).exists()) {
+        let text = vault::open(&old, &f, &std::fs::read(path(&f))?)?;
+        plain.push((f, text));
     }
     set_key(new);
     for (f, p) in plain {
-        write_plain(&path(f), &vault::seal(&new, f, &p))?;
+        write_plain(&path(&f), &vault::seal(&new, &f, &p))?;
     }
     crate::snapshot::rekey(&old, &new)?;
     if let Some(e) = keychain() {
@@ -927,9 +938,9 @@ pub fn set_recovery(passphrase: &str, current: &str) -> Result<()> {
 
 /// Locked with no way back: set the unreadable files aside and start over with a new key.
 pub fn start_over() -> Result<()> {
-    for f in FILES {
-        if path(f).exists() {
-            std::fs::rename(path(f), dir().join(format!("{f}.xtm.unreadable")))?;
+    for f in files() {
+        if path(&f).exists() {
+            std::fs::rename(path(&f), dir().join(format!("{f}.xtm.unreadable")))?;
         }
     }
     let _ = std::fs::remove_file(dir().join(RECOVERY));
@@ -952,6 +963,11 @@ pub fn write_plain(path: &Path, data: &[u8]) -> Result<()> {
     drop(f);
     std::fs::rename(tmp, path)?;
     Ok(())
+}
+
+/// Takes `<name>.xtm` away (a workspace's own background, once it shows nothing).
+pub fn remove(name: &str) {
+    let _ = std::fs::remove_file(path(name));
 }
 
 pub fn write(name: &str, text: &str) -> Result<()> {
