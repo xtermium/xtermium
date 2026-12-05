@@ -16,8 +16,9 @@
   import { menu } from "./menu";
 
   /** `title`: the window's name, shown in the centre unless `children` draw the centre themselves.
+   *  `start`: buttons after the mark (the main window's tunnels and saved layouts).
    *  `end`: buttons before the window's own (the main window's layouts). */
-  let { title = "", children, end }: { title?: string; children?: Snippet; end?: Snippet } = $props();
+  let { title = "", children, start, end }: { title?: string; children?: Snippet; start?: Snippet; end?: Snippet } = $props();
 
   const w = getCurrentWindow();
   let max = $state(false);
@@ -54,6 +55,7 @@
 <header class="titlebar" class:mac={OS === "macos"} class:away data-tauri-drag-region="deep" oncontextmenu={context}>
   <div class="start">
     {#if OS !== "macos"}<div class="mark"><Logo mark /></div>{/if}
+    {#if start}{@render start()}{/if}
   </div>
   <div class="centre">
     {#if children}{@render children()}{:else if title}<span class="name">{title}</span>{/if}

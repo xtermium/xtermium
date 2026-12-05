@@ -520,7 +520,6 @@
   "Terminal": "Pääte",
   "Terminal colours": "Päätteen värit",
   "Terminal colours are under Appearance.": "Päätteen värit ovat kohdassa Ulkoasu.",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "Päätteet, SSH, SFTP, RDP ja tunnelit yhdessä ikkunassa.",
   "Terminals: sessions, tabs, open (a saved session, a local shell or an address), run (wait for the output with a pattern), read, wait_for, type, key, click, scroll, close. Remote desktops (RDP, VNC): screenshot, click, move, drag, scroll, type, key. Tunnels: tunnels, tunnel_start, tunnel_stop.": "Päätteet: sessions, tabs, open (tallennettu istunto, paikallinen komentotulkki tai osoite), run (odota tulostetta mallilla), read, wait_for, type, key, click, scroll, close. Etätyöpöydät (RDP, VNC): screenshot, click, move, drag, scroll, type, key. Tunnelit: tunnels, tunnel_start, tunnel_stop.",
   "That file isn't an image.": "Tiedosto ei ole kuva.",
   "The account button is hidden: Settings › Account and sync brings it back.": "Tilipainike on piilotettu: Asetukset › Tili ja synkronointi tuo sen takaisin.",

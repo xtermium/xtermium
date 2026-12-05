@@ -65,7 +65,6 @@
   "File Browser": "फ़ाइल ब्राउज़र",
   "Snippets: saved commands to type into the terminal": "स्निपेट: टर्मिनल में टाइप करने के लिए सहेजे गए कमांड",
   "Layout": "लेआउट",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "टर्मिनल, SSH, SFTP, RDP और टनल एक ही विंडो में।",
   "{sessions} saved sessions in {folders} folders.": "{folders} फ़ोल्डरों में {sessions} सहेजे गए सत्र।",
   "No saved sessions yet. Create one, or import them from MobaXterm or your ~/.ssh/config.": "अभी कोई सहेजा गया सत्र नहीं है। एक बनाएँ, या MobaXterm या अपनी ~/.ssh/config से आयात करें।",
   "A terminal on this computer": "इस कंप्यूटर पर एक टर्मिनल",

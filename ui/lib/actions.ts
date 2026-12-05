@@ -51,6 +51,8 @@ export const ACTIONS: Action[] = [
   { id: "toggle-files", label: "Show or hide the file panel", keys: "Ctrl+Shift+E", mac: "Shift+Meta+E" },
   { id: "toggle-status", label: "Show or hide the status bar", keys: "" },
   { id: "toggle-broadcast", label: "Turn broadcast on or off", keys: "Ctrl+Shift+A", mac: "Shift+Meta+A" },
+  // No keys on macOS: ⇧⌘Q logs out of the Mac and ⌃⌘Q locks its screen.
+  { id: "last-workspace", label: "Switch to the last workspace", keys: "Ctrl+Shift+Q", mac: "" },
   { id: "tunnels", label: "Tunnels", keys: "Ctrl+Shift+U", mac: "Shift+Meta+U", linux: "Ctrl+Shift+Y" },
   { id: "snippets", label: "Snippets", keys: "Ctrl+Shift+S", mac: "Shift+Meta+S" },
   { id: "coop", label: "Terminal Co-op", keys: "Ctrl+Shift+G", mac: "Shift+Meta+G" },

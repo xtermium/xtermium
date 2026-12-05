@@ -65,7 +65,6 @@
   "File Browser": "Explorador de archivos",
   "Snippets: saved commands to type into the terminal": "Fragmentos: comandos guardados para escribir en el terminal",
   "Layout": "Diseño",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "Terminales, SSH, SFTP, RDP y túneles en una sola ventana.",
   "{sessions} saved sessions in {folders} folders.": "{sessions} sesiones guardadas en {folders} carpetas.",
   "No saved sessions yet. Create one, or import them from MobaXterm or your ~/.ssh/config.": "Aún no hay sesiones guardadas. Crea una o impórtalas desde MobaXterm o tu ~/.ssh/config.",
   "A terminal on this computer": "Un terminal en este equipo",

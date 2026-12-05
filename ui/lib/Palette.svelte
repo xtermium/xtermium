@@ -9,7 +9,7 @@
   import { addressSession, host, KIND_COLOR, KIND_ICON, type SavedLayout, type Session, type Snippet, type TunnelStats } from "./api";
   import Icon from "./Icon.svelte";
   import SessionIcon from "./SessionIcon.svelte";
-  import { app, inside, lookOf } from "./state.svelte";
+  import { app, inside, lookOf, workspaceOp } from "./state.svelte";
 
   let {
     tabs,
@@ -68,6 +68,10 @@
       })),
       // every action but opening the palette, which is open, and the ones only the mouse wheel runs
       ...ACTIONS.filter((a) => a.id !== "palette" && !isWheel(a.id)).map((a) => ({ label: _(a.label), hint: "", icon: "play", color: "var(--weak)", keys: keysShown(keysOf(a.id, shortcuts)), run: () => onaction(a.id) })),
+      // every workspace but the one in use, the default one ("") included
+      ...app.workspaceList
+        .filter((w) => w.id !== app.store.id)
+        .map((w) => ({ label: _("Switch to workspace: {name}", { name: w.name || _("Default") }), hint: "", icon: "cluster", color: w.color || "var(--weak)", run: () => workspaceOp({ op: "switch", name: w.name }).catch((e) => (app.status = String(e))) })),
       ...app.store.layout.map((l) => ({ label: _("Open layout: {name}", { name: l.name }), hint: l.pane.map((s) => s.name).join(", "), icon: "grid-alt", color: "var(--weak)", run: () => onlayout(l) })),
       ...app.store.snippet.map((s) => ({ label: _("Run snippet: {name}", { name: s.name }), hint: s.text.split("\n")[0], icon: "play", color: "var(--weak)", in: ["snippets"] as Filter[], run: () => onsnippet(s) })),
       ...app.store.tunnel.map((t) => {

@@ -540,7 +540,8 @@ stands as far from the panels under it as they stand from each other) instead of
 sits on the window's ground with no panel of its own, in three parts. At the start, 8px in (`--panel-gap`), the
 mark alone (`Logo.svelte` with `mark`, 26px, its centre over the activity bar's buttons; or the picture chosen under Settings › Appearance ›
 App icon, which also takes the mark's place on the start screen, the windows, the taskbar and the
-tray). The main window's tools are on the activity bar under the mark.
+tray), then, in the main window, SSH tunnels and the saved layouts' menu (flat 26px tools like the bar's
+others, 18px glyphs; the menu hangs under its button). The window's other tools are on the activity bar under the mark.
 In the centre, once a way to unlock is set, Lock: a flat tool like the bar's others (an 18px
 glyph in a 26px square, its hover slab that square, in amber `gold-fill` on dark (the amber
 the activity bar's `+` is filled with), in `fg` black on light), 8px before the field's leading edge. It hangs there
@@ -817,8 +818,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   (`bar`), 21px glyphs in `weak`, full ink under the pointer with no slab. First New session, the
   bar's one call to act: a 26px primary square (the amber fill, a dark 18px `+`, centred in its
   row; Ctrl+Shift+N), then Sessions
-  (a layers glyph; shows or hides the rack; Ctrl+Shift+L), a local shell, Tunnels and the saved layouts' menu
-  (opening beside the bar, level with its button); at the foot, while there is a message and the
+  (a layers glyph; shows or hides the rack; Ctrl+Shift+L) and a local shell (tunnels and the saved
+  layouts are in the title bar, beside the mark); at the foot, while there is a message and the
   rack is hidden, a button that shows it, then the account, Terminal Co-op (in a ring, or signed
   in with Pro or its button turned on) and Settings, last, as a code editor stacks Accounts over
   Manage (Lock is in the title bar, just before the palette field).

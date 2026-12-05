@@ -65,7 +65,6 @@
   "File Browser": "文件浏览器",
   "Snippets: saved commands to type into the terminal": "代码片段：保存好的、可输入到终端的命令",
   "Layout": "布局",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "终端、SSH、SFTP、RDP 和隧道，尽在一个窗口。",
   "{sessions} saved sessions in {folders} folders.": "{folders} 个文件夹中有 {sessions} 个已保存的会话。",
   "No saved sessions yet. Create one, or import them from MobaXterm or your ~/.ssh/config.": "还没有已保存的会话。新建一个，或从 MobaXterm 或你的 ~/.ssh/config 导入。",
   "A terminal on this computer": "本机上的终端",

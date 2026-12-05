@@ -520,7 +520,6 @@
   "Terminal": "Terminal",
   "Terminal colours": "Terminalfarger",
   "Terminal colours are under Appearance.": "Terminalfargene er under Utseende.",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "Terminaler, SSH, SFTP, RDP og tunneler i ett vindu.",
   "Terminals: sessions, tabs, open (a saved session, a local shell or an address), run (wait for the output with a pattern), read, wait_for, type, key, click, scroll, close. Remote desktops (RDP, VNC): screenshot, click, move, drag, scroll, type, key. Tunnels: tunnels, tunnel_start, tunnel_stop.": "Terminaler: sessions, tabs, open (en lagret økt, et lokalt skall eller en adresse), run (vent på utdata med et mønster), read, wait_for, type, key, click, scroll, close. Eksterne skrivebord (RDP, VNC): screenshot, click, move, drag, scroll, type, key. Tunneler: tunnels, tunnel_start, tunnel_stop.",
   "That file isn't an image.": "Den filen er ikke et bilde.",
   "The account button is hidden: Settings › Account and sync brings it back.": "Kontoknappen er skjult: Innstillinger › Konto og synkronisering henter den tilbake.",
