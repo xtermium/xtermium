@@ -121,3 +121,11 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 
 - `run … --until` and `--wait` in an SSH tab right after `clear` (checked in a local cmd.exe
   tab on Windows).
+- `files`, `upload` and `download` against a real OpenSSH server, on an RDP tab's shares (SMB)
+  and on a VNC tab (checked on an SSH tab to a throwaway asyncssh server on Windows).
+- `focus` and `reconnect` on RDP, VNC, website and BMC console tabs (checked on local shell
+  tabs).
+- `run` with `tabs` over real SSH hosts (checked on two local shells).
+- An assistant reading the answers' new shape (compact JSON, then the terminal's text) and the
+  tools' read-only and destructive marks: checked with a script, not yet with Claude Code, Codex
+  or another client.
