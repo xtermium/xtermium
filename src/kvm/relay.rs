@@ -65,6 +65,8 @@ async fn relay(mut page: TcpStream, token: &str) -> anyhow::Result<()> {
         .split("\r\n")
         .map(|h| if h.to_ascii_lowercase().starts_with("host:") { format!("Host: {host}:{port}") } else { h.to_string() })
         .collect();
+    // Deliberately ring (owner, 2026-12-04: app TLS stays on ring); rustls marks it deprecated for lacking post-quantum kex.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()?
