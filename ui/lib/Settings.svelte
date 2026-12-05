@@ -1061,6 +1061,7 @@
         {_("Terminals: sessions, tabs, open (a saved session, a local shell or an address), run (wait for the output with a pattern), read, wait_for, type, key, click, scroll, close. Remote desktops (RDP, VNC): screenshot, click, move, drag, scroll, type, key. Tunnels: tunnels, tunnel_start, tunnel_stop.")}
         {_("Websites: open (a url), web_read (the page and its elements), web_click, web_fill, web_go, web_eval (run a script in the page), screenshot (Windows), close.")}
         {_("Workspaces: workspaces, workspace_switch, workspace_clone, workspace_sync, move_to_workspace. Logins: logins (never the passwords). Saved layouts: layouts, layout_open. Tabs in their own window: detach, attach. Restore points: restore_points, restore_point_take.")}
+        {_("Files of an SSH tab over SFTP: files, upload, download. Snippets: snippets, snippet_save, snippet_delete. Also: focus, reconnect, tunnel_save, tunnel_delete.")}
       </p>
       <h3>{_("Command line")}</h3>
       <p class="weak">{@html _("The same tools from scripts, with JSON output (<code>xtermium help</code> lists them all):")}</p>

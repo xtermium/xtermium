@@ -435,6 +435,66 @@ impl Browser {
             .collect()
     }
 
+    /// Automation (the `files`, `upload` and `download` tools) works on the file system the
+    /// panel shows without moving the panel's folder: it waits for it to open first.
+    async fn fs(&self) -> Result<Arc<Fs>, String> {
+        for _ in 0..400 {
+            {
+                let st = self.state.lock().unwrap();
+                if let Some(fs) = &st.fs {
+                    return Ok(fs.clone());
+                }
+                if !st.error.is_empty() {
+                    return Err(st.error.clone());
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err("the files didn't open in time".into())
+    }
+
+    /// A folder's entries (the home folder for ""), at most `limit` of them.
+    pub async fn listed(&self, path: &str, limit: usize) -> Result<serde_json::Value, String> {
+        let fs = self.fs().await?;
+        let path = if path.is_empty() { fs.home().await } else { path.to_string() };
+        let entries = fs.list(&path).await?;
+        Ok(serde_json::json!({ "path": path, "total": entries.len(), "entries": &entries[..entries.len().min(limit)] }))
+    }
+
+    /// Uploads `local` to `remote`: a file path, a folder ending in "/", or "" for the home
+    /// folder. It shows among the panel's transfers.
+    pub async fn put(&self, local: &Path, remote: &str) -> Result<serde_json::Value, String> {
+        let fs = self.fs().await?;
+        let name = local.file_name().ok_or("name a file to upload")?.to_string_lossy().to_string();
+        let size = std::fs::metadata(local).map_err(|e| format!("{}: {e}", local.display()))?.len();
+        let remote = match remote {
+            "" => join(&fs.home().await, &name),
+            r if r.ends_with('/') => join(r, &name),
+            r => r.to_string(),
+        };
+        let (t, done) = self.transfer(true, name, size);
+        let r = fs.upload(local, &remote, &done, || self.publish_progress()).await;
+        t.lock().unwrap().result = Some(r.clone().map(|()| format!("uploaded to {remote}")));
+        self.publish();
+        r.map(|()| serde_json::json!({ "uploaded": remote, "bytes": size }))
+    }
+
+    /// Downloads `remote` to `local`: a file path, or a folder there is (the file keeps its name).
+    pub async fn get(&self, remote: &str, local: &Path) -> Result<serde_json::Value, String> {
+        let fs = self.fs().await?;
+        let name = remote.rsplit('/').next().unwrap_or(remote);
+        let local = if local.is_dir() { local.join(local_name(name)) } else { local.to_path_buf() };
+        let (t, done) = self.transfer(false, name.to_string(), 0);
+        let r = fs.download(remote, &local, &done, || self.publish_progress()).await;
+        if r.is_err() {
+            // What it started writing is no file to keep (empty, when the host had none).
+            let _ = std::fs::remove_file(&local);
+        }
+        t.lock().unwrap().result = Some(r.clone().map(|()| format!("saved to {}", local.display())));
+        self.publish();
+        r.map(|()| serde_json::json!({ "saved": local, "bytes": done.load(Relaxed) }))
+    }
+
     pub fn cmd(&self, c: Cmd) {
         match c {
             Cmd::Cd { path } => self.run(|_, _| async { Ok(()) }, Some(path)),

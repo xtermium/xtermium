@@ -11,7 +11,8 @@ const USAGE: &str = "\
 Drive the running xtermium (turn on Settings > MCP first). Output is JSON.
 
 Terminals
-  xtermium sessions                      saved sessions
+  xtermium sessions [--folder <folder>] [--query <text>]
+                                         saved sessions, all or the ones that match
   xtermium tabs                          open tabs, with their ids
   xtermium open <session>                open a saved session (name or folder/name); prints the tab id
   xtermium open --shell [program] [--dir <folder>]
@@ -20,10 +21,15 @@ Terminals
   xtermium open --address <address>      connect without a saved session: user@host, rdp://host, …
   xtermium open --url <address>          open a website tab at an http(s) address
   xtermium close <tab>                   close a tab
-  xtermium run <tab> <command> [--until <regex>] [--wait <ms>] [--lines <n>]
+  xtermium focus <tab>                   bring a tab to the front
+  xtermium reconnect <tab>               connect a tab again; prints its new id
+  xtermium run <tab> <command> [--until <regex>] [--wait <ms>] [--lines <n>] [--grep <regex>]
                                          type a command and press Enter; with --until, wait for its
-                                         output to match; with --wait alone, for it to settle
-  xtermium read <tab> [--lines <n>]      the last lines of a tab
+                                         output to match; with --wait alone, for it to settle;
+                                         --grep keeps only the output's lines that match
+  xtermium read <tab> [--lines <n>] [--from <row>] [--grep <regex>]
+                                         the last lines of a tab; --from: only what was printed
+                                         since that row (the \"row\" of an earlier run or read)
   xtermium wait <tab> <regex> [--timeout <ms>] [--lines <n>]
                                          wait until the last lines match
   xtermium type <tab> <text>             type text (no Enter)
@@ -54,6 +60,17 @@ or --text and the name the element shows)
   xtermium web-eval <tab> <script>       run a JavaScript function in the page, like
                                          \"() => document.title\"; prints what it returns
   screenshot works on website tabs too (Windows).
+
+Files of an SSH tab's host, over SFTP
+  xtermium files <tab> [path] [--limit <n>]
+                                         a folder's entries (the home folder without a path)
+  xtermium upload <tab> <file> [remote]  copy a file there: to a path, a folder ending in /,
+                                         or the home folder
+  xtermium download <tab> <remote> [file|folder]
+                                         copy a file here (default: this folder)
+
+Snippets
+  xtermium snippets                      saved snippets
 
 Tunnels
   xtermium tunnels                       tunnels and whether they run
@@ -104,10 +121,10 @@ type Call = (&'static str, Value);
 
 const COMMANDS: &[&str] = &[
     "sessions", "tabs", "tunnels", "open", "close", "run", "read", "wait", "type", "key", "screenshot", "click", "move",
-    "drag", "scroll", "tunnel", "workspaces", "workspace", "clone-workspace", "sync-workspace", "layouts", "layout", "logins", "detach", "attach", "move-to", "restore-points", "restore-point", "web-read", "web-click", "web-fill", "web-go", "web-eval", "help", "--help", "-h",
+    "drag", "scroll", "tunnel", "workspaces", "workspace", "clone-workspace", "sync-workspace", "layouts", "layout", "logins", "detach", "attach", "move-to", "restore-points", "restore-point", "web-read", "web-click", "web-fill", "web-go", "web-eval", "focus", "reconnect", "files", "upload", "download", "snippets", "help", "--help", "-h",
 ];
 /// Flags that take a value; every other `--flag` is on or off.
-const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text"];
+const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query"];
 
 fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let cmd = args.first()?.as_str();
@@ -155,7 +172,38 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let words = |from: usize, what: &str| plain.get(from..).map(|w| w.join(" ")).filter(|w| !w.is_empty()).ok_or(format!("give {what}"));
     Some((|| -> Result<Call, String> {
         Ok(match cmd {
-            "sessions" => ("sessions", json!({})),
+            "sessions" => {
+                let mut a = json!({});
+                if let Some(f) = value("--folder")? {
+                    a["folder"] = json!(f);
+                }
+                if let Some(q) = value("--query")? {
+                    a["query"] = json!(q);
+                }
+                ("sessions", a)
+            }
+            "snippets" => ("snippets", json!({})),
+            "focus" => ("focus", json!({ "tab": tab()? })),
+            "reconnect" => ("reconnect", json!({ "tab": tab()? })),
+            "files" => {
+                let mut a = json!({ "tab": tab()?, "path": plain.get(1..).map(|w| w.join(" ")).unwrap_or_default() });
+                if let Some(n) = number("--limit")? {
+                    a["limit"] = json!(n);
+                }
+                ("files", a)
+            }
+            // The app reads and writes the files: give it full paths.
+            "upload" => {
+                let file = plain.get(1).ok_or("give a file to upload")?;
+                let local = std::path::absolute(file).map_err(|e| format!("{file}: {e}"))?;
+                ("upload", json!({ "tab": tab()?, "local": local, "remote": plain.get(2).copied().unwrap_or_default() }))
+            }
+            "download" => {
+                let remote = plain.get(1).ok_or("give the file's path on the host")?;
+                let to = plain.get(2).copied().unwrap_or(".");
+                let local = std::path::absolute(to).map_err(|e| format!("{to}: {e}"))?;
+                ("download", json!({ "tab": tab()?, "remote": remote, "local": local }))
+            }
             "tabs" => ("tabs", json!({})),
             "tunnels" => ("tunnels", json!({})),
             "workspaces" => ("workspaces", json!({})),
@@ -199,9 +247,21 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                 if let Some(n) = number("--lines")? {
                     a["lines"] = json!(n);
                 }
+                if let Some(g) = value("--grep")? {
+                    a["grep"] = json!(g);
+                }
                 ("run", a)
             }
-            "read" => ("read", json!({ "tab": tab()?, "lines": number("--lines")?.unwrap_or(50) })),
+            "read" => {
+                let mut a = json!({ "tab": tab()?, "lines": number("--lines")?.unwrap_or(50) });
+                if let Some(row) = number("--from")? {
+                    a["from"] = json!(row);
+                }
+                if let Some(g) = value("--grep")? {
+                    a["grep"] = json!(g);
+                }
+                ("read", a)
+            }
             "wait" => {
                 let mut a = json!({ "tab": tab()?, "pattern": words(1, "a pattern to wait for")? });
                 if let Some(ms) = number("--timeout")? {
@@ -289,7 +349,7 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
     if !s.automation || s.automation_token.is_empty() {
         return Err("Automation is off: turn it on in xtermium, Settings > MCP.".into());
     }
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments } }).to_string();
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments, "structured": true } }).to_string();
     let port = s.automation_port;
     let mut sock = TcpStream::connect(("127.0.0.1", port))
         .map_err(|e| format!("xtermium isn't running (or not on port {port}): {e}"))?;
@@ -359,6 +419,15 @@ mod tests {
             ("run", json!({ "tab": 3, "command": "ls -la", "wait_ms": 2000 }))
         );
         assert_eq!(p("read 3 --lines 10").unwrap().unwrap(), ("read", json!({ "tab": 3, "lines": 10 })));
+        assert_eq!(p("read 3 --from 40 --grep ^err").unwrap().unwrap(), ("read", json!({ "tab": 3, "lines": 50, "from": 40, "grep": "^err" })));
+        assert_eq!(p("sessions --folder Prod --query db").unwrap().unwrap(), ("sessions", json!({ "folder": "Prod", "query": "db" })));
+        assert_eq!(p("files 3 /var/log --limit 20").unwrap().unwrap(), ("files", json!({ "tab": 3, "path": "/var/log", "limit": 20 })));
+        assert_eq!(p("files 3").unwrap().unwrap(), ("files", json!({ "tab": 3, "path": "" })));
+        let (tool, a) = p("upload 3 notes.txt /tmp/").unwrap().unwrap();
+        assert_eq!((tool, &a["remote"]), ("upload", &json!("/tmp/")));
+        assert!(std::path::Path::new(a["local"].as_str().unwrap()).is_absolute());
+        assert!(p("download 3").unwrap().is_err());
+        assert_eq!(p("reconnect 3").unwrap().unwrap(), ("reconnect", json!({ "tab": 3 })));
         assert_eq!(p("tunnel stop db").unwrap().unwrap(), ("tunnel_stop", json!({ "name": "db" })));
         assert!(p("run x ls").unwrap().is_err());
         assert!(p("run 3 --wait nope").unwrap().is_err());

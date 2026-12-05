@@ -201,6 +201,8 @@ description) and `call()`, a CLI word in `cli.rs` (`USAGE`, `COMMANDS`, `parse`,
 test), the list sentence in Settings › MCP, and its entry on the wiki's AI agents page. Tools never reveal
 passwords; AI-agent sessions/tabs are invisible to automation. UI-side actions are done by
 emitting an event to the main window (`automation-open`, `automation-detach`, `automation-layout`).
+Every assistant session pays for the tool list and for each answer: keep descriptions short (the
+`tools_stay_small` test holds the list's size) and answers lean (`lean`, `shown`).
 
 ## Build, test, run
 

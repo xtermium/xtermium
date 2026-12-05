@@ -412,6 +412,17 @@
     const t = tabs.find((t) => t.id === e.payload.tab);
     if (t) close(t.key, true);
   });
+  listen<{ tab: number }>("automation-focus", (e) => {
+    const t = tabs.find((t) => t.id === e.payload.tab);
+    if (t) show(t.key);
+  });
+  // Connect again: the tab gets a new id, which the request waits for like an open's.
+  listen<{ req: number; tab: number }>("automation-reconnect", (e) => {
+    const t = tabs.find((t) => t.id === e.payload.tab);
+    if (!t) return void invoke("automation_opened", { req: e.payload.req, id: 0 });
+    reconnect(t.key);
+    automationOpens.set(t.key, e.payload.req);
+  });
   // A website's pop-up opens as a tab of its own, with the same login (and SSH gateway).
   listen<{ id: number; url: string }>("web-popup", (e) => {
     const tab = tabs.find((t) => t.id === e.payload.id);

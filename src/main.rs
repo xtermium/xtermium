@@ -1823,6 +1823,15 @@ async fn rdp_drawn(app: State<'_, App>, id: u32) -> Res<()> {
 /// tab's panel needs `smb_connect` first. Returns whether the panel has something to show.
 #[tauri::command]
 fn files_open(app: State<App>, handle: AppHandle, id: u32) -> Res<bool> {
+    let b = files_browser(&app, handle, id)?;
+    if let Some(b) = &b {
+        b.publish();
+    }
+    Ok(b.is_some())
+}
+
+/// A tab's files, opened if they can be without asking (the panel and automation's file tools).
+pub(crate) fn files_browser(app: &App, handle: AppHandle, id: u32) -> Res<Option<files::Browser>> {
     let mut tabs = app.tabs.lock().unwrap();
     let b = match tabs.get_mut(&id) {
         Some(Tab::Term(t)) if t.is_ssh() => {
@@ -1843,10 +1852,7 @@ fn files_open(app: State<App>, handle: AppHandle, id: u32) -> Res<bool> {
         Some(Tab::Term(_)) => return Err("Files need an SSH, RDP or VNC tab.".into()),
         None => return Err("no such tab".into()),
     };
-    if let Some(b) = b {
-        b.publish();
-    }
-    Ok(b.is_some())
+    Ok(b.cloned())
 }
 
 /// Connects an RDP tab's file panel to the host's shares, as `user` or (None) as the RDP login.

@@ -19,255 +19,266 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 use tokio::net::TcpListener;
 use wezterm_term::{KeyCode, KeyModifiers};
 
-/// The tools, as MCP's `tools/list` describes them.
-pub fn tools() -> Value {
-    let none = json!({ "type": "object", "properties": {} });
-    let tab = json!({ "type": "integer", "description": "Tab id, from `tabs` or `open`" });
-    let lines = json!({ "type": "integer", "description": "How many lines at most (default 50, at most 10000)" });
-    let name = json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] });
-    let int = |d: &str| json!({ "type": "integer", "description": d });
-    let button = json!({ "type": "string", "enum": ["left", "right", "middle"], "description": "Default left" });
-    // Added after: more entries in the one json! go past the macro's recursion limit.
-    let folders = json!({ "name": "folders", "description": "List the session folders: path, how many sessions are in it (subfolders included), its name colour (sessions without their own take it), icon and search tags. An icon that is a picture shows as \"picture\".", "inputSchema": none });
-    let folder_save = json!({
-        "name": "folder_save",
-        "description": "Change a folder (or make an empty one): rename or move it with everything inside, set its name colour, icon and tags. Only the fields given change.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "folder": { "type": "string", "description": "The folder's path, like \"Prod/Web\"" },
-                "to": { "type": "string", "description": "A new path, to rename or move it (\"Prod/Frontend\", \"Frontend\" for the top level); a folder already there takes its contents" },
-                "color": { "type": "string", "description": "#rrggbb, or \"\" for none" },
-                "icon": { "type": "string", "description": ICON },
-                "still": { "type": "boolean", "description": "true: a built-in icon doesn't move on hover" },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Search terms for the folder and everything in it (replaces the list)" }
-            },
-            "required": ["folder"]
-        }
-    });
-    let mut list = json!([
-        { "name": "sessions", "description": "List the saved sessions: name, folder, connection details, name colour, icon, terminal style and notes, each in the shape session_save takes. An icon that is a picture shows as \"picture\"; folders' own colours and icons are in `folders`.", "inputSchema": none },
-        {
-            "name": "session_save",
-            "description": SESSION_SAVE,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "session": { "type": "object", "description": "The session (a new one), or the fields to change (an existing one, found by folder and name; `rename` to rename it, `move` to move it)" },
-                    "rename": { "type": "string", "description": "A new name for an existing session" },
-                    "move": { "type": "string", "description": "The folder to move an existing session to (\"Prod/Web\", \"\" for the top level)" }
-                },
-                "required": ["session"]
-            }
-        },
-        {
-            "name": "session_delete",
-            "description": "Delete a saved session.",
-            "inputSchema": { "type": "object", "properties": { "session": { "type": "string", "description": "Session name, or folder/name" } }, "required": ["session"] }
-        },
-        { "name": "logins", "description": "List the shared logins (id, name, user, whether they hold a password or key, their SSH gateway): a session's `credential` is a login's id. `saved`: the hosts a password was remembered for when asked (\"user@host:port\" for SSH, \"rdp:…\", \"vnc:…\"). Passwords are never shown. Both are the workspace in use's.", "inputSchema": none },
-        {
-            "name": "workspaces",
-            "description": "List the workspaces and the one in use. Each has its own sessions, folders, logins, tunnels and snippets: `sessions`, `logins`, `tunnels`, `open` and `session_save` work in the one in use. \"\" is the default workspace.",
-            "inputSchema": none
-        },
-        {
-            "name": "workspace_switch",
-            "description": "Switch to another workspace (\"\" for the default one). Open tabs stay open.",
-            "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "Workspace name, \"\" for the default" } }, "required": ["name"] }
-        },
-        {
-            "name": "workspace_clone",
-            "description": "Copy a workspace's sessions and folders to a new one named \"<name> (clone)\" (shared and saved logins, tunnels, snippets and layouts are every workspace's already). Returns the new name.",
-            "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "Workspace name, \"\" for the default" } }, "required": ["name"] }
-        },
-        {
-            "name": "workspace_sync",
-            "description": "Bring the sessions and folders of one workspace into another: what both have is updated, what's new is added, nothing is removed. A restore point is kept first.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "from": { "type": "string", "description": "Workspace name, \"\" for the default" },
-                    "to": { "type": "string", "description": "Workspace name, \"\" for the default" }
-                },
-                "required": ["from", "to"]
-            }
-        },
-        {
-            "name": "move_to_workspace",
-            "description": "Move saved sessions, and folders with everything in them, from the workspace in use to another. Open tabs stay open.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "to": { "type": "string", "description": "Workspace name, \"\" for the default" },
-                    "sessions": { "type": "array", "items": { "type": "string" }, "description": "Session names, or folder/name" },
-                    "folders": { "type": "array", "items": { "type": "string" }, "description": "Folder paths (\"Prod/Web\")" }
-                },
-                "required": ["to"]
-            }
-        },
-        { "name": "restore_points", "description": "List the restore points: full copies of xtermium's data kept on this computer (one a day, one before each restore, and ones taken on request; the newest 10). Restoring one is done in Settings > Import and export.", "inputSchema": none },
-        { "name": "restore_point_take", "description": "Keep a restore point of everything now.", "inputSchema": none },
-        { "name": "tabs", "description": "List the open tabs: id, session name, type, whether connected, and the title the program or page set (websites and BMC consoles: their address too). Tabs moved to a window of their own have \"window\": \"detached\".", "inputSchema": none },
-        { "name": "layouts", "description": "List the saved layouts of the workspace in use: name, pane arrangement and the sessions in its panes.", "inputSchema": none },
-        { "name": "layout_open", "description": "Open a saved layout: each of its sessions back in the pane it was in, in its arrangement, with its tab name and the panes' sizes. Tabs already open stay open.", "inputSchema": name },
-        { "name": "detach", "description": "Move a terminal or RDP tab to a window of its own; its session goes on.", "inputSchema": { "type": "object", "properties": { "tab": tab }, "required": ["tab"] } },
-        { "name": "attach", "description": "Put a detached tab back in the main window.", "inputSchema": { "type": "object", "properties": { "tab": tab }, "required": ["tab"] } },
-        {
-            "name": "open",
-            "description": "Open a tab and return its id once it's open. Give one of: `session` (a saved session), `shell` (a local shell: a program with arguments, or \"\" for the default one; a scratch terminal of your own), `url` (a website tab at an http(s) address, browsing privately; drive it with the web_ tools), or `address` (connect without a saved session: \"user@host\", \"ssh user@host:2222\", \"rdp://host\", \"vnc host:5901\", \"telnet switch1\").",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "session": { "type": "string", "description": "Session name, or folder/name" },
-                    "shell": { "type": "string", "description": "Program and arguments; \"\" for the default shell" },
-                    "dir": { "type": "string", "description": "With shell: the folder it starts in (default: home)" },
-                    "url": { "type": "string", "description": "An http(s) address for a website tab" },
-                    "address": { "type": "string" }
-                }
-            }
-        },
-        { "name": "close", "description": "Close a tab, ending its session.", "inputSchema": { "type": "object", "properties": { "tab": tab }, "required": ["tab"] } },
-        {
-            "name": "run",
-            "description": "Type a command into a terminal tab and press Enter. Returns at once, unless: `until` (a regular expression) waits until the command's output matches it, e.g. a prompt like \"\\\\$ $\" or \"DONE\"; `wait_ms` alone waits until the output has been quiet for 300 ms. Either way at most `wait_ms` (default 30000 with `until`). The output returned is the command's own: from its line on.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "tab": tab, "command": { "type": "string" },
-                    "until": { "type": "string", "description": "Regular expression to wait for in the command's output" },
-                    "wait_ms": int("How long to wait at most (ms); 0 without `until`: return at once"),
-                    "lines": lines
-                },
-                "required": ["tab", "command"]
-            }
-        },
-        {
-            "name": "read",
-            "description": "The last lines of a terminal tab (screen and scrollback) as plain text, with the terminal's size and cursor position.",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "lines": lines }, "required": ["tab"] }
-        },
-        {
-            "name": "wait_for",
-            "description": "Wait until a terminal tab's last lines match a regular expression (output printed later, a prompt coming back). Returns the match and the lines, or matched: false after timeout_ms.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "tab": tab, "pattern": { "type": "string" },
-                    "timeout_ms": int("Default 30000, at most 600000"),
-                    "lines": lines
-                },
-                "required": ["tab", "pattern"]
-            }
-        },
-        {
-            "name": "type",
-            "description": "Type text into a terminal or remote desktop tab, without pressing Enter (a line break in the text does press it).",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "text": { "type": "string" } }, "required": ["tab", "text"] }
-        },
-        {
-            "name": "key",
-            "description": "Press keys in a terminal or remote desktop tab: chords separated by spaces, like \"ctrl+c\", \"Enter\", \"up up Enter\", \"alt+F4\", \"ctrl+alt+Delete\", \"ctrl+shift+Escape\". Names: Enter, Tab, Escape, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Up, Down, Left, Right, Space, F1–F12, a letter or digit; modifiers ctrl, alt, shift, meta (win/cmd). A modifier alone taps it: \"meta\" opens the Start menu.",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "keys": { "type": "string" } }, "required": ["tab", "keys"] }
-        },
-        {
-            "name": "screenshot",
-            "description": "A picture of a remote desktop (RDP, VNC or BMC console) tab as it is now, or of a website tab's page (Windows; act on a page with web_click and web_fill, not x and y). Scaled down to max_width (default 1568); the result says the desktop's size and the scale, and every tool's x and y are desktop pixels: divide what you measure on the picture by `scale`. `region` takes part of the desktop (desktop pixels) at full detail. With `save`, the PNG is written to that path instead of returned.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "tab": tab,
-                    "max_width": int("Widest the picture gets, in pixels (default 1568)"),
-                    "region": { "type": "object", "properties": { "x": { "type": "integer" }, "y": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" } }, "required": ["x", "y", "width", "height"] },
-                    "save": { "type": "string", "description": "Absolute path for a .png file" }
-                },
-                "required": ["tab"]
-            }
-        },
-        {
-            "name": "click",
-            "description": "Click in a tab. Remote desktops: x and y are desktop pixels. Terminals: x is the column and y the row on screen (from 0), for programs that take the mouse (htop, mc, vim).",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "tab": tab, "x": int("Desktop pixel, or terminal column"), "y": int("Desktop pixel, or terminal row"), "button": button, "double": { "type": "boolean" } },
-                "required": ["tab", "x", "y"]
-            }
-        },
-        {
-            "name": "move",
-            "description": "Move the pointer over a remote desktop (hover), to x, y in desktop pixels.",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "x": int("Desktop pixel"), "y": int("Desktop pixel") }, "required": ["tab", "x", "y"] }
-        },
-        {
-            "name": "drag",
-            "description": "Drag on a remote desktop: press at x, y, move to to_x, to_y, let go (desktop pixels).",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "tab": tab, "x": int(""), "y": int(""), "to_x": int(""), "to_y": int(""), "button": button },
-                "required": ["tab", "x", "y", "to_x", "to_y"]
-            }
-        },
-        {
-            "name": "scroll",
-            "description": "Scroll a tab up (positive `lines`) or down (negative). Terminals: by lines. Remote desktops: by mouse-wheel notches (about 3 lines each), where x, y point (desktop pixels) if given.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "tab": tab, "lines": int("Positive up, negative down"), "x": int(""), "y": int("") },
-                "required": ["tab", "lines"]
-            }
-        },
-        {
-            "name": "web_read",
-            "description": "What a website tab shows: its address, title, the page's text (at most `chars`, default 8000) and the elements that take a click or text (links, buttons, fields, lists, boxes), each with a `ref` number for web_click and web_fill, its role, name, and a field's value (a password field's is hidden). Waits for a page that is loading. Read again after the page changes: elements keep their numbers while they stay on the page.",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "chars": int("Most characters of text to return (default 8000, at most 200000)") }, "required": ["tab"] }
-        },
-        {
-            "name": "web_click",
-            "description": "Click an element of a website tab's page, given by one of: `ref` (from web_read), `selector` (CSS), or `text` (the name it shows, e.g. \"Sign in\"; an exact match first, else the first that contains it). Waits for a page the click opens to load.",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "ref": int("Element number from web_read"), "selector": { "type": "string" }, "text": { "type": "string" } }, "required": ["tab"] }
-        },
-        {
-            "name": "web_fill",
-            "description": "Put `value` in a field of a website tab's page, as typing would (the page sees it change); for a list, the option with that value or text; for a box, \"true\" or \"false\". The field is given like web_click's: `ref`, `selector` or `text`. `submit` then sends the field's form (or presses Enter in it) and waits for the next page.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "tab": tab, "ref": int("Element number from web_read"), "selector": { "type": "string" }, "text": { "type": "string" }, "value": { "type": "string" }, "submit": { "type": "boolean" } },
-                "required": ["tab", "value"]
-            }
-        },
-        {
-            "name": "web_go",
-            "description": "Take a website tab to an http(s) address, or \"back\", \"forward\" or \"reload\"; returns once the page has loaded (at most 30 s) with its address and title.",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "to": { "type": "string", "description": "An http(s) address, back, forward or reload" } }, "required": ["tab", "to"] }
-        },
-        {
-            "name": "web_eval",
-            "description": "Run JavaScript in a website tab's page and return its result as JSON: `script` is a function, called with no arguments, like \"() => document.title\" or \"async () => { const r = await fetch('/api/health'); return r.status }\". An async function is awaited (at most `timeout_ms`, default 10000). The page's own sign-ins apply, as if typed in its console.",
-            "inputSchema": { "type": "object", "properties": { "tab": tab, "script": { "type": "string" }, "timeout_ms": int("Default 10000, at most 120000") }, "required": ["tab", "script"] }
-        },
-        { "name": "tunnels", "description": "List the SSH tunnels (port forwards) and whether each is running.", "inputSchema": none },
-        { "name": "tunnel_start", "description": "Start a tunnel by name.", "inputSchema": name },
-        { "name": "tunnel_stop", "description": "Stop a tunnel by name.", "inputSchema": name },
-    ]);
-    if let Some(a) = list.as_array_mut() {
-        // beside the session tools, after session_save
-        a.insert(2, folder_save);
-        a.insert(2, folders);
+/// One tool as `tools/list` describes it. `required` is left out when empty (older JSON Schema
+/// drafts refuse an empty one).
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    let mut schema = json!({ "type": "object", "properties": properties });
+    if !required.is_empty() {
+        schema["required"] = json!(required);
     }
-    list
+    json!({ "name": name, "description": description, "inputSchema": schema })
+}
+
+/// Tools that change nothing, here or on a host: assistants needn't ask before them.
+const READ_ONLY: &[&str] = &["sessions", "folders", "logins", "workspaces", "restore_points", "tabs", "layouts", "read", "wait_for", "web_read", "files", "snippets", "tunnels"];
+/// Tools that remove something or end a session.
+const DESTRUCTIVE: &[&str] = &["session_delete", "snippet_delete", "tunnel_delete", "close"];
+
+/// The tools, as MCP's `tools/list` describes them. Every assistant session pays for this text
+/// before it does anything: say what a tool needs to be used right, once, and no more
+/// (`tools_stay_small` holds the size).
+pub fn tools() -> Value {
+    let s = |d: &str| if d.is_empty() { json!({ "type": "string" }) } else { json!({ "type": "string", "description": d }) };
+    let int = |d: &str| if d.is_empty() { json!({ "type": "integer" }) } else { json!({ "type": "integer", "description": d }) };
+    let flag = |d: &str| if d.is_empty() { json!({ "type": "boolean" }) } else { json!({ "type": "boolean", "description": d }) };
+    let strings = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
+    let none = json!({});
+    // A tab's id, from `tabs` or `open`: said once, in the server's instructions (`rpc`).
+    let tab = int("");
+    let lines = int("Most lines (default 50)");
+    let grep = s("Keep only the lines matching this regular expression");
+    let ws = s("\"\": the default one");
+    let name = s("");
+    let button = json!({ "type": "string", "enum": ["left", "right", "middle"] });
+    let px = int("");
+    let mut list = vec![
+        tool(
+            "sessions",
+            "Saved sessions of the workspace in use, in the shape session_save takes (empty fields left out; a picture icon shows as \"picture\").",
+            json!({ "folder": s("Only this folder and its subfolders"), "query": s("Only sessions containing this text (name, host, notes…)") }),
+            &[],
+        ),
+        tool("folders", "Session folders: path, sessions inside (subfolders included), name colour, icon, tags.", none.clone(), &[]),
+        tool(
+            "folder_save",
+            "Change a folder (or make an empty one). Only the fields given change.",
+            json!({
+                "folder": s("Its path, like \"Prod/Web\""),
+                "to": s("A new path: renames or moves it with everything inside"),
+                "color": s("#rrggbb, or \"\" for none"),
+                "icon": s(ICON),
+                "still": flag("A built-in icon doesn't move on hover"),
+                "tags": strings("Search terms (replaces the list)")
+            }),
+            &["folder"],
+        ),
+        tool(
+            "session_save",
+            SESSION_SAVE,
+            json!({
+                "session": { "type": "object" },
+                "rename": s("A new name for an existing one"),
+                "move": s("A new folder for an existing one")
+            }),
+            &["session"],
+        ),
+        tool("session_delete", "Delete a saved session.", json!({ "session": s("Session name, or folder/name") }), &["session"]),
+        tool(
+            "logins",
+            "Shared logins: id (a session's `credential`), name, user, whether they hold a password or key, their SSH gateway. `saved`: hosts with a remembered password. Passwords are never shown.",
+            none.clone(),
+            &[],
+        ),
+        tool(
+            "workspaces",
+            "The workspaces and the one in use (\"\" is the default). Each has its own sessions and folders; the other tools work in the one in use.",
+            none.clone(),
+            &[],
+        ),
+        tool("workspace_switch", "Switch to another workspace. Open tabs stay open.", json!({ "name": ws }), &["name"]),
+        tool("workspace_clone", "Copy a workspace's sessions and folders to a new one, \"<name> (clone)\". Returns the new name.", json!({ "name": ws }), &["name"]),
+        tool(
+            "workspace_sync",
+            "Bring one workspace's sessions and folders into another: updates and adds, never removes. A restore point is kept first.",
+            json!({ "from": ws, "to": ws }),
+            &["from", "to"],
+        ),
+        tool(
+            "move_to_workspace",
+            "Move saved sessions, and folders with everything in them, from the workspace in use to another.",
+            json!({ "to": ws, "sessions": strings("Session names, or folder/name"), "folders": strings("Folder paths") }),
+            &["to"],
+        ),
+        tool("restore_points", "Restore points: full copies of xtermium's data on this computer. Restoring is done by hand, in Settings.", none.clone(), &[]),
+        tool("restore_point_take", "Keep a restore point of everything now.", none.clone(), &[]),
+        tool(
+            "tabs",
+            "Open tabs: id, session name, type, whether connected, title (websites and BMC consoles: their address too).",
+            none.clone(),
+            &[],
+        ),
+        tool("focus", "Bring a tab to the front, for the person at the screen to see.", json!({ "tab": tab }), &["tab"]),
+        tool("reconnect", "Connect a tab again. Returns its new id.", json!({ "tab": tab }), &["tab"]),
+        tool("layouts", "Saved layouts: name, pane arrangement and the sessions in the panes.", none.clone(), &[]),
+        tool("layout_open", "Open a saved layout: its sessions, each in its pane.", json!({ "name": name }), &["name"]),
+        tool("detach", "Move a terminal or RDP tab to a window of its own; its session goes on.", json!({ "tab": tab }), &["tab"]),
+        tool("attach", "Put a detached tab back in the main window.", json!({ "tab": tab }), &["tab"]),
+        tool(
+            "open",
+            "Open a tab and return its id. Give one of `session`, `shell`, `url`, `address`.",
+            json!({
+                "session": s("A saved session: its name, or folder/name"),
+                "shell": s("A local shell: a program with arguments, \"\" for the default one"),
+                "dir": s("The shell's starting folder"),
+                "url": s("A website tab, browsing privately"),
+                "address": s("Without a saved session: \"user@host:2222\", \"rdp://host\", \"vnc host:5901\", \"telnet host\"")
+            }),
+            &[],
+        ),
+        tool("close", "Close a tab, ending its session.", json!({ "tab": tab }), &["tab"]),
+        tool(
+            "run",
+            "Type a command into a terminal tab and press Enter. Returns at once with `row`, or with `until` or `wait_ms` waits and returns the output from the command's line on.",
+            json!({
+                "tab": tab,
+                "tabs": { "type": "array", "items": { "type": "integer" }, "description": "Instead of tab: several at once, answered in `results`" },
+                "command": s(""),
+                "until": s("Regular expression to wait for in the output: a prompt like \"[$#] ?$\" (lines end without spaces), or \"DONE\""),
+                "wait_ms": int("The longest wait (default 30000 with `until`); alone: until the output is quiet"),
+                "lines": lines,
+                "grep": grep
+            }),
+            &["command"],
+        ),
+        tool(
+            "read",
+            "The last lines of a terminal tab (screen and scrollback), with its size, cursor and `row`.",
+            json!({ "tab": tab, "lines": lines, "from": int("A `row` from an earlier run or read: only what was printed since"), "grep": grep }),
+            &["tab"],
+        ),
+        tool(
+            "wait_for",
+            "Wait until a terminal tab's last lines match a regular expression. Returns the match and the lines, or matched: false after timeout_ms.",
+            json!({ "tab": tab, "pattern": s(""), "timeout_ms": int("Default 30000"), "lines": int("Lines searched and returned (default 200)"), "grep": grep }),
+            &["tab", "pattern"],
+        ),
+        tool("type", "Type text into a terminal or remote desktop tab. No Enter after it; a line break in the text presses it.", json!({ "tab": tab, "text": s("") }), &["tab", "text"]),
+        tool(
+            "key",
+            "Press keys in a terminal or remote desktop tab: chords separated by spaces, like \"ctrl+c\", \"up up Enter\", \"ctrl+alt+Delete\". Keys by their usual names (Escape, PageUp, F1-F12, Space, a letter or digit); modifiers ctrl, alt, shift, meta. A modifier alone taps it (\"meta\": the Start menu).",
+            json!({ "tab": tab, "keys": s("") }),
+            &["tab", "keys"],
+        ),
+        tool(
+            "screenshot",
+            "A picture of a remote desktop tab (RDP, VNC, BMC console) or a website tab's page (Windows only), scaled down to max_width. The result gives `scale`: every tool's x and y are desktop pixels, picture position / scale.",
+            json!({
+                "tab": tab,
+                "max_width": int("Default 1568"),
+                "region": { "type": "object", "description": "Part of the desktop, at full detail", "properties": { "x": px, "y": px, "width": px, "height": px } },
+                "save": s("Absolute .png path to write, instead of returning the picture")
+            }),
+            &["tab"],
+        ),
+        tool(
+            "click",
+            "Click in a tab. Terminals: x is the column and y the row on screen (from 0).",
+            json!({ "tab": tab, "x": px, "y": px, "button": button, "double": flag("") }),
+            &["tab", "x", "y"],
+        ),
+        tool("move", "Move the pointer over a remote desktop (hover).", json!({ "tab": tab, "x": px, "y": px }), &["tab", "x", "y"]),
+        tool(
+            "drag",
+            "Drag on a remote desktop: press at x, y, move to to_x, to_y, let go.",
+            json!({ "tab": tab, "x": px, "y": px, "to_x": px, "to_y": px, "button": button }),
+            &["tab", "x", "y", "to_x", "to_y"],
+        ),
+        tool(
+            "scroll",
+            "Scroll a tab: a terminal by lines, a remote desktop by wheel notches (at x, y if given).",
+            json!({ "tab": tab, "lines": int("Positive up, negative down"), "x": px, "y": px }),
+            &["tab", "lines"],
+        ),
+        tool(
+            "web_read",
+            "A website tab's page: address, title, text, and the elements that take a click or text, each with a `ref`, role, name and value (never a password's). Elements keep their refs while they stay on the page.",
+            json!({ "tab": tab, "chars": int("Most characters of text (default 8000)") }),
+            &["tab"],
+        ),
+        tool(
+            "web_click",
+            "Click an element of a website tab's page, given by `ref`, `selector` or `text`. Waits for a page the click opens.",
+            json!({ "tab": tab, "ref": int("From web_read"), "selector": s("CSS"), "text": s("The name it shows, like \"Sign in\"") }),
+            &["tab"],
+        ),
+        tool(
+            "web_fill",
+            "Fill a field of a website tab's page, given like web_click's. A list takes an option's value or text, a box \"true\" or \"false\".",
+            json!({ "tab": tab, "ref": int(""), "selector": s(""), "text": s(""), "value": s(""), "submit": flag("Then send the form") }),
+            &["tab", "value"],
+        ),
+        tool("web_go", "Take a website tab to an address; returns once it has loaded.", json!({ "tab": tab, "to": s("An http(s) address, back, forward or reload") }), &["tab", "to"]),
+        tool(
+            "web_eval",
+            "Run JavaScript in a website tab's page, signed in as the page is, and return its result.",
+            json!({ "tab": tab, "script": s("A function, awaited if async: \"() => document.title\""), "timeout_ms": int("Default 10000") }),
+            &["tab", "script"],
+        ),
+        tool(
+            "files",
+            "List a folder on an SSH tab's host (SFTP, on the tab's connection).",
+            json!({ "tab": tab, "path": s("Default: the home folder"), "limit": int("Most entries (default 200)") }),
+            &["tab"],
+        ),
+        tool(
+            "upload",
+            "Copy a file from this computer to an SSH tab's host.",
+            json!({ "tab": tab, "local": s("Absolute path"), "remote": s("A file path, or a folder ending in \"/\" (default: the home folder)") }),
+            &["tab", "local"],
+        ),
+        tool(
+            "download",
+            "Copy a file from an SSH tab's host to this computer.",
+            json!({ "tab": tab, "remote": s(""), "local": s("Absolute path: a file, or a folder there is") }),
+            &["tab", "remote", "local"],
+        ),
+        tool("snippets", "Saved snippets: name, text, and whether Enter follows it.", none.clone(), &[]),
+        tool(
+            "snippet_save",
+            "Save a snippet, or change the one with that name.",
+            json!({ "name": name, "text": s(""), "run": flag("Press Enter after it (default true)") }),
+            &["name", "text"],
+        ),
+        tool("snippet_delete", "Delete a snippet.", json!({ "name": name }), &["name"]),
+        tool("tunnels", "SSH tunnels (port forwards) and whether each is running.", none.clone(), &[]),
+        tool(
+            "tunnel_save",
+            "Save an SSH tunnel, or change the one with that name (only the fields given).",
+            json!({ "tunnel": { "type": "object", "description": "{name, kind: \"Local\", \"Remote\" or \"Dynamic\", ssh: {host, port, user, key, credential}, bind, listen_port, dest_host, dest_port, autostart}" } }),
+            &["tunnel"],
+        ),
+        tool("tunnel_start", "Start a tunnel.", json!({ "name": name }), &["name"]),
+        tool("tunnel_stop", "Stop a tunnel.", json!({ "name": name }), &["name"]),
+        tool("tunnel_delete", "Stop and delete a tunnel.", json!({ "name": name }), &["name"]),
+    ];
+    for t in &mut list {
+        let name = t["name"].as_str().unwrap_or_default();
+        if READ_ONLY.contains(&name) {
+            t["annotations"] = json!({ "readOnlyHint": true });
+        } else if DESTRUCTIVE.contains(&name) {
+            t["annotations"] = json!({ "destructiveHint": true });
+        }
+    }
+    Value::Array(list)
 }
 
 /// What an `icon` may be, for sessions and folders (`icon_arg`).
 /// The built-in icons (ui/lib/api.ts `ICONS`; `icons_match_the_ui` keeps them in step).
 const ICONS: &[&str] = &["server", "desktop", "laptop", "terminal", "lock-alt", "chip", "globe", "world", "folder", "target-lock", "transfer-alt", "broadcast", "cog", "file", "grid-alt", "palette", "radio-circle-marked", "github", "bot", "storage", "database", "router", "switch", "access-point", "firewall", "waf", "proxy", "load-balancer", "network", "vpn", "directory", "identity", "key", "container", "cluster", "layers", "cloud", "monitor", "pipeline", "git", "backup", "queue", "power", "tv"];
 
-/// What an `icon` may be, for sessions and folders (`icon_arg`).
-const ICON: &str = "A built-in icon name (server, desktop, laptop, terminal, lock-alt, chip, globe, world, folder, target-lock, \
-transfer-alt, broadcast, cog, file, grid-alt, palette, radio-circle-marked, github, bot, storage, database, router, switch, \
-access-point, firewall, waf, proxy, load-balancer, network, vpn, directory, identity, key, container, cluster, layers, cloud, \
-monitor, pipeline, git, backup, queue, power, tv), an https:// link to a PNG, GIF, JPEG, WebP, ICO or SVG picture (fetched once \
-and kept inside xtermium; Dashboard Icons, for example: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/proxmox.svg), \
-\"\" for the default, or \"picture\" to keep the picture it has";
+/// What an `icon` may be, for sessions and folders (`icon_arg`). The names aren't all listed: a
+/// wrong one is answered with the list.
+const ICON: &str = "A built-in name (server, database, router, firewall, cloud…: a wrong one answers with the list), an https:// picture link (fetched once and kept), \"\" for the default, or \"picture\" to keep the one it has";
 
 /// An `icon` argument as stored: a link's picture fetched as a `data:` URL; None to leave the icon as it is.
 async fn icon_arg(v: Option<&Value>) -> Result<Option<String>, String> {
@@ -284,17 +295,12 @@ fn icon_shown(icon: &str) -> &str {
     if icon.starts_with("data:") { "picture" } else { icon }
 }
 
-const SESSION_SAVE: &str = "Create a saved session, or change one. A new session needs `name` and `kind`; \
-`folder` (\"Prod/Web\"), `color` (#rrggbb, \"\" for the folder's), `icon` (a built-in name, an https:// picture link, \"\" for the kind's own; \
-see folder_save), `still`, `notes` and `style` are optional. An existing one \
-(same folder and name) gets only the fields given, nested ones included. `kind` is one of: \
-{type: \"ssh\", host, port, user, key (private key path), credential (a login id), jump: {host, port, user, key, credential} or null, \
-command (typed after login), ciphers: [], keepalive (seconds) or null, compression or null, agent_forward}; \
-{type: \"rdp\", host, port, user (DOMAIN\\user), quality (0 quality, 1 balanced, 2 speed) or null, credential, smb_login (true/false) or null, no_shares (true: the file panel never opens its shared folders)}; \
-{type: \"vnc\", host, port, credential}; {type: \"kvm\", vendor: \"supermicro\", \"idrac\", \"ilo\" or \"megarac\", host, port, credential} (a BMC console); {type: \"telnet\", host, port}; {type: \"serial\", port, baud}; \
-{type: \"shell\", program}; {type: \"browser\", url, credential}; {type: \"agent\", tool, args, dir}. \
-null means the global setting. `style`: {font, font_size, term, fg, bg, cursor: [r, g, b] or null, palette: 16 [r, g, b] or null}. \
-Passwords aren't stored in sessions: give a shared login's id as `credential` (see `logins`), or xtermium asks when it connects.";
+const SESSION_SAVE: &str = "Create a saved session, or change the one with the same folder and name: only the fields given change, nested ones included (null: the default). \
+Fields: name, folder (\"Prod/Web\"), kind, color (#rrggbb), icon (as folder_save's), still, notes, style {font, font_size, term, fg, bg, cursor, palette}. `kind` is one of: \
+{type: \"ssh\", host, port, user, key, credential, jump: {host, port, user, key, credential}, command (typed after login), ciphers, keepalive, compression, agent_forward}; \
+{type: \"rdp\", host, port, user, quality (0 quality, 1 balanced, 2 speed), credential, smb_login, no_shares}; {type: \"vnc\", host, port, credential}; \
+{type: \"kvm\", vendor: \"supermicro\", \"idrac\", \"ilo\" or \"megarac\", host, port, credential} (a BMC console); {type: \"telnet\", host, port}; {type: \"serial\", port, baud}; \
+{type: \"shell\", program}; {type: \"browser\", url, credential}. `credential` is a login's id (see logins): sessions hold no passwords.";
 
 /// `patch` laid over `base`, objects merged key by key (JSON merge patch: null removes a key,
 /// which for session fields means their default).
@@ -321,6 +327,42 @@ fn merge(base: &mut Value, patch: &Value) {
             }
         }
         (b, p) => *b = p.clone(),
+    }
+}
+
+/// A listed object without its empty fields (null, "", false, [], {}), nested ones included:
+/// they say nothing, and every one costs the assistant reading it.
+fn lean(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        for x in o.values_mut() {
+            *x = lean(x.take());
+        }
+        o.retain(|_, x| !(x.is_null() || *x == "" || *x == false || x.as_array().is_some_and(Vec::is_empty) || x.as_object().is_some_and(|m| m.is_empty())));
+    }
+    v
+}
+
+/// `text`, or only its lines that match `grep`.
+fn only(text: String, grep: Option<&regex::Regex>) -> String {
+    match grep {
+        Some(re) => text.lines().filter(|l| re.is_match(l)).collect::<Vec<_>>().join("\n"),
+        None => text,
+    }
+}
+
+/// Asks the window to open a tab (or connect one again) and waits for its id: 0 when it didn't.
+async fn asked(app: &App, handle: &AppHandle, event: &str, mut payload: Value) -> Result<u32, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let req = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    app.opens.lock().unwrap().insert(req, tx);
+    payload["req"] = json!(req);
+    handle.emit(event, payload).map_err(|e| e.to_string())?;
+    match tokio::time::timeout(Duration::from_secs(30), rx).await {
+        Ok(Ok(id)) => Ok(id),
+        _ => {
+            app.opens.lock().unwrap().remove(&req);
+            Err("xtermium didn't open the tab (is its window open?)".into())
+        }
     }
 }
 
@@ -478,8 +520,34 @@ fn unlocked() -> Result<(), String> {
 }
 
 /// Runs a tool. Results are JSON objects; a screenshot puts its PNG (base64) under `IMAGE`, which
-/// the MCP answer turns into image content.
+/// the MCP answer turns into image content. `run` with `tabs` runs in all of them at once (a
+/// fleet of hosts takes as long as the slowest, not their sum), each answered in `results`.
 pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, String> {
+    let Some(tabs) = args.get("tabs").and_then(Value::as_array).filter(|_| tool == "run") else {
+        return one(handle, tool, args).await;
+    };
+    let runs: Vec<_> = tabs
+        .iter()
+        .map(|t| {
+            let (handle, mut args) = (handle.clone(), args.clone());
+            args["tab"] = t.clone();
+            (t.clone(), tokio::spawn(async move { one(&handle, "run", &args).await }))
+        })
+        .collect();
+    let mut results = vec![];
+    for (tab, run) in runs {
+        let mut v = match run.await {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => json!({ "error": e }),
+            Err(e) => json!({ "error": e.to_string() }),
+        };
+        v["tab"] = tab;
+        results.push(v);
+    }
+    Ok(json!({ "results": results }))
+}
+
+async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, String> {
     unlocked()?;
     let app = handle.state::<App>();
     let text = |k: &str| args.get(k).and_then(Value::as_str).ok_or_else(|| format!("missing \"{k}\""));
@@ -504,6 +572,8 @@ pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value,
         if agent_tab(id) { Err(format!("no tab {id}")) } else { Ok(id) }
     };
     let lines = args.get("lines").and_then(Value::as_u64).unwrap_or(50).clamp(1, 10_000) as usize;
+    let grep = args.get("grep").and_then(Value::as_str).map(regex::Regex::new).transpose().map_err(|e| e.to_string())?;
+    let grep = grep.as_ref();
     let button = || match args.get("button").and_then(Value::as_str).unwrap_or("left") {
         "left" => Ok(0u8),
         "middle" => Ok(1),
@@ -546,16 +616,22 @@ pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value,
     match tool {
         "sessions" => {
             let store = app.store.lock().unwrap();
+            let folder = args.get("folder").and_then(Value::as_str).map(crate::clean::folder);
+            let query = args.get("query").and_then(Value::as_str).map(str::to_lowercase);
+            let plain = crate::config::Style::default();
             let list: Vec<Value> = store
                 .sessions
                 .iter()
-                .filter(|s| !agent(s))
+                .filter(|s| !agent(s) && folder.as_ref().is_none_or(|f| s.folder == *f || s.folder.starts_with(&format!("{f}/"))))
                 .map(|s| {
-                    json!({
+                    // A style nobody changed is left out, like every other empty field.
+                    let style = (s.style != plain).then_some(&s.style);
+                    lean(json!({
                         "name": s.name, "folder": s.folder, "kind": s.kind, "color": s.color, "icon": icon_shown(&s.icon),
-                        "still": s.still, "notes": s.notes, "style": s.style
-                    })
+                        "still": s.still, "notes": s.notes, "style": style
+                    }))
                 })
+                .filter(|v| query.as_ref().is_none_or(|q| v.to_string().to_lowercase().contains(q)))
                 .collect();
             Ok(json!({ "sessions": list }))
         }
@@ -827,20 +903,24 @@ pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value,
             } else {
                 (None, Some(text("address").map_err(|_| "give a session, a shell, a url or an address".to_string())?))
             };
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let req = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            app.opens.lock().unwrap().insert(req, tx);
-            handle
-                .emit("automation-open", json!({ "req": req, "session": session, "address": address }))
-                .map_err(|e| e.to_string())?;
-            match tokio::time::timeout(Duration::from_secs(30), rx).await {
-                Ok(Ok(0)) if address.is_some() => Err("not an address xtermium can connect to".into()),
-                Ok(Ok(0)) => Err("that session opens outside xtermium (Settings > Websites)".into()),
-                Ok(Ok(id)) => Ok(json!({ "tab": id })),
-                _ => {
-                    app.opens.lock().unwrap().remove(&req);
-                    Err("xtermium didn't open the tab (is its window open?)".into())
-                }
+            match asked(&app, handle, "automation-open", json!({ "session": session, "address": address })).await? {
+                0 if address.is_some() => Err("not an address xtermium can connect to".into()),
+                0 => Err("that session opens outside xtermium (Settings > Websites)".into()),
+                id => Ok(json!({ "tab": id })),
+            }
+        }
+        "focus" => {
+            let id = tab()?;
+            is_desktop(id)?;
+            handle.emit_to("main", "automation-focus", json!({ "tab": id })).map_err(|e| e.to_string())?;
+            Ok(json!({ "focused": true }))
+        }
+        "reconnect" => {
+            let id = tab()?;
+            is_desktop(id)?;
+            match asked(&app, handle, "automation-reconnect", json!({ "tab": id })).await? {
+                0 => Err(format!("no tab {id}")),
+                new => Ok(json!({ "tab": new })),
             }
         }
         "close" => {
@@ -866,11 +946,11 @@ pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value,
             let default = if until.is_some() { 30_000 } else { 0 };
             let wait = Duration::from_millis(args.get("wait_ms").and_then(Value::as_u64).unwrap_or(default).min(600_000));
             if wait.is_zero() {
-                return Ok(json!({ "sent": true }));
+                return Ok(json!({ "sent": true, "row": from }));
             }
             let start = Instant::now();
             loop {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
                 let (output, after, quiet) = match app.tabs.lock().unwrap().get(&id) {
                     // `after`: the command's output without its own line, which the pattern
                     // mustn't match.
@@ -883,13 +963,18 @@ pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value,
                     None => start.elapsed() > Duration::from_millis(300) && quiet > Duration::from_millis(300),
                 };
                 if done || start.elapsed() > wait {
-                    return Ok(json!({ "output": output, "settled": done }));
+                    return Ok(json!({ "output": only(output, grep), "settled": done }));
                 }
             }
         }
         "read" => term(tab()?, &mut |t| {
             let ((cols, rows), (cx, cy)) = t.grid();
-            Ok(json!({ "text": t.text(lines), "cols": cols, "rows": rows, "cursor": { "col": cx, "row": cy } }))
+            let text = match num("from") {
+                Some(from) => t.text_from(from as _, lines),
+                None => t.text(lines),
+            };
+            // `row`: where the cursor is, for a later read's `from`.
+            Ok(json!({ "text": only(text, grep), "cols": cols, "rows": rows, "cursor": { "col": cx, "row": cy }, "row": t.cursor_row() }))
         }),
         "wait_for" => {
             let id = tab()?;
@@ -901,12 +986,12 @@ pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value,
                 let output = term(id, &mut |t| Ok(json!(t.text(lines))))?;
                 let output = output.as_str().unwrap_or_default();
                 if let Some(m) = re.find(output) {
-                    return Ok(json!({ "matched": true, "match": m.as_str(), "output": output }));
+                    return Ok(json!({ "matched": true, "match": m.as_str(), "output": only(output.into(), grep) }));
                 }
                 if start.elapsed() > wait {
-                    return Ok(json!({ "matched": false, "output": output }));
+                    return Ok(json!({ "matched": false, "output": only(output.into(), grep) }));
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
         }
         "type" => {
@@ -1076,6 +1161,86 @@ pub async fn call(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value,
                 })
                 .collect();
             Ok(json!({ "tunnels": list }))
+        }
+        "files" | "upload" | "download" => {
+            let id = tab()?;
+            let files = crate::files_browser(&app, handle.clone(), id)?.ok_or("that tab's files aren't open: open its file panel in xtermium first")?;
+            let local = |k: &str| -> Result<std::path::PathBuf, String> {
+                let p = std::path::PathBuf::from(text(k)?);
+                if p.is_absolute() { Ok(p) } else { Err(format!("\"{k}\" needs an absolute path")) }
+            };
+            let remote = args.get("remote").and_then(Value::as_str).unwrap_or_default();
+            match tool {
+                "files" => {
+                    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(200).clamp(1, 100_000) as usize;
+                    files.listed(args.get("path").and_then(Value::as_str).unwrap_or_default(), limit).await
+                }
+                "upload" => files.put(&local("local")?, remote).await,
+                _ => files.get(text("remote")?, &local("local")?).await,
+            }
+        }
+        "snippets" => Ok(json!({ "snippets": app.store.lock().unwrap().snippets })),
+        "snippet_save" => {
+            let (name, body) = (text("name")?.trim(), text("text")?);
+            if name.is_empty() {
+                return Err("the snippet needs a name".into());
+            }
+            let mut store = app.store.lock().unwrap().clone();
+            let run = args.get("run").and_then(Value::as_bool);
+            let created = match store.snippets.iter_mut().find(|s| s.name == name) {
+                Some(s) => {
+                    (s.text, s.run) = (body.into(), run.unwrap_or(s.run));
+                    false
+                }
+                None => {
+                    store.snippets.push(crate::config::Snippet { name: name.into(), text: body.into(), run: run.unwrap_or(true) });
+                    true
+                }
+            };
+            store_changed(&app, handle, store)?;
+            Ok(json!({ "saved": name, "created": created }))
+        }
+        "snippet_delete" => {
+            let name = text("name")?;
+            let mut store = app.store.lock().unwrap().clone();
+            let before = store.snippets.len();
+            store.snippets.retain(|s| s.name != name);
+            if store.snippets.len() == before {
+                return Err(format!("no snippet named {name}"));
+            }
+            store_changed(&app, handle, store)?;
+            Ok(json!({ "deleted": name }))
+        }
+        "tunnel_save" => {
+            let patch = args.get("tunnel").filter(|v| v.is_object()).ok_or("missing \"tunnel\" (an object)")?;
+            let name = patch.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or("the tunnel needs a \"name\"")?;
+            let mut store = app.store.lock().unwrap().clone();
+            let at = store.tunnels.iter().position(|t| t.name == name);
+            let mut v = match at {
+                Some(i) => serde_json::to_value(&store.tunnels[i]).map_err(|e| e.to_string())?,
+                None => json!({}),
+            };
+            merge(&mut v, patch);
+            let tunnel: crate::config::Tunnel = serde_json::from_value(v).map_err(|e| format!("not a tunnel: {e}"))?;
+            let saved = json!(tunnel);
+            match at {
+                Some(i) => store.tunnels[i] = tunnel,
+                None => store.tunnels.push(tunnel),
+            }
+            store_changed(&app, handle, store)?;
+            Ok(json!({ "saved": saved, "created": at.is_none() }))
+        }
+        "tunnel_delete" => {
+            let name = text("name")?;
+            let mut store = app.store.lock().unwrap().clone();
+            let before = store.tunnels.len();
+            store.tunnels.retain(|t| t.name != name);
+            if store.tunnels.len() == before {
+                return Err(format!("no tunnel named {name}"));
+            }
+            crate::tunnel_stop(handle.state(), name.into());
+            store_changed(&app, handle, store)?;
+            Ok(json!({ "deleted": name }))
         }
         "tunnel_start" => {
             crate::tunnel_start(handle.state(), text("name")?.into()).map(|()| json!({ "started": true }))
@@ -1376,7 +1541,7 @@ async fn rpc(handle: &AppHandle, msg: &Value) -> Option<Value> {
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "xtermium", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Drive xtermium. Terminals: open a session, a local shell of your own or an address; run commands (with `until` to wait for their end) and read the output; send keys like ctrl+c; close tabs when done. Remote desktops (RDP, VNC, BMC consoles): take a screenshot, then click, drag, scroll, type and press keys at desktop pixel positions (divide picture positions by the screenshot's scale), and screenshot again to check. Also SSH tunnels.",
+            "instructions": "Drive xtermium. A `tab` is an id from `open` or `tabs`. Terminals: open a session, a local shell of your own or an address; run commands (with `until` to wait for their end; `tabs` for several hosts at once) and read the output; send keys like ctrl+c; close tabs when done. Ask for what you need only: `lines`, `grep`, and read's `from`. Remote desktops (RDP, VNC, BMC consoles): take a screenshot, then click, drag, scroll, type and press keys at desktop pixel positions (picture position / the screenshot's scale), and screenshot again to check. Websites: web_read, then web_click and web_fill by `ref`. Also files over SFTP, snippets and SSH tunnels.",
         }),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
@@ -1387,11 +1552,16 @@ async fn rpc(handle: &AppHandle, msg: &Value) -> Option<Value> {
                 Ok(mut v) => {
                     // A screenshot: the picture goes as image content, beside the text.
                     let image = v.as_object_mut().and_then(|o| o.remove(IMAGE));
-                    let mut content = vec![json!({ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() })];
+                    let mut content = vec![json!({ "type": "text", "text": shown(&v) })];
                     if let Some(data) = image {
                         content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
                     }
-                    json!({ "content": content, "structuredContent": v, "isError": false })
+                    let mut result = json!({ "content": content, "isError": false });
+                    // The command line asks for the result as data too; assistants get it once.
+                    if params.get("structured").and_then(Value::as_bool) == Some(true) {
+                        result["structuredContent"] = v;
+                    }
+                    result
                 }
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
             }
@@ -1399,6 +1569,18 @@ async fn rpc(handle: &AppHandle, msg: &Value) -> Option<Value> {
         m => return Some(rpc_error(id, -32601, &format!("unknown method {m}"))),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+/// A tool's result as an assistant reads it: compact JSON, and a terminal's or page's text
+/// (`output`, `text`) after it as it is, its line breaks and quotes not escaped. Sent once: the
+/// same data again as `structuredContent`, and indented, more than doubled every answer.
+fn shown(v: &Value) -> String {
+    let mut v = v.clone();
+    let text = v.as_object_mut().and_then(|o| ["output", "text"].into_iter().find(|k| o.get(*k).is_some_and(Value::is_string)).and_then(|k| o.remove(k)));
+    match text {
+        Some(Value::String(t)) => format!("{v}\n{t}"),
+        _ => v.to_string(),
+    }
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {
@@ -1598,6 +1780,29 @@ mod tests {
             assert!(t["name"].is_string() && t["description"].is_string());
             assert_eq!(t["inputSchema"]["type"], "object");
         }
+    }
+
+    /// Every assistant session reads the whole list first. It was 18518 bytes for 38 tools before
+    /// the descriptions were cut (2026-12-06): a new tool pays for itself in words saved elsewhere.
+    #[test]
+    fn tools_stay_small() {
+        let list = tools();
+        let names: Vec<&str> = list.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert!(list.to_string().len() < 17_000, "{} bytes for {} tools", list.to_string().len(), names.len());
+        for n in READ_ONLY.iter().chain(DESTRUCTIVE) {
+            assert!(names.contains(n), "{n} is marked but isn't a tool");
+        }
+    }
+
+    /// Answers go out once and compact, a terminal's text unescaped; lists drop empty fields.
+    #[test]
+    fn answers_are_lean() {
+        assert_eq!(shown(&json!({ "settled": true, "output": "a \"b\"\nc" })), "{\"settled\":true}\na \"b\"\nc");
+        assert_eq!(shown(&json!({ "tab": 3 })), r#"{"tab":3}"#);
+        assert_eq!(lean(json!({ "name": "db1", "notes": "", "still": false, "style": null, "tags": [], "kind": { "port": 0, "jump": null, "ciphers": [] }, "gone": { "x": "" } })), json!({ "name": "db1", "kind": { "port": 0 } }));
+        let re = regex::Regex::new("^err").unwrap();
+        assert_eq!(only("ok 1\nerr 2\nok 3\nerr 4".into(), Some(&re)), "err 2\nerr 4");
+        assert_eq!(only("ok".into(), None), "ok");
     }
 
     #[tokio::test]
