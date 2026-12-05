@@ -65,7 +65,6 @@
   "File Browser": "مستعرض الملفات",
   "Snippets: saved commands to type into the terminal": "المقتطفات: أوامر محفوظة تُكتب في الطرفية",
   "Layout": "التخطيط",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "الطرفيات وSSH وSFTP وRDP والأنفاق في نافذة واحدة.",
   "{sessions} saved sessions in {folders} folders.": "{sessions} جلسة محفوظة في {folders} مجلد.",
   "No saved sessions yet. Create one, or import them from MobaXterm or your ~/.ssh/config.": "لا توجد جلسات محفوظة بعد. أنشئ واحدة، أو استوردها من MobaXterm أو من ملف ‎~/.ssh/config‎.",
   "A terminal on this computer": "طرفية على هذا الحاسوب",

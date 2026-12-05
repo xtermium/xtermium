@@ -65,7 +65,6 @@
   "File Browser": "Περιήγηση αρχείων",
   "Snippets: saved commands to type into the terminal": "Αποσπάσματα: αποθηκευμένες εντολές για πληκτρολόγηση στο τερματικό",
   "Layout": "Διάταξη",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "Τερματικά, SSH, SFTP, RDP και σήραγγες σε ένα παράθυρο.",
   "{sessions} saved sessions in {folders} folders.": "{sessions} αποθηκευμένες συνεδρίες σε {folders} φακέλους.",
   "No saved sessions yet. Create one, or import them from MobaXterm or your ~/.ssh/config.": "Δεν υπάρχουν ακόμη αποθηκευμένες συνεδρίες. Δημιουργήστε μία ή εισαγάγετέ τες από το MobaXterm ή το ~/.ssh/config σας.",
   "A terminal on this computer": "Ένα τερματικό σε αυτόν τον υπολογιστή",

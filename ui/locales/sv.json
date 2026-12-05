@@ -65,7 +65,6 @@
   "File Browser": "Filbläddrare",
   "Snippets: saved commands to type into the terminal": "Kodsnuttar: sparade kommandon att skriva i terminalen",
   "Layout": "Layout",
-  "Terminals, SSH, SFTP, RDP and tunnels in one window.": "Terminaler, SSH, SFTP, RDP och tunnlar i ett fönster.",
   "{sessions} saved sessions in {folders} folders.": "{sessions} sparade sessioner i {folders} mappar.",
   "No saved sessions yet. Create one, or import them from MobaXterm or your ~/.ssh/config.": "Inga sparade sessioner än. Skapa en, eller importera dem från MobaXterm eller din ~/.ssh/config.",
   "A terminal on this computer": "En terminal på den här datorn",

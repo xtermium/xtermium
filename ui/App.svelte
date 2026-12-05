@@ -31,7 +31,7 @@
   import Credentials from "./lib/Credentials.svelte";
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
-  import { app, boot, dismiss, guideDone, lock, lookOf, notify, saveStore, shortcut, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, workspaceOp, type SyncSide } from "./lib/state.svelte";
+  import { app, boot, dismiss, guideDone, lastWorkspace, lock, lookOf, notify, saveStore, shortcut, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
@@ -726,12 +726,12 @@
     const r = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
     workspaceMenu = { x: document.documentElement.dir === "rtl" ? r.right : r.left, y: r.bottom + 3, w: r.width };
   }
-  /** Opens a menu beside the activity bar's button `e` came from, level with its top, on the
-   *  panels' side (right to left a menu at x opens leftwards, app.css); a second click closes it. */
-  const beside = (e: MouseEvent, was: { x: number; y: number } | null) => {
+  /** Opens a menu under the title bar's button `e` came from, from its leading edge (right to
+   *  left a menu at x opens leftwards, app.css); a second click closes it. */
+  const under = (e: MouseEvent, was: { x: number; y: number } | null) => {
     e.stopPropagation();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    return was ? null : { x: document.documentElement.dir === "rtl" ? r.left - 3 : r.right + 3, y: r.top };
+    return was ? null : { x: document.documentElement.dir === "rtl" ? r.right : r.left, y: r.bottom + 3 };
   };
 
   // ---- dragging: a tab along the strip (its place) or onto a pane, a pane's status bar onto
@@ -1270,6 +1270,9 @@
       case "tunnels":
         showTunnels = !showTunnels;
         break;
+      case "last-workspace":
+        lastWorkspace().catch((e) => (app.status = String(e)));
+        break;
       case "snippets":
         showSnippets = !showSnippets;
         break;
@@ -1602,8 +1605,8 @@
       {@const label = unseen ? _("Sessions: {n} new", { n: unseen }) : _("Sessions")}
       <!-- The activity bar, as in a code editor: on the window down its edge, under the mark. New
            session first, in amber (the bar's one call to act); Sessions shows or hides the sidebar
-           beside it; then what reaches past any one session (a local shell, tunnels, saved
-           layouts); at the foot the account, Co-op and Settings. Lock is in the title bar. -->
+           beside it; then a local shell; at the foot the account, Co-op and Settings. Tunnels,
+           saved layouts and Lock are in the title bar. -->
       <nav class="activity" aria-label={_("Sidebar")}>
         <button class="primary icon-only new" onclick={() => run("new-session")} title={tip(_("New session"), "new-session")} aria-label={_("New session")}><Icon name="plus" size={18} /></button>
         <button class="flat icon-only" class:on={sessions} onclick={() => run("collapse-sidebar")} title={tip(label, "collapse-sidebar")} aria-label={label} aria-expanded={sessions}>
@@ -1612,8 +1615,6 @@
           {#if unseen}{#key unseen}<span class="badge" aria-hidden="true">{unseen}</span>{/key}{/if}
         </button>
         <button class="flat icon-only" onclick={localShell} title={tip(_("Open a local shell"), "local-shell")} aria-label={_("Open a local shell")}><Icon name="terminal" size={21} /></button>
-        <button class="flat icon-only" class:on={showTunnels} onclick={() => (showTunnels = !showTunnels)} title={tip(_("SSH tunnels"), "tunnels")} aria-label={_("SSH tunnels")}><Icon name="transfer-alt" size={21} /></button>
-        <button class="flat icon-only" class:on={!!layoutsMenu} onclick={(e) => (layoutsMenu = beside(e, layoutsMenu))} title={_("Saved layouts: sessions opened together in panes")} aria-label={_("Saved layouts")} aria-haspopup="menu" aria-expanded={!!layoutsMenu}><Icon name="grid-alt" size={21} /></button>
         <div class="grow"></div>
         <!-- The sidebar shows messages; with it hidden, they wait behind this. -->
         {#if app.status && !sessions}
@@ -1839,7 +1840,6 @@
               {:else}
                 <div class="logo"><Logo /></div>
               {/if}
-              <p class="lead">{_("Terminals, SSH, SFTP, RDP and tunnels in one window.")}</p>
               <!-- with nothing saved yet, the getting-started list says it, as its second step -->
               {#if app.store.session.length || !app.settings?.guide}
               <p class="weak">
@@ -2106,7 +2106,7 @@
     <WorkspacePicker x={workspaceMenu.x} y={workspaceMenu.y} width={workspaceMenu.w} onclose={() => ((workspaceMenu = null), refocus())} />
   {/if}
   {#if layoutsMenu}
-    <div class="menu tasks-list beside" {@attach menu(() => (layoutsMenu = null), layoutsMenu.x, layoutsMenu.y)}>
+    <div class="menu tasks-list under" {@attach menu(() => (layoutsMenu = null), layoutsMenu.x, layoutsMenu.y)}>
       {#each app.store.layout as l (l.name)}
         <div class="row task">
           <button class="grow" title={l.pane.map((s) => s.name).join(", ")} onclick={() => openLayout(l)}>
@@ -2374,6 +2374,13 @@
       </div>
     </div>
   {/if}
+  <!-- Beside the mark: what reaches past any one session, tunnels and the saved layouts. -->
+  {#snippet start()}
+    {#if ready && app.locked === null && !lock.locked}
+      <button class="flat icon-only bar-tool" tabindex="-1" class:on={showTunnels} onclick={() => (showTunnels = !showTunnels)} title={tip(_("SSH tunnels"), "tunnels")} aria-label={_("SSH tunnels")}><Icon name="transfer-alt" size={18} /></button>
+      <button class="flat icon-only bar-tool" tabindex="-1" class:on={!!layoutsMenu} onclick={(e) => (layoutsMenu = under(e, layoutsMenu))} title={_("Saved layouts: sessions opened together in panes")} aria-label={_("Saved layouts")} aria-haspopup="menu" aria-expanded={!!layoutsMenu}><Icon name="grid-alt" size={18} /></button>
+    {/if}
+  {/snippet}
   {#snippet end()}
     {#if ready && app.locked === null && !lock.locked}
       <div class="layouts" role="group" aria-label={_("Layout")}>
@@ -2597,7 +2604,7 @@
     flex: none;
     cursor: col-resize;
   }
-  /* ---- the title bar: the mark, Lock and the field in the centre, the layouts at the end ---- */
+  /* ---- the title bar: the mark with tunnels and saved layouts, Lock and the field in the centre, the layouts at the end ---- */
   /* the bar's own tools step back like its text until pointed at */
   .bar-tool:not(.on, :hover) {
     color: inherit;
@@ -3166,11 +3173,6 @@
   button.logo:hover {
     opacity: 0.85;
   }
-  .lead {
-    font-size: var(--t-xl);
-    font-weight: 600;
-    letter-spacing: -0.025em;
-  }
   /* A shell opened by typing on the start screen stays unseen until it can take keys and the
      welcome has gone, then fades in (`arriving`, the quick shell above). */
   .view.unseen {
@@ -3202,12 +3204,12 @@
     min-width: 260px;
     translate: -100% 0;
   }
-  /* the saved layouts' menu opens beside the activity bar, away from it (`beside`): from its start
-     edge, leftwards right to left as any menu at a point does (app.css) */
-  .tasks-list.beside {
+  /* the saved layouts' menu hangs under its title bar button (`under`): from its start edge,
+     leftwards right to left as any menu at a point does (app.css) */
+  .tasks-list.under {
     translate: none;
   }
-  :global([dir="rtl"]) .tasks-list.beside {
+  :global([dir="rtl"]) .tasks-list.under {
     translate: -100% 0;
   }
   .tasks-list .task {

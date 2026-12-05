@@ -171,8 +171,20 @@ export const coopColor = (id: string) => {
   return at < 0 ? OWNER_COLOR : COLORS[at];
 };
 
+/** The id of the workspace that was in use before this one.
+ *  ponytail: this run only, so there is none right after a start; keep it in Settings if that's missed. */
+let before = "";
+
+/** Back to the workspace in use before this one, so the same keys go to and fro between two. */
+export async function lastWorkspace() {
+  const to = app.workspaceList.find((w) => w.id === before);
+  if (!to) return void (app.status = _("No other workspace has been in use since xtermium started."));
+  await workspaceOp({ op: "switch", name: to.name });
+}
+
 /** Takes a workspace switch's (or sync's) answer: the workspaces and the data of the one in use. */
 export function useWorkspaces(w: Workspaces) {
+  if (app.store.id && w.store.id !== app.store.id) before = app.store.id;
   Object.assign(app, { workspaces: w.workspaces, workspaceList: w.workspace_list, workspace: w.workspace, store: filled(w.store) });
 }
 // Automation switched workspaces.
