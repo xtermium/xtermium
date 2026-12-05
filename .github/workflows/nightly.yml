@@ -10,6 +10,9 @@
 # All three systems publish together or not at all: one that fails to build leaves last night's
 # files in place and the run red.
 # By hand (Actions tab, `gh workflow run nightly.yml`) it builds even when nothing changed.
+# GitHub starts this organisation's scheduled runs hours late or not at all, so the status page's
+# Cloudflare Worker (xtermium/upptime, proxy/) starts the run at 01:30 UTC with `scheduled` set,
+# which behaves as the schedule does; GitHub's own schedule stays as the fallback.
 name: nightly
 
 on:
@@ -17,6 +20,11 @@ on:
     # 01:30 UTC: 03:30 in Athens in winter (04:30 in summer; cron runs on UTC).
     - cron: "30 1 * * *"
   workflow_dispatch:
+    inputs:
+      scheduled:
+        description: Started by the timer, not a person: skip the build when main has not moved
+        type: boolean
+        default: false
 
 concurrency:
   group: nightly
@@ -33,9 +41,11 @@ jobs:
       new: ${{ steps.c.outputs.new }}
     steps:
       - id: c
+        env:
+          SCHEDULED: ${{ github.event_name == 'schedule' || inputs.scheduled == true }}
         run: |
           last=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/tags/nightly | cut -f1)
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$last" = "$GITHUB_SHA" ]; then
+          if [ "$SCHEDULED" = true ] && [ "$last" = "$GITHUB_SHA" ]; then
             echo "main is where last night's build left it: nothing to build."
             echo "new=false" >> "$GITHUB_OUTPUT"
           else
