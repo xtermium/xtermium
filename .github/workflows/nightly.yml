@@ -22,7 +22,8 @@ on:
   workflow_dispatch:
     inputs:
       scheduled:
-        description: Started by the timer, not a person: skip the build when main has not moved
+        # Quoted: a colon and a space inside an unquoted value ends the file as YAML.
+        description: "Started by the timer, not a person: skip the build when main has not moved"
         type: boolean
         default: false
 
@@ -132,6 +133,7 @@ jobs:
 
       # The portable build, as release.yml makes it: the files the MSI puts in its folder.
       - if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           $files = 'xtermium.exe', 'xtermium-rdp.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt'
           Compress-Archive -LiteralPath ($files | ForEach-Object { "target/release/$_" }) -DestinationPath xtermium_nightly_x64-portable.zip
