@@ -1067,7 +1067,6 @@
   "Copy the public key": "Kopier den offentlige nøkkelen",
   "Copy the public key of {name}": "Kopier den offentlige nøkkelen til {name}",
   "Delete the key pair": "Slett nøkkelparet",
-  "Ed25519 (recommended)": "Ed25519 (anbefalt)",
   "Comment": "Kommentar",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "En passfrase beskytter nøkkelen hvis filen kopieres; xtermium ber om den når nøkkelen brukes.",
   "Current passphrase": "Gjeldende passfrase",

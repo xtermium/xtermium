@@ -1036,7 +1036,6 @@
   "Copy the public key": "复制公钥",
   "Copy the public key of {name}": "复制 {name} 的公钥",
   "Delete the key pair": "删除密钥对",
-  "Ed25519 (recommended)": "Ed25519（推荐）",
   "Comment": "备注",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "口令可在文件被复制时保护密钥安全；使用密钥时 xtermium 会询问口令。",
   "Passwords you chose to remember for one host are in": "你选择为单个主机记住的密码位于",

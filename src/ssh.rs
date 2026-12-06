@@ -336,7 +336,9 @@ async fn authenticate(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter) 
         None => {
             let ssh = directories::UserDirs::new().map(|d| d.home_dir().join(".ssh")).unwrap_or_default();
             let default = (!d.key.is_empty()).then(|| crate::paths::local(&d.key));
-            let usual = ["id_ed25519", "id_ecdsa", "id_rsa"].iter().map(|k| ssh.join(k));
+            // The post-quantum key Settings › SSH keys makes by default comes first; a server that refuses it
+            // costs one round trip before the classical ones.
+            let usual = ["id_mldsa44_ed25519", "id_ed25519", "id_ecdsa", "id_rsa"].iter().map(|k| ssh.join(k));
             default.into_iter().chain(usual).filter(|p| p.exists()).collect()
         }
     };

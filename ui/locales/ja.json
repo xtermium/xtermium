@@ -1036,7 +1036,6 @@
   "Copy the public key": "公開鍵をコピー",
   "Copy the public key of {name}": "{name} の公開鍵をコピー",
   "Delete the key pair": "鍵ペアを削除",
-  "Ed25519 (recommended)": "Ed25519 (推奨)",
   "Comment": "コメント",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "パスフレーズがあれば、ファイルがコピーされても鍵は安全です。鍵を使うときに xtermium が尋ねます。",
   "Passwords you chose to remember for one host are in": "1 つのホストに記憶させたパスワードは次にあります:",

@@ -21,6 +21,10 @@ pub struct Key {
     pub public: String,
     /// The private key needs its passphrase.
     pub encrypted: bool,
+    /// How safe the key type and size are (`strength`): "quantum" (post-quantum hybrid),
+    /// "broken" (crackable or refused by current OpenSSH), "weak" (usable, below today's guidance
+    /// for new keys) or "" (sound classical key).
+    pub strength: &'static str,
 }
 
 /// What Settings › SSH keys lists: the folder, the keys, and the comment a new key gets.
@@ -48,7 +52,23 @@ fn info(name: String, key: &PublicKey, comment: &str, encrypted: bool) -> Key {
     let mut key = key.clone();
     key.set_comment(comment.as_str());
     let (kind, fingerprint) = (key.algorithm().to_string(), key.fingerprint(HashAlg::Sha256).to_string());
-    Key { name, kind, comment, fingerprint, public: key.to_openssh().unwrap_or_default(), encrypted }
+    let strength = strength(&key);
+    Key { name, kind, comment, fingerprint, public: key.to_openssh().unwrap_or_default(), encrypted, strength }
+}
+
+/// Grades a public key: ML-DSA hybrids are post-quantum; DSA (1024-bit, dropped by OpenSSH 9.8)
+/// and RSA under 2048 bits are crackable; RSA under 3072 bits is below NIST's guidance past 2030.
+fn strength(key: &PublicKey) -> &'static str {
+    match key.algorithm() {
+        Algorithm::MlDsa44Ed25519 | Algorithm::MlDsa87P384 => "quantum",
+        Algorithm::Dsa => "broken",
+        Algorithm::Rsa { .. } => match key.key_data().rsa().map_or(0, |k| k.key_size()) {
+            0..2048 => "broken",
+            2048..3072 => "weak",
+            _ => "",
+        },
+        _ => "",
+    }
 }
 
 /// A file name that stays in `~/.ssh`: letters, digits, `.`, `_` and `-`, not starting with a dot.
@@ -90,7 +110,8 @@ pub fn list() -> Result<Keys> {
     Ok(Keys { dir: dir.display().to_string(), keys, comment: whoami() })
 }
 
-/// Makes a key pair `~/.ssh/<name>` and `<name>.pub`: `kind` "ed25519" (the default), "ecdsa"
+/// Makes a key pair `~/.ssh/<name>` and `<name>.pub`: `kind` "mldsa44_ed25519" (the default:
+/// ML-DSA-44 with Ed25519, post-quantum, which few servers accept yet), "ed25519", "ecdsa"
 /// (P-256) or "rsa" (4096 bits); encrypted with `passphrase` unless it's empty. Never overwrites.
 pub fn create(name: &str, kind: &str, comment: &str, passphrase: &str) -> Result<Key> {
     valid(name)?;
@@ -102,7 +123,8 @@ pub fn create(name: &str, kind: &str, comment: &str, passphrase: &str) -> Result
     let algorithm = match kind {
         "ecdsa" => Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 },
         "rsa" => Algorithm::Rsa { hash: None },
-        _ => Algorithm::Ed25519,
+        "ed25519" => Algorithm::Ed25519,
+        _ => Algorithm::MlDsa44Ed25519,
     };
     let mut rng = rand::rng();
     let mut key = PrivateKey::random(&mut rng, algorithm)?;
@@ -150,9 +172,13 @@ mod tests {
     /// would leave `~/.ssh` are refused.
     #[test]
     fn keys_made_read_back() {
-        for (kind, prefix) in [("ed25519", "ssh-ed25519 "), ("ecdsa", "ecdsa-sha2-nistp256 ")] {
+        for (algorithm, prefix) in [
+            (Algorithm::Ed25519, "ssh-ed25519 "),
+            (Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 }, "ecdsa-sha2-nistp256 "),
+            (Algorithm::MlDsa44Ed25519, "ssh-mldsa44-ed25519 "),
+        ] {
             for pass in ["", "pw"] {
-                let mut key = PrivateKey::random(&mut rand::rng(), if kind == "ecdsa" { Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 } } else { Algorithm::Ed25519 }).unwrap();
+                let mut key = PrivateKey::random(&mut rand::rng(), algorithm.clone()).unwrap();
                 key.set_comment("me@box");
                 let key = if pass.is_empty() { key } else { key.encrypt(&mut rand::rng(), pass).unwrap() };
                 let back = PrivateKey::from_openssh(key.to_openssh(LineEnding::LF).unwrap()).unwrap();
@@ -168,5 +194,17 @@ mod tests {
             assert!(valid(bad).is_err(), "{bad}");
         }
         assert!(valid("id_ed25519.work-2").is_ok());
+    }
+
+    /// Keys are graded by type and size: hybrids are post-quantum, small RSA is flagged.
+    #[test]
+    fn keys_graded() {
+        let grade = |line: &str| strength(&PublicKey::from_openssh(line).unwrap());
+        let rsa1024 = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQDmPXzdWXFDhiD9IoCx5ntQh4CpHfXj4+FZUMfV1ShbNrMNh1GbKSFfSKewgvZBwDJ5Y9iD1qgl8JR3MOFlu3SAPOX4sBALT2MvwxdcccJgptU4MCw9Rgn+vz831IV9iM+1toDuz4BJf/vvx/ebu5UrYKTJKnK1Sgd75Los+sDd1w==";
+        let rsa2048 = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCcq6AQSJwRejVd9K308elfS2QU9c7v9fgYT8SH6wfq6ZJVpPJ0B2sDGXiIlcx+XF6YuePAgZtNn12OBaUjlV2BE6UCBnGE/6sWvxUYjqylYjynsYKpoj5zoj+FMgE9X1h6qn2kCvNgBbpaPlnx3LZ5vAvLcnwguSyDq+36B8OexIL89sLTOZtCqjEZfQy7BnaddUH2y8g4RQ8/UWaghWDv6KTvuXC+Vt7a4/kg0RopekQwCTFGVfjYlkuIIFwcMBAK7DYozuxGwlJXavdQwbsulmndN68QCREy8e6ogsmC6rHFQfRIweBQV+XkrbZu5tAUx2KnFisXP3M3+vGaZf2D";
+        assert_eq!((grade(rsa1024), grade(rsa2048)), ("broken", "weak"));
+        let made = |a: Algorithm| strength(PrivateKey::random(&mut rand::rng(), a).unwrap().public_key());
+        assert_eq!(made(Algorithm::Ed25519), "");
+        assert_eq!(made(Algorithm::MlDsa44Ed25519), "quantum");
     }
 }

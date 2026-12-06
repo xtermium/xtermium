@@ -699,9 +699,16 @@
   // ---- SSH keys: the key pairs in ~/.ssh (src/sshkeys.rs) ----
   /** SSH key pairs and trusted keys read five to a page. */
   const PER_PAGE = 5;
-  type SshKey = { name: string; kind: string; comment: string; fingerprint: string; public: string; encrypted: boolean };
+  /** `strength`: "quantum" (post-quantum hybrid), "broken" (crackable), "weak" (below today's guidance) or "". */
+  type SshKey = { name: string; kind: string; comment: string; fingerprint: string; public: string; encrypted: boolean; strength: string };
+  /** Each key strength's badge: its text, colour class and tooltip. */
+  const STRENGTH: Record<string, [string, string, string]> = {
+    quantum: [N_("Post-quantum"), "ok", N_("A post-quantum hybrid key: safe against attacks by quantum computers as well.")],
+    broken: [N_("Crackable"), "bad", N_("DSA, or RSA under 2048 bits: can be broken today, and current OpenSSH servers refuse it. Make a new key and replace this one.")],
+    weak: [N_("Weak"), "warn", N_("RSA under 3072 bits: still accepted, but below current guidance for keys used past 2030.")],
+  };
   let sshKeys = $state<{ dir: string; keys: SshKey[]; comment: string } | null>(null);
-  let newKey = $state({ kind: "ed25519", name: "", comment: "", pass: "", show: false, busy: false, error: "" });
+  let newKey = $state({ kind: "mldsa44_ed25519", name: "", comment: "", pass: "", show: false, busy: false, error: "" });
   let keyDeleting = $state<string | null>(null);
   const loadKeys = () => invoke<typeof sshKeys>("ssh_keys").then((k) => (sshKeys = k), (e) => (newKey.error = String(e)));
   /** Fuzzy search over name, comment and fingerprint, five to a page. */
@@ -1497,7 +1504,9 @@ xtermium close 3`}</pre>
           <div class="key ssh-key">
             <div class="row">
               <Icon name="key" />
-              <span class="grow">{k.name} <span class="weak">· {k.kind}{k.comment ? ` · ${k.comment}` : ""}{k.encrypted ? ` · ${_("passphrase")}` : ""}</span></span>
+              <span class="grow">{k.name}
+                {#if STRENGTH[k.strength]}{@const [label, tone, why] = STRENGTH[k.strength]}<span class="strength {tone}" title={_(why)}><Icon name={tone === "ok" ? "check-circle" : "error"} size={13} />{_(label)}</span>{/if}
+                <span class="weak">· {k.kind}{k.comment ? ` · ${k.comment}` : ""}{k.encrypted ? ` · ${_("passphrase")}` : ""}</span></span>
               <button class="flat icon-only" title={_("Copy the public key")} aria-label={_("Copy the public key of {name}", { name: k.name })} onclick={() => copyText(k.public)}><Icon name="copy" /></button>
               <button class="flat" class:icon-only={keyDeleting !== k.name} title={_("Delete the key pair")} aria-label={_("Delete {name}", { name: k.name })} onclick={() => deleteKey(k.name)}>
                 {#if keyDeleting === k.name}{_("Click again to delete it")}{:else}<Icon name="trash" />{/if}
@@ -1520,7 +1529,8 @@ xtermium close 3`}</pre>
     <div class="form">
       <span>{_("Type")}</span>
       <select bind:value={newKey.kind}>
-        <option value="ed25519">{_("Ed25519 (recommended)")}</option>
+        <option value="mldsa44_ed25519">{_("ML-DSA-44 + Ed25519 (post-quantum)")}</option>
+        <option value="ed25519">Ed25519</option>
         <option value="ecdsa">ECDSA P-256</option>
         <option value="rsa">RSA 4096</option>
       </select>
@@ -1536,6 +1546,9 @@ xtermium close 3`}</pre>
         >
       </div>
     </div>
+    {#if newKey.kind === "mldsa44_ed25519"}
+      <p class="weak">{_("Few SSH servers accept post-quantum keys yet. Where one is refused, sessions fall back to your other keys or the password; make an Ed25519 key for those servers.")}</p>
+    {/if}
     <p class="weak">{_("A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.")}</p>
     {#if newKey.error}<p class="error">{newKey.error}</p>{/if}
     <div class="row">
@@ -2063,6 +2076,27 @@ xtermium close 3`}</pre>
   }
   .key code {
     font-size: var(--t-s);
+  }
+  /* a key's strength badge beside its name: green post-quantum, amber weak, red crackable */
+  .strength {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 5px;
+    padding: 0 5px;
+    border-radius: var(--r-control);
+    font-size: var(--t-s);
+    line-height: 16px;
+    vertical-align: 1px;
+    --tone: var(--ok);
+    color: var(--tone);
+    background: color-mix(in srgb, var(--tone) 14%, transparent);
+  }
+  .strength.warn {
+    --tone: var(--warn);
+  }
+  .strength.bad {
+    --tone: var(--error);
   }
   .ssh-key {
     display: flex;
