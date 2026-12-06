@@ -191,6 +191,7 @@ export type Settings = {
   sync_backgrounds: boolean;
   sync_logins: boolean;
   sync_ssh_keys: boolean;
+  ssh_keys_dir: string;
   /** The account button in the sidebar; always shown while signed in. */
   account_button: boolean;
   /** The Terminal Co-op button in the sidebar; always shown with Pro or while a ring is on. */

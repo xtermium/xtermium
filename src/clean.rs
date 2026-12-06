@@ -374,6 +374,7 @@ impl Settings {
         self.logo_link = text(&self.logo_link);
         self.ssh_user = text(&self.ssh_user);
         self.ssh_key = text(&self.ssh_key);
+        self.ssh_keys_dir = text(&self.ssh_keys_dir);
         ciphers(&mut self.ssh_ciphers);
         if self.ssh_ciphers.is_empty() {
             self.ssh_ciphers = d.ssh_ciphers;

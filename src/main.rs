@@ -281,6 +281,7 @@ fn apply_defaults(s: &Settings) {
         keepalive: s.ssh_keepalive,
         compression: s.ssh_compression,
     });
+    sshkeys::set_dir(&s.ssh_keys_dir);
     rdp::set_clipboard(s.rdp_clipboard);
 }
 
@@ -869,6 +870,7 @@ fn keep_device(to: &mut Settings, from: &Settings) {
     to.sync_pro = from.sync_pro;
     (to.sync_settings, to.sync_backgrounds, to.sync_logins) = (from.sync_settings, from.sync_backgrounds, from.sync_logins);
     to.sync_ssh_keys = from.sync_ssh_keys;
+    to.ssh_keys_dir = from.ssh_keys_dir.clone();
     to.automation_token = from.automation_token.clone();
 }
 
@@ -1215,13 +1217,13 @@ fn lock_activity() {
     lock::activity();
 }
 
-/// Settings › SSH keys: the key pairs in ~/.ssh.
+/// Settings › SSH keys: the key pairs in the keys folder (~/.ssh unless Settings names another).
 #[tauri::command]
 fn ssh_keys() -> Res<sshkeys::Keys> {
     sshkeys::list().map_err(fail)
 }
 
-/// Makes a key pair in ~/.ssh (an RSA one takes a moment, so off the main thread).
+/// Makes a key pair in the keys folder (an RSA one takes a moment, so off the main thread).
 #[tauri::command]
 async fn ssh_key_create(name: String, kind: String, comment: String, passphrase: String) -> Res<sshkeys::Key> {
     tauri::async_runtime::spawn_blocking(move || sshkeys::create(name.trim(), &kind, &comment, &passphrase))
