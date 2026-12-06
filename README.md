@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/readme/banner.gif" alt="XTermium. Terminal and session manager for humans and agents." width="100%"></p>
 
-<p align="center"><b>xtermium is a terminal with a session manager.</b> Your SSH, RDP, VNC, telnet, serial, WinRM, website and BMC sessions live in one sidebar and open side by side, in one window.</p>
+<p align="center"><b>xtermium is a terminal and session manager for humans and agents.</b> Your SSH, RDP, VNC, telnet, serial, WinRM, website and BMC sessions live in one sidebar and open side by side, in one window.</p>
 
 <p align="center">
   <a href="https://github.com/xtermium/xtermium/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/xtermium/xtermium?style=flat-square&labelColor=141414&color=FFC20E&label=release"></a>

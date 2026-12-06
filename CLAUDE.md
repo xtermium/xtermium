@@ -1,6 +1,6 @@
 # xtermium: notes for agents
 
-A terminal with a session manager (SSH, SFTP, RDP, VNC, telnet, serial, BMC consoles, websites,
+A terminal and session manager (SSH, SFTP, RDP, VNC, telnet, serial, BMC consoles, websites,
 tunnels) for sysadmins. Rust backend on tokio + Tauri 2, Svelte 5 UI.
 README.md is a light overview for users; the details (menus, limits, formats, flows) live in the
 wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and how the owner works.

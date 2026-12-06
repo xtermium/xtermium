@@ -18,7 +18,7 @@ systems, and working from the keyboard.
 
 ## Product Purpose
 
-A terminal with a session manager: every kind of remote connection a
+A terminal and session manager: every kind of remote connection a
 sysadmin uses, saved, organised and opened from one window, so the day's work happens in one
 place instead of a pile of separate tools. Success is that a sysadmin reaches any machine, in the
 right way, in seconds, and trusts what they type to land where they meant.

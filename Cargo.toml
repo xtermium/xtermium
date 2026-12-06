@@ -7,7 +7,7 @@ authors = ["xtermium"]
 license = "Apache-2.0"
 homepage = "https://xtermium.com"
 repository = "https://github.com/xtermium/xtermium"
-description = "Terminal with a session manager: SSH, SFTP, RDP and tunnels"
+description = "Terminal and session manager for humans and agents"
 
 [dependencies]
 anyhow = "1"
