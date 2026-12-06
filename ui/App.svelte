@@ -1800,6 +1800,14 @@
               }}><Icon name="layers" />{tasks.length}</button
             >
           {/if}
+          <!-- Find in terminal (Ctrl+Shift+F) leads the tab tools whatever else shows. -->
+          <button
+            class="flat icon-only"
+            disabled={!activeTab || !views[activeTab.key]}
+            title={tip(activeTab && views[activeTab.key] ? _("Find in terminal: search its text and scrollback") : _("Find in terminal: show a terminal tab first"), "find-text")}
+            aria-label={_("Find in terminal")}
+            onclick={() => run("find-text")}><Icon name="search" /></button
+          >
           {#if hasText}
             <button
               class="flat icon-only"
