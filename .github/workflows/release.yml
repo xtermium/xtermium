@@ -137,6 +137,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.tauri.outputs.appVersion }}
+        shell: pwsh
         run: |
           $zip = "xtermium_${env:VERSION}_x64-portable.zip"
           $files = 'xtermium.exe', 'xtermium-rdp.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt'

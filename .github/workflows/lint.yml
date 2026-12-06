@@ -1,0 +1,20 @@
+# Checks the workflow files themselves (actionlint), only when a push changes one: a file GitHub
+# can't read starts nothing, so a broken nightly.yml builds no nightly and says so nowhere but in
+# a red run named after its path. Seconds, and it builds nothing.
+name: lint
+
+on:
+  push:
+    paths:
+      - .github/workflows/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -e SHELLCHECK_OPTS=--severity=warning -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
