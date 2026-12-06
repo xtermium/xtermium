@@ -1036,7 +1036,6 @@
   "Copy the public key": "Copiar la clave pública",
   "Copy the public key of {name}": "Copiar la clave pública de {name}",
   "Delete the key pair": "Eliminar el par de claves",
-  "Ed25519 (recommended)": "Ed25519 (recomendado)",
   "Comment": "Comentario",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "Una frase de contraseña protege la clave si se copia el archivo; xtermium la pide cuando se usa la clave.",
   "Passwords you chose to remember for one host are in": "Las contraseñas que elegiste recordar para un host están en",

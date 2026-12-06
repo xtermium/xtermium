@@ -1036,7 +1036,6 @@
   "Copy the public key": "Αντιγραφή του δημόσιου κλειδιού",
   "Copy the public key of {name}": "Αντιγραφή του δημόσιου κλειδιού του {name}",
   "Delete the key pair": "Διαγραφή του ζεύγους κλειδιών",
-  "Ed25519 (recommended)": "Ed25519 (συνιστάται)",
   "Comment": "Σχόλιο",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "Μια φράση πρόσβασης προστατεύει το κλειδί αν αντιγραφεί το αρχείο· το xtermium τη ζητά όταν χρησιμοποιείται το κλειδί.",
   "Passwords you chose to remember for one host are in": "Οι κωδικοί που επιλέξατε να απομνημονεύονται για έναν υπολογιστή βρίσκονται στις",

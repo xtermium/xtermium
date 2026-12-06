@@ -1036,7 +1036,6 @@
   "Copy the public key": "Kopiera den publika nyckeln",
   "Copy the public key of {name}": "Kopiera den publika nyckeln för {name}",
   "Delete the key pair": "Ta bort nyckelparet",
-  "Ed25519 (recommended)": "Ed25519 (rekommenderas)",
   "Comment": "Kommentar",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "En lösenfras skyddar nyckeln om filen kopieras; xtermium frågar efter den när nyckeln används.",
   "Passwords you chose to remember for one host are in": "Lösenord som du valde att komma ihåg för en värd finns i",

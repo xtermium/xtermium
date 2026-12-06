@@ -1067,7 +1067,6 @@
   "Copy the public key": "Kopioi julkinen avain",
   "Copy the public key of {name}": "Kopioi avaimen {name} julkinen avain",
   "Delete the key pair": "Poista avainpari",
-  "Ed25519 (recommended)": "Ed25519 (suositus)",
   "Comment": "Kommentti",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "Tunnuslause suojaa avainta, jos tiedosto kopioidaan; xtermium kysyy sitä, kun avainta käytetään.",
   "Current passphrase": "Nykyinen tunnuslause",

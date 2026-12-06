@@ -1036,7 +1036,6 @@
   "Copy the public key": "نسخ المفتاح العام",
   "Copy the public key of {name}": "نسخ المفتاح العام لـ {name}",
   "Delete the key pair": "حذف زوج المفاتيح",
-  "Ed25519 (recommended)": "Ed25519 (موصى به)",
   "Comment": "تعليق",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "تحمي عبارة المرور المفتاح إن نُسخ الملف؛ ويطلبها xtermium عند استخدام المفتاح.",
   "Passwords you chose to remember for one host are in": "كلمات المرور التي اخترت تذكّرها لمضيف واحد موجودة في",

@@ -1036,7 +1036,6 @@
   "Copy the public key": "सार्वजनिक कुंजी कॉपी करें",
   "Copy the public key of {name}": "{name} की सार्वजनिक कुंजी कॉपी करें",
   "Delete the key pair": "कुंजी जोड़ी हटाएँ",
-  "Ed25519 (recommended)": "Ed25519 (अनुशंसित)",
   "Comment": "टिप्पणी",
   "A passphrase keeps the key safe if the file is copied; xtermium asks for it when the key is used.": "अगर फ़ाइल कॉपी हो जाए तो पासफ़्रेज़ कुंजी को सुरक्षित रखता है; कुंजी इस्तेमाल होने पर xtermium उसे पूछता है।",
   "Passwords you chose to remember for one host are in": "किसी एक होस्ट के लिए आपने जो पासवर्ड याद रखने को चुने वे यहाँ हैं",
