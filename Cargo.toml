@@ -12,7 +12,7 @@ description = "Terminal with a session manager: SSH, SFTP, RDP and tunnels"
 [dependencies]
 anyhow = "1"
 argon2 = "0.6"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chacha20poly1305 = "0.11"
 # The troubleshooting bundle (support.rs): its .zip's checksums, and the computer's name to take
@@ -27,7 +27,7 @@ dunce = "1"
 arboard = "3"
 fontdb = "0.24"
 image = { version = "0.25", default-features = false, features = ["png"] }
-getrandom = "0.3"
+getrandom = "0.4"
 keyring = "4"
 portable-pty = "0.9"
 # Terminal Co-op (coop.rs): QUIC between peers with hole punching and our own relay. Only the ring
@@ -44,8 +44,13 @@ ring = "0.17"
 # HTTPS for icons fetched by URL (and, later, sync). Rustls with ring, which russh already uses.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-russh = { version = "0.65", default-features = false, features = ["flate2", "ring", "rsa"] }
-sha2 = "0.10"
+# Since 0.66 each algorithm family is a feature: these are the ones 0.65 had with ring + rsa
+# (AES CBC/CTR/GCM, DH, ECDH, mlkem768x25519, ECDSA and RSA keys, encrypted key files, SHA-1).
+russh = { version = "0.66", default-features = false, features = [
+    "flate2", "ring", "rsa", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
+    "kex-mlkem", "key-ecdsa", "key-encryption", "hash-sha1",
+] }
+sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = "4"
@@ -63,7 +68,7 @@ toml = "1"
 wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb" }
 wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb" }
 wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["simple_tempdir"] }
-russh-sftp = "3"
+russh-sftp = "4"
 smb2 = "0.28"
 
 # A website tab's WebView2 says when it gets the keyboard and which keys it got (web.rs), both

@@ -52,7 +52,7 @@ impl client::Handler for Client {
     async fn kex_done(&mut self, _: Option<&[u8]>, names: &russh::Names, _: &mut client::Session) -> Result<()> {
         if let Some(link) = &self.link {
             let mut l = link.lock().unwrap();
-            l.cipher = names.cipher.as_ref().to_string();
+            l.cipher = names.client_cipher.as_ref().to_string();
             l.kex = names.kex.as_ref().to_string();
             l.host_key = names.key.to_string();
             l.compression = !matches!(names.client_compression, compression::Compression::None);
@@ -1290,16 +1290,16 @@ mod tests {
             } else if !self.files.contains_key(&path) {
                 return Err(russh_sftp::protocol::StatusCode::NoSuchFile);
             }
-            Ok(russh_sftp::protocol::Handle { id, handle: path })
+            Ok(russh_sftp::protocol::Handle { id, handle: path.into() })
         }
         async fn write(
             &mut self,
             id: u32,
-            h: String,
+            h: russh_sftp::protocol::SftpHandle,
             offset: u64,
             data: Vec<u8>,
         ) -> Result<russh_sftp::protocol::Status, Self::Error> {
-            let f = self.files.get_mut(&h).ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
+            let f = self.files.get_mut(&name(&h)).ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
             let end = offset as usize + data.len();
             if f.len() < end {
                 f.resize(end, 0);
@@ -1310,11 +1310,11 @@ mod tests {
         async fn read(
             &mut self,
             id: u32,
-            h: String,
+            h: russh_sftp::protocol::SftpHandle,
             offset: u64,
             len: u32,
         ) -> Result<russh_sftp::protocol::Data, Self::Error> {
-            let f = self.files.get(&h).ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
+            let f = self.files.get(&name(&h)).ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
             let start = (offset as usize).min(f.len());
             if start == f.len() {
                 return Err(russh_sftp::protocol::StatusCode::Eof);
@@ -1322,21 +1322,21 @@ mod tests {
             let end = (start + len as usize).min(f.len());
             Ok(russh_sftp::protocol::Data { id, data: f[start..end].to_vec() })
         }
-        async fn fstat(&mut self, id: u32, h: String) -> Result<russh_sftp::protocol::Attrs, Self::Error> {
+        async fn fstat(&mut self, id: u32, h: russh_sftp::protocol::SftpHandle) -> Result<russh_sftp::protocol::Attrs, Self::Error> {
             let attrs = russh_sftp::protocol::FileAttributes {
-                size: self.files.get(&h).map(|f| f.len() as u64),
+                size: self.files.get(&name(&h)).map(|f| f.len() as u64),
                 ..Default::default()
             };
             Ok(russh_sftp::protocol::Attrs { id, attrs })
         }
-        async fn close(&mut self, id: u32, _: String) -> Result<russh_sftp::protocol::Status, Self::Error> {
+        async fn close(&mut self, id: u32, _: russh_sftp::protocol::SftpHandle) -> Result<russh_sftp::protocol::Status, Self::Error> {
             Ok(ok(id))
         }
         async fn opendir(&mut self, id: u32, path: String) -> Result<russh_sftp::protocol::Handle, Self::Error> {
             self.listed = false;
-            Ok(russh_sftp::protocol::Handle { id, handle: path })
+            Ok(russh_sftp::protocol::Handle { id, handle: path.into() })
         }
-        async fn readdir(&mut self, id: u32, _: String) -> Result<russh_sftp::protocol::Name, Self::Error> {
+        async fn readdir(&mut self, id: u32, _: russh_sftp::protocol::SftpHandle) -> Result<russh_sftp::protocol::Name, Self::Error> {
             if std::mem::replace(&mut self.listed, true) {
                 return Err(russh_sftp::protocol::StatusCode::Eof);
             }
@@ -1358,6 +1358,11 @@ mod tests {
             self.files.remove(&path).ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
             Ok(ok(id))
         }
+    }
+
+    /// The file a handle names: the test server hands out each file's path as its handle.
+    fn name(h: &russh_sftp::protocol::SftpHandle) -> String {
+        String::from_utf8_lossy(h.as_bytes()).into_owned()
     }
 
     fn ok(id: u32) -> russh_sftp::protocol::Status {

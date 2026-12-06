@@ -1014,6 +1014,7 @@ mod tests {
 
     #[tokio::test]
     async fn ticked_files_across_devices() {
+        #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (url, vault) = server().await;
         let api = Api::new(&url, "t").unwrap();
@@ -1055,6 +1056,7 @@ mod tests {
     /// uploads afresh from revision 1.
     #[tokio::test]
     async fn pro_ended_and_the_cloud_copy_gone_keeps_this_devices_data() {
+        #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (url, vault) = server().await;
         let mut a = device(&["a1", "a2"]);
@@ -1079,6 +1081,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_devices() {
+        #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (url, vault) = server().await;
         let api = Api::new(&url, "t").unwrap();

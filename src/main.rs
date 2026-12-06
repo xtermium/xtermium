@@ -1983,7 +1983,10 @@ fn main() {
     {
         let _ = wezterm_blob_leases::register_storage(Arc::new(dir));
     }
-    // HTTPS (icons by URL) uses rustls with ring, the crypto russh is built on.
+    // HTTPS (icons by URL) uses rustls with ring, the crypto russh is built on. rustls 0.23.4x
+    // deprecates it for lacking post-quantum key exchange; the owner keeps app TLS on ring
+    // (2026-12-04), so the warning is silenced here and at the other providers.
+    #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
     let _ = rustls::crypto::ring::default_provider().install_default();
     // One tokio runtime for Tauri and for our connections.
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
