@@ -727,8 +727,10 @@
   $effect(() => {
     if (sshPage >= sshPages) sshPage = sshPages - 1; // the last key of the last page was deleted
   });
+  // The list follows the keys folder: saved first, so the backend reads the folder just typed.
   $effect(() => {
-    if (page === "keys") loadKeys();
+    void s.ssh_keys_dir;
+    if (page === "keys") saved().then(loadKeys);
   });
   /** `id_<type>`, numbered when that's taken. */
   function freeName(kind: string) {
@@ -1494,6 +1496,10 @@ xtermium close 3`}</pre>
     <p class="weak">
       {_("Key pairs in {dir}, where SSH sessions look for keys. Add a public key to a server's ~/.ssh/authorized_keys to log in there with its private key.", { dir: sshKeys?.dir ?? "~/.ssh" })}
     </p>
+    <div class="form">
+      <span>{_("Keys folder")}</span>
+      <PathInput bind:value={s.ssh_keys_dir} dirs single start="~/" placeholder="~/.ssh" />
+    </div>
     {#if app.settings?.sync}
       <!-- Account sync from the keys list: the last sync, and whether keys travel with it. -->
       <div class="row key-sync">

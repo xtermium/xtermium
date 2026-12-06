@@ -334,7 +334,7 @@ async fn authenticate(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter) 
     let keys: Vec<std::path::PathBuf> = match &own {
         Some(p) => vec![p.clone()],
         None => {
-            let ssh = directories::UserDirs::new().map(|d| d.home_dir().join(".ssh")).unwrap_or_default();
+            let ssh = crate::sshkeys::dir().unwrap_or_default();
             let default = (!d.key.is_empty()).then(|| crate::paths::local(&d.key));
             // The post-quantum key Settings › SSH keys makes by default comes first; a server that refuses it
             // costs one round trip before the classical ones.

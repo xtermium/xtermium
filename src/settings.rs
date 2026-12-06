@@ -111,6 +111,9 @@ pub struct Settings {
     /// Used when a session leaves them empty.
     pub ssh_user: String,
     pub ssh_key: String,
+    /// The folder of SSH key pairs (Settings › SSH keys, `sshkeys::dir`); "" = `~/.ssh`. A path
+    /// on this computer, so it doesn't travel with synced settings.
+    pub ssh_keys_dir: String,
     /// Tried after keys and before asking. Stored encrypted, like everything here.
     pub ssh_password: String,
     /// SSH ciphers to offer, best first (ssh.rs `CIPHERS`).
@@ -433,6 +436,7 @@ impl Default for Settings {
             shell: String::new(),
             ssh_user: String::new(),
             ssh_key: String::new(),
+            ssh_keys_dir: String::new(),
             ssh_password: String::new(),
             ssh_ciphers: crate::ssh::default_ciphers(),
             ssh_keepalive: 30,
@@ -551,6 +555,7 @@ impl Settings {
         self.sync_pro = from.sync_pro;
         (self.sync_settings, self.sync_backgrounds, self.sync_logins) = (from.sync_settings, from.sync_backgrounds, from.sync_logins);
         self.sync_ssh_keys = from.sync_ssh_keys;
+        self.ssh_keys_dir = from.ssh_keys_dir.clone();
         self.automation = from.automation;
         self.automation_port = from.automation_port;
         self.automation_network = from.automation_network;

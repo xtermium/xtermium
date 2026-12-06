@@ -35,7 +35,21 @@ pub struct Keys {
     pub comment: String,
 }
 
-fn dir() -> Result<PathBuf> {
+/// The keys folder Settings › SSH keys names (`Settings::ssh_keys_dir`), set by `set_dir`.
+static DIR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Takes the keys folder from the settings; "" goes back to `~/.ssh`.
+pub fn set_dir(folder: &str) {
+    *DIR.lock().unwrap() = folder.trim().to_string();
+}
+
+/// Where key pairs are listed, made, synced and looked for by SSH sessions: the folder in
+/// Settings › SSH keys (`~` allowed), else `~/.ssh`.
+pub fn dir() -> Result<PathBuf> {
+    let set = DIR.lock().unwrap().clone();
+    if !set.is_empty() {
+        return Ok(crate::paths::local(&set));
+    }
     Ok(directories::UserDirs::new().context("no home folder")?.home_dir().join(".ssh"))
 }
 
@@ -271,6 +285,17 @@ mod tests {
         let made = |a: Algorithm| strength(PrivateKey::random(&mut rand::rng(), a).unwrap().public_key());
         assert_eq!(made(Algorithm::Ed25519), "");
         assert_eq!(made(Algorithm::MlDsa44Ed25519), "quantum");
+    }
+
+    /// The keys folder is the one Settings names, `~` expanded, and `~/.ssh` when it names none.
+    #[test]
+    fn keys_folder_follows_the_setting() {
+        set_dir("~/work-keys");
+        let named = dir().unwrap();
+        set_dir("  ");
+        let usual = dir().unwrap();
+        assert!(named.ends_with("work-keys") && !named.to_string_lossy().contains('~'), "{}", named.display());
+        assert!(usual.ends_with(".ssh"), "{}", usual.display());
     }
 
     /// Sync carries every key pair and only ever adds: a name this computer has keeps its own
