@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/readme/hero.svg" alt="xtermium. Every connection you have, in one window." width="100%"></p>
+<p align="center"><img src="assets/readme/banner.gif" alt="XTermium. Terminal and session manager for humans and agents." width="100%"></p>
 
 <p align="center"><b>xtermium is a terminal with a session manager.</b> Your SSH, RDP, VNC, telnet, serial, WinRM, website and BMC sessions live in one sidebar and open side by side, in one window.</p>
 
@@ -85,6 +85,6 @@ xtermium is licensed under the Apache License 2.0 (`LICENSE`). Copyright © 2026
 
 The cloud sync server is not part of this repository. It is proprietary, and so is the hosted sync service. The client in this repository talks to it through the open API in [docs/sync.md](docs/sync.md). "xtermium" and its logo are trademarks of the author, and forks must use another name.
 
-Third-party parts keep their own licenses, quoted in full in `THIRD-PARTY-NOTICES.txt`; the installers carry it next to `LICENSE` and `NOTICE`, and Settings › About opens it. `npm run notices` rewrites it (it needs `cargo install --locked cargo-about --features cli`), and every release build does. Icons: [Boxicons](https://boxicons.com) (MIT, `assets/icons/LICENSE-boxicons`). Type: [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font License, bundled from `@fontsource-variable/jetbrains-mono`; the README's hero embeds it in `assets/readme/hero.svg`). Built on Tauri, Svelte, wezterm-term, russh, russh-sftp, IronRDP, portable-pty and serialport. Logo, logo animations, colours and the design system by [dehawk](https://github.com/dehawk202).
+Third-party parts keep their own licenses, quoted in full in `THIRD-PARTY-NOTICES.txt`; the installers carry it next to `LICENSE` and `NOTICE`, and Settings › About opens it. `npm run notices` rewrites it (it needs `cargo install --locked cargo-about --features cli`), and every release build does. Icons: [Boxicons](https://boxicons.com) (MIT, `assets/icons/LICENSE-boxicons`). Type: [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font License, bundled from `@fontsource-variable/jetbrains-mono`). Built on Tauri, Svelte, wezterm-term, russh, russh-sftp, IronRDP, portable-pty and serialport. Logo, logo animations, colours and the design system by [dehawk](https://github.com/dehawk202).
 
 <p align="center"><b>Star it if it saves you a window.</b></p>

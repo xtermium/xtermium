@@ -14,7 +14,7 @@ The app's look is "The Operator's Rack": the brand's world (the website's operat
 - Editing styles or markup in `ui/app.css`, `ui/App.svelte` or `ui/lib/*.svelte`.
 - Adding a component, menu, dialog, icon or animation.
 - Writing UI text, README text or docs.
-- Placing the logo, colours or wordmark; changing the README hero.
+- Placing the logo, colours or wordmark; changing the README banner.
 - Making a screenshot, capture or recording of the app.
 - Reviewing a design change.
 
@@ -87,8 +87,8 @@ Tokens, kind hues, type roles and components condensed: `references/app-look.md`
 - **The mark**: four rounded diamonds in a diamond arrangement, three large ones white (`#F2F2F2` on dark, charcoal `#141414` on light) and one small amber `#FFC20E` diamond at the foot. Never recolour the amber diamond, stretch, rotate or add effects; keep clear space of at least the small diamond's height.
 - **The wordmark**: "XTermium" in JetBrains Mono Bold (700).
 - The brand amber `#FFC20E` is not the app's accent (`--gold`, the phosphor amber `#ffb000`, user-changeable) and is never used for app UI state; it and `--mark` live only inside the logo.
-- **In this repo**: `assets/logo.svg` and `assets/logo.png`; the horizontal logo `assets/logo-horizontal.svg` (the kit's on-dark horizontal logo), shown through `ui/lib/Logo.svelte`, which swaps its `#F2F2F2` fills for `currentColor` (`--mark`) so one file serves both themes and never touches the amber tile; the Tauri icons in `icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, `icon.ico`, `icon.png`: the kit's dark tile, because the `.exe`, Start menu and Dock icons can't follow the OS theme) and `mark-dark.png` / `mark-light.png`, the mark with no tile, which `src/tray.rs` puts on the tray and windows by OS theme; the README hero `assets/readme/hero.svg` (1200 × 420, about 14 KB) with its poster `assets/readme/hero.png`.
-- **The README hero** types `~/xtermium $ cat readme.txt`, lights the mark's four tiles as a 2×2 split and turns them into the mark, then holds with a blinking cursor. It is CSS animation only, no script and nothing fetched, so it works as an `<img>` on GitHub; JetBrains Mono (SIL OFL) is embedded at weights 500 and 700; under reduced motion it shows the last frame at once. The source files are generated outside this repository: replace `hero.svg` and `hero.png` together, never hand-edit them.
+- **In this repo**: `assets/logo.svg` and `assets/logo.png`; the horizontal logo `assets/logo-horizontal.svg` (the kit's on-dark horizontal logo), shown through `ui/lib/Logo.svelte`, which swaps its `#F2F2F2` fills for `currentColor` (`--mark`) so one file serves both themes and never touches the amber tile; the Tauri icons in `icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, `icon.ico`, `icon.png`: the kit's dark tile, because the `.exe`, Start menu and Dock icons can't follow the OS theme) and `mark-dark.png` / `mark-light.png`, the mark with no tile, which `src/tray.rs` puts on the tray and windows by OS theme; the README banner `assets/readme/banner.gif` (960 × 540).
+- **The README banner** `assets/readme/banner.gif` is an animated GIF made outside this repository (kept in the brand kit); replace it whole, never edit it here.
 
 ## Screenshots and captures
 
