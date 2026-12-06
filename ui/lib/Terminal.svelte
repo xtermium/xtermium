@@ -1034,9 +1034,10 @@
     right: 0;
     background: color-mix(in srgb, var(--fg) 45%, transparent);
   }
+  /* the same gap above and to the right; 13px clears the scrollbar (right 2px + 8px wide) */
   .find {
     position: absolute;
-    top: 5px;
+    top: 13px;
     right: 13px;
     display: flex;
     align-items: center;
