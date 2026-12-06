@@ -1,6 +1,6 @@
 //! Cloud sync (docs/sync.md): the encrypted sessions and trusted keys, and the recovery key, go
 //! to a sync server and other devices' changes come back; so do the settings, the backgrounds and
-//! the saved logins, each only when ticked. The server only ever holds ciphertext and the
+//! the saved logins and the SSH key pairs, each only when ticked. The server only ever holds ciphertext and the
 //! passphrase-sealed recovery key.
 //!
 //! When only one side changed, its copy replaces the other's whole (deletions included). When
@@ -41,22 +41,23 @@ pub struct Pick {
     pub settings: bool,
     pub backgrounds: bool,
     pub logins: bool,
+    pub ssh_keys: bool,
 }
 
 impl Pick {
     pub fn of(s: &Settings) -> Self {
-        Self { settings: s.sync_settings, backgrounds: s.sync_backgrounds, logins: s.sync_logins }
+        Self { settings: s.sync_settings, backgrounds: s.sync_backgrounds, logins: s.sync_logins, ssh_keys: s.sync_ssh_keys }
     }
 
     /// Whether the file in slot `i` of `NAMES` is ticked.
     fn has(self, i: usize) -> bool {
-        [self.settings, self.logins, self.backgrounds][i]
+        [self.settings, self.logins, self.backgrounds, self.ssh_keys][i]
     }
 }
 
 /// The optional vault files, in `Extras::slots` order, and the biggest sealed file the server
 /// takes of each (docs/sync.md "Caps").
-const NAMES: [(&str, usize); 3] = [("settings", 256 << 10), ("logins", 1 << 20), ("background", BACKGROUND_CAP)];
+const NAMES: [(&str, usize); 4] = [("settings", 256 << 10), ("logins", 1 << 20), ("background", BACKGROUND_CAP), ("ssh-keys", 1 << 20)];
 
 /// 3.5 MiB: a 2.5 MB picture, the biggest the app takes, stored as a base64 `data:` URL and sealed.
 const BACKGROUND_CAP: usize = 7 << 19;
@@ -76,9 +77,12 @@ pub struct Extras {
     /// ponytail: one file in the contract; a file per workspace needs the server to take a
     /// map of them, when someone wants theirs on every device.
     pub background: Option<String>,
+    /// The key pairs of `~/.ssh` (`sshkeys::bundle`). A pull only adds the keys this computer
+    /// lacks (`sshkeys::add_missing`).
+    pub ssh_keys: Option<String>,
 }
 
-/// Sizes only: the saved logins are in here, and a debug print must not show passwords.
+/// Sizes only: the saved logins and private keys are in here, and a debug print must not show passwords.
 impl std::fmt::Debug for Extras {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "Extras({:?})", self.slots().map(|s| s.as_ref().map(String::len)))
@@ -89,15 +93,20 @@ impl Extras {
     /// This device's copy of each ticked file; the others aren't even read.
     pub fn local(s: &Settings, pick: Pick) -> Self {
         let file = |i: usize| pick.has(i).then(|| crate::config::read_if(NAMES[i].0)).flatten();
-        Self { settings: pick.settings.then(|| toml::to_string_pretty(&s.for_cloud()).ok()).flatten(), logins: file(1), background: file(2) }
+        Self {
+            settings: pick.settings.then(|| toml::to_string_pretty(&s.for_cloud()).ok()).flatten(),
+            logins: file(1),
+            background: file(2),
+            ssh_keys: pick.ssh_keys.then(crate::sshkeys::bundle).flatten(),
+        }
     }
 
-    fn slots(&self) -> [&Option<String>; 3] {
-        [&self.settings, &self.logins, &self.background]
+    fn slots(&self) -> [&Option<String>; 4] {
+        [&self.settings, &self.logins, &self.background, &self.ssh_keys]
     }
 
-    fn slots_mut(&mut self) -> [&mut Option<String>; 3] {
-        [&mut self.settings, &mut self.logins, &mut self.background]
+    fn slots_mut(&mut self) -> [&mut Option<String>; 4] {
+        [&mut self.settings, &mut self.logins, &mut self.background, &mut self.ssh_keys]
     }
 
     /// Only the ticked files.
@@ -189,6 +198,8 @@ struct Files {
     logins: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background: Option<String>,
+    #[serde(rename = "ssh-keys", default, skip_serializing_if = "Option::is_none")]
+    ssh_keys: Option<String>,
 }
 
 /// Who uploaded a revision, sealed with the data: the server never sees it.
@@ -633,6 +644,7 @@ fn seal(dev: &Device) -> Files {
         settings: x.settings.map(|t| file("settings", t)),
         logins: x.logins.map(|t| file("logins", t)),
         background: x.background.map(|t| file("background", t)),
+        ssh_keys: x.ssh_keys.map(|t| file("ssh-keys", t)),
     }
 }
 
@@ -656,6 +668,7 @@ fn open(key: &Key, r: &Remote) -> Result<Opened> {
         settings: extra("settings", &r.files.settings),
         logins: extra("logins", &r.files.logins),
         background: extra("background", &r.files.background),
+        ssh_keys: extra("ssh-keys", &r.files.ssh_keys),
     };
     let side = Side {
         at: r.updated.at.or((meta.at > 0).then_some(meta.at)),
@@ -906,7 +919,7 @@ mod tests {
         d.store.sessions.push(Session::new(name, "", Kind::Shell { program: Default::default(), dir: Default::default() }));
     }
 
-    const ALL: Pick = Pick { settings: true, backgrounds: true, logins: true };
+    const ALL: Pick = Pick { settings: true, backgrounds: true, logins: true, ssh_keys: true };
 
     /// One of each file.
     fn texts() -> Extras {
@@ -914,6 +927,10 @@ mod tests {
             settings: Some("theme = \"Dark\"\n".into()),
             logins: Some("[[login]]\nid = \"u@h:22\"\npassword = \"p\"\n".into()),
             background: Some("data:image/png;base64,AA==".into()),
+            ssh_keys: Some("[[key]]
+name = \"id_ed25519\"
+private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
+".into()),
         }
     }
 
@@ -928,12 +945,12 @@ mod tests {
             assert!(none.get(name).is_none(), "{name} left home");
         }
         let f = sealed(&Device { pick: Pick { settings: true, ..Pick::default() }, extras: texts(), ..device(&["a"]) });
-        assert!(f.get("settings").is_some() && f.get("logins").is_none() && f.get("background").is_none());
+        assert!(f.get("settings").is_some() && f.get("logins").is_none() && f.get("background").is_none() && f.get("ssh-keys").is_none());
 
         // Everything ticked: what exists goes, under the contract's names; what doesn't, doesn't.
         let d = Device { pick: ALL, extras: texts(), ..device(&["a"]) };
         let f = sealed(&d);
-        for name in ["settings", "logins", "background"] {
+        for name in ["settings", "logins", "background", "ssh-keys"] {
             assert!(f[name].is_string(), "{name}");
         }
         let remote = |files: serde_json::Value| -> Remote {

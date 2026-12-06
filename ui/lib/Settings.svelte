@@ -1146,6 +1146,8 @@ xtermium close 3`}</pre>
     <label class="check"><input type="checkbox" bind:checked={s.sync_settings} />{_("Settings (look and defaults)")}</label>
     <label class="check"><input type="checkbox" bind:checked={s.sync_backgrounds} />{_("Backgrounds")}</label>
     <label class="check"><input type="checkbox" bind:checked={s.sync_logins} />{_("Saved logins and passwords")}</label>
+    <label class="check"><input type="checkbox" bind:checked={s.sync_ssh_keys} />{_("SSH keys (the key pairs in ~/.ssh)")}</label>
+    <p class="weak">{_("Synced SSH keys are only added on your other devices: a key they already have by that name is kept, and deleting a key here doesn't delete it there.")}</p>
     <p class="weak">{_("Sessions, folders, workspaces, shared logins, tunnels, snippets, layouts and trusted host keys always sync.")}</p>
     <h3>{_("Terminal Co-op")}</h3>
     <p>
@@ -1492,6 +1494,16 @@ xtermium close 3`}</pre>
     <p class="weak">
       {_("Key pairs in {dir}, where SSH sessions look for keys. Add a public key to a server's ~/.ssh/authorized_keys to log in there with its private key.", { dir: sshKeys?.dir ?? "~/.ssh" })}
     </p>
+    {#if app.settings?.sync}
+      <!-- Account sync from the keys list: the last sync, and whether keys travel with it. -->
+      <div class="row key-sync">
+        <button class="flat icon-only" disabled={app.sync.busy} title={_("Sync now")} aria-label={_("Sync now")} onclick={() => saved().then(() => syncNow()).then(loadKeys)}
+          ><Icon name={app.sync.busy ? "loader-alt" : "refresh"} spin={app.sync.busy} /></button
+        >
+        <span class="weak grow">{app.sync.busy ? _("Syncing…") : app.sync.last ? _("Synced at {time}", { time: app.sync.last.toLocaleTimeString() }) : _("Not synced yet")}</span>
+        {#if !s.sync_ssh_keys}<button class="link quiet" onclick={() => (page = "sync")}>{_("SSH keys don't sync: turn them on in Account and sync")}</button>{/if}
+      </div>
+    {/if}
     {#if !sshKeys}
       <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>
     {:else if !sshKeys.keys.length}
