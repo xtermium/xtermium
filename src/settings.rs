@@ -147,10 +147,12 @@ pub struct Settings {
     /// (the Co-op button staying in the sidebar) holds at start-up and offline.
     pub sync_pro: bool,
     /// What else syncs, each only when ticked (Settings › Account and sync): this file's own copy
-    /// (look and defaults, `for_cloud`), the three background files, and the saved logins.
+    /// (look and defaults, `for_cloud`), the three background files, the saved logins, and the
+    /// key pairs in `~/.ssh` (`sync_ssh_keys`, `sshkeys::bundle`).
     pub sync_settings: bool,
     pub sync_backgrounds: bool,
     pub sync_logins: bool,
+    pub sync_ssh_keys: bool,
     /// The account button at the bottom of the sidebar; always shown while signed in.
     pub account_button: bool,
     /// The Terminal Co-op button at the bottom of the sidebar; always shown with Pro or while a ring is on.
@@ -450,6 +452,7 @@ impl Default for Settings {
             sync_settings: false,
             sync_backgrounds: false,
             sync_logins: false,
+            sync_ssh_keys: false,
             account_button: true,
             coop_button: true,
             coop_quality: Quality::Average,
@@ -547,6 +550,7 @@ impl Settings {
         self.sync_email = from.sync_email.clone();
         self.sync_pro = from.sync_pro;
         (self.sync_settings, self.sync_backgrounds, self.sync_logins) = (from.sync_settings, from.sync_backgrounds, from.sync_logins);
+        self.sync_ssh_keys = from.sync_ssh_keys;
         self.automation = from.automation;
         self.automation_port = from.automation_port;
         self.automation_network = from.automation_network;

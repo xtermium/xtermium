@@ -868,6 +868,7 @@ fn keep_device(to: &mut Settings, from: &Settings) {
     to.sync_email = from.sync_email.clone();
     to.sync_pro = from.sync_pro;
     (to.sync_settings, to.sync_backgrounds, to.sync_logins) = (from.sync_settings, from.sync_backgrounds, from.sync_logins);
+    to.sync_ssh_keys = from.sync_ssh_keys;
     to.automation_token = from.automation_token.clone();
 }
 
@@ -1095,6 +1096,9 @@ fn apply_pulled(app: &App, handle: &AppHandle, sent: &sync::Extras, now: &sync::
     let new = |a: &Option<String>, b: &Option<String>| if a != b { a.clone() } else { None };
     if let Some(text) = new(&now.logins, &sent.logins) {
         config::replace_logins(&text).map_err(fail)?;
+    }
+    if let Some(text) = new(&now.ssh_keys, &sent.ssh_keys) {
+        sshkeys::add_missing(&text).map_err(fail)?;
     }
     let have = app.settings.lock().unwrap().clone();
     let mut settings = have.clone();
