@@ -12,6 +12,17 @@ function pic(frames: ImageBitmap[], durations: number[]): Pic {
   return { frames, ends, total: t, start: performance.now() };
 }
 
+/** The most frames a picture may have, and the most pixels over all of them (256 MiB once decoded).
+ *  A picture is whatever a program in the tab printed, or what a Co-op ring's owner sent: one that
+ *  claims more is dropped before anything is decoded, not left to fill the window's memory. */
+export const MAX_FRAMES = 4096;
+export const MAX_PIXELS = 1 << 26;
+
+export const fits = (frames: number, w: number, h: number) =>
+  frames >= 1 && frames <= MAX_FRAMES && w >= 1 && h >= 1 && frames * w * h <= MAX_PIXELS;
+
+const TOO_BIG = "The picture is too big.";
+
 const rgba = (data: Uint8Array<ArrayBuffer>, w: number, h: number) =>
   createImageBitmap(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, w * h * 4), w, h));
 
@@ -23,10 +34,17 @@ async function encoded(data: Uint8Array<ArrayBuffer>): Promise<Pic> {
     try {
       await dec.tracks.ready;
       const n = dec.tracks.selectedTrack?.animated ? dec.tracks.selectedTrack.frameCount : 1;
+      if (!(n <= MAX_FRAMES)) throw new Error(TOO_BIG);
       const frames: ImageBitmap[] = [];
       const durations: number[] = [];
       for (let i = 0; i < n; i++) {
         const { image } = await dec.decode({ frameIndex: i });
+        // A small file can unpack to thousands of large frames: stop at the first, before keeping any.
+        if (!fits(n, image.displayWidth, image.displayHeight)) {
+          image.close();
+          frames.forEach((f) => f.close());
+          throw new Error(TOO_BIG);
+        }
         frames.push(await createImageBitmap(image));
         durations.push((image.duration ?? 0) / 1000);
         image.close();
@@ -52,10 +70,13 @@ function sniff(b: Uint8Array): string | null {
  * 2 = `[frames u32][duration ms u32 each][RGBA each]`.
  */
 export async function decode(format: number, w: number, h: number, data: Uint8Array<ArrayBuffer>): Promise<Pic> {
-  if (format === 0) return pic([await rgba(data, w, h)], [0]);
   if (format === 1) return encoded(data);
+  // The sizes are the sender's word: they must be within the budget and inside the bytes that came.
+  const n = format === 0 ? 1 : data.byteLength >= 4 ? new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0, true) : 0;
+  const head = format === 0 ? 0 : 4 + 4 * n;
+  if (!fits(n, w, h) || data.byteLength < head + n * w * h * 4) throw new Error(TOO_BIG);
+  if (format === 0) return pic([await rgba(data, w, h)], [0]);
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const n = dv.getUint32(0, true);
   const durations = Array.from({ length: n }, (_, i) => dv.getUint32(4 + 4 * i, true));
   const size = w * h * 4;
   const at = 4 + 4 * n;
