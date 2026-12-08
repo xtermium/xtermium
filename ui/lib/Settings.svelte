@@ -99,6 +99,7 @@
       N_("Language"),
       N_("Tabs"),
       N_("Ask before closing a tab that is still connected"),
+      N_("Keep a closed tab running, to reopen it, for"),
       N_("Keep running in the tray when the window is closed, so tabs and background tasks go on"),
       N_("Reopen the tabs that were open when xtermium closed"),
       N_("Show a status bar under each pane: connection, uptime, encryption and response time"),
@@ -119,6 +120,7 @@
     appearance: [
       N_("Theme"),
       N_("Interface scale"),
+      N_("Sidebar text size"),
       N_("Window effect"),
       N_("Opacity"),
       N_("Accent"),
@@ -540,7 +542,7 @@
     // Saving only the defaults resets everything else (missing fields take their defaults).
     // Only appearance and terminal settings go back: defaults, automation, sync and the rest stay.
     // Everything with its own reset button (`back`) on those pages is in this list too.
-    const { theme, ui_scale, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, ...keep } =
+    const { theme, ui_scale, sidebar_font_size, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, ...keep } =
       $state.snapshot(s);
     // The backgrounds' strengths have reset buttons too (BackgroundPicker); the pictures stay.
     const show = defaults?.background.show;
@@ -880,6 +882,11 @@
     <h3>{_("Tabs")}</h3>
     <div class="col">
       <label class="check"><input type="checkbox" bind:checked={s.confirm_close} />{_("Ask before closing a tab that is still connected")}</label>
+      <label class="row" title={_("A closed tab waits under Tasks in the tab bar until its time is up; 0 ends it at once.")}>
+        {_("Keep a closed tab running, to reopen it, for")}
+        <input type="number" min="0" max="120" step="1" bind:value={s.close_grace} aria-label={_("Seconds a closed tab keeps running")} />{_("seconds")}
+        {@render back(["close_grace"], (d) => `${d.close_grace} ${_("seconds")}`)}
+      </label>
       <label class="check"><input type="checkbox" bind:checked={s.keep_running} />{_("Keep running in the tray when the window is closed, so tabs and background tasks go on")}</label>
       <label class="check"><input type="checkbox" bind:checked={s.tabs_by_workspace} />{_("Show only the tabs opened in the workspace in use; the others keep running until you switch back")}</label>
       <label class="check"><input type="checkbox" bind:checked={s.status_bar} />{_("Show a status bar under each pane: connection, uptime, encryption and response time")}</label>
@@ -1188,6 +1195,8 @@ xtermium close 3`}</pre>
       </div>
       <span>{_("Interface scale")}</span>
       <div class="row"><input type="range" min="0.8" max="1.6" step="0.05" bind:value={s.ui_scale} {@attach filled(s.ui_scale)} />{s.ui_scale.toFixed(2)}×{@render back(["ui_scale"], (d) => `${d.ui_scale.toFixed(2)}×`)}</div>
+      <span>{_("Sidebar text size")}</span>
+      <div class="row"><input type="range" min="10" max="20" step="1" bind:value={s.sidebar_font_size} {@attach filled(s.sidebar_font_size)} aria-label={_("Sidebar text size")} />{s.sidebar_font_size} {_("pixels")}{@render back(["sidebar_font_size"], (d) => `${d.sidebar_font_size} ${_("pixels")}`)}</div>
       <span>{_("Window effect")}</span>
       <div class="row wrap">
         {#each ["None", "Transparent"] as const as e (e)}

@@ -318,7 +318,7 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
         }
     }
     s.custom_icons.clear();
-    s.open_folders.clear();
+    s.open_in.clear();
     for b in std::iter::once(&mut s.background).chain(s.workspace_backgrounds.values_mut()) {
         b.name = if b.name.is_empty() { String::new() } else { "(set)".into() };
     }

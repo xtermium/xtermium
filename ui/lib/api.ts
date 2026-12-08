@@ -95,7 +95,7 @@ export const MCP_TOOLS = ["claude", "codex"];
 /** The agent tools whose sessions can turn skills off (src/agent_mcp.rs `SKILL_TOOLS`). */
 export const SKILL_TOOLS = ["claude", "codex", "omp"];
 /** `color`: `#rrggbb` or "" (folder's, else the kind's). `icon`: a built-in icon name, a `data:` image, or "". */
-export type Session = { /** Its own id (src/config.rs `Store::ids`): the same through a rename or a move. */ id: string; name: string; folder: string; kind: Kind; style: Style; color: string; icon: string; /** A built-in icon doesn't move on hover. */ still?: boolean; notes: string };
+export type Session = { /** Its own id (src/config.rs `Store::ids`): the same through a rename or a move. */ id: string; name: string; folder: string; kind: Kind; style: Style; color: string; icon: string; /** A built-in icon doesn't move on hover. */ still?: boolean; notes: string; /** When it was made or last changed, in ms since 1970 (the backend stamps it on save). */ modified?: number };
 export type TunnelKind = "Local" | "Remote" | "Dynamic";
 export type Tunnel = {
   name: string;
@@ -211,9 +211,15 @@ export type Settings = {
   quick_shell: boolean;
   /** The program the start screen's prompt runs commands in; "" = `shell`. */
   start_shell: string;
-  /** The sidebar's open folders come back next time (`open_folders`). */
+  /** Seconds a closed tab runs on out of sight, to be reopened, before it ends; 0 = at once. */
+  close_grace: number;
+  /** The sidebar's open folders come back next time (`open_in`, by workspace id). */
   remember_folders: boolean;
-  open_folders: string[];
+  open_in: Record<string, string[]>;
+  /** The sidebar's order by workspace id: "name" or "date" (last changed first); none = as dragged. */
+  sidebar_sort: Record<string, "name" | "date">;
+  /** The size of the sidebar's session and folder names, in pixels. */
+  sidebar_font_size: number;
   /** Tips turned off with "Don't remind me again" (Hint.svelte), by id. */
   quiet_hints: string[];
   /** A ui/locales file name; "" follows the system. */

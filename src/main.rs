@@ -363,6 +363,7 @@ async fn save_store(handle: AppHandle, mut store: Store, workspace: String) -> R
             if !held.id.is_empty() {
                 store.id = held.id.clone();
             }
+            store.stamp(&held, config::now_ms());
             *held = store.clone();
         } else {
             let mut rest = app.rest.lock().unwrap();

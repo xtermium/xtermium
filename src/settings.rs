@@ -182,9 +182,17 @@ pub struct Settings {
     pub quick_shell: bool,
     /// The program that shell runs (arguments allowed); empty = `shell`, Local shell's.
     pub start_shell: String,
-    /// Reopen the sidebar's folders that were open last time; `open_folders` are those.
+    /// How long a closed tab runs on out of sight, to be reopened (Tasks, "Reopen closed tab"),
+    /// before it ends, in seconds; 0 = it ends at once.
+    pub close_grace: u32,
+    /// Reopen the sidebar's folders that were open last time; `open_in` are those, per workspace id.
     pub remember_folders: bool,
-    pub open_folders: Vec<String>,
+    pub open_in: BTreeMap<String, Vec<String>>,
+    /// How the sidebar orders a workspace's sessions and folders, by workspace id: "name" or
+    /// "date" (last changed first); none = the order they were dragged into.
+    pub sidebar_sort: BTreeMap<String, String>,
+    /// The size of the sidebar's session and folder names, in pixels.
+    pub sidebar_font_size: u32,
     /// Tips turned off with "Don't remind me again" (ui/lib/Hint.svelte), by id.
     pub quiet_hints: Vec<String>,
     /// Interface language (a `ui/locales` file name, like "de" or "zh-CN"); "" follows the system.
@@ -469,8 +477,11 @@ impl Default for Settings {
             single_click_open: false,
             quick_shell: true,
             start_shell: String::new(),
+            close_grace: 15,
             remember_folders: true,
-            open_folders: vec![],
+            open_in: BTreeMap::new(),
+            sidebar_sort: BTreeMap::new(),
+            sidebar_font_size: 13,
             quiet_hints: vec![],
             language: String::new(),
             sidebar_width: 280,
@@ -565,7 +576,7 @@ impl Settings {
         self.high_priority = from.high_priority;
         self.ssh_password = from.ssh_password.clone();
         self.custom_css = from.custom_css.clone();
-        self.open_folders = from.open_folders.clone();
+        (self.open_in, self.sidebar_sort) = (from.open_in.clone(), from.sidebar_sort.clone());
         self.sidebar_width = from.sidebar_width;
         self.sidebar_collapsed = from.sidebar_collapsed;
         (self.guide, self.guide_done) = (from.guide, from.guide_done.clone());

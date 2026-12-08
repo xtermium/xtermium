@@ -281,7 +281,7 @@ pub struct Folder {
     pub order: u32,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Session {
     /// Its own id (`Store::ids`), the same through a rename or a move, and unlike any other
     /// session's in any workspace: two sessions of one name are still two sessions.
@@ -305,6 +305,10 @@ pub struct Session {
     pub still: bool,
     #[serde(default)]
     pub notes: String,
+    /// When it was made or last changed, in milliseconds since 1970 (`Store::stamp`); 0 = unknown,
+    /// left out of the file so a store from before stamps reads the same on every computer.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub modified: u64,
 }
 
 impl Session {
@@ -319,8 +323,18 @@ impl Session {
             icon: String::new(),
             still: false,
             notes: String::new(),
+            modified: 0,
         }
     }
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// Now, in milliseconds since 1970.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1334,6 +1348,18 @@ impl Store {
 
     /// Every workspace, session and folder, in every workspace, gets an id of its own: copies (a
     /// cloned or synced workspace's) get new ones. Returns whether one changed.
+    /// Stamps the sessions that are new or changed since `old` (the same workspace's data as it
+    /// was) with `now`, for the sidebar's "Sort by date". The interface and automation save
+    /// through here; a sync, an import or a restore brings its own stamps.
+    pub fn stamp(&mut self, old: &Store, now: u64) {
+        let was: std::collections::HashMap<&str, &Session> = old.sessions.iter().map(|s| (s.id.as_str(), s)).collect();
+        for s in &mut self.sessions {
+            if was.get(s.id.as_str()).is_none_or(|o| **o != *s) {
+                s.modified = now;
+            }
+        }
+    }
+
     pub fn own_ids(&mut self) -> bool {
         let mut seen = Default::default();
         let mut changed = self.ids(&mut seen, Some(""));
@@ -1582,6 +1608,22 @@ pub fn forget(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A save stamps the sessions that are new or changed, and no other; an unstamped session
+    /// is written as it was before stamps.
+    #[test]
+    fn stamps_changed_sessions() {
+        let session = |id: &str, name: &str| Session { id: id.into(), ..Session::new(name, "", Kind::Shell { program: Default::default(), dir: Default::default() }) };
+        let old = Store { sessions: vec![session("a", "one"), session("b", "two")], ..Default::default() };
+        let mut new = Store { sessions: vec![session("a", "one"), session("b", "renamed"), session("c", "three")], ..Default::default() };
+        new.stamp(&old, 7);
+        assert_eq!(new.sessions.iter().map(|s| s.modified).collect::<Vec<_>>(), [0, 7, 7]);
+        // Saved again unchanged, the stamps stay.
+        let mut again = new.clone();
+        again.stamp(&new, 9);
+        assert_eq!(again.sessions.iter().map(|s| s.modified).collect::<Vec<_>>(), [0, 7, 7]);
+        assert!(!serde_json::to_string(&new.sessions[0]).unwrap().contains("modified"));
+    }
 
     /// A path stored as a plain string (older data) still reads, a per-system one reads as such,
     /// both write back unchanged, and this computer gets its own system's value.
