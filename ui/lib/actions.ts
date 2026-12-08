@@ -22,6 +22,7 @@ export const ACTIONS: Action[] = [
   { id: "new-session", label: "New session", keys: "Ctrl+Shift+N", mac: "Meta+N" },
   { id: "local-shell", label: "Open a local shell", keys: "Ctrl+Shift+T", mac: "Meta+T" },
   { id: "close-tab", label: "Close tab", keys: "Ctrl+Shift+W", mac: "Meta+W" },
+  { id: "reopen-tab", label: "Reopen closed tab", keys: "Ctrl+Shift+Z", mac: "Shift+Meta+T" },
   { id: "reconnect", label: "Reconnect tab", keys: "Ctrl+Shift+R", mac: "Shift+Meta+R" },
   { id: "duplicate-tab", label: "Duplicate tab", keys: "Ctrl+Shift+D", mac: "Shift+Meta+D" },
   { id: "detach-tab", label: "Move tab to a new window", keys: "" },
@@ -53,6 +54,8 @@ export const ACTIONS: Action[] = [
   { id: "toggle-broadcast", label: "Turn broadcast on or off", keys: "Ctrl+Shift+A", mac: "Shift+Meta+A" },
   // No keys on macOS: ⇧⌘Q logs out of the Mac and ⌃⌘Q locks its screen.
   { id: "last-workspace", label: "Switch to the last workspace", keys: "Ctrl+Shift+Q", mac: "" },
+  { id: "prev-workspace", label: "Previous workspace", keys: "Ctrl+Shift+PageUp", mac: "Shift+Meta+PageUp" },
+  { id: "next-workspace", label: "Next workspace", keys: "Ctrl+Shift+PageDown", mac: "Shift+Meta+PageDown" },
   { id: "tunnels", label: "Tunnels", keys: "Ctrl+Shift+U", mac: "Shift+Meta+U", linux: "Ctrl+Shift+Y" },
   { id: "snippets", label: "Snippets", keys: "Ctrl+Shift+S", mac: "Shift+Meta+S" },
   { id: "coop", label: "Terminal Co-op", keys: "Ctrl+Shift+G", mac: "Shift+Meta+G" },

@@ -31,7 +31,7 @@
   import Credentials from "./lib/Credentials.svelte";
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
-  import { app, boot, dismiss, guideDone, lastWorkspace, lock, lookOf, notify, saveStore, shortcut, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, workspaceOp, type SyncSide } from "./lib/state.svelte";
+  import { app, boot, dismiss, guideDone, lastWorkspace, lock, lookOf, notify, saveStore, shortcut, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
@@ -62,6 +62,10 @@
     detached?: boolean;
     /** Its backend tab, still running, to show again instead of opening a new one. */
     attach?: number;
+    /** Closed, and running on out of sight until this moment (ms since 1970), when `closeTimer`
+     *  ends it: time to take a mistaken close back (Settings › General). */
+    closed?: number;
+    closeTimer?: number;
     /** Terminals: the shell's folder (Meta). */
     cwd?: string;
     /** A website's pop-up or new-tab link, from a tab the ring shares: shared too, once it has started. */
@@ -183,7 +187,7 @@
   $effect(() => {
     if (!ready) return;
     // A tab's colour goes with its session; the name it was given beside it.
-    const kept = app.settings?.restore_tabs ? tabs.filter((t) => !coopTab(t)) : [];
+    const kept = app.settings?.restore_tabs ? tabs.filter((t) => !coopTab(t) && !t.closed) : [];
     const list = kept.map((t) => {
       return { ...$state.snapshot(t.session), color: t.color ?? t.session.color };
     });
@@ -205,16 +209,16 @@
 
   // ---- tabs and panes ----
   /** The tabs in the strip: all but the background and detached ones. */
-  const strip = $derived(tabs.filter((t) => !t.background && !t.detached && inWorkspace(t)));
-  /** Background and detached tabs, as Tasks lists them. */
-  const tasks = $derived(tabs.filter((t) => t.background || t.detached));
+  const strip = $derived(tabs.filter((t) => !t.background && !t.detached && !t.closed && inWorkspace(t)));
+  /** Background and detached tabs, and closed ones while they can still be reopened, as Tasks lists them. */
+  const tasks = $derived(tabs.filter((t) => t.background || t.detached || t.closed));
   const count = (l: Layout) => (l === "tiles" ? Math.max(1, strip.length) : GRID[l][0] * GRID[l][1]);
   const activeTab = $derived(tabs.find((t) => t.key === panes[focus]));
   /** This workspace's saved sessions with a tab, by `sessionId`: true while one of those tabs is up
    *  (the sidebar marks them). A tab opened in another workspace is another session, whatever its name. */
   const live = $derived(
     tabs
-      .filter((t) => !coopTab(t) && t.workspace === app.store.id && sessionId(t.session))
+      .filter((t) => !coopTab(t) && !t.closed && t.workspace === app.store.id && sessionId(t.session))
       .reduce((m, t) => m.set(sessionId(t.session), !!m.get(sessionId(t.session)) || t.alive), new Map<string, boolean>()),
   );
 
@@ -410,7 +414,7 @@
   }
   listen<{ tab: number }>("automation-close", (e) => {
     const t = tabs.find((t) => t.id === e.payload.tab);
-    if (t) close(t.key, true);
+    if (t) close(t.key, true, true);
   });
   listen<{ tab: number }>("automation-focus", (e) => {
     const t = tabs.find((t) => t.id === e.payload.tab);
@@ -458,6 +462,7 @@
   function show(key: number) {
     const t = tabs.find((t) => t.key === key);
     if (t?.detached) return reattach(key);
+    if (t?.closed) return reopen(key);
     // Brought back from Tasks, it joins the workspace in use: the strip may keep to that one.
     if (t?.background) update(key, { background: false, workspace: app.store.id });
     const p = panes.indexOf(key);
@@ -501,10 +506,44 @@
     tick().then(refocus);
   }
 
-  /** Close a tab; one still connected asks first (Settings > General), unless `force`. */
-  function close(key: number, force = false) {
+  /** The note a close leaves, with its Reopen: one at a time, so closing tab after tab doesn't pile them up. */
+  let closeNote = 0;
+  function sayClosed(text: string, run: () => void) {
+    dismiss(closeNote);
+    closeNote = toast(text, { label: _("Reopen"), run });
+  }
+
+  /** A closed tab comes back as it was, its connection and what it showed kept: the one with
+   *  `key`, or the one closed last. It joins the workspace in use, like a tab back from Tasks. */
+  function reopen(key?: number) {
+    const waiting = tabs.filter((t) => t.closed);
+    const t = key === undefined ? waiting.sort((a, b) => b.closed! - a.closed!)[0] : waiting.find((t) => t.key === key);
+    if (!t) return void toast(_("No closed tab is left to reopen."));
+    clearTimeout(t.closeTimer);
+    dismiss(closeNote);
+    Object.assign(t, { closed: undefined, closeTimer: undefined, workspace: app.store.id });
+    toPane(t.key);
+  }
+
+  /** Close a tab; one still connected asks first (Settings > General), unless `force`. It runs on
+   *  out of sight for a while (Settings › General, `close_grace`), listed under Tasks, so a close
+   *  by mistake can be taken back; `now` ends it at once, as does closing it again from there. */
+  function close(key: number, force = false, now = false) {
     const t = tabs.find((t) => t.key === key);
     if (!force && t?.alive && app.settings?.confirm_close && !coopTab(t)) return void (closing = t);
+    const grace = (app.settings?.close_grace ?? 0) * 1000;
+    if (t && !now && grace && !t.closed && !t.detached && !coopTab(t)) {
+      t.closed = Date.now() + grace;
+      // By the tab, not its key: connecting again gives it a new one.
+      t.closeTimer = setTimeout(() => close(t.key, true, true), grace);
+      unpane(key);
+      sayClosed(_("Closed {name}.", { name: titleOf(t) }), () => reopen(t.key));
+      // Its note offers Reopen: it goes when the tab does, if no later close replaced it.
+      const note = closeNote;
+      setTimeout(() => dismiss(note), grace);
+      return;
+    }
+    clearTimeout(t?.closeTimer);
     // Its view isn't here to end it: this does, and closes its window.
     if (t?.detached) invoke("close_tab", { id: t.id });
     if (t && coopTab(t)) hidden.add(coopTab(t));
@@ -531,10 +570,11 @@
     // connected is named afterwards, with a way to connect again.
     const live = gone.filter((t) => t.alive);
     for (const t of gone) close(t.key, true);
+    // Reopen brings back the ones still running on; with no time kept for that, new connections.
     if (live.length)
-      toast(
+      sayClosed(
         live.length === 1 ? _("Closed {name}, which was still connected.", { name: titleOf(live[0]) }) : _("Closed {n} tabs that were still connected.", { n: live.length }),
-        { label: _("Reopen"), run: () => live.forEach((t) => open(t.session)) },
+        () => live.forEach((t) => (tabs.includes(t) && t.closed ? reopen(t.key) : open(t.session))),
       );
   }
 
@@ -593,6 +633,14 @@
   // ---- background tasks: a tab off the strip and the panes, still running, listed under Tasks
   // and brought back into a tab from there (or the palette). One that ends there stays, to be read.
   let showTasks = $state<{ x: number; y: number } | null>(null);
+  /** The time, each second while Tasks is open with a closed tab in it: its seconds left count down. */
+  let clock = $state(Date.now());
+  $effect(() => {
+    if (!showTasks || !tasks.some((t) => t.closed)) return;
+    clock = Date.now();
+    const timer = setInterval(() => (clock = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
   function toBackground(key: number) {
     const t = tabs.find((t) => t.key === key);
     if (!t) return;
@@ -930,7 +978,6 @@
     addEventListener("pointerup", end);
     addEventListener("pointercancel", end);
   }
-  const gap = $derived(panes.length === 1 ? 0 : 3);
   // The focused pane's tab stays in view in the strip (it scrolls when the tabs don't fit).
   $effect(() => {
     void panes[focus];
@@ -940,7 +987,8 @@
 
   const place = (pane: number) => {
     const [l, t, w, h] = rect(pane);
-    return `left: calc(${l}% + ${gap}px); top: calc(${t}% + ${gap}px); width: calc(${w}% - ${2 * gap}px); height: calc(${h}% - ${2 * gap}px)`;
+    // Half the panels' gap on every side (`--half`, `.panes`): a whole one between two panes.
+    return `left: calc(${l}% + var(--half)); top: calc(${t}% + var(--half)); width: calc(${w}% - 2 * var(--half)); height: calc(${h}% - 2 * var(--half))`;
   };
 
   // ---- dialogs ----
@@ -1241,6 +1289,13 @@
         break;
       case "close-tab":
         if (t) close(t.key);
+        break;
+      case "reopen-tab":
+        reopen();
+        break;
+      case "prev-workspace":
+      case "next-workspace":
+        stepWorkspace(id === "next-workspace" ? 1 : -1).catch((e) => (app.status = String(e)));
         break;
       case "reconnect":
         if (t && !coopTab(t)) reconnect(t.key);
@@ -1848,7 +1903,7 @@
         </div>
       </header>
 
-      <div class="panes" class:split={strip.length && panes.length > 1} class:broadcasting class:sizing class:steady={app.settings?.focus_animated === false}>
+      <div class="panes" class:broadcasting class:sizing class:steady={app.settings?.focus_animated === false}>
         {#if !strip.length}
           {@const link = /^https?:\/\//.test(app.settings?.logo_link ?? "") ? app.settings!.logo_link : ""}
           <div class="dashboard" out:fade={{ duration: arriving && !still ? LEAVE : 0, easing: cubicIn }} onoutroend={() => arriving && (arriving.clear = true)}>
@@ -1943,7 +1998,7 @@
                     onmeta={(m: Meta) => update(t.key, { alive: m.alive })}
                     onconnected={(connected) => update(t.key, { connected })}
                     onfocus={() => (focus = pane)}
-                    onexit={() => close(t.key, true)}
+                    onexit={() => close(t.key, true, true)}
                   />
                 {:else}
                   <Terminal
@@ -1958,7 +2013,7 @@
                     onid={() => {}}
                     onmeta={(m) => metaOf(t, m)}
                     onfocus={() => (focus = pane)}
-                    onexit={() => close(t.key, true)}
+                    onexit={() => close(t.key, true, true)}
                   />
                 {/if}
               {:else if isDesktop(t.session.kind)}
@@ -1972,7 +2027,7 @@
                   onmeta={(m: Meta) => update(t.key, { alive: m.alive })}
                   onconnected={(connected) => update(t.key, { connected })}
                   onfocus={() => (focus = pane)}
-                  onexit={() => close(t.key, true)}
+                  onexit={() => close(t.key, true, true)}
                 />
               {:else if t.session.kind.type === "browser" || t.session.kind.type === "kvm"}
                 <Web
@@ -1996,7 +2051,7 @@
                   onid={(id) => started(t.key, id)}
                   onmeta={(m) => metaOf(t, m)}
                   onfocus={() => (focus = pane)}
-                  onexit={(ended) => !(ended && t.background) && close(t.key, true)}
+                  onexit={(ended) => !(ended && t.background) && close(t.key, true, true)}
                   onzoom={(scope, by) => (scope === "tab" ? zoom(by, t) : fontStep(by))}
                 />
               {/if}
@@ -2189,9 +2244,12 @@
         <div class="row task" style:--kind={look.color}>
           <button class="grow" title={_("Bring back into a tab")} onclick={() => show(t.key)}>
             <SessionIcon icon={look.icon} size={15} /><span class="grow title">{titleOf(t)}</span>
-            <span class="weak">{t.detached ? _("in its own window") : t.alive ? _("running") : _("done")}</span>
+            <span class="weak">
+              {t.closed ? _("closed, ends in {n} s", { n: Math.max(0, Math.ceil((t.closed - clock) / 1000)) }) : t.detached ? _("in its own window") : t.alive ? _("running") : _("done")}
+            </span>
           </button>
-          <button class="icon-only" title={_("Close")} aria-label={_("Close")} onclick={() => close(t.key)}><Icon name="x" size={15} /></button>
+          <!-- a closed one was asked about already: this ends it now -->
+          <button class="icon-only" title={_("Close")} aria-label={_("Close")} onclick={() => close(t.key, !!t.closed)}><Icon name="x" size={15} /></button>
         </div>
       {/each}
     </div>
@@ -2423,8 +2481,9 @@
 </div>
 
 <style>
-  /* Rounded panels floating on the window, like a modern code editor: the sidebar, the tabs with
-     their panes, and the file panel. The activity bar sits on the window itself, beside them, as the
+  /* Rounded panels floating on the window, like a modern code editor: the sidebar, the tab bar,
+     each pane under it, and the file panel, the window's dark showing between them. Nothing boxes
+     the tab bar and its panes in. The activity bar sits on the window itself, beside them, as the
      title bar does above. The splitter is the gap between the sidebar and the tabs. */
   .app {
     height: 100%;
@@ -2432,7 +2491,7 @@
     padding: 0 var(--panel-gap) var(--panel-gap); /* the title bar is the room above */
   }
   .rack,
-  .center,
+  .strip,
   .files {
     border: 1px solid var(--line);
     border-radius: var(--r-window);
@@ -2743,16 +2802,16 @@
     display: flex;
     flex-direction: column;
   }
-  /* editor-style tab bar: flat 34px tabs split by lines; the active one joins its pane */
+  /* editor-style tab bar, a panel of its own over the panes: flat 34px tabs split by lines, inside
+     its 1px edge */
   .strip {
     position: relative;
     display: flex;
     align-items: stretch;
     gap: 8px;
-    height: var(--bar);
+    height: calc(var(--bar) + 2px);
     flex: none;
     background: rgba(var(--panel-rgb), var(--chrome-alpha));
-    box-shadow: inset 0 -1px var(--line);
   }
   /* the tabs and the arrows over their ends. At an end with tabs past it the tabs are hidden under
      the arrow (`--edge`, its width) and fade in over `--fade` after it; a tab scrolled into view
@@ -2794,7 +2853,7 @@
     position: absolute;
     z-index: 1;
     top: 0;
-    bottom: 1px; /* clear of the strip's bottom line */
+    bottom: 0;
     /* over the fade too, which shows a tab's X: a click there goes this way, it closes nothing */
     width: calc(var(--edge) + var(--fade));
     padding: 0;
@@ -2838,7 +2897,6 @@
     padding: 0 5px 0 5px;
     color: var(--weak);
     border-inline-end: 1px solid var(--line);
-    box-shadow: inset 0 -1px var(--line);
     flex: none;
   }
   /* the connector: a line on top in the tab's mark (its own, its session's or folder's), else
@@ -2859,7 +2917,6 @@
   /* over the strip, so only while the window is solid: see-through, it would be a third layer */
   .tab.active {
     background: rgba(var(--bg-rgb), var(--solid));
-    box-shadow: none;
     color: var(--fg);
   }
   .tab.visible::before {
@@ -2939,23 +2996,22 @@
   }
 
   /* ---- panes ---- */
+  /* Each pane is a panel of its own, floating like the tab bar above it, the window's dark
+     between them. A pane keeps half the gap clear on every side (`place`), so two panes stand a
+     whole gap apart; the area reaches half a gap out past the tab bar's sides and the window's
+     foot, and starts half a gap under the bar, so the outer panes line up with it. */
   .panes {
+    --half: calc(var(--panel-gap) / 2);
     position: relative;
     flex: 1;
     min-height: 0;
-  }
-  /* split: each pane a panel of its own, with the window's dark showing between them */
-  .split .view {
-    border: 1px solid var(--line);
-  }
-  .split :is(.view, .pane) {
-    border-radius: var(--r-menu);
+    margin: var(--half) calc(-1 * var(--half)) calc(-1 * var(--half));
   }
   .pane {
     position: absolute;
     display: grid;
     place-items: center;
-    border-radius: var(--r-control);
+    border-radius: var(--r-window);
   }
   .pane.empty {
     border: 1px dashed var(--line);
@@ -2967,14 +3023,11 @@
     position: absolute;
     z-index: 2;
     pointer-events: none;
-    border-radius: var(--r-control);
+    border-radius: var(--r-window);
     outline: 2px solid var(--gold-fill);
     transition-property: left, top, width, height;
     transition-duration: var(--glide);
     transition-timing-function: var(--ease-out);
-  }
-  .split .ring {
-    border-radius: var(--r-menu);
   }
   /* it follows a dragged edge at once, and never glides when set to Static (Settings › Appearance) */
   :is(.sizing, .steady) .ring {
@@ -2999,13 +3052,13 @@
   .sizer.rows {
     left: 0;
     right: 0;
-    height: 6px;
-    margin-top: -3px;
+    height: var(--panel-gap);
+    margin-top: calc(-1 * var(--half));
     cursor: row-resize;
   }
   .sizer.cols {
-    width: 6px;
-    margin-left: -3px;
+    width: var(--panel-gap);
+    margin-left: calc(-1 * var(--half));
     cursor: col-resize;
   }
   .sizer:hover {
@@ -3043,7 +3096,8 @@
     z-index: 1;
     display: flex;
     flex-direction: column;
-    border-radius: var(--r-control);
+    border: 1px solid var(--line);
+    border-radius: var(--r-window);
     overflow: hidden;
   }
   .handle {
@@ -3063,7 +3117,7 @@
     display: grid;
     place-items: center;
     border: 2px dashed var(--line);
-    border-radius: var(--r-control);
+    border-radius: var(--r-window);
     background: rgba(var(--bg-rgb), 0.55);
     color: var(--weak);
     transition: background var(--quick), border-color var(--quick);
@@ -3118,7 +3172,9 @@
   /* The welcome sits on the golden section: the room above it and below it go 1 : φ. */
   .dashboard {
     position: absolute;
-    inset: 0;
+    inset: var(--half);
+    border: 1px solid var(--line);
+    border-radius: var(--r-window);
     background: rgba(var(--bg-rgb), var(--chrome-alpha));
     overflow: auto;
     display: flex;

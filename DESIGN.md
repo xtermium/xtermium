@@ -568,18 +568,26 @@ them room. Dialogs, the palette and the lock screen start under the bar, so the 
 be moved, minimized and closed. There is no full-screen mode.
 
 Every control in the bar is as tall as the field (`--control`), so the row shares one top and
-bottom edge, centred in the bar. The sidebar has no header: its list starts 5px inside its panel's
-edge, so the first row's middle sits within half a pixel of the tab strip's middle beside it. With the sidebar
-hidden, a message waits behind a button on the activity bar that shows it. Finding a session is
-the palette's job (it searches names, addresses, folders and folder tags).
+bottom edge, centred in the bar. The sidebar's head is one row, 5px inside its panel's edge: a
+search field (`--control` high, the title bar field's second layer, a 15px glass inside it, an
+amber edge while it has the keyboard) that narrows the tree as you type, and at its end a
+vertical three-dot button for the order's menu (Default order, Sort by name, Sort by date, the
+one in use ticked; the button is amber while the tree is sorted). The head's middle sits level
+with the tab strip's beside it. The empty sidebar has no head. Session and folder names are in
+`--t-side` (Settings › Appearance › Sidebar text size, 10 to 20px, 13 by default), their rows
+`max(--row, --t-side × φ)` high. With the sidebar
+hidden, a message waits behind a button on the activity bar that shows it. The palette still
+finds sessions from anywhere (names, addresses, folders and folder tags).
 
 Under the bar the window is padded by the panels' gap (`--panel-gap`, 8px) and holds, in a row, the activity bar
-(26px, as wide as its buttons and the mark above them, then the panels' gap), and three floating panels: the session
-rack (resizable; the activity bar's Sessions shows and hides it), the center (a 34px tab strip
-over the panes), and the file panel (340px). The splitter between rack and
-center is the gap itself.
-Split panes are each their own panel (5px corners, 1px hairline) with the window's dark showing
-between them. Pane sizers are 6px hit areas centred on that gap, amber-tinted on hover.
+(26px, as wide as its buttons and the mark above them, then the panels' gap), and the floating panels: the session
+rack (resizable; the activity bar's Sessions shows and hides it), the tab strip (34px inside its
+1px edge), every pane under it, and the file panel (340px). Nothing boxes the strip and its panes
+in: the strip is a panel, and each pane is a panel of its own (`--r-window` corners, 1px
+hairline), one or many, the panels' gap between them and under the strip, with the window's dark
+showing through. The start screen is such a panel too. The splitter between the rack and the
+tabs is the gap itself. Pane sizers are hit areas as wide as that gap and centred on it,
+amber-tinted on hover.
 
 Spacing is the Fibonacci scale only: 1 2 3 5 8 13 21 34px (55 and 89 are allowed but unused).
 Padding pairs keep both values on the scale, the horizontal at least the vertical, usually

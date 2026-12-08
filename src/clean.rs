@@ -392,12 +392,21 @@ impl Settings {
         self.sync_token = host(&self.sync_token);
         self.sync_email = host(&self.sync_email);
         self.sidebar_width = self.sidebar_width.clamp(180, 640);
-        let mut seen = std::collections::HashSet::new();
-        self.open_folders.retain_mut(|f| {
-            *f = folder(f);
-            !f.is_empty() && seen.insert(f.clone())
-        });
-        self.open_folders.truncate(1000);
+        self.sidebar_font_size = self.sidebar_font_size.clamp(10, 20);
+        self.close_grace = self.close_grace.min(120);
+        // Both are kept by workspace id (32 hex digits).
+        let id = |k: &String| !k.is_empty() && k.len() <= 64 && k.bytes().all(|b| b.is_ascii_hexdigit());
+        self.sidebar_sort.retain(|k, v| id(k) && matches!(v.as_str(), "name" | "date"));
+        self.open_in.retain(|k, _| id(k));
+        for open in self.open_in.values_mut() {
+            let mut seen = std::collections::HashSet::new();
+            open.retain_mut(|f| {
+                *f = folder(f);
+                !f.is_empty() && seen.insert(f.clone())
+            });
+            open.truncate(1000);
+        }
+        self.open_in.retain(|_, open| !open.is_empty());
         self.quiet_hints.retain(|h| !h.is_empty() && h.len() < 64 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
         self.quiet_hints.truncate(100);
         self.language.retain(|c| c.is_ascii_alphanumeric() || c == '-');

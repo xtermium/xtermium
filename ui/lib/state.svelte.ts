@@ -182,6 +182,14 @@ export async function lastWorkspace() {
   await workspaceOp({ op: "switch", name: to.name });
 }
 
+/** To the workspace after this one in the picker's order (`by` 1) or before it (-1), around the ends. */
+export async function stepWorkspace(by: number) {
+  const list = app.workspaceList;
+  if (list.length < 2) return void (app.status = _("There is no other workspace to switch to."));
+  const at = list.findIndex((w) => w.id === app.store.id);
+  await workspaceOp({ op: "switch", name: list[(at + by + list.length) % list.length].name });
+}
+
 /** Takes a workspace switch's (or sync's) answer: the workspaces and the data of the one in use. */
 export function useWorkspaces(w: Workspaces) {
   if (app.store.id && w.store.id !== app.store.id) before = app.store.id;
@@ -471,10 +479,12 @@ export function guideDone(id: string) {
   const s = app.settings;
   if (s?.guide && !s.guide_done.includes(id)) s.guide_done.push(id);
 }
+/** Returns the note's id, for `dismiss` to take it away early. */
 export function toast(text: string, action?: ToastAction) {
   const id = ++toastId;
   toasts.push({ id, text, action });
   setTimeout(() => dismiss(id), action ? 8000 : 2400);
+  return id;
 }
 export function dismiss(id: number) {
   const at = toasts.findIndex((t) => t.id === id);

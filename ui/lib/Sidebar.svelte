@@ -1,7 +1,9 @@
 <script lang="ts">
   // Sessions: a folder tree. Double-click opens (one click, if set), right-click for more.
-  // Folders can be renamed, tagged, coloured, exported and deleted. Finding a session is the
-  // command palette's job (the title bar's search). The list is one stop for Tab; arrow keys walk it.
+  // Folders can be renamed, tagged, coloured, exported and deleted. The field on top narrows the
+  // tree to the sessions that match (the command palette searches everything else too), and the
+  // menu beside it orders it: as dragged, by name or by date, kept per workspace. The list is
+  // one stop for Tab; arrow keys walk it.
   // Sessions with a tab open have a dot on their icon. Ctrl+click (Cmd on macOS) and Shift+click
   // pick several sessions and folders, to drag, colour, delete or move to another workspace together.
   import { tick, untrack } from "svelte";
@@ -93,10 +95,44 @@
     current?: string;
   } = $props();
 
-  /** `path`: `/`-separated like a session's folder; `count`: sessions in it and below. */
-  type Node = { path: string; children: Map<string, Node>; items: number[]; count: number };
-  /** Open folders; they come back next time (Settings > General). */
-  let open = $state<Record<string, boolean>>(Object.fromEntries((app.settings?.remember_folders ? app.settings.open_folders : []).map((p) => [p, true])));
+  /** `path`: `/`-separated like a session's folder; `count`: sessions in it and below; `latest`:
+   *  when the newest of those was last changed. */
+  type Node = { path: string; children: Map<string, Node>; items: number[]; count: number; latest: number };
+  /** The workspace's open folders as they were left (Settings > General): each workspace has its own. */
+  const kept = (id: string) => Object.fromEntries((app.settings?.remember_folders ? (app.settings.open_in[id] ?? []) : []).map((p) => [p, true]));
+  /** The workspace `open` is of: its folders are loaded before they are stored again. */
+  let openOf = app.store.id;
+  /** Open folders; they come back next time. */
+  let open = $state<Record<string, boolean>>(kept(openOf));
+  // Another workspace shows: its own folders open, before the tree is drawn.
+  $effect.pre(() => {
+    const id = app.store.id;
+    if (id !== openOf) untrack(() => ([open, openOf, query] = [kept(id), id, ""]));
+  });
+
+  // ---- the field on top: the tree narrows to the sessions that have every word typed, in their
+  // name, address, folder or folders' tags; their folders show open while it does ----
+  let query = $state("");
+  const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
+  const matches = (s: Session) => {
+    const tags = s.folder.split("/").flatMap((_, i, p) => tagsOf(p.slice(0, i + 1).join("/")));
+    const text = [s.name, host(s.kind), s.folder, ...tags].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
+  /** A folder shows open: opened by hand, or holding what the search found. */
+  const isOpen = (p: string) => !!open[p] || words.length > 0;
+
+  // ---- the order: as dragged (none), by name, or by date, the last changed first; each workspace
+  // keeps its own (Settings `sidebar_sort`), on this computer ----
+  const order = $derived(app.settings?.sidebar_sort[app.store.id] ?? "");
+  let sortMenu = $state<{ x: number; y: number } | null>(null);
+  function sortBy(by: "" | "name" | "date") {
+    const s = app.settings;
+    if (!s) return;
+    if (by) s.sidebar_sort[app.store.id] = by;
+    else delete s.sidebar_sort[app.store.id];
+  }
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
   /** `root`: the empty space around the sessions; `many`: on one of several picked rows. */
   let menu = $state<{ x: number; y: number; i?: number; folder?: string; root?: boolean; many?: boolean } | null>(null);
   let list: HTMLDivElement;
@@ -109,35 +145,57 @@
   $effect(() => {
     const s = app.settings;
     if (!s) return;
+    const id = app.store.id;
+    if (id !== openOf) return;
     const list = s.remember_folders ? Object.keys(open).filter((p) => open[p] && folders.has(p)).sort() : [];
-    if (JSON.stringify(list) !== JSON.stringify(s.open_folders)) s.open_folders = list;
+    if (JSON.stringify(list) === JSON.stringify(s.open_in[id] ?? [])) return;
+    if (list.length) s.open_in[id] = list;
+    else delete s.open_in[id];
   });
   const tagsOf = (path: string) => folderOf(path)?.tags ?? [];
   /** Sibling folders: the ones dragged into place first, in that order, then the rest by name. */
   const rank = (p: string) => folderOf(p)?.order || Infinity;
-  const byOrder = (a: string, b: string) => rank(a) - rank(b) || nameOf(a).localeCompare(nameOf(b));
+  const byOrder = (a: Node, b: Node) => rank(a.path) - rank(b.path) || nameOf(a.path).localeCompare(nameOf(b.path));
 
   const tree = $derived.by(() => {
-    const root: Node = { path: "", children: new Map(), items: [], count: 0 };
-    const walk = (folder: string, count: boolean) => {
+    const root: Node = { path: "", children: new Map(), items: [], count: 0, latest: 0 };
+    /** The node of `folder`, made on the way; a session there (`at`: when it last changed) counts in each level. */
+    const walk = (folder: string, at?: number) => {
       let n = root;
-      if (count) n.count++;
+      const count = () => at !== undefined && (n.count++, (n.latest = Math.max(n.latest, at)));
+      count();
       for (const part of folder.split("/").filter(Boolean)) {
         const path = n.path ? `${n.path}/${part}` : part;
-        if (!n.children.has(part)) n.children.set(part, { path, children: new Map(), items: [], count: 0 });
+        if (!n.children.has(part)) n.children.set(part, { path, children: new Map(), items: [], count: 0, latest: 0 });
         n = n.children.get(part)!;
-        if (count) n.count++;
+        count();
       }
       return n;
     };
-    app.store.folder.forEach((f) => walk(f.path, false));
-    app.store.session.forEach((s, i) => walk(s.folder, true).items.push(i));
+    // A search shows what it found and the folders that hold it, no empty ones.
+    if (!words.length) app.store.folder.forEach((f) => walk(f.path));
+    app.store.session.forEach((s, i) => (!words.length || matches(s)) && walk(s.folder, s.modified ?? 0).items.push(i));
+    const list = app.store.session;
+    const folders = { "": byOrder, name: (a: Node, b: Node) => byName(nameOf(a.path), nameOf(b.path)), date: (a: Node, b: Node) => b.latest - a.latest || byName(nameOf(a.path), nameOf(b.path)) }[order];
+    // Sessions never dated (from before dates were kept) come last, in the order they are stored.
+    const items = { "": null, name: (a: number, b: number) => byName(list[a].name, list[b].name), date: (a: number, b: number) => (list[b].modified ?? 0) - (list[a].modified ?? 0) }[order];
     const sort = (n: Node): Node => ({
       ...n,
-      children: new Map([...n.children].sort(([, a], [, b]) => byOrder(a.path, b.path)).map(([k, v]) => [k, sort(v)])),
+      items: items ? [...n.items].sort(items) : n.items,
+      children: new Map([...n.children].sort(([, a], [, b]) => folders(a, b)).map(([k, v]) => [k, sort(v)])),
     });
     return sort(root);
   });
+  /** The first session as the tree shows it, folders before sessions at each level: a search's
+   *  first hit, which Enter opens. */
+  const firstOf = (n: Node): number | undefined => {
+    for (const child of n.children.values()) {
+      const i = firstOf(child);
+      if (i !== undefined) return i;
+    }
+    return n.items[0];
+  };
+  const hit = $derived(words.length ? firstOf(tree) : undefined);
 
   /** Deletes one session at once (it was picked by name from its menu), with Undo for a while. */
   function remove(i: number) {
@@ -359,6 +417,9 @@
   let drag = $state<{ i: number; folder: string | null; row?: number; after?: boolean } | null>(null);
   /** The folder being dragged, and the folder it would go into or next to ("": the top level). */
   let fdrag = $state<{ p: string; to?: string; where?: "before" | "after" | "into" } | null>(null);
+  /** The tree isn't in the order things were dragged into (sorted, or a search's hits): a drag
+   *  still moves into a folder, but puts nothing between two rows. */
+  const placed = $derived(!!order || words.length > 0);
   /** A drag just ended: the click that follows doesn't open the session or folder. */
   let dragged = false;
 
@@ -398,7 +459,8 @@
         const dir = under?.closest<HTMLElement>("[data-folder]");
         if (row) {
           const [j, r] = [Number(row.dataset.session), row.getBoundingClientRect()];
-          drag = { i, folder: app.store.session[j].folder, row: j, after: m.clientY > r.top + r.height / 2 };
+          // Sorted, or narrowed by a search, a place among the rows means nothing: into its folder.
+          drag = placed ? { i, folder: app.store.session[j].folder } : { i, folder: app.store.session[j].folder, row: j, after: m.clientY > r.top + r.height / 2 };
         } else drag = { i, folder: dir ? dir.dataset.folder! : under?.closest(".list") ? "" : null };
       },
       (dropped) => {
@@ -422,7 +484,7 @@
         if (to === null || inside(to, p)) return void (fdrag = { p });
         const r = dir?.getBoundingClientRect();
         const y = r ? (m.clientY - r.top) / r.height : 0.5;
-        const where = y < 0.3 ? "before" : y > 0.7 ? "after" : "into";
+        const where = placed || !dir ? "into" : y < 0.3 ? "before" : y > 0.7 ? "after" : "into";
         fdrag = where === "into" && to === parentOf(p) ? { p } : { p, to, where };
       },
       (dropped) => {
@@ -452,7 +514,7 @@
 
   /** Puts folder `p` before or after its sibling `to`, numbering all the siblings to keep the order. */
   function reorder(p: string, to: string, after: boolean) {
-    const siblings = [...folders].filter((f) => f !== p && parentOf(f) === parentOf(p)).sort(byOrder);
+    const siblings = [...folders].filter((f) => f !== p && parentOf(f) === parentOf(p)).sort((a, b) => rank(a) - rank(b) || nameOf(a).localeCompare(nameOf(b)));
     siblings.splice(siblings.indexOf(to) + (after ? 1 : 0), 0, p);
     siblings.forEach((path, i) => {
       const f = folderOf(path);
@@ -532,7 +594,7 @@
   };
 </script>
 
-<svelte:window onclick={() => (menu = null)} />
+<svelte:window onclick={() => ([menu, sortMenu] = [null, null])} />
 
 {#snippet row(i: number)}
   {@const s = app.store.session[i]}
@@ -548,6 +610,7 @@
     class:current={current === sessionId(s)}
     class:chosen={chosen.has("s" + i)}
     class:arrived={arrived.includes(sessionId(s))}
+    class:hit={hit === i}
     data-session={i}
     tabindex="-1"
     title={details(s, on)}
@@ -564,7 +627,7 @@
   {#each n.children as [name, child] (name)}
     {@const p = child.path}
     {@const tags = tagsOf(p)}
-    {@const icon = folderOf(p)?.icon || (open[p] ? "folder-open" : "folder")}
+    {@const icon = folderOf(p)?.icon || (isOpen(p) ? "folder-open" : "folder")}
     {@const tint = folderColor(p)}
     <!-- a folder has no kind: its icon wears its mark, its lightness held like a marked name's (app.css `.tinted`) -->
     {@const iconTint = tint && `oklab(from ${tint} clamp(var(--tint-lo), l, var(--tint-hi)) a b)`}
@@ -576,7 +639,7 @@
       class:chosen={chosen.has("f" + p)}
       data-folder={p}
       tabindex="-1"
-      aria-expanded={!!open[p]}
+      aria-expanded={isOpen(p)}
       aria-label={tags.length
         ? _("{folder}: {n} sessions, tagged {tags}", { folder: p.split("/").pop()!, n: child.count, tags: tags.join(", ") })
         : _("{folder}: {n} sessions", { folder: p.split("/").pop()!, n: child.count })}
@@ -585,20 +648,53 @@
       onclick={(e) => !dragged && !choose(e, "f" + p) && (open[p] = !open[p])}
       oncontextmenu={(e) => contextMenu(e, { folder: p })}
     >
-      <span class="caret" class:down={open[p]}><Icon name="chevron-right" size={14} /></span><SessionIcon {icon} color={iconTint} still={folderOf(p)?.still} /><span class="name grow" class:tinted={!!tint} style:--tint={tint || null}>{name}</span>
+      <span class="caret" class:down={isOpen(p)}><Icon name="chevron-right" size={14} /></span><SessionIcon {icon} color={iconTint} still={folderOf(p)?.still} /><span class="name grow" class:tinted={!!tint} style:--tint={tint || null}>{name}</span>
       {#each tags.slice(0, 2) as t (t)}<span class="tag">{t}</span>{/each}
       {#if tags.length > 2}<span class="tag">+{tags.length - 2}</span>{/if}
       <span class="count">{child.count}</span>
     </button>
-    {#if open[p]}
+    {#if isOpen(p)}
       <div class="indent">{@render folder(child)}</div>
     {/if}
   {/each}
   {#each n.items as i (i)}{@render row(i)}{/each}
 {/snippet}
 
-<nav>
-  <!-- No head: the activity bar beside the list names the place and starts with New session. -->
+<nav style:--t-side="{app.settings?.sidebar_font_size ?? 13}px">
+  <!-- The head: a field that narrows the tree as you type, and the order's menu at its end. It
+       comes with the first session or folder: the empty sidebar says what goes here instead. -->
+  {#if app.store.session.length || app.store.folder.length}
+    <div class="head">
+      <label class="search">
+        <Icon name="search" size={15} />
+        <input
+          type="search"
+          bind:value={query}
+          placeholder={_("Search sessions")}
+          aria-label={_("Search sessions")}
+          onkeydown={(e) => {
+            // Enter opens the first hit (its row is lit); Down steps into the list.
+            if (e.key === "Enter" && hit !== undefined) (e.preventDefault(), onopen(app.store.session[hit]));
+            else if (e.key === "ArrowDown") (e.preventDefault(), rows()[0]?.focus());
+            else if (e.key === "Escape" && query) (e.stopPropagation(), (query = ""));
+          }}
+        />
+      </label>
+      <button
+        class="flat icon-only"
+        class:on={!!order}
+        title={order === "name" ? _("Order: by name") : order === "date" ? _("Order: by date") : _("Order")}
+        aria-label={_("Order")}
+        aria-haspopup="menu"
+        aria-expanded={!!sortMenu}
+        onclick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          [menu, sortMenu] = [null, sortMenu ? null : { x: document.documentElement.dir === "rtl" ? r.left : r.right, y: r.bottom + 3 }];
+        }}><Icon name="dots-vertical-rounded" /></button
+      >
+    </div>
+  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
   <div
     class="list"
@@ -614,7 +710,9 @@
     {@render folder(tree)}
     <!-- Nothing saved, not even a folder: say what goes here and how to fill it, rather than leave
          a blank column. It goes once the first session or folder is there. -->
-    {#if !tree.children.size && !tree.items.length}
+    {#if words.length && !tree.count}
+      <p class="none weak">{_("No session matches.")}</p>
+    {:else if !tree.children.size && !tree.items.length}
       <div class="empty">
         <p class="what">{_("No saved sessions yet")}</p>
         <p class="weak">{_("Servers, desktops and websites you save wait here, in folders, one click from a tab.")}</p>
@@ -624,6 +722,15 @@
     {/if}
   </div>
 </nav>
+
+{#if sortMenu}
+  <!-- the order in use is ticked; the first is the order rows were dragged into -->
+  <div class="menu" {@attach menuAt(() => (sortMenu = null), sortMenu.x, sortMenu.y)}>
+    {#each [["", N_("Default order")], ["name", N_("Sort by name")], ["date", N_("Sort by date")]] as const as [by, label] (by)}
+      <button role="menuitemradio" aria-checked={order === by} onclick={() => sortBy(by)}>{#if order === by}<Icon name="check" />{/if}{_(label)}</button>
+    {/each}
+  </div>
+{/if}
 
 {#if menu?.many}
   {@const p = picked()}
@@ -759,6 +866,53 @@
     flex-direction: column;
     padding-block-end: 5px;
   }
+  /* the head: the search field and the order's button, one control high, inside the panel's 5px */
+  .head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 5px 5px 0;
+  }
+  /* one quiet field, its glass inside it: the second layer over the panel, as the title bar's is */
+  .search {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+    height: var(--control);
+    padding: 0 8px;
+    border: 1px solid var(--field-line);
+    border-radius: var(--r-control);
+    background: rgba(var(--deep-rgb), var(--chrome-alpha));
+    color: var(--weak);
+  }
+  .search:focus-within {
+    border-color: var(--gold);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    outline: none;
+    box-shadow: none;
+  }
+  .head button {
+    flex: none;
+    color: var(--weak);
+  }
+  .head button.on {
+    color: var(--gold);
+  }
+  .none {
+    margin: 0;
+    padding: 8px 13px;
+    font-size: var(--t-s);
+  }
   .list {
     flex: 1;
     overflow: auto;
@@ -801,7 +955,9 @@
   .item {
     flex: none;
     justify-content: flex-start;
-    min-height: var(--row);
+    /* the names in the size set in Settings › Appearance, the row as tall as it needs (21px at 13) */
+    font-size: var(--t-side);
+    min-height: max(var(--row), calc(var(--t-side) * var(--phi)));
     padding: 0 5px;
     padding-inline-start: var(--lead);
     gap: var(--gap);
@@ -845,6 +1001,10 @@
   }
   .item.chosen {
     background: var(--gold-soft);
+  }
+  /* a search's first hit, the one Enter opens */
+  .item.hit {
+    background: var(--raised);
   }
   /* a new session's row as it is first seen: the picked rows' amber wash swells and ebbs twice
      (App.svelte clears `arrived` after); under reduced motion the wash just shows while it lasts */

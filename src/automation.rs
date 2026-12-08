@@ -369,7 +369,11 @@ async fn asked(app: &App, handle: &AppHandle, event: &str, mut payload: Value) -
 /// Stores the sessions and has the window show them.
 fn store_changed(app: &App, handle: &AppHandle, mut store: crate::config::Store) -> Result<(), String> {
     store.sanitize();
-    *app.store.lock().unwrap() = store;
+    {
+        let mut held = app.store.lock().unwrap();
+        store.stamp(&held, crate::config::now_ms());
+        *held = store;
+    }
     app.save_store()?;
     let _ = handle.emit_to("main", "store", &*app.store.lock().unwrap());
     Ok(())
