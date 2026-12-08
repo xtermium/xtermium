@@ -19,7 +19,7 @@
 
 use crate::{App, Tab, rdp, sync, term, web};
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayProtocolVersion, RelayUrl, SecretKey, TransportAddr};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::SocketAddr;
@@ -308,10 +308,14 @@ impl Node {
         }
     }
 
-    fn addr(&self) -> Res<EndpointAddr> {
-        let id: EndpointId = self.id.parse().map_err(|_| "The ring's address isn't valid.".to_string())?;
+    /// The address to dial, through `ours` or no relay: iroh connects to whatever relay an address
+    /// names, so a node that names another one is refused.
+    fn addr(&self, ours: &RelayUrl) -> Res<EndpointAddr> {
+        let bad = || "The ring's address isn't valid.".to_string();
+        let id: EndpointId = self.id.parse().map_err(|_| bad())?;
         let mut a = EndpointAddr::new(id);
-        if let Some(u) = self.relay.as_ref().and_then(|r| r.parse::<RelayUrl>().ok()) {
+        if let Some(r) = &self.relay {
+            let u = r.parse::<RelayUrl>().ok().filter(|u| u == ours).ok_or_else(bad)?;
             a = a.with_relay_url(u);
         }
         Ok(a.with_addrs(self.addrs.iter().filter_map(|s| s.parse::<SocketAddr>().ok()).map(TransportAddr::Ip)))
@@ -462,9 +466,12 @@ fn relay() -> Res<RelayMode> {
 }
 
 fn relay_of(named: Option<String>) -> Res<RelayMode> {
+    Ok(RelayMode::custom([relay_url(named)?]))
+}
+
+fn relay_url(named: Option<String>) -> Res<RelayUrl> {
     let url = named.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_RELAY.into());
-    let url: RelayUrl = url.trim().parse().map_err(|_| "XTERMIUM_COOP_RELAY isn't a web address.".to_string())?;
-    Ok(RelayMode::custom([url]))
+    url.trim().parse().map_err(|_| "XTERMIUM_COOP_RELAY isn't a web address.".to_string())
 }
 
 /// Tells the server the key this ring will use, before it is bound: the relay lets an endpoint in
@@ -477,7 +484,11 @@ async fn register(handle: &AppHandle, key: &SecretKey) -> Res<()> {
 /// An endpoint with `key`, a key of its own for this ring, no discovery of any kind, and `mode`
 /// for relays. Only the owner listens; a viewer refuses everything that dials it.
 async fn bind(key: SecretKey, mode: RelayMode, listen: bool) -> Res<Endpoint> {
-    let mut b = Endpoint::builder(presets::Minimal).secret_key(key).relay_mode(mode);
+    // The newest relay protocol only: it ties the handshake to the relay's address (GHSA-6c8f-xpqm-ff3v).
+    let mut b = Endpoint::builder(presets::Minimal)
+        .secret_key(key)
+        .relay_mode(mode)
+        .min_relay_protocol_version(RelayProtocolVersion::V3);
     if listen {
         b = b.alpns(vec![ALPN.to_vec()]);
     }
@@ -1712,7 +1723,7 @@ impl Ring {
         if self.st().me.id.is_empty() {
             return Err("xtermium couldn't tell which of the ring's people you are.".into());
         }
-        let addr = owner.node.as_ref().ok_or_else(unreachable)?.addr()?;
+        let addr = owner.node.as_ref().ok_or_else(unreachable)?.addr(&relay_url(std::env::var("XTERMIUM_COOP_RELAY").ok())?)?;
         for _ in 0..3 {
             if let Ok(Ok(conn)) =
                 tokio::time::timeout(Duration::from_secs(15), self.ep.connect(addr.clone(), ALPN)).await
@@ -2786,11 +2797,28 @@ mod tests {
         assert_eq!((n.relay.as_deref(), n.addrs.len()), (None, 2));
         let json = serde_json::to_value(&n).unwrap();
         assert_eq!(json["relay"], serde_json::Value::Null);
-        assert_eq!(serde_json::from_value::<Node>(json).unwrap().addr().unwrap(), a);
-        assert!(Node { id: "nope".into(), relay: None, addrs: vec![] }.addr().is_err());
-        // A relay URL comes back as one.
-        let b = a.clone().with_relay_url("https://relay.example/".parse().unwrap());
-        assert_eq!(Node::of(&b).addr().unwrap(), b);
+        let ours = relay_url(None).unwrap();
+        assert_eq!(serde_json::from_value::<Node>(json).unwrap().addr(&ours).unwrap(), a);
+        assert!(Node { id: "nope".into(), relay: None, addrs: vec![] }.addr(&ours).is_err());
+        // Our relay's URL comes back as one, with or without its trailing slash.
+        let b = a.clone().with_relay_url(ours.clone());
+        assert_eq!(Node::of(&b).addr(&ours).unwrap(), b);
+        assert_eq!(Node { relay: Some("https://relay.xtermium.com".into()), ..Node::of(&b) }.addr(&ours).unwrap(), b);
+    }
+
+    /// iroh dials any relay an address names, so a ring's node may name ours and no other.
+    #[test]
+    fn a_node_with_another_relay_is_never_dialed() {
+        let ours = relay_url(None).unwrap();
+        let n = Node::of(&EndpointAddr::new(iroh::SecretKey::generate().public()).with_ip_addr("203.0.113.5:4433".parse().unwrap()));
+        for other in ["https://relay.example/", "http://relay.xtermium.com/", "https://relay.xtermium.com.example/", "https://relay.xtermium.com:8443/", "https://relay.xtermium.com@relay.example/", "not a url"] {
+            let r = Node { relay: Some(other.into()), ..n.clone() }.addr(&ours);
+            assert_eq!(r, Err("The ring's address isn't valid.".to_string()), "{other}");
+        }
+        // The one a development build is told to use is ours then, and the public one isn't.
+        let dev = relay_url(Some("http://127.0.0.1:3340".into())).unwrap();
+        assert!(Node { relay: Some("http://127.0.0.1:3340/".into()), ..n.clone() }.addr(&dev).is_ok());
+        assert!(Node { relay: Some(DEFAULT_RELAY.into()), ..n }.addr(&dev).is_err());
     }
 
     /// Against a running relay that asks the server (deploy/iroh-relay.toml `access.http`): a key
