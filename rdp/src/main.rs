@@ -11,7 +11,7 @@ mod ole;
 
 use anyhow::{Context, Result, bail};
 use ironrdp_connector::connection_activation::ConnectionActivationState;
-use ironrdp_connector::{self as connector, BitmapConfig, ClientConnector, Credentials, DesktopSize, ServerName};
+use ironrdp_connector::{self as connector, BitmapConfig, ClientConnector, ConnectionOutcome, Credentials, DesktopSize, ServerName};
 use ironrdp_core::WriteBuf;
 use ironrdp_displaycontrol::client::DisplayControlClient;
 use ironrdp_displaycontrol::pdu::MonitorLayoutEntry;
@@ -19,11 +19,12 @@ use ironrdp_dvc::DrdynvcClient;
 use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
 use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_input::{Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations};
-use ironrdp_pdu::gcc::KeyboardType;
+use ironrdp_pdu::gcc::{self, KeyboardType};
 use ironrdp_pdu::geometry::InclusiveRectangle;
 use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp_pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
 use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
+use ironrdp_pdu::rdp::server_redirection::{ServerRedirectionFlags, ServerRedirectionPdu};
 use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason};
 use ironrdp_tokio::{FramedWrite, TokioFramed};
@@ -63,6 +64,10 @@ const RETRY: [u64; 6] = [1, 2, 4, 8, 15, 30];
 
 /// Connecting gives up after this long: a server that takes the TCP connection, then says nothing.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Server redirections followed in a row at most, so two servers sending the client to each
+/// other end with an error.
+const MAX_REDIRECTS: usize = 8;
 
 /// Ctrl, Alt and the Windows keys (scancodes).
 const MODIFIERS: [u16; 6] = [0x1D, 0xE01D, 0x38, 0xE038, 0xE05B, 0xE05C];
@@ -117,6 +122,7 @@ struct Gfx;
 impl GraphicsPipelineHandler for Gfx {}
 
 /// What to sign in with, from `ToHelper::Connect`.
+#[derive(Clone)]
 struct Login {
     host: String,
     port: u16,
@@ -195,8 +201,10 @@ async fn within<T>(fut: impl Future<Output = T>) -> Result<T> {
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "the server stopped answering").into())
 }
 
-/// One connection: signs in (asking to trust the server's key the first time), then shows the
-/// desktop until it ends. `up` turns true once the desktop shows.
+/// One session: connects to `login`, then to wherever the server redirects it (GNOME's Remote
+/// Login hands the signed-in user to their own session this way), until it ends. A reconnection
+/// starts again at `login`: an RDSTLS redirection's password works once, and the first server
+/// gives a fresh one.
 async fn session(
     login: &Login,
     size: &mut (u16, u16),
@@ -205,7 +213,101 @@ async fn session(
     up: &mut bool,
     kit: &mut clip::Kit,
 ) -> Result<String> {
-    let Login { host, port, user, domain, password, quality } = login;
+    let mut hop: Option<Hop> = None;
+    for _ in 0..=MAX_REDIRECTS {
+        match connect(login, hop.as_ref(), size, rx, trusted, up, kit).await? {
+            Next::Done(reason) => return Ok(reason),
+            Next::Redirect(pdu) => {
+                let next = Hop::new(&pdu, hop.as_ref().map_or(login, |h| &h.login))?;
+                send(&FromHelper::Status(format!("redirected to {}…", next.login.host)))?;
+                hop = Some(next);
+            }
+        }
+    }
+    bail!("the server redirected the connection more than {MAX_REDIRECTS} times")
+}
+
+/// How one connection ended.
+enum Next {
+    /// For good, with this reason.
+    Done(String),
+    /// The server sent a Server Redirection PDU: connect to its target instead.
+    Redirect(Box<ServerRedirectionPdu>),
+}
+
+/// The target of a Server Redirection PDU ([MS-RDPBCGR] 2.2.13.1) and what to present there.
+struct Hop {
+    /// The target's address, with the user name and domain the redirection gave.
+    login: Login,
+    session_id: u32,
+    /// The load-balancing information, sent back as the X.224 routing token.
+    routing: Option<String>,
+    /// The password cookie for the Client Info PDU.
+    cookie: Option<Vec<u8>>,
+    /// The `RedirectionGuid` when the cookie is encrypted for the target: it goes through RDSTLS.
+    guid: Option<Vec<u8>>,
+    /// The target's certificate (DER) as the redirecting server, already trusted, reported it.
+    cert: Vec<u8>,
+}
+
+impl Hop {
+    /// Where `pdu` sends a connection that went to `from`.
+    fn new(pdu: &ServerRedirectionPdu, from: &Login) -> Result<Hop> {
+        // The target is trusted because the server the user trusted names its certificate: RDSTLS
+        // doesn't tie the password to the target's key, so anything else could take it.
+        // ponytail: no certificate, no redirection (no trust prompt for the target); brokers that
+        // leave it out would need one.
+        let Some(cert) = pdu.target_certificate.as_ref().and_then(|c| c.certificate_der()) else {
+            bail!("the server redirected the connection without naming the target's certificate");
+        };
+        let guid = if pdu.flags.contains(ServerRedirectionFlags::PASSWORD_IS_PK_ENCRYPTED) && pdu.password.is_some() {
+            let Some(guid) = pdu.redirection_guid.clone().filter(|g| !g.is_empty()) else {
+                bail!("the server's redirection has an encrypted password but no RedirectionGuid");
+            };
+            Some(guid)
+        } else {
+            None
+        };
+        let named = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+        // An address first, as mstsc does; no target at all means the same server, which routes
+        // the connection by the load-balancing information.
+        let host = named(&pdu.target_net_address)
+            .or_else(|| pdu.target_net_addresses.iter().flatten().find(|a| !a.is_empty()).cloned())
+            .or_else(|| named(&pdu.target_fqdn))
+            .unwrap_or_else(|| from.host.clone());
+        let routing = pdu.load_balance_info.as_deref().map(|lb| {
+            let lb = lb.strip_suffix(b"\r\n").unwrap_or(lb);
+            String::from_utf8_lossy(lb.strip_suffix(b"\0").unwrap_or(lb)).into_owned()
+        });
+        Ok(Hop {
+            login: Login {
+                host,
+                user: named(&pdu.username).unwrap_or_else(|| from.user.clone()),
+                domain: pdu.domain.clone().unwrap_or_else(|| from.domain.clone()),
+                ..from.clone()
+            },
+            session_id: pdu.session_id,
+            routing: routing.filter(|r| !r.is_empty()),
+            cookie: pdu.password.clone(),
+            guid,
+            cert: cert.to_vec(),
+        })
+    }
+}
+
+/// One connection: signs in (asking to trust the server's key the first time, or checking the
+/// key a redirection named), then shows the desktop until it ends. `up` turns true once the
+/// desktop shows.
+async fn connect(
+    login: &Login,
+    hop: Option<&Hop>,
+    size: &mut (u16, u16),
+    rx: &mut mpsc::UnboundedReceiver<ToHelper>,
+    trusted: &mut Option<Vec<u8>>,
+    up: &mut bool,
+    kit: &mut clip::Kit,
+) -> Result<Next> {
+    let Login { host, port, user, domain, password, quality } = hop.map_or(login, |h| &h.login);
     let tcp = within(TcpStream::connect((host.as_str(), *port)))
         .await
         .and_then(|r| Ok(r?))
@@ -220,16 +322,46 @@ async fn session(
     // pipeline (MS-RDPEGFX) carries the picture as Windows' own clients get it, 32-bit and well
     // compressed whatever colour depth the server allows old bitmap updates. The session
     // composites its output into `image` (ActiveStage::process).
-    let cfg = config(user.clone(), password.clone(), domain.clone(), size.0, size.1, *quality);
+    let mut cfg = config(user.clone(), password.clone(), domain.clone(), size.0, size.1, *quality);
+    // An RDSTLS redirection's password signs the user in on the target, as FreeRDP does.
+    cfg.autologon |= hop.is_some_and(|h| h.guid.is_some());
     let dynamic = DrdynvcClient::new()
         .with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new())))
         .with_dynamic_channel(GraphicsPipelineClient::new(Box::new(Gfx), None));
     let mut connector = ClientConnector::new(cfg, client_addr).with_static_channel(dynamic).with_static_channel(kit.channel());
+    // Redirections are followed (`session`), so say so, as mstsc always does; a redirected
+    // connection names the session it goes to.
+    let mut flags = gcc::RedirectionFlags::REDIRECTION_SUPPORTED;
+    if hop.is_some() {
+        flags |= gcc::RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID;
+    }
+    connector = connector.with_cluster_data(gcc::ClientClusterData {
+        flags,
+        redirection_version: gcc::RedirectionVersion::V5,
+        redirected_session_id: hop.map_or(0, |h| h.session_id),
+    });
+    if let Some(h) = hop {
+        if let Some(r) = &h.routing {
+            connector = connector.with_load_balance_info(r.clone());
+        }
+        connector = match (&h.guid, &h.cookie) {
+            (Some(g), Some(c)) => connector.with_rdstls_redirection(g.clone(), c.clone()),
+            (None, Some(c)) => connector.with_redirection_password_cookie(c.clone()),
+            _ => connector,
+        };
+    }
     let should_upgrade = within(ironrdp_tokio::connect_begin(&mut framed, &mut connector)).await??;
 
     let (tls, cert) = within(ironrdp_tls::upgrade(framed.into_inner_no_leftover(), host)).await?.context("TLS")?;
     let server_key = ironrdp_tls::extract_tls_server_public_key(&cert).context("server public key")?.to_vec();
     match trusted {
+        // Checked before the password goes (connect_finalize).
+        _ if let Some(h) = hop => {
+            use x509_cert::der::Encode;
+            if cert.to_der().context("server certificate")? != h.cert {
+                bail!("the server redirected the connection to a server with another certificate than it named");
+            }
+        }
         Some(k) if *k == server_key => {}
         Some(_) => bail!("the server's certificate changed while reconnecting"),
         None => {
@@ -237,7 +369,7 @@ async fn session(
             loop {
                 match rx.recv().await {
                     Some(ToHelper::Trust(true)) => break,
-                    Some(ToHelper::Trust(false)) | None | Some(ToHelper::Close) => return Ok("certificate rejected".into()),
+                    Some(ToHelper::Trust(false)) | None | Some(ToHelper::Close) => return Ok(Next::Done("certificate rejected".into())),
                     Some(m @ (ToHelper::ClipText(_) | ToHelper::ClipFiles(_) | ToHelper::ClipImage(_))) => kit.offer = offered(m),
                     _ => {}
                 }
@@ -258,7 +390,6 @@ async fn session(
         None,
     ))
     .await?
-    .and_then(|outcome| outcome.into_connected())
     .map_err(|e| {
         // CredSSP rejections are the server saying no to the credentials.
         if format!("{e:?}").contains("CredSSP") {
@@ -267,6 +398,10 @@ async fn session(
             anyhow::anyhow!("RDP login: {e}")
         }
     })?;
+    let res = match res {
+        ConnectionOutcome::Connected(res) => res,
+        ConnectionOutcome::Redirected(pdu) => return Ok(Next::Redirect(pdu)),
+    };
 
     let (w, h) = (res.desktop_size.width, res.desktop_size.height);
     send(&FromHelper::Size { width: w, height: h })?;
@@ -347,7 +482,7 @@ async fn session(
                             framed.write_all(&f).await?;
                         }
                     }
-                    return Ok("disconnected".into());
+                    return Ok(Next::Done("disconnected".into()));
                 }
                 Some(ToHelper::Resize { width, height }) => {
                     *size = (width, height);
@@ -439,8 +574,10 @@ async fn session(
                     if signed_out(&reason) {
                         send(&FromHelper::Ended)?;
                     }
-                    return Ok(format!("{reason:?}"));
+                    return Ok(Next::Done(format!("{reason:?}")));
                 }
+                // GNOME's Remote Login sends it once the user signed in at its login screen.
+                ActiveStageOutput::ServerRedirection(pdu) => return Ok(Next::Redirect(pdu)),
                 ActiveStageOutput::PointerDefault => send(&FromHelper::PointerDefault)?,
                 ActiveStageOutput::PointerHidden if !picture => send(&FromHelper::PointerHidden)?,
                 ActiveStageOutput::PointerBitmap(p) => send(&FromHelper::PointerBitmap {
@@ -606,6 +743,7 @@ fn merge(mut rects: Vec<Rect>) -> Vec<Rect> {
 /// - 0, quality (the default): lossless 32-bit bitmaps and the full desktop look.
 /// - 1, balanced: RemoteFX (compressed, slightly lossy tiles), no wallpaper or animations.
 /// - 2, speed: RemoteFX, 16-bit colour for plain bitmaps, and the plainest desktop.
+#[allow(deprecated)] // `enable_audio_playback` is still a field; `audio_playback_mode` rules
 fn config(user: String, password: String, domain: String, width: u16, height: u16, quality: u8) -> connector::Config {
     use PerformanceFlags as F;
     use ironrdp_pdu::gcc::ConnectionType;
@@ -669,6 +807,8 @@ fn config(user: String, password: String, domain: String, width: u16, height: u1
         request_data: None,
         autologon,
         enable_audio_playback: false,
+        audio_playback_mode: Some(connector::AudioPlaybackMode::Disabled),
+        rdp_version: gcc::RdpVersion::V5_PLUS,
         performance_flags,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
@@ -685,6 +825,35 @@ fn config(user: String, password: String, domain: String, width: u16, height: u1
 #[cfg(test)]
 mod tests {
     use super::merge;
+
+    /// A redirection like gnome-remote-desktop's Remote Login sends: no target address, an RDSTLS
+    /// password, the user's own name, the target's certificate.
+    #[test]
+    fn follows_a_gnome_redirection() {
+        use super::{Hop, Login};
+        use ironrdp_pdu::rdp::server_redirection::{ServerRedirectionFlags as F, ServerRedirectionPdu, TargetCertificateContainer};
+        let from = Login { host: "box".into(), port: 3389, user: "me".into(), domain: String::new(), password: "pw".into(), quality: 0 };
+        let mut pdu = ServerRedirectionPdu {
+            session_id: 7,
+            flags: F::PASSWORD_IS_PK_ENCRYPTED,
+            username: Some("sotiris".into()),
+            password: Some(vec![1, 2, 3]),
+            redirection_guid: Some(vec![9; 16]),
+            load_balance_info: Some(b"tok\r\n".to_vec()),
+            target_certificate: Some(TargetCertificateContainer::from_certificate_der(vec![0x30, 0x00])),
+            ..Default::default()
+        };
+        let hop = Hop::new(&pdu, &from).unwrap();
+        assert_eq!((hop.login.host.as_str(), hop.login.port, hop.login.user.as_str()), ("box", 3389, "sotiris"));
+        assert_eq!((hop.session_id, hop.routing.as_deref()), (7, Some("tok")));
+        assert_eq!((hop.guid, hop.cookie, hop.cert), (Some(vec![9; 16]), Some(vec![1, 2, 3]), vec![0x30, 0x00]));
+
+        pdu.target_net_address = Some("10.0.0.2".into());
+        assert_eq!(Hop::new(&pdu, &from).unwrap().login.host, "10.0.0.2");
+        // An encrypted password without its GUID, or no certificate to check the target by: refused.
+        assert!(Hop::new(&ServerRedirectionPdu { redirection_guid: None, ..pdu.clone() }, &from).is_err());
+        assert!(Hop::new(&ServerRedirectionPdu { target_certificate: None, ..pdu }, &from).is_err());
+    }
 
     #[test]
     fn signing_out_ends_the_tab() {
