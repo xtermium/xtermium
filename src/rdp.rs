@@ -241,15 +241,17 @@ pub struct RdpTab {
 }
 
 impl RdpTab {
-    /// Connects right away; `size` is the desktop size to ask for, `quality` as in `ToHelper::Connect`.
+    /// Connects right away; `size` is the desktop size to ask for, `quality` and `sound` as in `ToHelper::Connect`.
     /// `password`: a shared login's (Credentials), used instead of the keychain or asking;
     /// `gateway`: its SSH gateway, which the desktop is reached through.
+    #[allow(clippy::too_many_arguments)] // each is one thing the connection needs
     pub fn open(
         session: Session,
         prompt: Prompter,
         out: Channel,
         size: [u16; 2],
         quality: u8,
+        sound: u8,
         password: Option<String>,
         gateway: Option<config::Endpoint>,
     ) -> Self {
@@ -349,6 +351,7 @@ impl RdpTab {
                 width: size[0],
                 height: size[1],
                 quality,
+                sound,
             });
             status("connecting…", false);
 

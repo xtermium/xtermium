@@ -385,6 +385,7 @@ impl Settings {
             self.coop_idle = d.coop_idle;
         }
         self.rdp_clipboard = self.rdp_clipboard.min(3);
+        self.rdp_sound = self.rdp_sound.min(2);
         if self.automation_port < 1024 {
             self.automation_port = d.automation_port;
         }

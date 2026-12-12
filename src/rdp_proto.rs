@@ -15,6 +15,9 @@ pub enum ToHelper {
         height: u16,
         /// Picture quality against speed: 0 quality, 1 balanced, 2 speed (see the helper's `config`).
         quality: u8,
+        /// Where the desktop's sound plays, as `.rdp` files' `audiomode`: 0 here, 1 on the
+        /// remote computer, 2 nowhere (Settings › Defaults › Remote desktop › Sound).
+        sound: u8,
     },
     /// Answer to `FromHelper::Certificate`.
     Trust(bool),
@@ -145,7 +148,7 @@ impl ToHelper {
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
         let mut o = vec![];
         match self {
-            Self::Connect { host, port, user, domain, password, width, height, quality } => {
+            Self::Connect { host, port, user, domain, password, width, height, quality, sound } => {
                 o.push(1);
                 for s in [host, user, domain, password] {
                     put_bytes(&mut o, s.as_bytes());
@@ -153,7 +156,7 @@ impl ToHelper {
                 for n in [port, width, height] {
                     o.extend_from_slice(&n.to_le_bytes());
                 }
-                o.push(*quality);
+                o.extend_from_slice(&[*quality, *sound]);
             }
             Self::Trust(t) => o.extend_from_slice(&[2, *t as u8]),
             Self::Key { scancode, pressed } => {
@@ -210,7 +213,7 @@ impl ToHelper {
             1 => {
                 let (host, user, domain, password) = (string(r)?, string(r)?, string(r)?, string(r)?);
                 let (port, width, height) = (u16_(r)?, u16_(r)?, u16_(r)?);
-                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)? }
+                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)?, sound: u8_(r)? }
             }
             2 => Self::Trust(u8_(r)? != 0),
             3 => Self::Key { scancode: u16_(r)?, pressed: u8_(r)? != 0 },
@@ -332,6 +335,7 @@ mod tests {
                 width: 1920,
                 height: 1080,
                 quality: 1,
+                sound: 2,
             },
             ToHelper::Trust(true),
             ToHelper::Key { scancode: 0xE048, pressed: true },

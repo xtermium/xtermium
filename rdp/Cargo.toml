@@ -30,6 +30,10 @@ ironrdp-cliprdr = { git = "https://github.com/Devolutions/IronRDP", rev = "530d8
 ironrdp-displaycontrol = { git = "https://github.com/Devolutions/IronRDP", rev = "530d84343191e7778375c031d5dd926f70c903ff" }
 ironrdp-egfx = { git = "https://github.com/Devolutions/IronRDP", rev = "530d84343191e7778375c031d5dd926f70c903ff" }
 ironrdp-tokio = { git = "https://github.com/Devolutions/IronRDP", rev = "530d84343191e7778375c031d5dd926f70c903ff" }
+# The desktop's sound on this computer (sound.rs): PCM, and AAC through Media Foundation on
+# Windows; Opus would build libopus from C.
+ironrdp-rdpsnd = { git = "https://github.com/Devolutions/IronRDP", rev = "530d84343191e7778375c031d5dd926f70c903ff" }
+ironrdp-rdpsnd-native = { git = "https://github.com/Devolutions/IronRDP", rev = "530d84343191e7778375c031d5dd926f70c903ff", default-features = false, features = ["aac"] }
 ironrdp-tls = { git = "https://github.com/Devolutions/IronRDP", rev = "530d84343191e7778375c031d5dd926f70c903ff", features = ["rustls-ring"] }
 tokio = { version = "1", features = ["rt", "net", "io-util", "io-std", "sync", "macros", "time"] }
 # The TLS certificate in DER, to compare with the one a server redirection names.

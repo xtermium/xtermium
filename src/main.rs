@@ -1617,7 +1617,8 @@ fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, hei
     };
     // RDP wants an even width; clamp to what servers accept.
     let size = [width.clamp(640, 8192) & !1, height.clamp(480, 8192)];
-    let tab = rdp::RdpTab::open(session, app.prompter.clone(), out, size, quality, password, gateway);
+    let sound = app.settings.lock().unwrap().rdp_sound;
+    let tab = rdp::RdpTab::open(session, app.prompter.clone(), out, size, quality, sound, password, gateway);
     let id = app.next_id.fetch_add(1, Relaxed);
     app.tabs.lock().unwrap().insert(id, Tab::Rdp(Box::new(tab)));
     Ok(id)
