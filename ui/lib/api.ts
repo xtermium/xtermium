@@ -170,6 +170,8 @@ export type Settings = {
   rdp_quality: number;
   /** What crosses RDP's shared clipboard: 1 this computer's to the desktop, 2 the desktop's here, 3 both, 0 nothing. */
   rdp_clipboard: number;
+  /** Where RDP desktops' sound plays: 0 on this computer, 1 on the remote computer, 2 nowhere. */
+  rdp_sound: number;
   /** A remote desktop with the keyboard takes the Windows keys and system shortcuts from this computer. */
   rdp_keyboard: boolean;
   /** RDP file panels log in to the host's shares as the desktop's login (sessions can override). */

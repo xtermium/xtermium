@@ -6,6 +6,7 @@
 #[path = "../../src/rdp_proto.rs"]
 mod proto;
 mod clip;
+mod sound;
 #[cfg(windows)]
 mod ole;
 
@@ -130,13 +131,15 @@ struct Login {
     domain: String,
     password: String,
     quality: u8,
+    /// Where the desktop's sound plays, as `ToHelper::Connect`'s `sound`.
+    sound: u8,
 }
 
 async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
-    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality }) = rx.recv().await else {
+    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound }) = rx.recv().await else {
         bail!("expected Connect");
     };
-    let login = Login { host, port, user, domain, password, quality };
+    let login = Login { host, port, user, domain, password, quality, sound };
     // The desktop size the pane last asked for: a reconnection asks for it again.
     let mut size = (width, height);
     // The server's key once the user trusted it: a reconnection must find the same one.
@@ -307,7 +310,7 @@ async fn connect(
     up: &mut bool,
     kit: &mut clip::Kit,
 ) -> Result<Next> {
-    let Login { host, port, user, domain, password, quality } = hop.map_or(login, |h| &h.login);
+    let Login { host, port, user, domain, password, quality, sound } = hop.map_or(login, |h| &h.login);
     let tcp = within(TcpStream::connect((host.as_str(), *port)))
         .await
         .and_then(|r| Ok(r?))
@@ -322,13 +325,21 @@ async fn connect(
     // pipeline (MS-RDPEGFX) carries the picture as Windows' own clients get it, 32-bit and well
     // compressed whatever colour depth the server allows old bitmap updates. The session
     // composites its output into `image` (ActiveStage::process).
-    let mut cfg = config(user.clone(), password.clone(), domain.clone(), size.0, size.1, *quality);
+    let mut cfg = config(user.clone(), password.clone(), domain.clone(), size.0, size.1, *quality, *sound);
     // An RDSTLS redirection's password signs the user in on the target, as FreeRDP does.
     cfg.autologon |= hop.is_some_and(|h| h.guid.is_some());
-    let dynamic = DrdynvcClient::new()
+    let mut dynamic = DrdynvcClient::new()
         .with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new())))
         .with_dynamic_channel(GraphicsPipelineClient::new(Box::new(Gfx), None));
+    // Sound played here: its channels, static (xrdp, older Windows) and dynamic (Windows 8 on).
+    let playback = (*sound == 0).then(sound::Playback::new);
+    if let Some(p) = &playback {
+        dynamic = p.dynamic(dynamic);
+    }
     let mut connector = ClientConnector::new(cfg, client_addr).with_static_channel(dynamic).with_static_channel(kit.channel());
+    if let Some(p) = &playback {
+        connector = connector.with_static_channel(p.channel());
+    }
     // Redirections are followed (`session`), so say so, as mstsc always does; a redirected
     // connection names the session it goes to.
     let mut flags = gcc::RedirectionFlags::REDIRECTION_SUPPORTED;
@@ -743,8 +754,11 @@ fn merge(mut rects: Vec<Rect>) -> Vec<Rect> {
 /// - 0, quality (the default): lossless 32-bit bitmaps and the full desktop look.
 /// - 1, balanced: RemoteFX (compressed, slightly lossy tiles), no wallpaper or animations.
 /// - 2, speed: RemoteFX, 16-bit colour for plain bitmaps, and the plainest desktop.
+///
+/// `sound`: as `ToHelper::Connect`'s, `.rdp` files' `audiomode` (0 here, 1 on the remote computer,
+/// 2 nowhere).
 #[allow(deprecated)] // `enable_audio_playback` is still a field; `audio_playback_mode` rules
-fn config(user: String, password: String, domain: String, width: u16, height: u16, quality: u8) -> connector::Config {
+fn config(user: String, password: String, domain: String, width: u16, height: u16, quality: u8, sound: u8) -> connector::Config {
     use PerformanceFlags as F;
     use ironrdp_pdu::gcc::ConnectionType;
     let looks = F::ENABLE_FONT_SMOOTHING | F::ENABLE_DESKTOP_COMPOSITION;
@@ -806,8 +820,12 @@ fn config(user: String, password: String, domain: String, width: u16, height: u1
         hardware_id: None,
         request_data: None,
         autologon,
-        enable_audio_playback: false,
-        audio_playback_mode: Some(connector::AudioPlaybackMode::Disabled),
+        enable_audio_playback: sound == 0,
+        audio_playback_mode: Some(match sound {
+            0 => connector::AudioPlaybackMode::Client,
+            1 => connector::AudioPlaybackMode::Server,
+            _ => connector::AudioPlaybackMode::Disabled,
+        }),
         rdp_version: gcc::RdpVersion::V5_PLUS,
         performance_flags,
         license_cache: None,
@@ -832,7 +850,7 @@ mod tests {
     fn follows_a_gnome_redirection() {
         use super::{Hop, Login};
         use ironrdp_pdu::rdp::server_redirection::{ServerRedirectionFlags as F, ServerRedirectionPdu, TargetCertificateContainer};
-        let from = Login { host: "box".into(), port: 3389, user: "me".into(), domain: String::new(), password: "pw".into(), quality: 0 };
+        let from = Login { host: "box".into(), port: 3389, user: "me".into(), domain: String::new(), password: "pw".into(), quality: 0, sound: 0 };
         let mut pdu = ServerRedirectionPdu {
             session_id: 7,
             flags: F::PASSWORD_IS_PK_ENCRYPTED,
@@ -881,18 +899,28 @@ mod tests {
     /// password the server's own login screen is the way in, so autologon stays off.
     #[test]
     fn a_password_logs_on_by_itself() {
-        let with = super::config("u".into(), "p".into(), String::new(), 1920, 1080, 0);
+        let with = super::config("u".into(), "p".into(), String::new(), 1920, 1080, 0, 0);
         assert!(with.autologon);
-        let without = super::config("u".into(), String::new(), String::new(), 1920, 1080, 0);
+        let without = super::config("u".into(), String::new(), String::new(), 1920, 1080, 0, 0);
         assert!(!without.autologon);
     }
 
     #[test]
     fn every_quality_level_makes_a_config() {
         for q in 0..=3 {
-            let c = super::config("u".into(), "p".into(), String::new(), 1920, 1080, q);
+            let c = super::config("u".into(), "p".into(), String::new(), 1920, 1080, q, 0);
             let codecs = c.bitmap.unwrap().codecs.0.len();
             assert_eq!(codecs > 0, q > 0, "RemoteFX only when trading quality for speed");
+        }
+    }
+
+    /// Settings › Defaults › Remote desktop › Sound reaches the server as `.rdp` files' `audiomode`.
+    #[test]
+    fn sound_goes_where_the_setting_says() {
+        use ironrdp_connector::AudioPlaybackMode as M;
+        for (sound, mode) in [(0, M::Client), (1, M::Server), (2, M::Disabled)] {
+            let c = super::config("u".into(), "p".into(), String::new(), 1920, 1080, 0, sound);
+            assert_eq!(c.audio_playback_mode, Some(mode));
         }
     }
 

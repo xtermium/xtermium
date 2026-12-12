@@ -126,6 +126,9 @@ pub struct Settings {
     /// What crosses the shared clipboard of RDP tabs: 1 this computer's to the desktop, 2 the
     /// desktop's to here, 3 both, 0 nothing (rdp.rs `TO_DESKTOP`, `FROM_DESKTOP`).
     pub rdp_clipboard: u8,
+    /// Where RDP desktops' sound plays: 0 on this computer, 1 on the remote computer, 2 nowhere
+    /// (`ToHelper::Connect`'s `sound`; taken at each connection).
+    pub rdp_sound: u8,
     /// A remote desktop with the keyboard takes the Windows keys and the system's shortcuts
     /// (Alt+Tab, Win+E…) from this computer (Windows).
     pub rdp_keyboard: bool,
@@ -451,6 +454,7 @@ impl Default for Settings {
             ssh_compression: false,
             rdp_quality: 0,
             rdp_clipboard: 3,
+            rdp_sound: 0,
             rdp_keyboard: true,
             smb_auto_login: true,
             automation: false,

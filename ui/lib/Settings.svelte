@@ -46,6 +46,13 @@
     [3, N_("Both ways"), N_("What you copy on either side can be pasted on the other")],
   ];
 
+  /** Where RDP desktops' sound plays (src/rdp_proto.rs `Connect`'s `sound`, as `.rdp` files' `audiomode`): the mode and its name. */
+  const SOUND: [number, string][] = [
+    [0, N_("Play on this computer")],
+    [1, N_("Leave on the remote computer")],
+    [2, N_("Off")],
+  ];
+
   /** `onrun`: runs a command in a new local shell (the MCP page's Run buttons; App.svelte). */
   let { onclose, onrun }: { onclose: () => void; onrun: (command: string) => void } = $props();
   const s = $derived(app.settings!);
@@ -169,6 +176,7 @@
       N_("Remote desktop"),
       N_("Picture"),
       N_("Shared clipboard"),
+      N_("Sound"),
       N_("The Windows key and system shortcuts (Win+E, Alt+Tab) go to the remote desktop while it has the keyboard"),
       N_("The file panel opens the host's shared folders (SMB) with the desktop's login, without asking"),
     ],
@@ -1638,6 +1646,16 @@ xtermium close 3`}</pre>
         ? _("What you copy crosses between this computer and RDP desktops: text, pictures and files.")
         : _("What you copy crosses between this computer and RDP desktops: text and pictures both ways, files to the desktop.")}
     </p>
+    <div class="form">
+      <span>{_("Sound")}</span>
+      <div class="row wrap" role="group" aria-label={_("Sound")}>
+        {#each SOUND as [mode, name] (mode)}
+          <button class:selected={s.rdp_sound === mode} aria-pressed={s.rdp_sound === mode} onclick={() => (s.rdp_sound = mode)}>{_(name)}</button>
+        {/each}
+        {@render back(["rdp_sound"], (d) => _(SOUND.find(([mode]) => mode === d.rdp_sound)?.[1] ?? ""))}
+      </div>
+    </div>
+    <p class="weak">{_("Where the sound of RDP desktops plays. Applies the next time a session connects.")}</p>
     {#if app.os === "windows"}
       <label class="check" title={_("Off: they act on this computer. Ctrl+Alt+Del and Win+L always do.")}>
         <input type="checkbox" bind:checked={s.rdp_keyboard} />{_("The Windows key and system shortcuts (Win+E, Alt+Tab) go to the remote desktop while it has the keyboard")}
