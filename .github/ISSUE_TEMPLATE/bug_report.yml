@@ -1,134 +1,63 @@
 name: Bug report
-description: Something in xtermium doesn't work as it should.
+description: Something in xtermium doesn't work as it should, or fails to connect.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time. Please check the [open issues](https://github.com/xtermium/xtermium/issues) first, and update to the [latest release](https://github.com/xtermium/xtermium/releases/latest) if you can: the problem may be fixed already.
+        Thanks for reporting it. Four answers are enough; the rest helps if you have it. A quick look at the [open issues](https://github.com/xtermium/xtermium/issues) first saves you the typing if it's already there.
         A security problem goes [privately](https://github.com/xtermium/xtermium/security/advisories/new), never here.
   - type: textarea
     id: what
     attributes:
-      label: What happened
-      description: What you saw, including any error message, copied as text.
-    validations:
-      required: true
-  - type: textarea
-    id: expected
-    attributes:
-      label: What you expected
+      label: What happened, and what you expected
+      description: Copy any error message as text. Hide host names, addresses and anything private.
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
-      description: From a fresh start, the shortest way to make it happen.
+      label: How to make it happen
+      description: The shortest way you know. "Every time I connect to this server" is fine too.
       placeholder: |
-        1. Open an SSH session to …
-        2. Split the tab …
+        1. Open an RDP session to …
+        2. Sign in …
         3. …
-    validations:
-      required: true
-  - type: dropdown
-    id: area
-    attributes:
-      label: Area
-      options:
-        - SSH or SFTP
-        - RDP
-        - VNC
-        - Telnet, serial or local shell
-        - WinRM
-        - BMC console
-        - Website tab
-        - Tunnels
-        - Sessions, folders, import or export
-        - Lock, encryption or recovery passphrase
-        - Sync or account (Pro)
-        - Terminal Co-op (Pro)
-        - MCP server, CLI or AI agent tabs
-        - Terminal rendering, fonts or themes
-        - Install, update or start-up
-        - Something else
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: xtermium version and build
-      description: Settings › About, for example "0.7.0 build 123 (release)".
+      label: xtermium version
+      description: The line under the name in Settings › About.
+      placeholder: "version 0.10.0 build 57 (nightly e4fad24)"
     validations:
       required: true
   - type: dropdown
     id: os
     attributes:
-      label: Operating system
+      label: Your system
       options:
-        - Windows 11
-        - Windows 10
+        - Windows
         - Linux
-        - macOS (Apple silicon)
-        - macOS (Intel)
+        - macOS
     validations:
       required: true
   - type: input
-    id: os-details
+    id: other-end
     attributes:
-      label: OS version, and on Linux the distribution and desktop
-      placeholder: "Windows 11 24H2 · Ubuntu 24.04, GNOME on Wayland · macOS 15.1"
-    validations:
-      required: true
-  - type: dropdown
-    id: install
-    attributes:
-      label: How you installed it
-      options:
-        - install.ps1 (Windows script)
-        - Scoop
-        - .exe or .msi from the release
-        - Portable .zip
-        - install.sh (Linux or macOS script)
-        - .deb
-        - .rpm
-        - AppImage
-        - .dmg
-        - Built from source
-    validations:
-      required: true
-  - type: textarea
-    id: bundle
-    attributes:
-      label: Troubleshooting bundle
-      description: |
-        Settings › Troubleshoot › Create bundle (xtermium 0.7.1 or newer) makes a .zip of plain-text files about your installation, with your user and computer names, home folder, and any email or IP address taken out. Read it, then drag the .zip here.
-        If xtermium doesn't start, or you're on an older version, say so instead.
-      placeholder: Drag xtermium-troubleshoot-….zip here.
-    validations:
-      required: true
+      label: The other end
+      description: What you connect to, and its version, if the problem is with a connection.
+      placeholder: "OpenSSH 9.6 on Ubuntu · Windows Server 2022 · gnome-remote-desktop 50.2 · iDRAC 9"
   - type: textarea
     id: screenshots
     attributes:
-      label: Screenshots or a recording
-      description: Drag images or a short video here. Hide host names, addresses and anything private first.
+      label: Screenshots, a recording or logs
+      description: Drag files here or paste text. The other end's log often shows the cause.
   - type: textarea
-    id: logs
-    attributes:
-      label: Logs or other output
-      description: Paste text output here; it is formatted as code.
-      render: text
-  - type: textarea
-    id: context
+    id: more
     attributes:
       label: Anything else
-      description: The remote side (SSH server, RDP host, BMC model), a proxy or VPN, when it started, whether an earlier version worked.
-  - type: checkboxes
-    id: checks
-    attributes:
-      label: Before you send it
-      options:
-        - label: I searched the open issues and this isn't one of them.
-          required: true
-        - label: The screenshots, logs and bundle show no passwords, keys or private addresses.
-          required: true
+      description: |
+        Your OS version (and on Linux the distribution and desktop), how you installed xtermium, whether an earlier version worked.
+        If we need more, we may ask for Settings › Troubleshoot › Create bundle: a .zip with your names and addresses taken out.

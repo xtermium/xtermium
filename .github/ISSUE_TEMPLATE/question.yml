@@ -15,11 +15,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: xtermium version and operating system
-      description: Settings › About, and your OS.
-      placeholder: "0.7.0 build 123, Windows 11"
-    validations:
-      required: true
+      label: xtermium version and your system
+      description: If it matters. The version is in Settings › About.
+      placeholder: "0.10.0 build 57 (nightly e4fad24), Windows 11"
   - type: textarea
     id: screenshots
     attributes:
