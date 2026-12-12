@@ -24,16 +24,35 @@ function lines(): [string, string][] {
   });
 }
 
+/** The value with every `calc(…)` taken out: what's worked out from others is fine, the rest is checked. */
+function withoutCalc(v: string): string {
+  let out = "";
+  for (let i = 0; i < v.length; i++) {
+    if (!v.startsWith("calc(", i)) {
+      out += v[i];
+      continue;
+    }
+    let depth = 0;
+    for (i += 4; i < v.length; i++) if (v[i] === "(") depth++;
+    else if (v[i] === ")" && --depth === 0) break;
+  }
+  return out;
+}
+
+test("calc() is skipped, and only calc()", () => {
+  assert.equal(withoutCalc("calc(4px + (2px * 3)) 12px"), " 12px");
+});
+
 test("spacing is on the Fibonacci scale", () => {
   for (const [where, line] of lines()) {
     const m = line.match(SPACING);
-    if (!m || m[2].includes("calc(")) continue;
-    for (const [, px] of m[2].matchAll(/(?<![\w.-])(\d+(?:\.\d+)?)px/g)) assert.ok(FIBONACCI.has(+px), `${where}: ${line.trim()}`);
+    if (!m) continue;
+    for (const [, px] of withoutCalc(m[2]).matchAll(/(?<![\w.-])(\d+(?:\.\d+)?)px/g)) assert.ok(FIBONACCI.has(+px), `${where}: ${line.trim()}`);
   }
 });
 
 test("text sizes are the type scale's", () => {
-  const size = /^(var\(--t[-\w]*\)|inherit|[\d.]+em|clamp\(.*\))$/;
+  const size = /^(var\(--t(-s|-l|-xl|-xxl|-side)?\)|inherit|[\d.]+em|clamp\(.*\))$/; // the type tokens (and the rack's own size setting), not any --t…
   for (const [where, line] of lines()) {
     const m = line.match(/^\s*font-size\s*:\s*([^;]+);/);
     if (m) assert.match(m[1], size, `${where}: ${line.trim()}`);

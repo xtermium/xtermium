@@ -3308,10 +3308,14 @@
   .all-tabs button :global(.icon) {
     color: var(--kind);
   }
-  /* the tab in use, as a picked option */
+  /* the tab in use is current, as the rack's row is: lifted, amber at its edge */
   .all-tabs button.current {
-    background: var(--picked);
+    background: var(--raised);
     color: var(--fg);
+    box-shadow: inset 2px 0 0 var(--gold);
+  }
+  :global([dir="rtl"]) .all-tabs button.current {
+    box-shadow: inset -2px 0 0 var(--gold);
   }
   .tasks-list .task :global(.icon) {
     color: var(--kind);

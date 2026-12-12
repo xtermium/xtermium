@@ -148,7 +148,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
 - Svelte 5 runes. App state in `ui/lib/state.svelte.ts` (`app`), the window in `ui/App.svelte`
   (tabs, panes, layouts, detach, dialogs), components in `ui/lib/`.
 - **Look: modern VS Code, dense, in golden-ratio proportions** (the note atop `ui/app.css`;
-  `DESIGN.md` spells out the whole visual system: tokens, components, named rules).
+  `DESIGN.md` maps the visual system and `.impeccable/design-full.md` spells it out: tokens,
+  components, named rules).
   Spacing only on the Fibonacci scale (1 2 3 5 8 13 21 34 px; padding pairs 1 : φ like
   `5px 8px`); type tokens `--t-s --t --t-l --t-xl --t-xxl` (11.5 13 14.5 16.5 18.5); heights
   `--row` 21 (list rows), `--control` 26, `--bar` 34; radii `--r-control` 3 / `--r-menu` 5 /

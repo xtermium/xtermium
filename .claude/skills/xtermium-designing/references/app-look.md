@@ -1,6 +1,6 @@
 # App look, condensed
 
-Source: `DESIGN.md` (the full record), `CLAUDE.md` "UI conventions", and the live tokens in `ui/app.css`. Read the full `DESIGN.md` before adding a component.
+Source: `.impeccable/design-full.md` (the full record; `DESIGN.md` is its map), `CLAUDE.md` "UI conventions", and the live tokens in `ui/app.css`. Read the full text before adding a component.
 
 ## Colour tokens (dark theme)
 
@@ -12,7 +12,7 @@ The website's near-black ground, surfaces, hairlines, ink and muted, neutral wit
 | Wells: fields, `kbd`, segmented controls, snippets | `deep` | `#08080a` |
 | Content under the tabs, the active tab, the sidebar's panel | `bg` | `#0b0b0d` |
 | Tab strip, file panel, status bar, every floating layer | `panel` | `#111114` |
-| Button faces, menu-item hover, current Settings page | `raised` | `#1d1d22` |
+| Button faces, menu-item hover; the current row (rack, Settings page, palette, All tabs) with a 2px `gold` inset edge | `raised` | `#1d1d22` |
 | Button under the pointer | `hover` | `#26262c` |
 | Every 1px border | `line` | `#2c2c33` |
 | Primary text | `fg` | `#e6e6e1` |
@@ -77,8 +77,8 @@ Interface face (`--ui`): Segoe UI Variable Text, Segoe UI, system-ui, -apple-sys
 | Mono-for-Characters | the interface in `var(--ui)`; `var(--mono)` only for code, commands, `kbd`, fingerprints and passcodes |
 | Cable Colour | a kind hue identifies a kind of connection and nothing else; state is `ok` / `warn` / `error` |
 | See-Through Chrome | chrome is `rgba(var(--…-rgb), var(--chrome-alpha))`, never an opaque hex |
-| Five Sizes | every `font-size` is a type token, `inherit`, an `em` or a `clamp()` (the test fails on raw px) |
-| Golden Line | prose and text areas use `line-height: var(--phi)`; dense UI text stays 1.4 |
+| Five Sizes | every `font-size` is a type token (or the rack's `--t-side`), `inherit`, an `em` or a `clamp()` (the test fails on raw px or any other variable) |
+| Golden Line | prose and text areas use `line-height: var(--phi)`; dense UI text stays `--dense` (1.4) |
 | Fibonacci | padding, margin, gap, inset and radius are Fibonacci pixels (the test fails on 4, 6, 10, 12, 16) |
 | Derived Value | a value worked out from others is a `calc(…)` (`calc(8px + 16px + 5px)`, `calc(var(--r-menu) - 3px)`) |
 | Float-Only Shadow | only layers that float over the work and go away cast a shadow, from the three tokens |

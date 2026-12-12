@@ -89,7 +89,7 @@
     background: var(--c);
     font-size: var(--t-s);
     font-weight: 700;
-    line-height: 1.4;
+    line-height: var(--dense);
     white-space: nowrap;
     outline: 1px solid rgba(var(--window-rgb), 0.7);
   }
