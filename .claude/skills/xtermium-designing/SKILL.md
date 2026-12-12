@@ -34,7 +34,9 @@ The app's look is "The Operator's Rack": the brand's world (the website's operat
 | Mono (`--mono`) | JetBrains Mono Variable (`@fontsource-variable/jetbrains-mono`), only for what is read character by character: code, commands, `kbd`, fingerprints, passcodes; everything else is in the system face (`--ui`) |
 | Logo | `ui/lib/Logo.svelte` (`assets/logo-horizontal.svg`); its tiles and wordmark in `--mark` |
 
-| `DESIGN.md` section | For |
+`DESIGN.md` is a map since 2026-12-12 (frontmatter tokens, the north star, the rules in a line each); the full text, with the sections below and the token audit ledger, is `.impeccable/design-full.md`.
+
+| `.impeccable/design-full.md` section | For |
 |---|---|
 | Overview | the north star and key characteristics |
 | Colors (Primary, Secondary, Tertiary, Neutral, Named Rules) | phosphor amber, kind hues, status colours, near-black neutrals and `--mark`, the One Accent, Logo Colours, Cable Colour and See-Through Chrome rules |
@@ -113,7 +115,7 @@ Full keyboard operation (every action has a rebindable shortcut; the palette rea
 - [ ] Keyboard path works; focus is visible (a 1px amber outline).
 - [ ] Copy follows the copy style; text goes through `_()`; stale locale keys removed.
 - [ ] Seen in the running app (`xtermium-testing`); any new screenshot follows the rules above.
-- [ ] `DESIGN.md` still describes what shipped; update it in the same pull request if not.
+- [ ] `DESIGN.md` (the map) and `.impeccable/design-full.md` (the full text) still describe what shipped; update them in the same pull request if not.
 
 ## Common mistakes
 
@@ -130,7 +132,7 @@ Full keyboard operation (every action has a rebindable shortcut; the palette rea
 
 ## Read next
 
-- `DESIGN.md`: the full design system.
+- `DESIGN.md`: the design system's map; `.impeccable/design-full.md`: its full text.
 - `PRODUCT.md`: users, principles, accessibility, brand commitments.
 - `CLAUDE.md` "UI conventions": the conventions in code terms.
 - `CONTRIBUTING.md`: how a design change is proposed.

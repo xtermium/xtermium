@@ -74,7 +74,7 @@ Rules from those sections that bite most often:
 
 ### Spacing and type
 
-- `ui/lib/scale.test.ts` (in `npm test`) reads `ui/app.css`, `ui/App.svelte` and every `ui/lib/*.svelte` style block. It fails when padding, margin, gap, inset, `top`/`left`/`right`/`bottom` or border-radius use a px value off the Fibonacci scale (0 1 2 3 5 8 13 21 34, plus 55 and 89), and on a raw px `font-size`.
+- `ui/lib/scale.test.ts` (in `npm test`) reads `ui/app.css`, `ui/App.svelte` and every `ui/lib/*.svelte` style block. It fails when padding, margin, gap, inset, `top`/`left`/`right`/`bottom` or border-radius use a px value off the Fibonacci scale (0 1 2 3 5 8 13 21 34, plus 55 and 89), and on a `font-size` that isn't a type token (`--t-s` … `--t-xxl`, or the rack's `--t-side`), `inherit`, an `em` or a `clamp()`. Inside a value, only the `calc(…)` parts are skipped.
 - Use the tokens (`--t-s` … `--t-xxl`, `--row`, `--control`, `--bar`, `--r-*`, `--gap`) and write derived values as `calc(…)`. Values and rules: `xtermium-designing`.
 
 ### Svelte 5, menus and dialogs

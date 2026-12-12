@@ -24,6 +24,8 @@
   --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Ubuntu", sans-serif;
   --mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
   --phi: 1.618;
+  /* dense text: body copy, rows, labels */
+  --dense: 1.4;
   --r-window: 8px;
   --r-menu: 5px;
   --r-control: 3px;
@@ -237,7 +239,7 @@ body,
   padding-top: var(--titlebar);
 }
 body {
-  font: 400 var(--t)/1.4 var(--ui);
+  font: 400 var(--t) / var(--dense) var(--ui);
   color: var(--fg);
   background: rgba(var(--window-rgb), var(--window-alpha));
   user-select: none;

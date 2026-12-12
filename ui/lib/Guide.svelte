@@ -117,12 +117,6 @@
     padding-inline-start: 13px;
     border-bottom: 1px solid var(--line);
   }
-  h2 {
-    margin: 0;
-    font-size: var(--t-l);
-    font-weight: 600;
-    letter-spacing: -0.01em;
-  }
   .inset h2 {
     font-size: var(--t);
   }
@@ -229,7 +223,7 @@
     margin: 0;
     font-size: var(--t-s);
     color: var(--weak);
-    line-height: 1.4;
+    line-height: var(--dense);
   }
   .acts {
     display: flex;

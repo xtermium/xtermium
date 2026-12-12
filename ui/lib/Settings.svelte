@@ -2177,12 +2177,12 @@ xtermium close 3`}</pre>
   }
   .rule input[type="color"] {
     flex: none;
-    width: 30px;
+    width: var(--control);
     height: var(--control);
     padding: 2px;
   }
   .rule-error {
-    margin-inline-start: calc(30px + var(--gap)); /* under the pattern */
+    margin-inline-start: calc(var(--control) + var(--gap)); /* under the pattern */
     font-size: var(--t-s);
   }
   .pager {

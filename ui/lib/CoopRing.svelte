@@ -213,7 +213,7 @@
     flex-direction: column;
     top: var(--edge);
     max-width: calc(50% - 3px);
-    line-height: 1.3;
+    line-height: var(--dense);
     animation: fade-in var(--glide) var(--ease-out) backwards;
   }
   .who.above {

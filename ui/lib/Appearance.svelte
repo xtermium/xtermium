@@ -29,6 +29,8 @@
     site = "",
     name = "",
   }: { color: string; icon: string; still?: boolean; fallbackIcon: string; fallbackColor: string; iconColor?: string; label?: string; site?: string; name?: string } = $props();
+  // the colour it has without one of its own: its folder's, else the text's (a fresh session has neither)
+  const autoColor = $derived(fallbackColor || "var(--fg)");
 
   // Dashboard Icons: the catalogue is its own chunk, loaded when the picker opens.
   let dash = $state<typeof import("./dashicons") | null>(null);
@@ -133,11 +135,11 @@
 
 <span>{label}</span>
 <div class="row wrap swatches">
-  <button class="swatch auto" class:selected={!color} title={_("Default")} aria-label={_("Default colour")} onclick={() => (color = "")} style:--c={fallbackColor}></button>
+  <button class="swatch auto" class:selected={!color} title={_("Default")} aria-label={_("Default colour")} onclick={() => (color = "")} style:--c={autoColor}></button>
   {#each COLORS as c (c)}
     <button class="swatch" class:selected={color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => (color = c)}></button>
   {/each}
-  <label class="swatch custom" class:selected={color && !COLORS.includes(color)} title={_("Any colour")} style:--c={color || fallbackColor}>
+  <label class="swatch custom" class:selected={color && !COLORS.includes(color)} title={_("Any colour")} style:--c={color || autoColor}>
     <input type="color" value={color || "#d8a84e"} oninput={(e) => (color = (e.target as HTMLInputElement).value)} />
   </label>
 </div>
@@ -145,9 +147,9 @@
 <span>{_("Icon")}</span>
 <div class="col">
   <div class="row wrap icons">
-    <button class="flat icon-only" class:selected={!icon} title={_("Default")} onclick={() => (icon = "")}><SessionIcon icon={fallbackIcon} color={iconColor || color || fallbackColor} {still} /></button>
+    <button class="flat icon-only" class:selected={!icon} title={_("Default")} onclick={() => (icon = "")}><SessionIcon icon={fallbackIcon} color={iconColor || color || autoColor} {still} /></button>
     {#each ICONS.filter((i) => i !== fallbackIcon) as i (i)}
-      <button class="flat icon-only" class:selected={icon === i} title={i} onclick={() => (icon = i)}><SessionIcon icon={i} color={iconColor || color || fallbackColor} {still} /></button>
+      <button class="flat icon-only" class:selected={icon === i} title={i} onclick={() => (icon = i)}><SessionIcon icon={i} color={iconColor || color || autoColor} {still} /></button>
     {/each}
   </div>
   {#if !icon.startsWith("data:")}
@@ -219,16 +221,18 @@
     height: var(--row);
     cursor: pointer;
   }
-  .swatch.selected {
-    box-shadow: 0 0 0 2px var(--gold-soft);
-  }
-  /* on light a 22% wash is too faint a ring on white: the solid amber edge of a picked button */
-  :global(:root[data-theme="light"]) .swatch.selected {
-    box-shadow: 0 0 0 2px var(--picked-line);
-  }
   .swatch.custom {
     display: inline-block;
-    background: conic-gradient(#ec6a6a, #d8a84e, #b5c14a, #33b8a6, #5c8df0, #9c70e6, #dd6b9c, #ec6a6a);
+    background: conic-gradient(
+      var(--k-agent),
+      var(--k-telnet),
+      var(--k-serial),
+      var(--k-shell),
+      var(--k-ssh),
+      var(--k-rdp),
+      var(--k-browser),
+      var(--k-agent)
+    ); /* the kind hues of the theme in use */;
     position: relative;
     overflow: hidden;
   }

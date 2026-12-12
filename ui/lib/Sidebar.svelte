@@ -791,7 +791,7 @@
       <input bind:value={ed.name} {@attach (el) => el.focus()} />
       <span>{_("Tags")}</span>
       <input bind:value={ed.tags} placeholder={_("production, eu-west, customer-a")} />
-      <Appearance bind:color={ed.color} bind:icon={ed.icon} bind:still={ed.still} fallbackIcon="folder" fallbackColor={folderColor(ed.parent) || "var(--fg)"} name={ed.name} />
+      <Appearance bind:color={ed.color} bind:icon={ed.icon} bind:still={ed.still} fallbackIcon="folder" fallbackColor={folderColor(ed.parent)} name={ed.name} />
     </div>
     <p class="weak">
       {_("Separate tags with commas. Searching the command palette for a tag finds every session in the folder, including subfolders. Sessions without a colour of their own take the folder's.")}
@@ -929,7 +929,7 @@
   }
   .empty p {
     margin: 0;
-    line-height: 1.4;
+    line-height: var(--dense);
   }
   .empty .what {
     font-weight: 600;

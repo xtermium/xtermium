@@ -117,7 +117,7 @@
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       sel = Math.max(0, Math.min(shown.length - 1, sel + (e.key === "ArrowDown" ? 1 : -1)));
-      requestAnimationFrame(() => list.querySelector(".on")?.scrollIntoView({ block: "nearest" }));
+      requestAnimationFrame(() => list.querySelector(".current")?.scrollIntoView({ block: "nearest" }));
     } else if (e.key === "Enter") {
       // The keyboard goes back to the terminal before this key's keypress: without this, an Enter
       // would follow a snippet that isn't meant to run (or any command typed there).
@@ -156,7 +156,7 @@
     </div>
     <div class="list" bind:this={list}>
       {#each shown as it, i (i)}
-        <button class="flat item" class:on={i === sel} onclick={() => pick(it)} onpointermove={() => (sel = i)}>
+        <button class="flat item" class:current={i === sel} onclick={() => pick(it)} onpointermove={() => (sel = i)}>
           <SessionIcon icon={it.icon} color={it.color} />
           <span class="label">{it.label}</span>
           {#if it.hint}<span class="hint">{it.hint}</span>{/if}
@@ -242,14 +242,14 @@
     text-align: start;
     border: 0;
   }
-  /* the picked row (the global `.on` would turn the text gold, and `.flat` hides its background) */
-  .item.on {
+  /* the keyboard's row is current, as in the session rack and Settings: lifted, amber at its edge */
+  .item.current {
     color: var(--fg);
-    background: var(--gold-soft);
+    background: var(--raised);
+    box-shadow: inset 2px 0 0 var(--gold);
   }
-  /* on the gold wash the weak grey loses contrast: the hint takes the row's colour */
-  .item.on .hint {
-    color: inherit;
+  :global([dir="rtl"]) .item.current {
+    box-shadow: inset -2px 0 0 var(--gold);
   }
   .label {
     overflow: hidden;
