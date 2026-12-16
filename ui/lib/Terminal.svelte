@@ -18,6 +18,7 @@
   import CoopSelections from "./CoopSelections.svelte";
   import { close, decode, frameAt, type Pic } from "./images";
   import { glRenderer, type Renderer, type Run } from "./glyphs";
+  import { isLight } from "./schemes";
   import { contexts } from "./surface";
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
@@ -131,7 +132,7 @@
   let base = $state(0);
   /** Its colours are light ones: on the dark theme, or dark ones on the light theme, it is painted
    *  near solid while the window is see-through (the `light-ground` rules below). */
-  const lightGround = $derived(0.2126 * (base >> 16) + 0.7152 * ((base >> 8) & 255) + 0.0722 * (base & 255) > 127.5);
+  const lightGround = $derived(isLight(base));
 
   let queued = false;
   let wheel = 0;

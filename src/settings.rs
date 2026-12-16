@@ -664,7 +664,7 @@ pub const SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: Cow::Borrowed("xtermium Light"),
-        bg: 0xfafafa,
+        bg: 0xffffff,
         fg: 0x141414,
         cursor: 0xffb000,
         selection: 0xf6e3b4,
@@ -802,12 +802,12 @@ mod tests {
     #[test]
     fn grey_highlights_stay_grey_on_light() {
         for grey in [0x888888, 0x999999, 0xaaaaaa, 0xb0b0b0, 0x8a8a80] {
-            let c = readable(grey, 0xfafafa);
+            let c = readable(grey, 0xffffff);
             let [r, g, b] = [16, 8, 0].map(|s| ((c >> s) & 0xff) as i32);
             assert!((r - b).abs() <= 12 && (r - g).abs() <= 12, "{grey:06x} became {c:06x}");
-            assert!(contrast(c, 0xfafafa) >= 4.5, "{grey:06x} became {c:06x}");
+            assert!(contrast(c, 0xffffff) >= 4.5, "{grey:06x} became {c:06x}");
         }
-        let yellow = readable(0xe0c040, 0xfafafa);
+        let yellow = readable(0xe0c040, 0xffffff);
         let (r, g) = ((yellow >> 16) as i64, ((yellow >> 8) & 0xff) as i64);
         assert!(r - g > 40, "a yellow turns orange: {yellow:06x}");
     }

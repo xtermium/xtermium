@@ -450,6 +450,9 @@ export function seeThrough(s: Settings, picture?: Background) {
   root.setProperty("--solid", chrome < 1 ? "0" : "1");
   // For styles only a see-through window needs (app.css: stronger ink, tints, solid floats).
   document.documentElement.toggleAttribute("data-see-through", chrome < 1);
+  // Solid things over a shader are as dark as the ground looks under it (app.css).
+  root.setProperty("--ground", String(1 - (picture?.show ?? 0)));
+  document.documentElement.toggleAttribute("data-shader", picture?.kind === "shader");
   // A floating layer (`--float-alpha`) goes solid with the flag (app.css): on the glass, anything
   // less and the screen behind a dialog or menu shows through its text.
 }

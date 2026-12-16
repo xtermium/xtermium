@@ -3238,11 +3238,10 @@
   .tab.visible {
     color: var(--fg);
   }
-  /* The focused tab is the one lit tile of the strip: a raised ground, its name in `fg`, and the
-     accent's line under it, the colour the focused pane's ring wears. The others step back, their
-     icons dimmed too, so one look finds where the keyboard is. */
+  /* The focused tab wears the accent's line under it, the colour of the focused pane's ring, and its
+     name in `fg`, on the same ground as the rest of the strip. The others step back, their icons
+     dimmed too, so one look finds where the keyboard is. */
   .tab.active {
-    background: var(--raised);
     color: var(--fg);
     box-shadow: inset 0 -2px var(--gold-fill);
   }

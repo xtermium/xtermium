@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Added to the app's own by Tauri. What macOS shows when it asks whether xtermium may hear what the Mac plays (src/sound/tap.rs). -->
+<plist version="1.0">
+<dict>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>xtermium listens to what your Mac plays so the background can move with it. The sound is measured and dropped at once, never kept or sent.</string>
+</dict>
+</plist>

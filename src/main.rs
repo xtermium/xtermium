@@ -30,6 +30,7 @@ mod rdp;
 mod rdp_proto;
 mod settings;
 mod snapshot;
+mod sound;
 mod ssh;
 mod sshkeys;
 mod support;
@@ -2245,6 +2246,7 @@ fn main() {
             fetch_background,
             background_get,
             background_set,
+            sound::sound_listen,
             support::about,
             support::notify,
             support::update_check,

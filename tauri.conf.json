@@ -57,7 +57,9 @@
       }
     },
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "assets/macos/entitlements.plist",
+      "infoPlist": "assets/macos/Info.plist"
     }
   }
 }

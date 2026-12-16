@@ -80,18 +80,18 @@
   --dim: 0.5;
   /* the scrim behind a dialog and, softer, behind the palette: the dark ground here, a light dimming on
      the light theme */
-  --scrim: rgba(5, 5, 6, 0.4);
-  --scrim-soft: rgba(5, 5, 6, 0.32);
+  --scrim: rgba(5, 5, 6, 0.65);
+  --scrim-soft: rgba(5, 5, 6, 0.5);
 
   color-scheme: dark;
-  /* the site's ground and surfaces, a hair apart, near-black and neutral; the window's ground is
-     the work area's own colour (and the xtermium Dark terminal's, #0b0b0d), as light's is white */
+  /* One near-black ground for the window, the work (the xtermium Dark terminal's, #0b0b0d), the
+     panels and what floats over them, as light's is white: hairlines set them apart, not greys. */
   --window-rgb: 11, 11, 13;
   --deep-rgb: 8, 8, 10;
   --bg-rgb: 11, 11, 13;
-  --panel-rgb: 17, 17, 20;
-  --raised: #1d1d22;
-  --hover: #26262c;
+  --panel-rgb: 11, 11, 13;
+  --raised: #17171b;
+  --hover: #202025;
   --line: #2c2c33;
   /* a field's edge, where its fill alone doesn't set it apart from the panel (the light theme) */
   --field-line: var(--line);
@@ -136,18 +136,18 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  /* The same elements as dark in light colours: a white ground, as white as where the work and the
-     fields are, with near-white panels on it, set apart by hairlines, and soft shadows. */
+  /* The same elements as dark in light colours: one white for the window, the work, the fields, the
+     panels and what floats over them, set apart by hairlines and soft shadows. */
   --window-rgb: 255, 255, 255;
   --deep-rgb: 255, 255, 255;
   --bg-rgb: 255, 255, 255;
-  --panel-rgb: 247, 247, 248;
-  --raised: #ececef;
-  --hover: #e2e2e6;
+  --panel-rgb: 255, 255, 255;
+  --raised: #f0f0f3;
+  --hover: #e6e6ea;
   /* hairlines: dark enough to set the panels apart on the white ground */
   --line: #b4b4bb;
-  /* a white field on a near-white panel needs its edge to show where it is: 3.0:1 on panel (WCAG
-     1.4.11), still a quiet grey line */
+  /* a white field on a white panel needs its edge to show where it is: over 3:1 (WCAG 1.4.11),
+     still a quiet grey line */
   --field-line: #8e8e94;
   --fg: #141414;
   /* weak is secondary text and error, ok and warn are 13px text (states): each holds 4.5:1 on panel,
@@ -214,6 +214,13 @@
   --hover: rgba(255, 255, 255, 0.09);
   /* secondary text holds 4.5:1 at the lowest opacity (0.8) over a white desktop */
   --weak: #c4c4cc;
+}
+/* A shader is drawn on black, so the stronger it is the darker the ground looks (`--ground`, what's
+   left of it: api.ts `seeThrough`). What's solid over it, as dialogs and menus are, goes along. */
+:root[data-theme="dark"][data-shader] {
+  --deep-rgb: calc(8 * var(--ground)), calc(8 * var(--ground)), calc(10 * var(--ground));
+  --bg-rgb: calc(11 * var(--ground)), calc(11 * var(--ground)), calc(13 * var(--ground));
+  --panel-rgb: var(--bg-rgb);
 }
 :root[data-theme="light"][data-see-through] {
   --raised: rgba(0, 0, 20, 0.075);
@@ -428,6 +435,22 @@ button.selected {
   color: var(--gold);
 }
 
+/* one of a few: joined in a well */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: rgba(var(--deep-rgb), 1);
+}
+.seg button {
+  min-height: calc(var(--control) - 2px);
+  border-radius: calc(var(--r-control) - 1px);
+}
+.seg button:not(.selected, :hover) {
+  background: none;
+  color: var(--weak);
+}
+
 button.flat {
   background: transparent;
 }
@@ -553,11 +576,15 @@ input[type="range"]::-webkit-slider-runnable-track {
   --at: calc(13px / 2 + (100% - 13px) * var(--f, 0));
   height: 5px;
   border-radius: var(--r-control);
-  background: linear-gradient(to right, var(--gold-fill) var(--at), var(--hover) var(--at));
+  background: linear-gradient(var(--way, to right), var(--gold-fill) var(--at), var(--hover) var(--at));
 }
 /* off, it keeps its fill in grey, as a native slider does, so its value still shows */
 input[type="range"]:disabled::-webkit-slider-runnable-track {
-  background: linear-gradient(to right, color-mix(in srgb, var(--weak) 55%, var(--hover)) var(--at), var(--hover) var(--at));
+  background: linear-gradient(var(--way, to right), color-mix(in srgb, var(--weak) 55%, var(--hover)) var(--at), var(--hover) var(--at));
+}
+/* right to left the knob starts on the right, and the fill with it */
+[dir="rtl"] input[type="range"] {
+  --way: to left;
 }
 input[type="range"]::-webkit-slider-thumb {
   appearance: none;

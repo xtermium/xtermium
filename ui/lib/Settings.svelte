@@ -19,10 +19,12 @@
   import { onDestroy, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { ACTIONS, chord, defaultKeys, isWheel, keysOf, OS, score, shown, TERMINAL_KEYS, wheelChord } from "./actions";
-  import { ACCENTS, AGENT_RULES, COLORS, css, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Scheme, type Settings } from "./api";
+  import { ACCENTS, AGENT_RULES, COLORS, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Settings } from "./api";
   import About from "./About.svelte";
   import AgentLog from "./AgentLog.svelte";
   import BackgroundPicker from "./BackgroundPicker.svelte";
+  import SoundPicker from "./SoundPicker.svelte";
+  import { asMade } from "./sound.svelte";
   import Icon from "./Icon.svelte";
   import { appIcon } from "./images";
   import Logo from "./Logo.svelte";
@@ -33,7 +35,6 @@
   import PathInput from "./PathInput.svelte";
   import QualityBar from "./QualityBar.svelte";
   import Quota from "./Quota.svelte";
-  import { CATALOGUE, CATALOGUE_RAW, catalogueName, parseScheme } from "./schemes";
   import { _, LOCALES, N_, nativeName, pick } from "./i18n.svelte";
   import { ACCOUNT, boot, confirmIt, copyText, loadLock, lock, shortcut, signOut, syncNow, toast, workspaceOp } from "./state.svelte";
   import { passkeyMake, passkeysWork } from "./passkey";
@@ -135,9 +136,8 @@
       N_("Accent"),
       N_("Terminal colours"),
       N_("Background"),
-      N_("Show it in"),
-      N_("Every workspace"),
-      N_("This workspace"),
+      N_("Sound"),
+      N_("Move with what this computer plays"),
       N_("Focused pane"),
       N_("Broadcast outline"),
       N_("Reset appearance and terminal settings"),
@@ -592,61 +592,9 @@
     // The backgrounds' strengths have reset buttons too (BackgroundPicker); the pictures stay.
     const show = defaults?.background.show;
     if (show !== undefined) for (const b of [keep.background, ...Object.values(keep.workspace_backgrounds)]) b.show = show;
+    asMade(); // and the sound's effects (SoundPicker)
     app.settings = await invoke<Settings>("save_settings", { settings: keep });
   }
-
-  // ---- colour schemes: imported from a link or pasted JSON, or picked from terminal.sexy ----
-  let schemeSource = $state("");
-  let schemeError = $state("");
-  let schemeBusy = $state(false);
-  /** terminal.sexy's catalogue: null until opened, then its file paths. */
-  let catalogue = $state<string[] | null>(null);
-  let catalogueQuery = $state("");
-  const addFromCatalogue = (p: string) => addScheme(async () => [await invoke<string>("fetch_text", { url: CATALOGUE_RAW + p }), catalogueName(p)]);
-  const catalogueHits = $derived(
-    (catalogue ?? [])
-      .map((p) => [p, catalogueQuery.trim() ? score(catalogueQuery, catalogueName(p)) : 0] as const)
-      .filter(([, sc]) => sc >= 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([p]) => p),
-  );
-
-  /** Adds (or replaces, by name) an imported scheme and switches to it. */
-  async function addScheme(get: () => Promise<[string, string]>) {
-    [schemeBusy, schemeError] = [true, ""];
-    try {
-      const [text, name] = await get();
-      const sc = parseScheme(text, name);
-      if (sc.name === "Auto" || app.schemes.some((b) => b.name === sc.name)) sc.name += " (imported)";
-      s.custom_schemes = [...s.custom_schemes.filter((c) => c.name !== sc.name), sc];
-      s.scheme = sc.name;
-      schemeSource = "";
-    } catch (e) {
-      schemeError = e instanceof Error ? e.message : String(e);
-    }
-    schemeBusy = false;
-  }
-  /** A link to a scheme's JSON, or the JSON itself. */
-  const importScheme = () =>
-    addScheme(async () => {
-      const src = schemeSource.trim();
-      if (src.startsWith("{")) return [src, "Imported"];
-      return [await invoke<string>("fetch_text", { url: src }), decodeURIComponent(src.split("/").pop()!.replace(/\.json$/i, ""))];
-    });
-  async function openCatalogue() {
-    [schemeBusy, schemeError] = [true, ""];
-    try {
-      const tree: { tree: { path: string }[] } = JSON.parse(await invoke<string>("fetch_text", { url: CATALOGUE }));
-      catalogue = tree.tree.map((t) => t.path).filter((p) => p.startsWith("dist/schemes/") && p.endsWith(".json"));
-    } catch (e) {
-      schemeError = _("The catalogue didn't load: {error}", { error: String(e) });
-    }
-    schemeBusy = false;
-  }
-  const removeScheme = (name: string) => {
-    s.custom_schemes = s.custom_schemes.filter((c) => c.name !== name);
-    if (s.scheme === name) s.scheme = "Auto";
-  };
 
   // ---- security ----
   let rec = $state({ current: "", pass: "", again: "", error: "", busy: false, done: false, show: false, copied: false });
@@ -898,15 +846,6 @@
   {@const same = !defaults || keys.every((k) => s[k] === defaults![k])}
   {@const title = defaults ? _("Reset to {keys}", { keys: shown(defaults) }) : ""}
   <button class="flat icon-only back" class:same disabled={same} {title} aria-label={title} onclick={(e) => resetTo(e, keys)}><Icon name="refresh" /></button>
-{/snippet}
-
-{#snippet card(sc: Scheme)}
-  <button class="scheme" class:selected={s.scheme === sc.name} style:background={css(sc.bg)} style:color={css(sc.fg)} onclick={() => (s.scheme = sc.name)}>
-    <span>{sc.name}</span>
-    <span class="swatches">
-      {#each sc.ansi as c, i (i)}<span style:background={css(c)}></span>{/each}
-    </span>
-  </button>
 {/snippet}
 
 {#snippet bar()}
@@ -1364,49 +1303,10 @@ xtermium close 3`}</pre>
         <p class="weak">{_("A click on the start screen's logo opens this address in your browser. Empty, the logo is just a picture.")}</p>
       </div>
     </div>
-    <h3>{_("Terminal colours")}</h3>
-    <div><button class:selected={s.scheme === "Auto"} onclick={() => (s.scheme = "Auto")}>{_("Auto (follows theme)")}</button></div>
-    <div class="schemes">
-      {#each app.schemes as sc (sc.name)}{@render card(sc)}{/each}
-      {#each s.custom_schemes as sc (sc.name)}
-        <div class="custom-scheme">
-          {@render card(sc)}
-          <button class="flat icon-only remove" title={_("Remove {name}", { name: sc.name })} aria-label={_("Remove {name}", { name: sc.name })} onclick={() => removeScheme(sc.name)}><Icon name="trash" size={14} /></button>
-        </div>
-      {/each}
+    <div class="looks">
+      <BackgroundPicker />
+      <SoundPicker />
     </div>
-    <p class="weak">
-      {_("Import a scheme from a link to its JSON, or paste the JSON: a terminal.sexy export or a Windows Terminal scheme.")}
-      <button class="link" onclick={() => openUrl("https://terminal.sexy/")}>terminal.sexy</button>
-    </p>
-    <div class="row">
-      <input class="grow" bind:value={schemeSource} placeholder={_("https://… .json, or the JSON itself")} onkeydown={(e) => e.key === "Enter" && schemeSource.trim() && importScheme()} />
-      <button disabled={!schemeSource.trim() || schemeBusy} onclick={importScheme}>{_("Import")}</button>
-      <button disabled={schemeBusy} onclick={() => (catalogue ? (catalogue = null) : openCatalogue())}>
-        {#if schemeBusy}<Icon name="loader-alt" spin />{/if}{catalogue ? _("Close catalogue") : _("Browse terminal.sexy")}
-      </button>
-    </div>
-    {#if schemeError}<p class="error">{schemeError}</p>{/if}
-    {#if catalogue}
-      <input
-        type="search"
-        placeholder={_("Search {n} schemes", { n: catalogue.length })}
-        bind:value={catalogueQuery}
-        onkeydown={(e) => e.key === "Enter" && catalogueHits.length && !schemeBusy && addFromCatalogue(catalogueHits[0])}
-      />
-      <div class="catalogue">
-        {#each catalogueHits as p (p)}
-          <button class="flat" disabled={schemeBusy} onclick={() => addFromCatalogue(p)}>
-            <Icon name="download" size={14} />{catalogueName(p)}
-          </button>
-        {/each}
-      </div>
-    {/if}
-    <h3>{_("Background")}</h3>
-    <div class="form"><BackgroundPicker /></div>
-    <p class="weak">
-      {_("A picture (PNG, JPEG, GIF, WebP or SVG) or an animated GLSL shader, such as one from Shadertoy. It shows behind the whole window, the title bar, the sidebar and the terminals alike, faded into their colours by the strength you set. A workspace with its own shows that one while you're in it; the others show every workspace's.")}
-    </p>
     <h3>{_("Focused pane")}</h3>
     <p class="weak">{_("The ring around the pane you type in, when the focus moves to another pane.")}</p>
     <div class="row" role="group" aria-label={_("Focused pane")}>
@@ -2097,6 +1997,18 @@ xtermium close 3`}</pre>
     -webkit-user-select: text;
   }
   /* page list down the left: room for any number of pages at any interface scale */
+  /* the preview stays in view (BackgroundPicker `.stage`) over the settings it shows, the sound's too */
+  .looks {
+    --stage: 207px;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  /* so what the keyboard reaches isn't scrolled under it */
+  .looks > :global(:not(.stage) :is(button, input)) {
+    scroll-margin-top: calc(var(--stage) + 21px);
+  }
   .pages {
     flex: none;
     width: 183px;
@@ -2197,61 +2109,6 @@ xtermium close 3`}</pre>
   }
   .col p {
     margin: 0;
-  }
-  .schemes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .scheme {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--gap);
-    padding: 5px 8px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-control);
-    text-align: start;
-  }
-  .scheme:hover:not(:disabled) {
-    background: inherit;
-    border-color: var(--weak);
-  }
-  .scheme.selected {
-    border: 2px solid var(--gold-fill);
-  }
-  /* a link that opens in the browser */
-  .custom-scheme {
-    position: relative;
-    display: grid;
-  }
-  .custom-scheme .remove {
-    position: absolute;
-    top: 2px;
-    inset-inline-end: 2px;
-  }
-  .catalogue {
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    max-height: 220px;
-    overflow-y: auto;
-    border: 1px solid var(--line);
-    border-radius: var(--r-control);
-  }
-  .catalogue button {
-    flex: none;
-    justify-content: flex-start;
-    gap: 8px;
-    border-radius: 0;
-  }
-  .swatches {
-    display: grid;
-    grid-template-columns: repeat(16, 1fr);
-    gap: 2px;
-  }
-  .swatches span {
-    height: 10px;
-    border-radius: 1px;
   }
   .snippet {
     /* The page is a fixed-height column: without this it squeezes the snippet to two lines. */

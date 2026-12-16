@@ -146,8 +146,14 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   is one fixed layer under the whole window, mounted by `TitleBar.svelte` (`backgroundOf` and
   `alphas` in `ui/lib/backdrop.ts`, `seeThrough` in `ui/lib/api.ts`); `BackgroundPicker.svelte`
   picks one in Settings › Appearance.
-  Shaders run in `ui/lib/shader.ts`: one WebGL 2 context per window compiles each once and draws
-  one frame for every view showing it.
+  The shaders the app brings are `ui/lib/shaders.ts` and `assets/shaders`, all `#pragma xtermium(sharp)`
+  (full resolution, 60 frames, coarser while the computer can't keep up; others get half of each).
+  Several of them can be on together: the background's `name` lists them (`Universe + Wind`,
+  `shadersIn` and `toggled` in `backdrop.ts`), its file holds the first one's source, and they're
+  blended by MAX (MIN on light), so they must stay light on black.
+  Shaders run in `ui/lib/shader.ts`: one WebGL 2 context per window compiles each once, in the
+  background, and draws one frame for every view showing it. Time a new one's first load: loops over
+  arrays are written out by the Windows compiler at every call, so few calls and `vec4`s of four.
 - `restore-points/<ms>-<reason>.xtm` (`src/snapshot.rs`): a full backup's text plus saved logins,
   sealed with the data key (re-sealed by `rekey`), newest 10; `replace_all` in main.rs takes one
   before any restore. `websites/<profile>`: each website session's WebView2 data folder
