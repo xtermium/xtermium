@@ -46,3 +46,6 @@ export function backgroundOf(s: Settings, workspace: string): { of: string; b: B
   const own = s.workspace_backgrounds?.[workspace];
   return own?.kind ? { of: workspace, b: own } : { of: "", b: s.background };
 }
+
+/** Whether the background in use there is a shader: only those move with the sound. */
+export const shaderIn = (s: Settings, workspace: string) => backgroundOf(s, workspace).b.kind === "shader";

@@ -3,13 +3,13 @@
   // Appearance, under the background; sound.svelte.ts does it, for every workspace's). A card for each
   // effect, as strong as you pick, with a small picture that does what the effect does, with the music.
   import { OS } from "./actions";
-  import { backgroundOf } from "./backdrop";
+  import { shaderIn } from "./backdrop";
   import { _ } from "./i18n.svelte";
   import Levels from "./Levels.svelte";
   import { EFFECTS, hearing, heed, LEVELS, sound, trouble, tryOut, type Effect } from "./sound.svelte";
   import { app } from "./state.svelte";
 
-  const shader = $derived(backgroundOf(app.settings!, app.store.id).b.kind === "shader");
+  const shader = $derived(shaderIn(app.settings!, app.store.id));
 
   /** Whether it hears anything: null for the first moments, while it can't tell. */
   let hears = $state<boolean | null>(null);

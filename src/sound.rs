@@ -42,20 +42,26 @@ pub fn sound_listen(handle: AppHandle, on: bool) -> Result<(), String> {
     if !RUNNING.swap(true, SeqCst) {
         let (tried, first) = mpsc::channel();
         std::thread::spawn(move || {
-            while ON.load(SeqCst) {
-                let result = listen(|levels| drop(handle.emit("sound", levels)), || {
-                    *TROUBLE.lock().unwrap() = None;
-                    let _ = tried.send(());
-                });
-                if let Err(e) = result {
-                    let _ = handle.emit("sound", [0f32; 4]);
-                    *TROUBLE.lock().unwrap() = Some(e);
-                    let _ = tried.send(());
-                    std::thread::sleep(Duration::from_secs(1));
+            loop {
+                while ON.load(SeqCst) {
+                    let result = listen(|levels| drop(handle.emit("sound", levels)), || {
+                        *TROUBLE.lock().unwrap() = None;
+                        let _ = tried.send(());
+                    });
+                    if let Err(e) = result {
+                        let _ = handle.emit("sound", [0f32; 4]);
+                        *TROUBLE.lock().unwrap() = Some(e);
+                        let _ = tried.send(());
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+                let _ = handle.emit("sound", [0f32; 4]);
+                RUNNING.store(false, SeqCst);
+                // Wanted again just now, when this thread still counted as at it: it goes on.
+                if !ON.load(SeqCst) || RUNNING.swap(true, SeqCst) {
+                    break;
                 }
             }
-            RUNNING.store(false, SeqCst);
-            let _ = handle.emit("sound", [0f32; 4]);
         });
         // A Mac asks the person first, which may take them a while: not waited for.
         let _ = first.recv_timeout(Duration::from_secs(3));

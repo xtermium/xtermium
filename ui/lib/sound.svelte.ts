@@ -3,8 +3,11 @@
 // ponytail: a test still, so what's picked is remembered by the page alone; a Settings field when it stays.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { shaderIn } from "./backdrop";
 import { N_ } from "./i18n.svelte";
 import { SHADERS } from "./shaders";
+import { app } from "./state.svelte";
 
 /** What the sound can do to a shader: its name, and what happens when. */
 export const EFFECTS = [
@@ -36,9 +39,15 @@ export const asMade = () => EFFECTS.forEach(([id]) => (heed.much[id] = 1));
 export const trouble = $state({ why: "" });
 $effect.root(() => {
   $effect(() => localStorage.setItem(KEY, JSON.stringify(heed)));
+  // It listens only while a shader is there to move. The main window says so for all of them: only it
+  // has the Settings, so another's `heed` may be an old one.
+  // ponytail: a detached window keeps the workspace it opened in, so its shader holds to its own pace
+  // while the main window's workspace shows none; count the windows in src/sound.rs if that's missed.
+  const wanted = $derived(app.settings && heed.on && shaderIn(app.settings, app.store.id));
   $effect(() => {
-    const on = heed.on;
-    void invoke("sound_listen", { on }).then(() => "", String).then((why) => heed.on === on && (trouble.why = why));
+    const on = wanted;
+    if (on === null || getCurrentWebview().label !== "main") return;
+    void invoke("sound_listen", { on }).then(() => "", String).then((why) => wanted === on && (trouble.why = why));
   });
 });
 
