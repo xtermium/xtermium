@@ -7,6 +7,7 @@
   import Flow from "./Flow.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import { putBack } from "./pick";
   import { app, saveStore, toast } from "./state.svelte";
 
   /** `start`: the tunnel whose form is open at first. */
@@ -16,8 +17,8 @@
   let error = $state("");
   const blank = (): Tunnel => ({ name: "", kind: "Local", ssh: newEndpoint(), bind: "127.0.0.1", listen_port: 0, dest_host: "", dest_port: 0 });
   let draft = $state(blank());
-  /** The tunnel being edited (its index), or null for a new one. */
-  let editing = $state<number | null>(null);
+  /** The tunnel being edited, by the name it has, or null for a new one. */
+  let editing = $state<string | null>(null);
   let formOpen = $state(false);
 
   async function poll() {
@@ -41,9 +42,9 @@
   /** Why the draft can't be added yet; "" when it can. */
   const problem = $derived.by(() => {
     const name = draft.name.trim();
-    if (editing !== null && stats[app.store.tunnel[editing]?.name]?.live) return _("The tunnel is running: stop it to save the changes.");
+    if (editing !== null && stats[editing]?.live) return _("The tunnel is running: stop it to save the changes.");
     if (!name) return _("Give the tunnel a name.");
-    if (app.store.tunnel.some((t, i) => t.name === name && i !== editing)) return _("Another tunnel has that name.");
+    if (app.store.tunnel.some((t) => t.name === name && t.name !== editing)) return _("Another tunnel has that name.");
     if (!(draft.listen_port >= 1 && draft.listen_port <= 65535)) return _("Choose a listen port (1–65535).");
     if (draft.kind !== "Dynamic" && (!draft.dest_host.trim() || !(draft.dest_port >= 1 && draft.dest_port <= 65535)))
       return _("Enter the destination host and port.");
@@ -53,8 +54,8 @@
 
   function add() {
     const t = $state.snapshot(draft);
-    if (editing === null) app.store.tunnel.push(t);
-    else app.store.tunnel[editing] = t;
+    const was = editing;
+    putBack(app.store.tunnel, t, was === null ? null : (x) => x.name === was);
     saveStore();
     [draft, editing] = [blank(), null];
   }
@@ -64,7 +65,7 @@
     const t = app.store.tunnel[i];
     if (stats[t.name]?.live) return void (error = _("{name} is running: stop it first, then edit it.", { name: t.name }));
     error = "";
-    [draft, editing, formOpen] = [$state.snapshot(t), i, true];
+    [draft, editing, formOpen] = [$state.snapshot(t), t.name, true];
   }
 
   untrack(() => first !== null && app.store.tunnel[first] && edit(first));
@@ -118,7 +119,7 @@
   {/each}
 
   <details bind:open={formOpen}>
-    <summary><strong>{editing === null ? _("New tunnel") : _("Edit {name}", { name: app.store.tunnel[editing]?.name ?? "" })}</strong></summary>
+    <summary><strong>{editing === null ? _("New tunnel") : _("Edit {name}", { name: editing })}</strong></summary>
     <!-- Only while the form is open: the preview animates every frame, and a closed <details> still mounts it. -->
     {#if formOpen}<div class="preview"><Flow t={draft} demo /></div>{/if}
     <div class="form">

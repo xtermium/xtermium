@@ -1,9 +1,8 @@
 // Backgrounds that move with the sound the computer plays (src/sound.rs tells how loud it is).
 // shader.ts reads `sound` every frame.
-// ponytail: a test still, so what's picked is remembered by the page alone; a Settings field when it stays.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { untrack } from "svelte";
 import { shaderIn } from "./backdrop";
 import { N_ } from "./i18n.svelte";
 import { SHADERS } from "./shaders";
@@ -25,31 +24,28 @@ export const LEVELS = [
   [2, N_("High")],
 ] as const;
 
-const KEY = "sound-test-4";
-/** What was picked before an effect was turned off when they were sliders: those turned off are at 0. */
-const { on: wasOn = false, off = [], much = {} } = JSON.parse(localStorage.getItem("sound-test-3") ?? "{}");
-for (const effect of off) much[effect] = 0;
-/** On at all, and how strong each effect is (one of `LEVELS`, or 0). */
-export const heed: { on: boolean; much: Record<Effect, number> } = $state({ on: wasOn, much: { rush: 1, zoom: 1, glow: 1, speed: 1, ...much }, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") });
-// From when they were sliders: anything between two levels goes to the nearest.
-for (const [id] of EFFECTS) heed.much[id] = [0, ...LEVELS.map(([much]) => much)].reduce((a, b) => (Math.abs(b - heed.much[id]) < Math.abs(a - heed.much[id]) ? b : a));
-/** Every effect as strong as it was made. */
-export const asMade = () => EFFECTS.forEach(([id]) => (heed.much[id] = 1));
 /** Why it can't listen, while it can't. */
 export const trouble = $state({ why: "" });
+/** When a background's last frame was drawn (`hear`): none is while the window is minimized, covered
+ *  or hidden behind the tray. */
+let drew = -Infinity;
+/** Whether this window has use for the sound now: it's on, and a shader is there, being drawn. */
+const needs = () => !!app.settings?.background_sound.on && shaderIn(app.settings, app.store.id) && performance.now() - drew < 1000;
+let said = false;
+/** Tells src/sound.rs, which listens only while some window goes on saying so. */
+function say() {
+  const on = needs();
+  if (on || said) void invoke("sound_listen", { on }).catch(() => {}); // why not: `sound-trouble`
+  said = on;
+}
+setInterval(say, 2000);
 $effect.root(() => {
-  $effect(() => localStorage.setItem(KEY, JSON.stringify(heed)));
-  // It listens only while a shader is there to move. The main window says so for all of them: only it
-  // has the Settings, so another's `heed` may be an old one.
-  // ponytail: a detached window keeps the workspace it opened in, so its shader holds to its own pace
-  // while the main window's workspace shows none; count the windows in src/sound.rs if that's missed.
-  const wanted = $derived(app.settings && heed.on && shaderIn(app.settings, app.store.id));
-  $effect(() => {
-    const on = wanted;
-    if (on === null || getCurrentWebview().label !== "main") return;
-    void invoke("sound_listen", { on }).then(() => "", String).then((why) => wanted === on && (trouble.why = why));
-  });
+  // At once when it's turned on or off, or the background changes.
+  $effect(() => void [app.settings?.background_sound.on, app.settings && shaderIn(app.settings, app.store.id), untrack(say)]);
 });
+
+void listen<string>("sound-trouble", (e) => (trouble.why = e.payload));
+void invoke<string>("sound_trouble").then((why) => (trouble.why = why));
 
 /** What's heard: bass, middle, treble, beat. */
 let heard = [0, 0, 0, 0];
@@ -77,12 +73,13 @@ export const tryOut = (id: Effect) => (tried = { id, until: performance.now() + 
 
 /** One frame on. With nothing playing everything goes back to as it was. */
 export function hear(dt: number) {
+  const heed = app.settings?.background_sound;
   dt = Math.min(dt, 0.1);
-  const t = performance.now();
+  const t = (drew = performance.now());
   const only = tried && t < tried.until && !hearing() ? tried.id : null;
-  const much = (id: Effect) => (only && only !== id ? 0 : heed.much[id]);
+  const much = (id: Effect) => (!heed || (only && only !== id) ? 0 : heed[id]);
   const swell = 0.5 - 0.5 * Math.cos(t / 480);
-  const now = !heed.on ? [0, 0, 0, 0] : !only ? heard : only === "speed" ? [swell, swell, swell, 0] : [0, 0, 0, 0.7 * Math.exp(-(t % 500) / 110)];
+  const now = !heed?.on ? [0, 0, 0, 0] : !only ? heard : only === "speed" ? [swell, swell, swell, 0] : [0, 0, 0, 0.7 * Math.exp(-(t % 500) / 110)];
   const level = 0.5 * now[0] + 0.3 * now[1] + 0.2 * now[2];
   sound.loud += (level - sound.loud) * Math.min(1, dt * 9);
   // It swells and settles: a jump looks like a flicker. src/sound.rs says the beat that much sooner

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keep, NONE, pick, step } from "./pick.ts";
+import { keep, NONE, pick, step, putBack } from "./pick.ts";
 
 const names = ["a", "b", "c", "d", "e"];
 const of = (p: { chosen: ReadonlySet<string> }) => [...p.chosen].sort().join("");
@@ -31,4 +31,15 @@ test("keys walk the rows and stop at the ends", () => {
 test("a refresh keeps what's still there", () => {
   const p = keep(["e", "b", "new"], pick(names, pick(names, NONE, "b"), "d", { range: true }));
   assert.deepEqual([of(p), p.anchor, p.cursor], ["b", "b", null]);
+});
+
+test("an edited thing goes back where it is by now", () => {
+  const list = [{ id: "a" }, { id: "b", n: 1 }, { id: "c" }];
+  const is = (x: { id: string }) => x.id === "b";
+  list.splice(0, 1); // another window deleted the one before it
+  assert.equal(putBack(list, { id: "b", n: 2 }, is), 0);
+  assert.deepEqual(list, [{ id: "b", n: 2 }, { id: "c" }]);
+  list.splice(0, 1); // and now the thing itself
+  assert.equal(putBack(list, { id: "b", n: 3 }, is), 1);
+  assert.equal(putBack(list, { id: "d" }, null), 2, "a new one goes on the end");
 });

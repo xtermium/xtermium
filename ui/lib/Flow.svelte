@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { still as less } from "./motion";
   // A tunnel, drawn so it explains itself: where clients connect, the encrypted SSH tube, and
   // where the traffic comes out. Packets flow out on top and back below; their number and speed
   // follow real throughput. `demo` animates a preview (the new-tunnel form).
@@ -10,7 +11,7 @@
 
   const live = $derived(!!stats?.live);
   const rate = $derived(live ? (stats!.history.at(-1) ?? [0, 0]) : [0, 0]);
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = less();
   let time = $state(0);
 
   $effect(() => {

@@ -7,6 +7,8 @@
 // light asks for every pixel and 60 frames with a line `#pragma xtermium(sharp)`, which other
 // GLSL compilers pass over.
 import { _ } from "./i18n.svelte";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { still as less } from "./motion";
 import { hear, push, sound } from "./sound.svelte";
 
 const SCALE = 0.5;
@@ -144,7 +146,6 @@ const start = performance.now();
  *  day too few of them are left for what's between two pixels, and smooth shapes tear into stripes.
  *  ponytail: the picture jumps once when it does. */
 const AGE = 7200;
-const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** How big a shader is drawn for the views in `list`: the biggest one's size, times `k`. */
 function size(list: View[]) {
@@ -163,7 +164,7 @@ export function show(target: HTMLCanvasElement, srcs: string[], preview: View["p
   const view = { canvas: target, ctx: target.getContext("2d")!, srcs, sharp: !preview && srcs.every((s) => SHARP.test(s)), preview, at: 100, drawn: "" };
   views.add(view);
   pace();
-  raf ||= requestAnimationFrame(tick);
+  wake();
   return () => {
     views.delete(view);
     pace();
@@ -176,12 +177,29 @@ export function show(target: HTMLCanvasElement, srcs: string[], preview: View["p
 /** What a preview's picture depends on. */
 const still = (v: View) => `${v.at} ${v.canvas.clientWidth} ${v.canvas.clientHeight} ${devicePixelRatio} ${document.documentElement.dataset.theme}`;
 
+/** Nobody sees the window: it's minimized, or hidden behind the tray. The page isn't told so, and would
+ *  go on drawing every frame, so it asks, once a second while there is something to draw. */
+let asleep = false;
+async function look() {
+  if (!views.size) return;
+  const w = getCurrentWindow();
+  asleep = (await w.isMinimized()) || !(await w.isVisible());
+  wake();
+}
+/** Goes on drawing, if there is something to and someone to see it. */
+function wake() {
+  if (views.size && !asleep) raf ||= requestAnimationFrame(tick);
+}
+setInterval(() => look().catch(() => {}), 1000);
+addEventListener("focus", () => ((asleep = false), wake()));
+
 /** As fast as the fastest shader on show asks. */
 function pace() {
   fps = [...views].some((v) => v.sharp) ? SHARP_FPS : FPS;
 }
 
 function tick(now: number) {
+  if (asleep) return void (raf = 0);
   raf = requestAnimationFrame(tick);
   // 4 ms of slack: a 60 Hz screen's frames come a little early or late, and 144 Hz skips every other.
   if (now - last < 1000 / fps - 4) return;
@@ -204,7 +222,7 @@ function tick(now: number) {
   const by = new Map<string, View[]>();
   for (const v of views) {
     if (!v.canvas.clientWidth || !v.canvas.clientHeight) continue;
-    if (v.preview && !lessMotion.matches && v.preview()) v.at += dt;
+    if (v.preview && !less() && v.preview()) v.at += dt;
     // A still one is drawn once, and again when its size or the theme changes.
     if (v.preview && v.drawn === still(v)) continue;
     const key = (v.preview ? "preview " : "") + v.srcs.join("\0");

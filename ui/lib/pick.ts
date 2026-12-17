@@ -35,3 +35,13 @@ export function keep(names: string[], was: Picked): Picked {
   const or = (n: string | null) => (n !== null && there.has(n) ? n : null);
   return { chosen: new Set([...was.chosen].filter((n) => there.has(n))), anchor: or(was.anchor), cursor: or(was.cursor) };
 }
+
+/** Puts an edited thing back in its list: where it is by now, as another window, a sync or an
+ *  assistant may have moved or deleted it while it was open (then it goes on the end). `is` knows
+ *  it; null for a new one. Its place. */
+export function putBack<T>(list: T[], thing: T, is: ((t: T) => boolean) | null): number {
+  const at = is ? list.findIndex(is) : -1;
+  if (at < 0) return list.push(thing) - 1;
+  list[at] = thing;
+  return at;
+}

@@ -32,7 +32,7 @@
   button::before {
     content: "";
     height: 5px;
-    border-radius: 1px;
+    border-radius: min(1px, var(--r-control));
     background: var(--hover);
   }
   button:hover::before {

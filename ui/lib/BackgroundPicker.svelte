@@ -184,12 +184,10 @@
     {@const names = on.map((n) => _(n)).join(" + ")}
     <span class="name" title={names}>{#if pointed}{_(pointed)}{:else if names}<strong>{names}</strong>{:else}<span class="weak">{_("Pick one or more")}</span>{/if}</span>
   {/if}
-  {#if own || app.workspaceList.length > 1}
-    <div class="seg end" role="group" aria-label={_("Show it in")}>
-      <button class:selected={!own} aria-pressed={!own} onclick={() => ([own, looking] = [false, null])}>{_("Every workspace")}</button>
-      <button class:selected={own} aria-pressed={own} onclick={() => ([own, looking] = [true, null])} title={_("Only {name} shows it, instead of every workspace's", { name: app.workspace || _("Default") })}>{_("This workspace")}</button>
-    </div>
-  {/if}
+  <div class="seg end" role="group" aria-label={_("Show it in")}>
+    <button class:selected={!own} aria-pressed={!own} onclick={() => ([own, looking] = [false, null])}>{_("Every workspace")}</button>
+    <button class:selected={own} aria-pressed={own} onclick={() => ([own, looking] = [true, null])} title={_("Only {name} shows it, instead of every workspace's", { name: app.workspace || _("Default") })}>{_("This workspace")}</button>
+  </div>
 </div>
 {#if kind === "built-in"}
   <div class="strip" role="group" aria-label={_("Built-in shaders")}>
@@ -258,7 +256,7 @@
   @media (min-height: 610px) {
     .stage {
       position: sticky;
-      top: calc(8px - 13px); /* 8px under the bar: it counts from inside the page's padding */
+      top: 0; /* 8px under the bar: it counts from inside the page's padding */
       z-index: 1;
       box-shadow: 0 0 0 8px rgb(var(--panel-rgb));
     }

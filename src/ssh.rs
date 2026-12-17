@@ -793,6 +793,18 @@ pub struct Traffic {
     pub total: AtomicU64,
     /// Most recent SOCKS destinations, newest last.
     pub targets: Mutex<Vec<String>>,
+    /// Set once the tunnel stopped (`Cut`): its open connections end.
+    cut: tokio::sync::watch::Sender<bool>,
+}
+
+/// Ends a tunnel's open connections when the tunnel does, however that comes: each runs in a task of
+/// its own, which would otherwise go on carrying traffic through a tunnel that reads as stopped.
+struct Cut(Arc<Traffic>);
+
+impl Drop for Cut {
+    fn drop(&mut self) {
+        self.0.cut.send_replace(true);
+    }
 }
 
 /// Copies both ways like `copy_bidirectional`, counting bytes. `a` is the listening side.
@@ -812,7 +824,11 @@ async fn pump(a: impl AsyncRead + AsyncWrite, b: impl AsyncRead + AsyncWrite, t:
     t.total.fetch_add(1, Relaxed);
     let (ar, aw) = tokio::io::split(a);
     let (br, bw) = tokio::io::split(b);
-    tokio::join!(copy(ar, bw, &t.fwd), copy(br, aw, &t.back));
+    let mut cut = t.cut.subscribe();
+    tokio::select! {
+        _ = async { tokio::join!(copy(ar, bw, &t.fwd), copy(br, aw, &t.back)) } => {}
+        _ = cut.wait_for(|c| *c) => {}
+    }
     t.active.fetch_sub(1, Relaxed);
 }
 
@@ -827,6 +843,7 @@ pub async fn tunnel(
     traffic: Arc<Traffic>,
     status: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<()> {
+    let _cut = Cut(traffic.clone());
     let fwd = (t.kind == TunnelKind::Remote).then(|| (t.dest_host.clone(), t.dest_port, traffic.clone()));
     status("connecting…".into());
     let jump = jump.as_ref();
@@ -863,7 +880,9 @@ pub async fn forward(gateway: &Endpoint, dest: Option<(String, u16)>, prompt: &P
     let port = listener.local_addr()?.port();
     let (gateway, prompt) = (gateway.clone(), prompt.clone());
     let task = tokio::spawn(async move {
-        let _ = keep_serving(listener, (&gateway, None), conn, &prompt, dest, Default::default(), |_| {}).await;
+        let traffic = Arc::new(Traffic::default());
+        let _cut = Cut(traffic.clone());
+        let _ = keep_serving(listener, (&gateway, None), conn, &prompt, dest, traffic, |_| {}).await;
     });
     Ok(Forward { port, _task: Task(task) })
 }

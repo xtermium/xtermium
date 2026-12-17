@@ -6,9 +6,11 @@
   import { shaderIn } from "./backdrop";
   import { _ } from "./i18n.svelte";
   import Levels from "./Levels.svelte";
-  import { EFFECTS, hearing, heed, LEVELS, sound, trouble, tryOut, type Effect } from "./sound.svelte";
+  import { still } from "./motion";
+  import { EFFECTS, hearing, LEVELS, sound, trouble, tryOut, type Effect } from "./sound.svelte";
   import { app } from "./state.svelte";
 
+  const heed = $derived(app.settings!.background_sound);
   const shader = $derived(shaderIn(app.settings!, app.store.id));
 
   /** Whether it hears anything: null for the first moments, while it can't tell. */
@@ -60,9 +62,9 @@
   /** How strong each effect was when it was turned off: as strong when it's turned on again. */
   const was: Partial<Record<Effect, number>> = {};
   function turn(id: Effect) {
-    if (heed.much[id]) [was[id], heed.much[id]] = [heed.much[id], 0];
+    if (heed[id]) [was[id], heed[id]] = [heed[id], 0];
     else {
-      heed.much[id] = was[id] ?? 1;
+      heed[id] = was[id] ?? 1;
       tryOut(id);
     }
   }
@@ -71,7 +73,7 @@
   let shown = $state<Effect | null>(null);
   /** Keeps an effect's picture going. With less motion asked for it stands still, at the top of a beat. */
   const picture = (id: Effect) => (el: HTMLCanvasElement) => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return paint(el, id, heed.much[id], 1, 0.5);
+    if (still()) return paint(el, id, heed[id], 1, 0.5);
     let [raf, last, gone, on] = [0, performance.now(), 0, 0];
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
@@ -80,8 +82,8 @@
       const beat = id === "speed" ? 0.5 - 0.5 * Math.cos(now / 480) : Math.exp(-(now % 500) / 110);
       const want = hearing() ? sound[id === "speed" ? "loud" : "beat"] : shown === id ? beat : 0;
       on += (want - on) * (1 - Math.exp(-dt / 0.03));
-      gone += dt * (0.3 + 4 * heed.much[id] * on);
-      paint(el, id, heed.much[id], on, gone);
+      gone += dt * (0.3 + 4 * heed[id] * on);
+      paint(el, id, heed[id], on, gone);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
@@ -90,7 +92,7 @@
 
 <div class="head">
   <h3>{_("Sound")}</h3>
-  <label class="check"><input type="checkbox" bind:checked={heed.on} disabled={!shader} /><span>{_("Move with what this computer plays")} <span class="weak">{_("(test)")}</span></span></label>
+  <label class="check"><input type="checkbox" bind:checked={heed.on} disabled={!shader} /><span>{_("Move with what this computer plays")}</span></label>
   {#if shader && heed.on && !(trouble.why && !hears)}
     <!-- nothing to say while it hears something: the pictures move -->
     <span class="weak state" role="status">{hears ? "" : hears === null ? _("Listening…") : _("Nothing is playing")}</span>
@@ -106,11 +108,11 @@
   <div class="cards">
     {#each EFFECTS as [id, name, what] (id)}
       <div class="card" role="presentation" title={_(what)} onpointerenter={() => (shown = id)} onpointerleave={() => (shown = null)} onfocusin={() => (shown = id)} onfocusout={() => (shown = null)}>
-        <button class="turn" class:off={!heed.much[id]} aria-pressed={!!heed.much[id]} aria-label={_(name)} onclick={() => turn(id)}>
+        <button class="turn" class:off={!heed[id]} aria-pressed={!!heed[id]} aria-label={_(name)} onclick={() => turn(id)}>
           <canvas {@attach picture(id)}></canvas>
-          <span class="say">{#if !heed.much[id]}<span class="rest">{_("Off")}</span>{/if}<span class="pointed">{heed.much[id] ? _("Turn off") : _("Turn on")}</span></span>
+          <span class="say">{#if !heed[id]}<span class="rest">{_("Off")}</span>{/if}<span class="pointed">{heed[id] ? _("Turn off") : _("Turn on")}</span></span>
         </button>
-        <div class="what"><span>{_(name)}</span><Levels label={_(what)} levels={LEVELS} value={heed.much[id]} onpick={(to) => ((heed.much[id] = to), tryOut(id))} /></div>
+        <div class="what"><span>{_(name)}</span><Levels label={_(what)} levels={LEVELS} value={heed[id]} onpick={(to) => ((heed[id] = to), tryOut(id))} /></div>
       </div>
     {/each}
   </div>

@@ -8,6 +8,7 @@
   import Modal from "./Modal.svelte";
   import PathInput from "./PathInput.svelte";
   import SshPick from "./SshPick.svelte";
+  import { putBack } from "./pick";
   import { app, saveStore } from "./state.svelte";
   import { openSettings } from "./Settings.svelte";
 
@@ -49,7 +50,7 @@
     if (!editing) return "";
     const name = editing.c.name.trim();
     if (!name) return _("Give the login a name.");
-    if (app.store.credential.some((c, i) => c.name === name && i !== editing!.index)) return _("Another login has that name.");
+    if (app.store.credential.some((c) => c.name === name && c.id !== editing!.c.id)) return _("Another login has that name.");
     if (editing.c.gateway && !editing.c.gateway.host.trim()) return _("Enter the SSH gateway's host.");
     return "";
   });
@@ -57,8 +58,7 @@
   function save() {
     if (!editing || problem) return;
     const c = $state.snapshot(editing.c);
-    if (editing.index === null) app.store.credential.push(c);
-    else app.store.credential[editing.index] = c;
+    putBack(app.store.credential, c, editing.index === null ? null : (x) => x.id === c.id);
     saveStore();
     editing = null;
   }

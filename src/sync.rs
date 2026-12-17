@@ -1013,19 +1013,23 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
             workspace: "Lab".into(),
             ssh_password: "hunter2".into(),
             sync_logins: true,
+            agent_grants: vec![crate::agent_guard::Grant { what: "grant-secret".into(), ..Default::default() }],
             ..Default::default()
         };
         (mine.background.kind, mine.background.name, mine.background.stamp) = ("image".into(), "x.png".into(), 7);
+        (mine.background_sound.on, mine.background_sound.zoom) = (true, 2.0);
         let text = toml::to_string_pretty(&mine.for_cloud()).unwrap();
-        for private in ["tok-secret", "me@example.com", "ab12cd", "Lab", "hunter2", "x.png"] {
+        for private in ["tok-secret", "me@example.com", "ab12cd", "Lab", "hunter2", "x.png", "grant-secret"] {
             assert!(!text.contains(private), "{private} went into the cloud copy");
         }
         let theirs: Settings = toml::from_str(&text).unwrap();
         // What assistants may do here is this device's to say.
         let strict = Settings { agent_rule: crate::config::AgentRule::Read, agent_log: false, ..Default::default() };
         let pulled = theirs.clone().applied_over(&strict);
-        assert!(pulled.agent_rule == strict.agent_rule && !pulled.agent_log);
+        assert!(pulled.agent_rule == strict.agent_rule && !pulled.agent_log && pulled.agent_grants.is_empty());
         assert!(theirs.font_size == 17.0 && theirs.rdp_threads == 0 && !theirs.automation && !theirs.sync_logins && theirs.background.stamp == 0);
+        // How strong the sound's effects are travels; listening is each computer's own to turn on.
+        assert!(!theirs.background_sound.on && theirs.background_sound.zoom == 2.0);
 
         // Applied on another device: its own fields stay, and the copy it makes is the one it got.
         let mut other = Settings::default();
