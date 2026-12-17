@@ -596,7 +596,7 @@ amber-tinted on hover.
 Spacing is the Fibonacci scale only: 1 2 3 5 8 13 21 34px (55 and 89 are allowed but unused).
 Padding pairs keep both values on the scale, the horizontal at least the vertical, usually
 adjacent steps: `3px 8px` for controls, `5px 8px` for compact blocks, `8px 13px` for cards and
-asides, `13px` for a dialog body. Panel and column widths are Fibonacci (144, 233, 377, 610, 987)
+asides, `13px` for a dialog body (in Settings 8px on every side of the title, the page list and the page, its scroll bar filling the 8px at the end, there with scroll bars turned off too). Panel and column widths are Fibonacci (144, 233, 377, 610, 987)
 or derived with `calc()`; a content-driven maximum (a tab title, a tooltip) may be any value; the
 ones that are neither yet are in the token audit. Heights come from three
 tokens: `--row` 21px (list rows, status bar, small buttons), `--control` 26px (buttons, fields,
@@ -715,7 +715,9 @@ away again, and takes it from one of the three tokens. Panels, tabs, rows and bu
 
 ## Shapes
 
-Three corners, all small: 3px (`--r-control`) for controls, fields, tags and panes; 5px
+Three corners, all small out of the box; Settings › Appearance › Corner radius sets
+`--r-window` from 0 to 21px and the other two follow it. Spacing, beside it, sets the room between
+the panels; at 0 they merge, sharing one hairline (`--seam`) and square where they meet. 3px (`--r-control`) for controls, fields, tags and panes; 5px
 (`--r-menu`) for menus, toasts, the palette, split panes and cards; 8px (`--r-window`) for the
 floating panels and dialogs. Status dots (7px), colour swatches (18px; 21px for the mark swatches in Settings › Appearance) and the dot on a live
 session's icon are circles. Borders are a 1px hairline everywhere, bar the pane drop zones, which
@@ -789,8 +791,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   end, then "Save the panes as a layout…" (dim with nothing on screen). Deleting is a row's own
   button, so the menu ends with its way to add: an accepted exception to "destructive item last".
 - Keyboard-driven, kept on screen, and opening leftwards in right-to-left languages.
-- Menus open instantly, with no arrival motion: they follow the pointer and the keyboard, and
-  any delay there reads as lag.
+- Menus take the pointer and the keyboard from their first frame, while they fade in over
+  `--quick`: nobody waits for one, and it doesn't blink into place. They fade out as fast.
 
 ### Navigation
 - **Tab strip:** a 34px panel bar. Tabs are flat, split by hairlines, `weak` when idle. The
@@ -1034,8 +1036,8 @@ opens the import rows. The built-in ones are small square tiles, all in
 one row where there's room, still but for the one pointed at, which runs and is named above them.
 The strength ("Visibility") is in the preview's corner, across from the text: four small bars to
 click (`Levels.svelte`: 19 by 5px, `gold-fill` up to the one picked, with 21 by 34px around each that
-takes the click; Faint, Low, Mid and High are only their tooltips). With more than one workspace, joined
-buttons say whose background it is. Taking a background away, or picking a tile over a file of your own, has an Undo.
+takes the click; Faint, Low, Mid and High are only their tooltips). Joined
+buttons say whose background it is, every workspace's or this one's. Taking a background away, or picking a tile over a file of your own, has an Undo.
 Shaders can move with what the computer plays (`sound.svelte.ts`, `SoundPicker.svelte`, off by
 default), in every workspace: on the beat they run faster, come a little nearer and light up, and they
 run faster when it's loud. Each effect is a card across the full width, four in a row or two by
@@ -1088,8 +1090,12 @@ buttons, and never under reduced motion.
   than entrances. The longer ones are named: the welcome leaving in 0.12s, the Co-op ring's 0.3s
   line and seat glide and its 0.5s packets, the 2.6s fade of a found setting. When one view replaces another (the
   start screen giving way to the shell typed into it), the old one leaves first and the new one
-  arrives after it. CSS motion stops under `prefers-reduced-motion` through `ui/app.css`; a
-  Svelte transition must check it itself.
+  arrives after it. Things in a row (tabs) glide to their new places, already in their new order.
+  All of it stops under `prefers-reduced-motion` and with Settings › Appearance › Motion set to
+  less (`data-still`): CSS through `ui/app.css`, script and Svelte transitions by asking `still()`
+  in `ui/lib/motion.ts`.
+- **Do** show what an assistant does where it does it: a hand where it points, its words as it types,
+  and a mark on the tab, in the agents' amber, gone a moment after it's done.
 - **Do** use logical properties (`inset-inline-*`, `margin-inline-*`) so right-to-left mirrors.
 - **Do** leave the interface in the system face (`var(--ui)`, inherited from `body`) and use
   `var(--mono)` only for what is read character by character: code, commands, keys, fingerprints,

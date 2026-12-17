@@ -69,7 +69,9 @@
 
 <footer class="bar row">
   {#if tab && look}
-    <span class="item" title={tab.session.name}><SessionIcon icon={look.icon} color={look.color} size={14} />{host(tab.session.kind) || tab.session.name}</span>
+    <!-- What doesn't fit wraps out of sight, whole, from the end: a narrow pane shows less, never half a word. -->
+    <div class="facts">
+    <span class="item" title={tab.session.name}><SessionIcon icon={look.icon} color={look.color} size={14} /><span class="host">{host(tab.session.kind) || tab.session.name}</span></span>
     {#if tab.session.folder}
       <span class="item" title={_("Folder")}>{tab.session.folder}{#each tags as t (t)}<span class="tag">{t}</span>{/each}</span>
     {/if}
@@ -85,7 +87,7 @@
         {/if}
       {/if}
     {/if}
-    <span class="grow"></span>
+    </div>
     {#if broadcast}<span class="item broadcast">{_("broadcast")}</span>{/if}
     {#if info && info.cols}<span class="item" title={_("Columns × rows")}>{info.cols} × {info.rows}</span>{/if}
   {:else}
@@ -107,7 +109,25 @@
     white-space: nowrap;
     overflow: hidden;
   }
+  .facts {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 13px;
+    overflow: hidden;
+  }
+  .facts .item {
+    height: 100%;
+    max-width: 100%;
+  }
+  .host {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .item {
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: var(--gap);

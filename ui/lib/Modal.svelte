@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { DIALOG } from "./motion";
   const FIELDS = "input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)";
   /** The first field in `root` that can take the keyboard: one in a closed `<details>` can't, and
    *  focusing it would leave the keyboard where it was, behind the dialog. A field marked
@@ -19,7 +20,7 @@
    *  gets the keyboard: a terminal or remote desktop behind it calls this before taking a key,
    *  so nothing typed into a dialog ever reaches a server. */
   export function dialogTakesKeys(): boolean {
-    const top = [...document.querySelectorAll<HTMLElement>(".backdrop")].at(-1);
+    const top = [...document.querySelectorAll<HTMLElement>(DIALOG)].at(-1);
     if (!top) return false;
     if (!top.contains(document.activeElement)) homeOf(top, top.querySelector<HTMLElement>("[tabindex]") ?? top).focus();
     return true;
@@ -31,6 +32,7 @@
   import { onDestroy, onMount, tick, type Snippet } from "svelte";
   import Icon from "./Icon.svelte";
   import { portal } from "./menu";
+  import { names } from "./names";
 
   // A dialog window. `onclose` adds a close button and closes on Escape. `bar` (page
   // navigation) sits left of the body and stays put while the body scrolls; so does `foot`
@@ -58,7 +60,7 @@
   const me = {};
   opened.push(me);
   onDestroy(() => void opened.splice(opened.indexOf(me), 1));
-  const onTop = () => opened.at(-1) === me && win?.parentElement === [...document.querySelectorAll(".backdrop")].at(-1);
+  const onTop = () => opened.at(-1) === me && win?.parentElement === [...document.querySelectorAll(DIALOG)].at(-1);
   const home = () => homeOf(win, win).focus();
 
   // The dialog takes the keyboard, or typing would go on into the terminal behind it: its first
@@ -92,8 +94,9 @@
 <svelte:document onfocusin={focusin} />
 
 <div class="backdrop" class:top {@attach portal}>
-  <div class="window" bind:this={win} tabindex="-1" style:width="{width}px" style:height={height ? `${height}px` : null} role="dialog" aria-modal="true" aria-label={title}>
-    <header class="row">
+  <div class="window" class:listed={bar} {@attach names} bind:this={win} tabindex="-1" style:width="{width}px" style:height={height ? `${height}px` : null} role="dialog" aria-modal="true" aria-label={title}>
+    <!-- The dialog's own head and foot, not the page's. -->
+    <header class="row" role="none">
       <h2 class="grow">{title}</h2>
       {#if onclose}
         <button class="flat icon-only" title={_("Close")} aria-label={_("Close")} onclick={onclose}><Icon name="x" /></button>
@@ -103,7 +106,7 @@
       {@render bar?.()}
       <div class="body">{@render children()}</div>
     </div>
-    {#if foot}<footer class="row">{@render foot()}</footer>{/if}
+    {#if foot}<footer class="row" role="none">{@render foot()}</footer>{/if}
   </div>
 </div>
 
@@ -133,10 +136,10 @@
   /* A dialog opened over another (they're on the page in the order they opened) reads solid
      whatever the Opacity, and the ones under it step back behind a blur: the last opened has
      the focus. */
-  :global(.backdrop) ~ .backdrop {
+  :global(.backdrop:not([data-leaving])) ~ .backdrop {
     backdrop-filter: blur(3px);
   }
-  :global(.backdrop) ~ .backdrop .window {
+  :global(.backdrop:not([data-leaving])) ~ .backdrop .window {
     background: rgba(var(--panel-rgb), 0.98);
   }
   /* focused only to hold the keyboard: no ring */
@@ -179,5 +182,24 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  /* With a list beside it (Settings) the same 8px is around everything: the title, the list and the
+     page. The scroll bar is the page's 8px at the end, there or not, so nothing moves with it. */
+  .listed header {
+    padding-inline-start: 8px;
+  }
+  .listed .body {
+    padding: 8px;
+    padding-inline-end: 0;
+    overflow-y: scroll;
+  }
+  /* with the scroll bars off too (app.css): it's the page's margin there */
+  /* a page longer than the window scrolls: none of it gives way (a text box shrank to a line) */
+  .listed .body > :global(*) {
+    flex-shrink: 0;
+  }
+  .listed .body::-webkit-scrollbar,
+  :global(:root[data-bars="off"]) .listed .body::-webkit-scrollbar {
+    width: 8px;
   }
 </style>

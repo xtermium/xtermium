@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-12T14:27:14.000Z",
+  "generatedAt": "2026-12-17T13:09:19.000Z",
   "title": "Design System: xtermium",
   "extensions": {
     "colorMeta": {
@@ -602,12 +602,52 @@
       {
         "name": "reduced-motion",
         "value": "0.01ms",
-        "purpose": "Every animation and transition collapses under prefers-reduced-motion."
+        "purpose": "Every animation and transition collapses under prefers-reduced-motion and with Settings › Appearance › Motion set to less (data-still); script and Svelte motion ask still() in ui/lib/motion.ts."
       },
       {
         "name": "outline-fade",
         "value": "2.2s ease-in-out infinite",
         "purpose": "Broadcast outline style: the colour dims to 25% and back."
+      },
+      {
+        "name": "menu-in",
+        "value": "float-in var(--quick) var(--ease-out), --from: -3px",
+        "purpose": "Menus and dropdown lists: they take the pointer and the keys from their first frame while they fade in, and fade out as fast."
+      },
+      {
+        "name": "tooltip-in",
+        "value": "fade-in var(--quick) var(--ease-out)",
+        "purpose": "A tooltip appearing."
+      },
+      {
+        "name": "leave",
+        "value": "opacity 0 over var(--quick), ease-in; a dialog's card drops 3px",
+        "purpose": "What goes away (dialogs, menus, panels) stays a moment, inert and marked data-leaving, then is removed (leave() in ui/lib/motion.ts)."
+      },
+      {
+        "name": "row-glide",
+        "value": "translate var(--glide) var(--ease-out)",
+        "purpose": "Things in a row (tabs) glide to their new places, already in their new order; a new one fades in (glide() in ui/lib/motion.ts)."
+      },
+      {
+        "name": "settle",
+        "value": "opacity and 5px translate over var(--move) var(--ease-out)",
+        "purpose": "A panel's content arriving after a change of place (settle() in ui/lib/motion.ts)."
+      },
+      {
+        "name": "details-unroll",
+        "value": "block-size var(--glide) var(--ease-out)",
+        "purpose": "A <details> section unrolls to its own height."
+      },
+      {
+        "name": "progress",
+        "value": "inline-size 0.12s linear; indeterminate: a-pulse 1.4s ease-in-out infinite",
+        "purpose": "A progress bar's amber fill moving; one that can't tell how far it is pulses."
+      },
+      {
+        "name": "agent-hand",
+        "value": "translate var(--glide) var(--ease-out); arrives fade-in var(--move); click ripple 700ms; typing dots hop 1.2s, 0.15s apart",
+        "purpose": "The hand that shows where an assistant points, clicks and types, in the agents' amber (AgentHand.svelte)."
       }
     ],
     "breakpoints": [],
@@ -759,7 +799,7 @@
       },
       {
         "name": "The See-Through Chrome Rule",
-        "body": "Chrome backgrounds are written `rgba(var(--panel-rgb), var(--chrome-alpha))` (or the `window`/`bg`/`deep` triplet), never as a hex. `--chrome-alpha` drops below 1 while the Transparent effect is on, and the desktop shows through. Any place is two layers, the window's ground (`--window-alpha`) and a panel or terminal on it (`--chrome-alpha`), worked out so the two together make the Opacity setting, in every window: don't paint a third layer between them. The ground takes nearly all of it (it lets through `1 - Opacity` to the power 0.95, the panel the rest): it is the work area's own colour in both themes, so what sits on the ground alone, the title bar and the activity bar, looks the same as the work beside it, with or without a panel or terminal on it; their own colours are faint then. The window's background (Backdrop, one fixed layer under the whole window) lies on the ground at `--picture-alpha` (its strength to the power 0.95), and the panels over it turn see-through the same way as on a Transparent window (`--chrome-alpha` is `1 - strength^0.05`, `--solid` 0, `data-see-through` on the root: `seeThrough` sets them, `alphas` in `ui/lib/backdrop.ts` works them out), so through any panel it shows at exactly the strength set; with the Transparent effect on as well, the panels let through whichever is more, the desktop or the picture. One named exception is more solid than the setting: a terminal in the other theme's colours (a dark scheme on light, a light one on dark) is painted at 0.9 or more (`--term-alpha`), since the ground under it is the theme's colour and its text would stand on the wrong ground, so a picture hardly shows there. A floating layer is one layer at `--float-alpha`, over what's already there, as a window is over another: 0.98, and solid while the window is see-through, since on the glass even 2% lets the screen behind a dialog show through its text. The lock screen stays solid: it hides what's behind it. `--solid` (1, or 0 with the Transparent effect) switches off the active tab's and a detached window's own fill so the pane shows through. The title bar and the activity bar have only the ground under them, so a dark desktop turns them grey on light: there the title bar's icons (`--bar-ink`) go from `weak` to ink while `--solid` is 0, and the palette field is a second layer at `--chrome-alpha`, as a panel is, instead of a solid slab on it. While the window is see-through (`data-see-through` on the root, set by `seeThrough`), `raised` and `hover` turn into tints (white on dark, ink on light) so a hovered row or the guide's open step isn't an opaque slab on the glass (a floating bar that used `raised`, as over a remote desktop, takes the float fill instead). Text takes stronger ink, so it holds 4.5:1 at the lowest opacity (0.8) over the worst desktop: `weak` `#c4c4cc` on dark (over white), and on light (over black) `weak` `#38383e`, `fg` black, hairlines `#85858d`. Two exceptions, named: the scrim behind a dialog (`--scrim`) and the palette (`--scrim-soft`) is the dark ground at 0.4 and 0.32 (black at 0.18 and 0.12 on light), and the RDP view's bars over the picture use fixed dark greys (`#0c0c0c`, `rgb(12 12 12 / 0.75)`), because they sit on the remote desktop's black, not on chrome.",
+        "body": "Chrome backgrounds are written `rgba(var(--panel-rgb), var(--chrome-alpha))` (or the `window`/`bg`/`deep` triplet), never as a hex. `--chrome-alpha` drops below 1 while the Transparent effect is on, and the desktop shows through. Any place is two layers, the window's ground (`--window-alpha`) and a panel or terminal on it (`--chrome-alpha`), worked out so the two together make the Opacity setting, in every window: don't paint a third layer between them. The ground takes nearly all of it (it lets through `1 - Opacity` to the power 0.95, the panel the rest): it is the work area's own colour in both themes, so what sits on the ground alone, the title bar and the activity bar, looks the same as the work beside it, with or without a panel or terminal on it; their own colours are faint then. The window's background (Backdrop, one fixed layer under the whole window) lies on the ground at `--picture-alpha` (its strength to the power 0.95), and the panels over it turn see-through the same way as on a Transparent window (`--chrome-alpha` is `1 - strength^0.05`, `--solid` 0, `data-see-through` on the root: `seeThrough` sets them, `alphas` in `ui/lib/backdrop.ts` works them out), so through any panel it shows at exactly the strength set; with the Transparent effect on as well, the panels let through whichever is more, the desktop or the picture. One named exception is more solid than the setting: a terminal in the other theme's colours (a dark scheme on light, a light one on dark) is painted at 0.9 or more (`--term-alpha`), since the ground under it is the theme's colour and its text would stand on the wrong ground, so a picture hardly shows there. A floating layer is one layer at `--float-alpha`, over what's already there, as a window is over another: 0.98, and solid while the window is see-through, since on the glass even 2% lets the screen behind a dialog show through its text. The lock screen stays solid: it hides what's behind it. `--solid` (1, or 0 with the Transparent effect) switches off a detached window's own fill so the pane shows through. The title bar and the activity bar have only the ground under them, so a dark desktop turns them grey on light: there the title bar's icons (`--bar-ink`) go from `weak` to ink while `--solid` is 0, and the palette field is a second layer at `--chrome-alpha`, as a panel is, instead of a solid slab on it. While the window is see-through (`data-see-through` on the root, set by `seeThrough`), `raised` and `hover` turn into tints (white on dark, ink on light) so a hovered row or the guide's open step isn't an opaque slab on the glass (a floating bar that used `raised`, as over a remote desktop, takes the float fill instead). Text takes stronger ink, so it holds 4.5:1 at the lowest opacity (0.8) over the worst desktop: `weak` `#c4c4cc` on dark (over white), and on light (over black) `weak` `#38383e`, `fg` black, hairlines `#85858d`. Two exceptions, named: the scrim behind a dialog (`--scrim`) and the palette (`--scrim-soft`) is the dark ground at 0.65 and 0.5 (black at 0.18 and 0.12 on light), and the RDP view's bars over the picture use fixed dark greys (`#0c0c0c`, `rgb(12 12 12 / 0.75)`), because they sit on the remote desktop's black, not on chrome.",
         "section": "colors"
       },
       {
@@ -809,7 +849,8 @@
       "**Do** offer Undo instead of a question when the thing can be put back, and ask (with a danger button) only when it can't: a running connection, a folder of sessions, a restore.",
       "**Do** focus the safe answer when yes can't be undone or is a security call (Cancel on a delete or restore, Keep editing on discard), so Enter never does the irreversible thing; an ordinary yes (Close tab, which Reopen can undo) keeps the focus. The one security call that focuses yes is trusting a host, RDP server or BMC (Trust, as ssh's \"yes\"): seen for the first time, or with a key that changed, which is asked about with both fingerprints.",
       "**Do** make tool buttons icon-only with a tooltip.",
-      "**Do** keep motion to state and continuity, in three durations: `--quick` (0.1s) for an exit, `--move` (0.16s) for an arrival or a change of state, `--glide` (0.2s) for a thing moving to another place; arrivals on `--ease-out`, a new floating layer through `float-in`, exits faster than entrances. The longer ones are named: the welcome leaving in 0.12s, the Co-op ring's 0.3s line and seat glide and its 0.5s packets, the 2.6s fade of a found setting. When one view replaces another (the start screen giving way to the shell typed into it), the old one leaves first and the new one arrives after it. CSS motion stops under `prefers-reduced-motion` through `ui/app.css`; a Svelte transition must check it itself.",
+      "**Do** keep motion to state and continuity, in three durations: `--quick` (0.1s) for an exit, `--move` (0.16s) for an arrival or a change of state, `--glide` (0.2s) for a thing moving to another place; arrivals on `--ease-out`, a new floating layer through `float-in`, exits faster than entrances. The longer ones are named: the welcome leaving in 0.12s, the Co-op ring's 0.3s line and seat glide and its 0.5s packets, the 2.6s fade of a found setting. When one view replaces another (the start screen giving way to the shell typed into it), the old one leaves first and the new one arrives after it. Things in a row (tabs) glide to their new places, already in their new order. All of it stops under `prefers-reduced-motion` and with Settings › Appearance › Motion set to less (`data-still`): CSS through `ui/app.css`, script and Svelte transitions by asking `still()` in `ui/lib/motion.ts`.",
+      "**Do** show what an assistant does where it does it: a hand where it points, its words as it types, and a mark on the tab, in the agents' amber, gone a moment after it's done.",
       "**Do** use logical properties (`inset-inline-*`, `margin-inline-*`) so right-to-left mirrors.",
       "**Do** leave the interface in the system face (`var(--ui)`, inherited from `body`) and use `var(--mono)` only for what is read character by character: code, commands, keys, fingerprints, passcodes and figures that must line up.",
       "**Do** show the logo through `Logo.svelte`, so its tiles and wordmark follow the theme through `--mark`."

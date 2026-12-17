@@ -9,6 +9,7 @@
   import { ACTIONS, OS, type Filter, find, isWheel, keysOf, quickConnect, shown as keysShown } from "./actions";
   import { addressSession, host, KIND_COLOR, KIND_ICON, type SavedLayout, type Session, type Snippet, type TunnelStats } from "./api";
   import Icon from "./Icon.svelte";
+  import { portal } from "./menu";
   import SessionIcon from "./SessionIcon.svelte";
   import { app, inside, lookOf, workspaceOp } from "./state.svelte";
 
@@ -177,7 +178,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onclick={onclose}>
+<div class="backdrop" {@attach portal} onclick={onclose}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="palette" role="dialog" aria-label={_("Command palette")} tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <label class="query">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { still as less } from "./motion";
   // A Terminal Co-op ring of up to three people, drawn as one (Coop.svelte lists a bigger one, up to nine): the
   // owner in the middle and the others at its ends, each with their picture, their name and what
   // they send and receive a second clear of the ring, and packets going round while people are
@@ -49,7 +50,7 @@
   const count = $derived(pace(busy)[0]);
   const shown = (slot: number) => slot === 0 || (slot === 2 ? count > 1 : count > 2);
 
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = less();
   /** How far round the packets are, 0 to 1. */
   let lap = $state(0);
   $effect(() => {

@@ -177,7 +177,7 @@
   }
   .tile i {
     height: 3px;
-    border-radius: 1px;
+    border-radius: min(1px, var(--r-control));
   }
   .tile.more {
     align-items: center;
