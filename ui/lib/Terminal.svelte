@@ -14,6 +14,8 @@
   import { OS, wheelAction } from "./actions";
   import { bytes, css, fontStack, openUrl, type Meta, type Session } from "./api";
   import { remoteView, selectionRows, throttle } from "./coop";
+  import AgentHand from "./AgentHand.svelte";
+  import type { AgentWork } from "./agents.svelte";
   import CoopCursors from "./CoopCursors.svelte";
   import CoopSelections from "./CoopSelections.svelte";
   import { close, decode, frameAt, type Pic } from "./images";
@@ -40,6 +42,7 @@
     onzoom,
     zoom = 0,
     attach = 0,
+    agent,
     remote = 0,
     shared = 0,
     size,
@@ -52,6 +55,8 @@
     zoom?: number;
     /** A backend tab that's already running (one moving between windows): shown, not opened. */
     attach?: number;
+    /** An AI assistant or a script working in it now. */
+    agent?: AgentWork;
     /** Another person's tab in a Terminal Co-op ring, by its number at the owner: shown on the frames the ring
      *  sends, never opened or resized here. It follows the owner's grid, `size` (cols, rows), letterboxed. Keys
      *  and the mouse go to the owner. */
@@ -822,8 +827,8 @@
 
   /** The tab moves to another window: leaving this one doesn't end it. */
   let released = false;
-  export function release() {
-    released = true;
+  export function release(on = true) {
+    released = on;
   }
 
   // ---- scroll bar (Settings > Terminal): where the screen is in the scrollback; drag or click it ----
@@ -936,7 +941,7 @@
     onfocus={() => !dialogTakesKeys() && ((focused = true), blink(), onfocus())}
     onblur={() => ((focused = false), blink(), hoverLinks(false))}
   ></textarea>
-  {#if app.settings?.scrollbar !== false && bar.above > 0 && !remote}
+  {#if app.settings?.scrollbar !== false && app.settings?.scrollbars !== false && bar.above > 0 && !remote}
     <!-- The keyboard scrolls with Shift+PageUp and Shift+PageDown; this is for the mouse. -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="scrollbar" aria-hidden="true" bind:this={track} onpointerdown={trackDown}>
@@ -950,6 +955,7 @@
   {/if}
   {#each lit as r, i (i)}<div class="mine" style:--mine={mineColor} style:left="{r.x}px" style:top="{r.y}px" style:width="{r.w}px" style:height="{r.h}px"></div>{/each}
   {#if ringTab && box}<CoopSelections tab={ringTab} {top} cols={screen[0]} rows={screen[1]} at={cellAt} /><CoopCursors tab={ringTab} at={cellAt} />{/if}
+  {#if agent && box}<AgentHand work={agent} at={cellAt} />{/if}
   {#if retryAt}
     <div class="retry" role="status">
       <Icon name="refresh" size={16} />

@@ -176,6 +176,27 @@ pub struct Smb {
 }
 
 const CHUNK: u64 = 1 << 20;
+/// The biggest text file an assistant reads in one go (`Browser::text`).
+const TEXT_MAX: u64 = 1 << 20;
+
+/// Takes a file's bytes until there are more than `TEXT_MAX`, then refuses the rest.
+struct Capped<'a>(&'a mut Vec<u8>);
+
+impl AsyncWrite for Capped<'_> {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>, b: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        if self.0.len() as u64 > TEXT_MAX {
+            return std::task::Poll::Ready(Err(std::io::Error::other("too big")));
+        }
+        self.0.extend_from_slice(b);
+        std::task::Poll::Ready(Ok(b.len()))
+    }
+    fn poll_flush(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
 
 impl Smb {
     /// `user` may be `DOMAIN\user`.
@@ -1153,6 +1174,62 @@ impl Browser {
         t.lock().unwrap().result = Some(r.clone().map(|()| format!("uploaded to {remote}")));
         self.publish();
         r.map(|()| serde_json::json!({ "uploaded": remote, "bytes": size }))
+    }
+
+    /// The text of a file there, up to `TEXT_MAX`.
+    pub async fn text(&self, remote: &str) -> Result<String, String> {
+        let fs = self.fs().await?;
+        let big = || format!("{remote} is over the 1 MB this reads: download it");
+        match fs.stat(remote, true).await? {
+            None => return Err(format!("{remote}: no such file")),
+            Some(e) if e.dir => return Err(format!("{remote} is a folder: list it with files")),
+            Some(e) if e.size > TEXT_MAX => return Err(big()),
+            Some(_) => {}
+        }
+        let mut buf = Vec::new();
+        let (done, total) = (AtomicU64::new(0), AtomicU64::new(0));
+        // Some files say they're empty and never end (/dev/zero, a pipe): no more is read than this takes.
+        let (mut dst, meter) = (Capped(&mut buf), Meter::new(&done, &total, &|| {}));
+        let read = tokio::time::timeout(Duration::from_secs(30), fs.read_into(remote, &mut dst, &meter)).await.map_err(|_| format!("{remote} took too long to read"))?;
+        if buf.len() as u64 > TEXT_MAX {
+            return Err(big());
+        }
+        read?;
+        String::from_utf8(buf).map_err(|_| format!("{remote} isn't text: download it"))
+    }
+
+    /// Writes `text` to a file there, over what it had; its permissions stay.
+    pub async fn set_text(&self, remote: &str, text: &str) -> Result<u64, String> {
+        let fs = self.fs().await?;
+        if matches!(fs.stat(remote, true).await?, Some(e) if e.dir) {
+            return Err(format!("{remote} is a folder"));
+        }
+        let (done, total) = (AtomicU64::new(0), AtomicU64::new(0));
+        let n = fs.write_from(text.as_bytes(), remote, 0, &Meter::new(&done, &total, &|| {})).await?;
+        self.refresh(&fs).await;
+        Ok(n)
+    }
+
+    /// Makes a folder, moves something, or deletes a file or an empty folder (a link goes itself).
+    pub async fn manage(&self, what: &str, remote: &str, to: &str) -> Result<(), String> {
+        let fs = self.fs().await?;
+        match what {
+            "folder" => Fs::mkdir(&fs, remote).await?,
+            "move" if to.is_empty() => return Err("say where to: \"to\"".into()),
+            "move" => {
+                if fs.stat(to, false).await?.is_some() {
+                    return Err(format!("{to} is there already: delete it first, or pick another name"));
+                }
+                fs.rename(remote, to).await?;
+            }
+            "delete" => {
+                let e = fs.stat(remote, false).await?.ok_or_else(|| format!("{remote}: no such file or folder"))?;
+                fs.delete(remote, e.dir, e.link).await?;
+            }
+            other => return Err(format!("\"do\" is folder, move or delete, not {other}")),
+        }
+        self.refresh(&fs).await;
+        Ok(())
     }
 
     /// Downloads `remote` to `local`: a file path, or a folder there is (the file keeps its name).

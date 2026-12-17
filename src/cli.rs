@@ -20,6 +20,8 @@ Terminals
                                          in a folder if given
   xtermium open --address <address>      connect without a saved session: user@host, rdp://host, …
   xtermium open --url <address>          open a website tab at an http(s) address
+                                         --window <name>, with any of them: the window it opens
+                                         in, as tabs names them, or new for a new one
   xtermium close <tab>                   close a tab
   xtermium focus <tab>                   bring a tab to the front
   xtermium reconnect <tab>               connect a tab again; prints its new id
@@ -68,6 +70,19 @@ Files of an SSH tab's host, over SFTP
                                          or the home folder
   xtermium download <tab> <remote> [file|folder]
                                          copy a file here (default: this folder)
+  xtermium file-read <tab> <remote>      print a text file there
+  xtermium file-write <tab> <remote> <text>
+                                         write a text file there, over the one there is
+  xtermium mkdir <tab> <remote>          make a folder there
+  xtermium rename <tab> <remote> <to>    move or rename something there
+  xtermium delete <tab> <remote>         delete a file or an empty folder there
+
+For the person at the screen
+  xtermium edit-tab <tab> [--name <name>] [--color <#rrggbb>] [--window <name|new>]
+                                         name, colour or move a tab
+  xtermium panes <single|columns|rows|grid|tiles> <tab>...
+                                         show tabs side by side
+  xtermium note <text>                   say something in xtermium's window
 
 Snippets
   xtermium snippets                      saved snippets
@@ -121,10 +136,10 @@ type Call = (&'static str, Value);
 
 const COMMANDS: &[&str] = &[
     "sessions", "tabs", "tunnels", "open", "close", "run", "read", "wait", "type", "key", "screenshot", "click", "move",
-    "drag", "scroll", "tunnel", "workspaces", "workspace", "clone-workspace", "sync-workspace", "layouts", "layout", "logins", "detach", "attach", "move-to", "restore-points", "restore-point", "web-read", "web-click", "web-fill", "web-go", "web-eval", "focus", "reconnect", "files", "upload", "download", "snippets", "help", "--help", "-h",
+    "drag", "scroll", "tunnel", "workspaces", "workspace", "clone-workspace", "sync-workspace", "layouts", "layout", "logins", "detach", "attach", "move-to", "restore-points", "restore-point", "web-read", "web-click", "web-fill", "web-go", "web-eval", "focus", "reconnect", "files", "upload", "download", "file-read", "file-write", "mkdir", "rename", "delete", "edit-tab", "panes", "note", "snippets", "help", "--help", "-h",
 ];
 /// Flags that take a value; every other `--flag` is on or off.
-const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query"];
+const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color"];
 
 fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let cmd = args.first()?.as_str();
@@ -331,6 +346,32 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                     ("web_fill", a)
                 }
             }
+            "file-read" => ("file_read", json!({ "tab": tab()?, "remote": words(1, "the file's path")? })),
+            "file-write" => {
+                let remote = plain.get(1).ok_or("give the file's path")?;
+                ("file_write", json!({ "tab": tab()?, "remote": remote, "text": plain.get(2..).map(|w| w.join(" ")).unwrap_or_default() }))
+            }
+            "mkdir" => ("file_manage", json!({ "tab": tab()?, "do": "folder", "remote": words(1, "the folder's path")? })),
+            "delete" => ("file_manage", json!({ "tab": tab()?, "do": "delete", "remote": words(1, "a path")? })),
+            "rename" => {
+                let (from, to) = (plain.get(1).ok_or("give the path, then the new one")?, plain.get(2).ok_or("give the new path too")?);
+                ("file_manage", json!({ "tab": tab()?, "do": "move", "remote": from, "to": to }))
+            }
+            "edit-tab" => {
+                let mut a = json!({ "tab": tab()? });
+                for (flag, key) in [("--name", "name"), ("--color", "color")] {
+                    if let Some(v) = value(flag)? {
+                        a[key] = json!(v);
+                    }
+                }
+                ("tab_edit", a)
+            }
+            "panes" => {
+                let arrangement = plain.first().ok_or("give an arrangement: single, columns, rows, grid or tiles")?;
+                let tabs = plain[1..].iter().map(|t| t.parse::<u32>().map_err(|_| format!("{t} isn't a tab's id"))).collect::<Result<Vec<_>, _>>()?;
+                ("panes", json!({ "arrangement": arrangement, "tabs": tabs }))
+            }
+            "note" => ("note", json!({ "text": words(0, "what to say")? })),
             "web-go" => ("web_go", json!({ "tab": tab()?, "to": words(1, "an address, back, forward or reload")? })),
             "web-eval" => ("web_eval", json!({ "tab": tab()?, "script": words(1, "a script, like \"() => document.title\"")? })),
             "tunnel" => match (plain.first().copied(), plain.get(1)) {
@@ -339,6 +380,14 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                 _ => return Err("use: xtermium tunnel start|stop <name>".into()),
             },
             _ => return Err("xtermium command line".into()), // help
+        })
+        .and_then(|(tool, mut args): Call| {
+            if ["open", "tab_edit"].contains(&tool)
+                && let Some(w) = value("--window")?
+            {
+                args["window"] = json!(w);
+            }
+            Ok((tool, args))
         })
     })())
 }
@@ -437,6 +486,11 @@ mod tests {
             p("run 3 make test --until PASS|FAIL").unwrap().unwrap(),
             ("run", json!({ "tab": 3, "command": "make test", "until": "PASS|FAIL" }))
         );
+        assert_eq!(p("open db1 --window new").unwrap().unwrap(), ("open", json!({ "session": "db1", "window": "new" })));
+        assert_eq!(p("rename 3 /tmp/a /tmp/b").unwrap().unwrap(), ("file_manage", json!({ "tab": 3, "do": "move", "remote": "/tmp/a", "to": "/tmp/b" })));
+        assert_eq!(p("edit-tab 3 --name build --window new").unwrap().unwrap(), ("tab_edit", json!({ "tab": 3, "name": "build", "window": "new" })));
+        assert_eq!(p("panes columns 3 5").unwrap().unwrap(), ("panes", json!({ "arrangement": "columns", "tabs": [3, 5] })));
+        assert!(p("panes columns x").unwrap().is_err());
         assert_eq!(p("open --shell").unwrap().unwrap(), ("open", json!({ "shell": "" })));
         assert_eq!(p("open --shell pwsh -NoLogo").unwrap().unwrap(), ("open", json!({ "shell": "pwsh -NoLogo" })));
         assert_eq!(p("open --address root@192.0.2.15").unwrap().unwrap(), ("open", json!({ "address": "root@192.0.2.15" })));

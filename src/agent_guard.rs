@@ -39,13 +39,16 @@ pub const ACTING: &[&str] = &[
     "web_click", "web_fill", "web_go", "web_eval",
     // `download` writes a file on this computer.
     "upload", "download",
+    // A file may hold anything: reading one asks, unlike reading what is on the screen.
+    "file_read", "file_write", "file_manage",
+    "tab_edit", "panes",
     "snippet_save", "snippet_delete", "tunnel_save", "tunnel_start", "tunnel_stop", "tunnel_delete",
 ];
 
 /// Tools whose `tab` is what they work on.
 const ON_TAB: &[&str] = &[
     "focus", "reconnect", "detach", "attach", "close", "run", "read", "wait_for", "type", "key", "screenshot", "click", "move", "drag", "scroll", "web_read", "web_click", "web_fill",
-    "web_go", "web_eval", "files", "upload", "download",
+    "web_go", "web_eval", "files", "upload", "download", "file_read", "file_write", "file_manage", "tab_edit",
 ];
 
 /// Whether a call acts, rather than only reads. A screenshot reads, and may be saved as a new
@@ -207,7 +210,7 @@ impl World<'_> {
         let shown = now.as_ref().map(|k| (address(k), self.places(k)));
         places.extend(shown.iter().flat_map(|(_, p)| p.clone()));
         // A VNC tab's files go over SSH to the same host.
-        if let (Kind::Vnc { host, .. }, "upload" | "download") = (&s.kind, tool) {
+        if let (Kind::Vnc { host, .. }, "upload" | "download" | "file_read" | "file_write" | "file_manage") = (&s.kind, tool) {
             places.push((norm(host), 22));
         }
         let host = shown.map_or_else(|| address(&s.kind), |(a, _)| a);
@@ -231,7 +234,7 @@ impl World<'_> {
         let agent = |s: &&Session| !matches!(s.kind, Kind::Agent { .. });
         let tunnel = |name: &str| self.store.tunnels.iter().find(|t| t.name == name);
         let mut on = match tool {
-            "run" if args.get("tabs").is_some_and(Value::is_array) => args["tabs"].as_array().into_iter().flatten().map(|t| self.tab(tool, Some(t))).collect::<Result<_, _>>()?,
+            "run" | "panes" if args.get("tabs").is_some_and(Value::is_array) => args["tabs"].as_array().into_iter().flatten().map(|t| self.tab(tool, Some(t))).collect::<Result<_, _>>()?,
             t if ON_TAB.contains(&t) => {
                 let mut on = vec![self.tab(tool, args.get("tab"))?];
                 // Another site is a typed address: "Allow" was said of the one the tab was opened for.
@@ -375,6 +378,9 @@ pub struct Question {
 pub enum Answer {
     Once,
     Tab,
+    /// From now on: exactly this, or anything this tool does there (`Grant`).
+    Same,
+    Always,
     Deny,
 }
 
@@ -388,6 +394,80 @@ enum End {
     Cancelled,
     /// `WAITING` are up already.
     TooMany,
+}
+
+/// A call the person lets through from now on (Settings › Permissions): a tool, on what the question
+/// named, and either exactly what it would do there or anything. It holds for whoever calls, as a
+/// caller's name is only what it calls itself. It answers "Ask first" and nothing stricter: on what
+/// is read only it changes nothing. This device's own: not synced, not in backups, and no tool shows
+/// or makes one.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct Grant {
+    pub id: String,
+    pub tool: String,
+    /// The target as the question had it (`Target`): renamed, or leading elsewhere, it's asked again.
+    pub name: String,
+    pub host: String,
+    /// The fingerprint of exactly what it may do (`print`), "" for anything the tool can. Not the
+    /// text itself: what is typed may be a password.
+    pub exactly: String,
+    /// What that was, as the activity log has it, to know it by.
+    pub what: String,
+    /// Who asked then, and when (ms since 1970).
+    pub who: String,
+    pub at: u64,
+}
+
+/// More than anyone would give; past them the oldest goes, and asks again.
+const GRANTS: usize = 500;
+
+/// The fingerprint of what a call would do: of all the question shows of it.
+fn print(tool: &str, args: &Value) -> String {
+    use sha2::Digest;
+    crate::vault::hex(&sha2::Sha256::digest(format!("{tool}\n{}", detail(tool, args))))
+}
+
+/// Whether one of `grants` lets `tool` do this on `t`.
+fn granted(grants: &[Grant], tool: &str, args: &Value, t: &Target) -> bool {
+    let here = |g: &&Grant| g.tool == tool && g.name == t.name && g.host == t.host;
+    let mut print_ = None;
+    grants.iter().filter(here).any(|g| g.exactly.is_empty() || g.exactly == *print_.get_or_insert_with(|| print(tool, args)))
+}
+
+/// Keeps "always" as the answer for what was asked about.
+fn grant(handle: &AppHandle, who: &str, tool: &str, args: &Value, asked: &[Target], any: bool) -> Result<(), String> {
+    let exactly = if any { String::new() } else { print(tool, args) };
+    let what = if any { String::new() } else { crate::agent_log::summed_up(tool, args) };
+    let app = handle.state::<crate::App>();
+    let mut settings = app.settings.lock().unwrap().clone();
+    for t in asked {
+        let g = Grant {
+            id: crate::vault::hex(&crate::vault::random::<8>()),
+            tool: tool.into(),
+            name: t.name.clone(),
+            host: t.host.clone(),
+            exactly: exactly.clone(),
+            what: what.clone(),
+            who: who.into(),
+            at: crate::config::now_ms(),
+        };
+        // "Anything" takes the place of what was let through one by one.
+        settings.agent_grants.retain(|o| (&o.tool, &o.name, &o.host) != (&g.tool, &g.name, &g.host) || !(any || o.exactly == g.exactly));
+        settings.agent_grants.push(g);
+    }
+    let over = settings.agent_grants.len().saturating_sub(GRANTS);
+    settings.agent_grants.drain(..over);
+    crate::commit_settings(&app, handle, "", settings).map(drop)
+}
+
+/// Takes back what was always allowed (Settings › Permissions): those ids.
+#[tauri::command]
+pub fn agent_grants_remove(handle: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let app = handle.state::<crate::App>();
+    let mut settings = app.settings.lock().unwrap().clone();
+    settings.agent_grants.retain(|g| !ids.contains(&g.id));
+    crate::commit_settings(&app, &handle, "", settings).map(drop)
 }
 
 /// The questions up now, oldest first.
@@ -487,6 +567,16 @@ fn verdict(acts: bool, on: &[Target]) -> Verdict {
     if on.iter().any(|t| t.rule == AgentRule::Ask && !allowed(t)) { Verdict::Ask } else { Verdict::Go }
 }
 
+/// What was always allowed no longer asks.
+fn let_through(mut on: Vec<Target>, grants: &[Grant], tool: &str, args: &Value) -> Vec<Target> {
+    for t in on.iter_mut().filter(|t| t.rule == AgentRule::Ask) {
+        if granted(grants, tool, args, t) {
+            t.rule = AgentRule::Allow;
+        }
+    }
+    on
+}
+
 /// What `tool` would work on now, and what the rules say of it.
 fn look(handle: &AppHandle, tool: &str, args: &Value) -> Result<(Vec<Target>, Verdict), String> {
     let app = handle.state::<crate::App>();
@@ -506,10 +596,14 @@ fn look(handle: &AppHandle, tool: &str, args: &Value) -> Result<(Vec<Target>, Ve
             None => drop(crate::web::opened_as(handle, id).map(|t| tabs.insert(id, t))),
         }
     }
-    let default = app.settings.lock().unwrap().agent_rule;
+    let (default, grants) = {
+        let s = app.settings.lock().unwrap();
+        (s.agent_rule, s.agent_grants.clone())
+    };
     let store = app.store.lock().unwrap();
     let rest = app.rest.lock().unwrap();
     let on = World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs: &tabs }.targets(tool, args)?;
+    let on = let_through(on, &grants, tool, args);
     let v = verdict(acts(tool, args), &on);
     Ok((on, v))
 }
@@ -534,16 +628,16 @@ pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value
     let asked: Vec<Target> = targets.iter().filter(|t| t.rule == AgentRule::Ask && !allowed(t)).cloned().collect();
     let q = Question { id: 0, who: caller.who.clone(), tool: tool.into(), tab: opens || asked.iter().all(|t| t.tab.is_some()), targets: targets.clone(), what: detail(tool, args), until: 0 };
     let show = |q: &Question| {
-        let _ = handle.emit_to("main", "agent-ask", q);
+        let _ = handle.emit("agent-ask", q);
         // Somewhere else on this computer: the window asks to be looked at. The notification is the
         // window's to send (App.svelte), as every other.
-        if let Some(w) = handle.get_webview_window("main")
+        if let Some(w) = handle.get_window(&crate::wins::front(handle))
             && !w.is_focused().unwrap_or(false)
         {
             let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
         }
     };
-    let gone = |id: u32| drop(handle.emit_to("main", "agent-ask-gone", id));
+    let gone = |id: u32| drop(handle.emit("agent-ask-gone", id));
     let answer = match ask(q, ANSWER, caller.hung_up.clone(), show, gone).await {
         End::Answered(Answer::Deny) => return Err(("denied", "The person at this computer said no. Don't try it again, and don't look for another way to do it: ask them what to do instead.".into())),
         End::Answered(a) => a,
@@ -559,6 +653,9 @@ pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value
         (_, Verdict::Refuse(name)) => return refuse(name),
         (now, _) if now.len() != targets.len() || !now.iter().zip(&targets).all(|(a, b)| same(a, b)) => return Err(("cancelled", "What this would work on changed while the person was asked. Look again before you try again.".into())),
         _ => {}
+    }
+    if matches!(answer, Answer::Same | Answer::Always) {
+        grant(handle, &caller.who, tool, args, &asked, answer == Answer::Always).map_err(failed)?;
     }
     if answer == Answer::Tab {
         asked.into_iter().filter_map(|t| t.tab).for_each(allow);
@@ -624,6 +721,28 @@ mod tests {
         let save = |p: &str| acts("screenshot", &json!({ "save": p }));
         assert!(!save("C:/nowhere/new.png") && save("C:/nowhere/.bashrc") && save(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/logo.png")));
         assert!(acts("screenshot", &json!({ "save": 5 })));
+    }
+
+    /// "Always" holds for that tool, there, and for exactly that when that was the answer; never over
+    /// "Read only".
+    #[test]
+    fn always_allowed_is_narrow() {
+        let on = |name: &str, host: &str, rule| Target { name: name.into(), host: host.into(), rule, ..Default::default() };
+        let (db, df) = (on("Prod/db1", "root@192.0.2.15:22", Ask), json!({ "tab": 3, "command": "df -h" }));
+        let given = |exactly: String| vec![Grant { tool: "run".into(), name: db.name.clone(), host: db.host.clone(), exactly, ..Default::default() }];
+        let goes = |g: &[Grant], tool: &str, args: &Value, t: &Target| verdict(true, &let_through(vec![t.clone()], g, tool, args)) == Verdict::Go;
+        let same = given(print("run", &df));
+        assert!(goes(&same, "run", &df, &db));
+        assert!(goes(&same, "run", &json!({ "tab": 9, "command": "df -h", "until": "%" }), &db), "another tab of it, and how it waits, is the same call");
+        assert!(!goes(&same, "run", &json!({ "tab": 3, "command": "df -h; reboot" }), &db));
+        assert!(!goes(&same, "type", &json!({ "tab": 3, "text": "df -h" }), &db), "another tool");
+        let any = given(String::new());
+        assert!(goes(&any, "run", &json!({ "tab": 3, "command": "reboot" }), &db) && !goes(&any, "type", &json!({ "text": "x" }), &db));
+        for other in [on("Prod/db2", "root@192.0.2.15:22", Ask), on("Prod/db1", "root@192.0.2.16:22", Ask), on("Prod/db1", "root@192.0.2.15:22", Read)] {
+            assert!(!goes(&any, "run", &df, &other), "{other:?}");
+        }
+        // Two hosts asked about at once: a yes for one isn't one for the other.
+        assert_eq!(verdict(true, &let_through(vec![db.clone(), on("Prod/db2", "", Ask)], &any, "run", &df)), Verdict::Ask);
     }
 
     #[test]

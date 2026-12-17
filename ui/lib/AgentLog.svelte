@@ -42,7 +42,7 @@
 <p class="weak">
   {_("Every use of the MCP server and the command line, the refused ones too. Commands are written down as they were sent, so they may hold secrets: the record is encrypted, stays on this computer, and no assistant can read it. Of typed text, keys, scripts and filled-in fields only the length is kept. The newest 2,000 entries stay.")}
 </p>
-<p class="weak"><button class="link quiet" onclick={() => openSettings("automation")}>{_("Settings › MCP says what they may do.")}</button></p>
+<p class="weak"><button class="link quiet" onclick={() => openSettings("permissions")}>{_("Settings › Permissions says what they may do.")}</button></p>
 {#if rows === null}
   <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>
 {:else if !rows.length}

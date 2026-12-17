@@ -39,14 +39,23 @@
   onDestroy(() => (clearInterval(clock), clearTimeout(timer)));
 
   const lines = $derived(q.what.split("\n").length);
+
+  /** How long the yes holds. The one that gives least is picked, and it's the person's to widen. */
+  let scope = $state<Exclude<AgentAnswer, "deny">>("once");
+  const does = $derived(AGENT_DOES[q.tool] ? _(AGENT_DOES[q.tool]) : q.tool);
+  const scopes = $derived<[typeof scope, string][]>([
+    ["once", _("This time")],
+    ...(q.tab ? [["tab", q.targets.length > 1 ? _("Until these tabs close") : _("Until this tab closes")] as [typeof scope, string]] : []),
+    ...(q.what ? [["same", _("Always, for exactly this")] as [typeof scope, string]] : []),
+    ["always", _("Always, for “{what}” there, whatever it is", { what: does })],
+  ]);
 </script>
 
 <svelte:window onkeydowncapture={key} />
 
 <Modal title={_("Allow this?")} width={610} onclose={() => ready && onanswer("deny")}>
   {#snippet foot()}
-    <button class="primary" disabled={!ready} onclick={() => onanswer("once")}>{_("Allow once")}</button>
-    {#if q.tab}<button disabled={!ready} onclick={() => onanswer("tab")}>{q.targets.length > 1 ? _("Allow for these tabs until they close") : _("Allow for this tab until it closes")}</button>{/if}
+    <button class="primary" disabled={!ready} onclick={() => onanswer(scope)}>{scope === "once" ? _("Allow once") : scope === "tab" ? _("Allow") : _("Always allow")}</button>
     <button bind:this={deny} data-enter {@attach (el) => el.focus()} onclick={() => onanswer("deny")}>{_("Deny")}</button>
     <span class="weak left">{_("Denied by itself in {n} s", { n: left })}</span>
   {/snippet}
@@ -58,7 +67,7 @@
         <span>{#if t.name || !t.host}<b>{t.name || _("xtermium itself")}</b>{/if} {#if t.host && t.host !== t.name}<code>{t.host}</code>{/if}</span>
       {/each}
     </div>
-    <span>{_("Wants to")}</span><b>{AGENT_DOES[q.tool] ? _(AGENT_DOES[q.tool]) : q.tool}</b>
+    <span>{_("Wants to")}</span><b>{does}</b>
   </div>
   {#if q.what}
     <!-- Left to right, character by character as it runs: letters of right-to-left scripts would
@@ -67,7 +76,17 @@
     <pre tabindex="0">{q.what}</pre>
     {#if lines > 10}<p class="warn">{_("{n} lines: scroll to read them all.", { n: lines })}</p>{/if}
   {/if}
-  <p class="weak">{_("The name is what it calls itself: xtermium can't check it. Settings › MCP and each session's own rule say what asks.")}</p>
+  <fieldset>
+    <legend class="weak">{_("Allow it")}</legend>
+    {#each scopes as [id, label] (id)}
+      <label class="check"><input type="radio" name="scope" value={id} disabled={!ready} bind:group={scope} />{label}</label>
+    {/each}
+  </fieldset>
+  {#if scope === "same" || scope === "always"}
+    <p class="weak">{_("It won't ask again, whichever assistant it is. Settings › Permissions lists it, to take back any time.")}</p>
+  {:else}
+    <p class="weak">{_("The name is what it calls itself: xtermium can't check it. Settings › Permissions says what asks.")}</p>
+  {/if}
 </Modal>
 
 <style>
@@ -103,6 +122,18 @@
     border-radius: var(--r-control);
     background: rgba(var(--deep-rgb), 1);
     user-select: text;
+  }
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    padding: 0;
+    margin-block-end: 5px;
   }
   .left {
     margin-inline-start: auto;
