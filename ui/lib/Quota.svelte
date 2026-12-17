@@ -24,7 +24,7 @@
 {#if q?.total}
   {@const pct = Math.min(100, Math.round((100 * q.used) / q.total))}
   <div class="quota">
-    <!-- Not <progress>: the webview paints it as a flat grey line, whatever the accent. -->
+    <!-- Not <progress>: its fill changes colour as the room runs out. -->
     <div class="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100"><i class={state} style:width="{pct}%"></i></div>
     <span class="weak">{_("{used} of {total} of sync storage used", { used: human(q.used), total: human(q.total) })}</span>
     {#if state === "full"}
@@ -46,7 +46,7 @@
   }
   .bar {
     height: 3px;
-    border-radius: 2px;
+    border-radius: min(2px, var(--r-control));
     background: var(--line);
     overflow: hidden;
   }

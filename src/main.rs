@@ -30,6 +30,7 @@ mod rdp;
 mod rdp_proto;
 mod settings;
 mod snapshot;
+mod sound;
 mod ssh;
 mod sshkeys;
 mod support;
@@ -37,9 +38,11 @@ mod sync;
 mod telnet;
 mod term;
 mod tray;
+mod updater;
 mod vault;
 mod vnc;
 mod web;
+mod wins;
 
 use config::{Kind, Session, Store};
 use prompt::Prompter;
@@ -70,8 +73,11 @@ pub struct App {
     dark: AtomicBool,
     tabs: Mutex<HashMap<u32, Tab>>,
     pub next_id: AtomicU32,
-    /// The tabs broadcast types into: the ones ticked in the tab strip, empty while it's off.
-    broadcast: Mutex<HashSet<u32>>,
+    /// The tabs broadcast types into, by window (wins.rs): the ones ticked in its tab strip, empty
+    /// while it's off there.
+    broadcast: Mutex<HashMap<String, HashSet<u32>>>,
+    /// Each window's open tabs, stored together to reopen next time.
+    open_tabs: Mutex<std::collections::BTreeMap<String, config::Tabs>>,
     tunnels: Mutex<HashMap<String, flow::Running>>,
     prompter: Prompter,
     replies: Arc<Mutex<HashMap<u32, prompt::Reply>>>,
@@ -319,14 +325,16 @@ struct Boot {
 }
 
 #[tauri::command]
-fn boot(app: State<App>) -> Boot {
+fn boot(app: State<App>, window: tauri::Window) -> Boot {
+    // What is done once, at the start, is the first window's.
+    let first = window.label() == "main";
     // One lock: guards taken inside the literal below live until it's built.
     let settings = app.settings.lock().unwrap().clone();
     // Before the literal: it locks the store, which a guard in the literal would still hold.
     let workspace_list = app.workspace_list();
-    let mut tabs = if settings.restore_tabs { config::Tabs::load() } else { config::Tabs::default() };
+    let mut tabs = if first && settings.restore_tabs { config::Tabs::load() } else { config::Tabs::default() };
     // Started from a folder in File Explorer: its shell opens after the tabs put back, and shows.
-    if let Some(dir) = app.here.lock().unwrap().take() {
+    if let Some(dir) = first.then(|| app.here.lock().unwrap().take()).flatten() {
         tabs.labels.resize(tabs.tabs.len(), String::new());
         tabs.tabs.push(instance::shell_in(&dir));
         tabs.labels.push(String::new());
@@ -358,14 +366,15 @@ fn boot(app: State<App>) -> Boot {
 /// encrypting and writing 2000 sessions take 8 ms (47 ms in a debug build), on every edit. The UI
 /// sends one save at a time, so they land in order.
 #[tauri::command]
-async fn save_store(handle: AppHandle, mut store: Store, workspace: String) -> Res<Store> {
+async fn save_store(handle: AppHandle, window: tauri::Window, mut store: Store, workspace: String) -> Res<Store> {
     tauri::async_runtime::spawn_blocking(move || {
         let app = handle.state::<App>();
         // First thing, so a switch, import or restore asked for after this save comes after it.
         let switching = SWITCHING.lock().unwrap();
         store.sanitize();
         store.workspaces.clear();
-        if workspace == config::workspace() {
+        let in_use = workspace == config::workspace();
+        if in_use {
             // A workspace's id is given once, here: a save can't change it.
             let mut held = app.store.lock().unwrap();
             if !held.id.is_empty() {
@@ -379,6 +388,9 @@ async fn save_store(handle: AppHandle, mut store: Store, workspace: String) -> R
         }
         drop(switching);
         app.save_store()?;
+        if in_use {
+            wins::tell_others(&handle, window.label(), "store", &store);
+        }
         Ok(store)
     })
     .await
@@ -404,14 +416,14 @@ enum WorkspaceOp {
 }
 
 /// A workspace as the UI lists it.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct Place {
     id: String,
     name: String,
     color: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct Workspaces {
     /// Every workspace with its id and colour, the default one first (`workspaces` has the
     /// others' names alone).
@@ -424,8 +436,10 @@ struct Workspaces {
 
 /// Settings > Workspaces, and the sidebar's switcher. The default workspace ("") always stays.
 #[tauri::command]
-fn workspace(app: State<App>, op: WorkspaceOp) -> Res<Workspaces> {
-    workspace_op(&app, op)
+fn workspace(app: State<App>, window: tauri::Window, op: WorkspaceOp) -> Res<Workspaces> {
+    let w = workspace_op(&app, op)?;
+    wins::tell_others(window.app_handle(), window.label(), "workspaces", &w);
+    Ok(w)
 }
 
 /// What `workspace` does; automation (automation.rs) switches workspaces with it too.
@@ -535,8 +549,10 @@ fn clone_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// Moves sessions (by index in the workspace in use) and folders (with everything in them) to
 /// workspace `to`; returns the workspace in use.
 #[tauri::command]
-fn move_to_workspace(app: State<App>, to: String, sessions: Vec<usize>, folders: Vec<String>) -> Res<Workspaces> {
-    move_op(&app, &to, &sessions, &folders)
+fn move_to_workspace(app: State<App>, window: tauri::Window, to: String, sessions: Vec<usize>, folders: Vec<String>) -> Res<Workspaces> {
+    let w = move_op(&app, &to, &sessions, &folders)?;
+    wins::tell_others(window.app_handle(), window.label(), "workspaces", &w);
+    Ok(w)
 }
 
 /// What `move_to_workspace` does; automation (automation.rs) moves sessions with it too.
@@ -592,6 +608,9 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     // and how a picture fits).
     settings.workspace = config::workspace();
     let have = app.settings.lock().unwrap().clone();
+    // What assistants may always do is given and taken back by its own commands (agent_guard.rs):
+    // neither a window's older copy nor a restored backup changes it.
+    settings.agent_grants = have.agent_grants.clone();
     if settings.start_at_login != have.start_at_login {
         support::autostart(window.app_handle(), settings.start_at_login).map_err(|e| format!("Start at login: {e}"))?;
     }
@@ -610,13 +629,13 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     looks(&mut settings.background, &global);
     // Again: a workspace's own that `background_set` just emptied goes here.
     settings.sanitize();
-    commit_settings(&app, window.app_handle(), settings)
+    commit_settings(&app, window.app_handle(), window.label(), settings)
 }
 
 /// Makes `settings` the ones in use: applies them (SSH defaults, automation, the tray, terminals'
-/// looks), stores them and tells the other windows.
+/// looks), stores them and tells the windows other than `from`, which has them.
 /// A save from the UI (`save_settings`) and settings pulled by sync both end here.
-fn commit_settings(app: &App, handle: &AppHandle, settings: Settings) -> Res<Settings> {
+fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings) -> Res<Settings> {
     let old = std::mem::replace(&mut *app.settings.lock().unwrap(), settings.clone());
     apply_defaults(&settings);
     apply_automation(app, handle);
@@ -631,6 +650,7 @@ fn commit_settings(app: &App, handle: &AppHandle, settings: Settings) -> Res<Set
     settings.save().map_err(|e| format!("settings: {e:#}"))?;
     // Detached tabs' windows follow (pane padding, theme).
     let _ = handle.emit("settings", &settings);
+    wins::tell_others(handle, from, "settings-changed", &settings);
     Ok(settings)
 }
 
@@ -735,10 +755,12 @@ fn regex_error(pattern: String) -> String {
     regex::RegexBuilder::new(&pattern).size_limit(1 << 20).build().err().map(|e| e.to_string()).unwrap_or_default()
 }
 
-/// Remembers the open tabs, to reopen them next time.
+/// Remembers a window's open tabs, to reopen them next time: every window's together, in the first.
 #[tauri::command]
-fn save_tabs(tabs: Vec<Session>, labels: Vec<String>, workspaces: Vec<String>, grouped: Vec<String>, groups: Vec<config::TabGroup>) -> Res<()> {
-    config::Tabs { tabs, labels, workspaces, grouped, groups }.save().map_err(fail)
+fn save_tabs(app: State<App>, window: tauri::Window, tabs: Vec<Session>, labels: Vec<String>, workspaces: Vec<String>, grouped: Vec<String>, groups: Vec<config::TabGroup>) -> Res<()> {
+    let mut open = app.open_tabs.lock().unwrap();
+    open.insert(window.label().into(), config::Tabs { tabs, labels, workspaces, grouped, groups });
+    config::Tabs::joined(open.values()).save().map_err(fail)
 }
 
 /// The UI tells us whether it is showing light or dark (for "Auto" colours).
@@ -783,13 +805,14 @@ fn serial_ports() -> Vec<String> {
 }
 
 /// Adds what an import brought that isn't there yet.
-fn merge(app: &App, mut incoming: Store, skipped: usize) -> Res<(Store, String)> {
+fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize) -> Res<(Store, String)> {
     let _switching = SWITCHING.lock().unwrap();
     incoming.sanitize();
     incoming.workspaces.clear();
     let (s, t) = app.store.lock().unwrap().merge(incoming);
     app.save_store()?;
     let store = app.store.lock().unwrap().clone();
+    wins::tell_others(window.app_handle(), window.label(), "store", &store);
     let mut msg = format!("Imported {s} sessions and {t} tunnels.");
     if skipped > 0 {
         msg.push_str(&format!(" {skipped} entries of unsupported kinds were skipped."));
@@ -805,7 +828,7 @@ async fn import_sources() -> Vec<formats::Source> {
 
 /// Imports a file the user picked. Encrypted `.xtermium` exports need their passphrase.
 #[tauri::command]
-async fn import_file(handle: AppHandle, name: String, data: Vec<u8>, passphrase: String) -> Res<(Store, String)> {
+async fn import_file(handle: AppHandle, window: tauri::Window, name: String, data: Vec<u8>, passphrase: String) -> Res<(Store, String)> {
     let format = formats::Format::detect(&name, &data).ok_or(
         "Not a file xtermium can import: use a .xtermium export, a MobaXterm .mxtsessions/.ini, or an OpenSSH config.",
     )?;
@@ -819,15 +842,15 @@ async fn import_file(handle: AppHandle, name: String, data: Vec<u8>, passphrase:
         let r = format.import(&data).map_err(fail)?;
         (Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
     };
-    merge(&handle.state::<App>(), incoming, skipped)
+    merge(&handle.state::<App>(), &window, incoming, skipped)
 }
 
 /// Imports one of [`import_sources`].
 #[tauri::command]
-fn import_path(app: State<App>, format: formats::Format, path: String) -> Res<(Store, String)> {
+fn import_path(app: State<App>, window: tauri::Window, format: formats::Format, path: String) -> Res<(Store, String)> {
     let data = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let r = format.import(&data).map_err(fail)?;
-    merge(&app, Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
+    merge(&app, &window, Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
 }
 
 /// Saves `folder` and everything in it (everything, for "") to a file the user picks. The
@@ -882,6 +905,7 @@ fn keep_device(to: &mut Settings, from: &Settings) {
     to.reach = from.reach;
     to.ssh_keys_dir = from.ssh_keys_dir.clone();
     to.automation_token = from.automation_token.clone();
+    to.agent_grants = from.agent_grants.clone();
 }
 
 /// A full backup (Settings > Import and export): the store as an export has it, with the
@@ -958,6 +982,7 @@ fn replace_all(app: State<App>, window: tauri::Window, text: &str) -> Res<()> {
         config::Known::with(|cur| *cur = k).map_err(fail)?;
     }
     config::restore_logins(text).map_err(fail)?;
+    wins::tell_others(window.app_handle(), window.label(), "workspaces", &app.in_use());
     save_settings(app, window, settings).map(|_| ())
 }
 
@@ -1042,7 +1067,7 @@ struct SyncReply {
 /// Syncs with the cloud (docs/sync.md); with `passphrase`, joins the account's data first.
 /// `choice` settles a conflict the previous call reported.
 #[tauri::command]
-async fn sync_now(handle: AppHandle, passphrase: Option<String>, choice: Option<sync::Choice>) -> Res<SyncReply> {
+async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<String>, choice: Option<sync::Choice>) -> Res<SyncReply> {
     static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one_at_a_time = SYNCING.lock().await;
     let app = handle.state::<App>();
@@ -1097,8 +1122,11 @@ async fn sync_now(handle: AppHandle, passphrase: Option<String>, choice: Option<
     app.set_all(std::mem::take(&mut dev.store));
     app.save_store()?;
     config::Known::with(|k| *k = std::mem::take(&mut dev.known)).map_err(fail)?;
-    let settings = apply_pulled(&app, &handle, &sent, &dev.extras)?;
+    let settings = apply_pulled(&app, &handle, window.label(), &sent, &dev.extras)?;
     dev.state.save().map_err(fail)?;
+    if out.pulled {
+        wins::tell_others(&handle, window.label(), "workspaces", &app.in_use());
+    }
     Ok(SyncReply { join: false, conflict: None, pulled: out.pulled, pushed: out.pushed, quota: out.quota, trouble: None, settings, data: app.in_use() })
 }
 
@@ -1106,7 +1134,7 @@ async fn sync_now(handle: AppHandle, passphrase: Option<String>, choice: Option<
 /// device sent (`sent`). The saved logins and the background's file are written, then the
 /// settings are applied over this device's own (`Settings::applied_over`). Returns the settings
 /// when they changed.
-fn apply_pulled(app: &App, handle: &AppHandle, sent: &sync::Extras, now: &sync::Extras) -> Res<Option<Settings>> {
+fn apply_pulled(app: &App, handle: &AppHandle, from: &str, sent: &sync::Extras, now: &sync::Extras) -> Res<Option<Settings>> {
     if now == sent {
         return Ok(None);
     }
@@ -1133,7 +1161,7 @@ fn apply_pulled(app: &App, handle: &AppHandle, sent: &sync::Extras, now: &sync::
     if settings == have {
         return Ok(None);
     }
-    commit_settings(app, handle, settings).map(Some)
+    commit_settings(app, handle, from, settings).map(Some)
 }
 
 /// Deletes everything the sync server holds for the account (this device keeps its data).
@@ -1719,22 +1747,23 @@ async fn detach_tab(handle: AppHandle, id: u32, title: String, state: serde_json
         .data_directory(config::webview_dir())
         .build()
         .map_err(|e| e.to_string())?;
-    tray::window_icon(&w, &handle);
+    tray::window_icon(&w.as_ref().window(), &handle);
     let h = handle.clone();
     w.on_window_event(move |e| {
         // With the main window gone (the app is quitting), it just closes.
         if let tauri::WindowEvent::CloseRequested { api, .. } = e
-            && h.get_webview_window("main").is_some()
+            && h.get_window("main").is_some()
         {
             api.prevent_close();
-            let _ = h.emit_to("main", "reattach", serde_json::json!({ "id": id }));
+            // Whichever window has the tab takes it back.
+            let _ = h.emit("reattach", serde_json::json!({ "id": id }));
         }
     });
     Ok(())
 }
 
-/// A window shows tab `id` (a terminal or RDP) from now on, on `out`; false if the tab is gone.
-/// Back in the main window, the window it was detached to closes.
+/// A window shows tab `id` (a terminal or remote desktop) from now on, on `out`; false if the tab is gone.
+/// Back in a window with tabs, the window it was detached to closes.
 #[tauri::command]
 fn tab_attach(app: State<App>, window: tauri::Window, id: u32, out: Channel) -> bool {
     match app.tabs.lock().unwrap().get(&id) {
@@ -1744,9 +1773,10 @@ fn tab_attach(app: State<App>, window: tauri::Window, id: u32, out: Channel) -> 
             rdp::let_go(id);
             t.attach(out)
         }
-        _ => return false,
+        Some(Tab::Vnc(t)) => t.attach(out),
+        None => return false,
     }
-    if window.label() == "main"
+    if wins::has_tabs(window.label())
         && let Some(w) = window.app_handle().get_webview_window(&detached_label(id))
     {
         let _ = w.destroy();
@@ -1829,8 +1859,8 @@ fn term_find(app: State<App>, id: u32, query: String, case: bool, step: i32) -> 
 /// The tabs broadcast types into, all of them at once (none: it's off). The UI sends the whole
 /// list whenever it changes, so a tab that reconnected under a new id can't stay ticked here.
 #[tauri::command]
-fn set_broadcast(app: State<App>, ids: HashSet<u32>) {
-    *app.broadcast.lock().unwrap() = ids;
+fn set_broadcast(app: State<App>, window: tauri::Window, ids: HashSet<u32>) {
+    app.broadcast.lock().unwrap().insert(window.label().into(), ids);
 }
 
 /// Async: the shared clipboard and paste read the clipboard, which on X11 can wait for its owner,
@@ -2018,10 +2048,12 @@ fn automation_status(app: State<App>) -> (bool, String) {
 }
 
 #[tauri::command]
-fn prompt_reply(app: State<App>, id: u32, answer: Option<(String, bool)>) {
+fn prompt_reply(app: State<App>, handle: AppHandle, id: u32, answer: Option<(String, bool)>) {
     if let Some(reply) = app.replies.lock().unwrap().remove(&id) {
         let _ = reply.send(answer);
     }
+    // Every window asks; one answer does.
+    let _ = handle.emit("prompt-gone", id);
 }
 
 #[derive(Serialize, Clone)]
@@ -2037,7 +2069,7 @@ struct PromptMsg {
 fn own_windows(handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     move |invoke| {
         let label = invoke.message.webview_ref().label();
-        if label == "main" || label.starts_with("tab-") {
+        if wins::ours(label) {
             return handler(invoke);
         }
         invoke.resolver.reject("not one of xtermium's windows");
@@ -2096,6 +2128,7 @@ fn main() {
         tabs: Mutex::new(HashMap::new()),
         next_id: AtomicU32::new(1),
         broadcast: Mutex::default(),
+        open_tabs: Mutex::default(),
         tunnels: Mutex::new(HashMap::new()),
         prompter,
         replies: Default::default(),
@@ -2118,6 +2151,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(app)
         .setup(move |a| {
@@ -2127,6 +2161,9 @@ fn main() {
             #[cfg(windows)]
             if let Some(h) = a.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
                 fido::WINDOW.store(h.0 as isize, Relaxed);
+            }
+            if let Some(w) = a.get_webview_window("main") {
+                wins::watch(&w);
             }
             apply_automation(&a.state::<App>(), a.handle());
             support::setup(a.handle());
@@ -2176,7 +2213,13 @@ fn main() {
         })
         .invoke_handler(own_windows(tauri::generate_handler![
             boot,
+            wins::window_new,
+            wins::window_ready,
+            wins::windows_state,
+            wins::windows_focused,
+            wins::tabs_give,
             agent_guard::agent_questions,
+            agent_guard::agent_grants_remove,
             agent_guard::agent_answer,
             agent_log::agent_log,
             agent_log::agent_log_clear,
@@ -2245,14 +2288,19 @@ fn main() {
             fetch_background,
             background_get,
             background_set,
+            sound::sound_listen,
+            sound::sound_trouble,
             support::about,
             support::notify,
             support::update_check,
+            updater::update_download,
+            updater::update_install,
             support::troubleshoot_bundle,
             support::custom_css,
             support::pick_background,
             fetch_text,
             web::web_open,
+            web::web_attach,
             web::web_shortcuts,
             web::web_place,
             web::web_go,

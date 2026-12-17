@@ -97,6 +97,8 @@ pub struct Settings {
     /// A workspace's own, by the workspace's id: shown instead while that workspace is in use.
     /// This device only, as each file is (`background-<id>.xtm`).
     pub workspace_backgrounds: BTreeMap<String, Background>,
+    /// Shaders, in every workspace, move with what this computer plays (sound.rs).
+    pub background_sound: BackgroundSound,
     pub scrollback: usize,
     /// New output brings a terminal scrolled back to the bottom; off, the screen stays put.
     pub scroll_on_output: bool,
@@ -150,6 +152,9 @@ pub struct Settings {
     /// What assistants and scripts may do where a session doesn't say: sessions left on Default,
     /// local shells, typed addresses, and xtermium's own data (agent_guard.rs).
     pub agent_rule: crate::config::AgentRule,
+    /// What they may always do without asking (agent_guard.rs `Grant`). Changed by the answer to a
+    /// question and by `agent_grants_remove` alone: `save_settings` keeps the ones there are.
+    pub agent_grants: Vec<crate::agent_guard::Grant>,
     /// Keep a record of what they did (agent_log.rs).
     pub agent_log: bool,
     /// Cloud sync (docs/sync.md) of sessions and trusted keys, with xtermium's server: on while
@@ -185,6 +190,8 @@ pub struct Settings {
     pub auto_reconnect: bool,
     /// Reopen the tabs that were open when xtermium last closed.
     pub restore_tabs: bool,
+    /// Starting xtermium while it runs opens another window, rather than showing the one there is.
+    pub start_new_window: bool,
     /// The tab strip shows only the tabs opened in the workspace in use; the others keep running.
     pub tabs_by_workspace: bool,
     /// The bar under the panes: the focused tab's connection, uptime, cipher, round trip.
@@ -211,6 +218,19 @@ pub struct Settings {
     pub quiet_hints: Vec<String>,
     /// Interface language (a `ui/locales` file name, like "de" or "zh-CN"); "" follows the system.
     pub language: String,
+    /// The activity bar and the sidebar beside it show (Settings › Appearance); off, the tabs have
+    /// the whole window.
+    pub sidebars: bool,
+    /// How round the panels' corners are, in pixels; smaller things (menus, buttons) go along in
+    /// proportion (ui/app.css `--r-window`). 0: square.
+    pub corner_radius: u32,
+    /// The room between the window's panels (the sidebar, the tab bar, the panes), in pixels. 0: they
+    /// meet, with one line between two.
+    pub panel_spacing: u32,
+    /// Scroll bars show, the terminals' (`scrollbar`) too; off, everything still scrolls without one.
+    pub scrollbars: bool,
+    /// Nothing in the interface glides or fades, as when the system asks for less motion.
+    pub less_motion: bool,
     pub sidebar_width: u32,
     /// The sidebar is a narrow column of buttons, leaving the room to the tabs.
     pub sidebar_collapsed: bool,
@@ -277,6 +297,29 @@ pub struct Background {
     pub fit: String,
     /// When it was set (unix ms): windows fetch it again when this changes.
     pub stamp: u64,
+}
+
+/// Whether shaders move with the sound, and how strong each effect is: 0 is off, 1 as made, 2 the
+/// most (ui/lib/sound.svelte.ts `EFFECTS`, `LEVELS`).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct BackgroundSound {
+    /// This device only: a synced copy must not start listening here.
+    pub on: bool,
+    /// Faster on the beat.
+    pub rush: f32,
+    /// Nearer on the beat.
+    pub zoom: f32,
+    /// Brighter on the beat.
+    pub glow: f32,
+    /// Faster when it's loud.
+    pub speed: f32,
+}
+
+impl Default for BackgroundSound {
+    fn default() -> Self {
+        BackgroundSound { on: false, rush: 1.0, zoom: 1.0, glow: 1.0, speed: 1.0 }
+    }
 }
 
 impl Settings {
@@ -448,6 +491,7 @@ impl Default for Settings {
             highlights: Highlight::defaults(),
             background: Background::default(),
             workspace_backgrounds: BTreeMap::new(),
+            background_sound: BackgroundSound::default(),
             scrollback: 20_000,
             scroll_on_output: false,
             copy_on_select: true,
@@ -474,6 +518,7 @@ impl Default for Settings {
             automation_network: false,
             automation_token: String::new(),
             agent_rule: crate::config::AgentRule::Ask,
+            agent_grants: Vec::new(),
             agent_log: true,
             sync: false,
             sync_token: String::new(),
@@ -491,6 +536,7 @@ impl Default for Settings {
             confirm_close: true,
             auto_reconnect: true,
             restore_tabs: false,
+            start_new_window: false,
             tabs_by_workspace: false,
             status_bar: true,
             single_click_open: false,
@@ -504,6 +550,11 @@ impl Default for Settings {
             quiet_hints: vec![],
             language: String::new(),
             sidebar_width: 280,
+            sidebars: true,
+            corner_radius: 8,
+            panel_spacing: 8,
+            scrollbars: true,
+            less_motion: false,
             sidebar_collapsed: false,
             guide: true,
             guide_done: vec![],
@@ -576,8 +627,8 @@ impl Settings {
     /// Copies the fields that belong to this device from `from`: the account and what it syncs,
     /// automation and what it may do, being reachable from the account's other computers, start at login and priority
     /// (a synced copy must not open a listener or change the OS here), the default SSH password (passwords travel only with the saved logins), the
-    /// window's layout, the kept custom.css, what the background is (its own file), and the
-    /// workspaces' own backgrounds.
+    /// window's layout, the kept custom.css, what the background is (its own file), the
+    /// workspaces' own backgrounds, and whether this computer's sound is listened to.
     fn take_device_fields(&mut self, from: &Settings) {
         self.sync = from.sync;
         self.sync_token = from.sync_token.clone();
@@ -592,6 +643,7 @@ impl Settings {
         self.automation_network = from.automation_network;
         self.automation_token = from.automation_token.clone();
         (self.agent_rule, self.agent_log) = (from.agent_rule, from.agent_log);
+        self.agent_grants = from.agent_grants.clone();
         self.workspace = from.workspace.clone();
         self.start_at_login = from.start_at_login;
         self.high_priority = from.high_priority;
@@ -600,11 +652,12 @@ impl Settings {
         self.custom_css = from.custom_css.clone();
         (self.open_in, self.sidebar_sort) = (from.open_in.clone(), from.sidebar_sort.clone());
         self.sidebar_width = from.sidebar_width;
-        self.sidebar_collapsed = from.sidebar_collapsed;
+        (self.sidebars, self.sidebar_collapsed) = (from.sidebars, from.sidebar_collapsed);
         (self.guide, self.guide_done) = (from.guide, from.guide_done.clone());
         let (b, f) = (&mut self.background, &from.background);
         (b.kind, b.name, b.stamp) = (f.kind.clone(), f.name.clone(), f.stamp);
         self.workspace_backgrounds = from.workspace_backgrounds.clone();
+        self.background_sound.on = from.background_sound.on;
     }
 
     /// The copy of the settings that goes to the cloud when "Settings" is ticked: this device's
@@ -664,7 +717,7 @@ pub const SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: Cow::Borrowed("xtermium Light"),
-        bg: 0xfafafa,
+        bg: 0xffffff,
         fg: 0x141414,
         cursor: 0xffb000,
         selection: 0xf6e3b4,
@@ -802,12 +855,12 @@ mod tests {
     #[test]
     fn grey_highlights_stay_grey_on_light() {
         for grey in [0x888888, 0x999999, 0xaaaaaa, 0xb0b0b0, 0x8a8a80] {
-            let c = readable(grey, 0xfafafa);
+            let c = readable(grey, 0xffffff);
             let [r, g, b] = [16, 8, 0].map(|s| ((c >> s) & 0xff) as i32);
             assert!((r - b).abs() <= 12 && (r - g).abs() <= 12, "{grey:06x} became {c:06x}");
-            assert!(contrast(c, 0xfafafa) >= 4.5, "{grey:06x} became {c:06x}");
+            assert!(contrast(c, 0xffffff) >= 4.5, "{grey:06x} became {c:06x}");
         }
-        let yellow = readable(0xe0c040, 0xfafafa);
+        let yellow = readable(0xe0c040, 0xffffff);
         let (r, g) = ((yellow >> 16) as i64, ((yellow >> 8) & 0xff) as i64);
         assert!(r - g > 40, "a yellow turns orange: {yellow:06x}");
     }

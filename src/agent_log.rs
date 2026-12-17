@@ -99,6 +99,13 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "open" if args.get("url").is_some() => bare(text("url")),
         "open" => text("address").into(),
         "files" => text("path").into(),
+        "file_read" => text("remote").into(),
+        "file_write" => return (text("remote").into(), long("text")),
+        "file_manage" if text("to").is_empty() => format!("{} {}", text("do"), text("remote")),
+        "file_manage" => format!("{} → {}", text("remote"), text("to")),
+        "tab_edit" => text("name").into(),
+        "panes" => text("arrangement").into(),
+        "note" => text("text").into(),
         "upload" => format!("{} → {}", text("local"), text("remote")),
         "download" => format!("{} → {}", text("remote"), text("local")),
         "screenshot" => text("save").into(),
@@ -114,6 +121,14 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         _ => String::new(),
     };
     (what, None)
+}
+
+/// What a call was for, as the log has it: without what may be a password, only how long that was.
+pub fn summed_up(tool: &str, args: &Value) -> String {
+    match summary(tool, args) {
+        (what, None) => cut(&what, LONGEST),
+        (what, Some(n)) => cut(format!("{what} ({n} characters)").trim(), LONGEST),
+    }
 }
 
 /// A call on its way into the log: it's added as this is dropped, so one that's cut off (the server

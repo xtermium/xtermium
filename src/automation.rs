@@ -33,9 +33,9 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 /// Tools that change nothing, here or on a host: assistants needn't ask before them, and a session
 /// that is read only still takes them. The others are in `agent_guard::ACTING`.
-pub(crate) const READ_ONLY: &[&str] = &["sessions", "folders", "logins", "workspaces", "restore_points", "tabs", "layouts", "read", "wait_for", "web_read", "files", "snippets", "tunnels"];
+pub(crate) const READ_ONLY: &[&str] = &["sessions", "folders", "logins", "workspaces", "restore_points", "tabs", "layouts", "read", "wait_for", "web_read", "files", "snippets", "tunnels", "note"];
 /// Tools that remove something or end a session.
-const DESTRUCTIVE: &[&str] = &["session_delete", "snippet_delete", "tunnel_delete", "close"];
+const DESTRUCTIVE: &[&str] = &["session_delete", "snippet_delete", "tunnel_delete", "close", "file_write", "file_manage"];
 
 /// Whether there is a tool of that name.
 pub(crate) fn known(tool: &str) -> bool {
@@ -139,7 +139,8 @@ pub fn tools() -> Value {
                 "shell": s("A local shell: a program with arguments, \"\" for the default one"),
                 "dir": s("The shell's starting folder"),
                 "url": s("A website tab, browsing privately"),
-                "address": s("Without a saved session: \"user@host:2222\", \"rdp://host\", \"vnc host:5901\", \"telnet host\"")
+                "address": s("Without a saved session: \"user@host:2222\", \"rdp://host\", \"vnc host:5901\", \"telnet host\""),
+                "window": s("A window `tabs` names, or \"new\" (default: the one used last)")
             }),
             &[],
         ),
@@ -250,6 +251,37 @@ pub fn tools() -> Value {
             json!({ "tab": tab, "remote": s(""), "local": s("Absolute path: a file, or a folder there is") }),
             &["tab", "remote", "local"],
         ),
+        tool(
+            "file_read",
+            "The text of a file on an SSH tab's host, up to 1 MB (download a bigger or binary one).",
+            json!({ "tab": tab, "remote": s("Its path") }),
+            &["tab", "remote"],
+        ),
+        tool(
+            "file_write",
+            "Write a text file on an SSH tab's host, over the one there is.",
+            json!({ "tab": tab, "remote": s("Its path"), "text": s("") }),
+            &["tab", "remote", "text"],
+        ),
+        tool(
+            "file_manage",
+            "On an SSH tab's host: make a folder, move or rename something, or delete a file or an empty folder.",
+            json!({ "tab": tab, "do": { "type": "string", "enum": ["folder", "move", "delete"] }, "remote": s("Its path"), "to": s("Where a move goes") }),
+            &["tab", "do", "remote"],
+        ),
+        tool(
+            "tab_edit",
+            "Name, colour or move a tab, so the person finds it: only what is given changes.",
+            json!({ "tab": tab, "name": s("\"\": its own again"), "color": s("#rrggbb, \"\" for none"), "window": s("A window `tabs` names, or \"new\"") }),
+            &["tab"],
+        ),
+        tool(
+            "panes",
+            "Show tabs side by side for the person at the screen, in the order given.",
+            json!({ "tabs": { "type": "array", "items": { "type": "integer" } }, "arrangement": { "type": "string", "enum": ["single", "columns", "rows", "grid", "tiles"] } }),
+            &["tabs", "arrangement"],
+        ),
+        tool("note", "Tell the person at the screen something, in a line: that it's done, or what you need from them.", json!({ "text": s("") }), &["text"]),
         tool("snippets", "Saved snippets: name, text, and whether Enter follows it.", none.clone(), &[]),
         tool(
             "snippet_save",
@@ -475,12 +507,17 @@ fn only(text: String, grep: Option<&regex::Regex>) -> String {
 }
 
 /// Asks the window to open a tab (or connect one again) and waits for its id: 0 when it didn't.
-async fn asked(app: &App, handle: &AppHandle, event: &str, mut payload: Value) -> Result<u32, String> {
+/// `window`: the one asked; None for every one, and the one with the tab answers.
+async fn asked(app: &App, handle: &AppHandle, window: Option<&str>, event: &str, mut payload: Value) -> Result<u32, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let req = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     app.opens.lock().unwrap().insert(req, tx);
     payload["req"] = json!(req);
-    handle.emit(event, payload).map_err(|e| e.to_string())?;
+    match window {
+        Some(w) => handle.emit_to(w, event, payload),
+        None => handle.emit(event, payload),
+    }
+    .map_err(|e| e.to_string())?;
     match tokio::time::timeout(Duration::from_secs(30), rx).await {
         Ok(Ok(id)) => Ok(id),
         _ => {
@@ -499,7 +536,8 @@ fn store_changed(app: &App, handle: &AppHandle, mut store: crate::config::Store)
         *held = store;
     }
     app.save_store()?;
-    let _ = handle.emit_to("main", "store", &*app.store.lock().unwrap());
+    let store = app.store.lock().unwrap().clone();
+    crate::wins::tell_others(handle, "", "store", &store);
     Ok(())
 }
 
@@ -664,12 +702,64 @@ pub async fn call(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value)
         entry.outcome(outcome);
         why
     })?;
+    let shown = Shown::start(handle, caller, tool, args);
     let result = run(handle, tool, args).await;
+    shown.end(&result);
     entry.outcome(if result.is_ok() { "done" } else { "failed" });
     if let (Ok(v), true) = (&result, for_tab) {
         crate::agent_guard::opened(handle, &on, v);
     }
     result
+}
+
+/// What a caller is doing, for the person at the screen: the windows mark the tab it works in, and
+/// draw its pointer and a sign while it types (ui/lib/agents.svelte.ts). Never what it types.
+struct Shown<'a> {
+    handle: &'a AppHandle,
+    told: Value,
+}
+
+impl<'a> Shown<'a> {
+    fn start(handle: &'a AppHandle, caller: &Caller, tool: &str, args: &Value) -> Shown<'a> {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        let named = args.get("tab").into_iter().chain(args.get("tabs").and_then(Value::as_array).into_iter().flatten());
+        let tabs: Vec<u32> = named.filter_map(|t| tab_id(Some(t)).ok()).collect();
+        let who = first_name(&caller.who);
+        for &id in &tabs {
+            crate::web::worked_by(id, &who);
+        }
+        let mut told = json!({
+            "n": NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), "who": who, "tool": tool, "tabs": tabs,
+            "busy": true, "acts": crate::agent_guard::acts(tool, args), "ok": true
+        });
+        for k in ["x", "y", "to_x", "to_y", "button"] {
+            if let Some(v) = args.get(k) {
+                told[k] = v.clone();
+            }
+        }
+        let _ = handle.emit("agent-acts", &told);
+        Shown { handle, told }
+    }
+
+    fn end(mut self, result: &Result<Value, String>) {
+        (self.told["busy"], self.told["ok"]) = (json!(false), json!(result.is_ok()));
+        let got = result.as_ref().ok();
+        // The tab it opened is the one it works in now.
+        if let Some(id) = got.and_then(|v| v.get("tab"))
+            && self.told["tabs"].as_array().is_some_and(Vec::is_empty)
+        {
+            self.told["tabs"] = json!([id]);
+        }
+        if let Some(note) = got.and_then(|v| v.get("told")) {
+            self.told["note"] = note.clone();
+        }
+        let _ = self.handle.emit("agent-acts", &self.told);
+    }
+}
+
+/// "claude-code 2.1.0" without its version: enough to know it by.
+fn first_name(who: &str) -> String {
+    who.split_whitespace().take_while(|w| !w.starts_with(|c: char| c.is_ascii_digit())).collect::<Vec<_>>().join(" ")
 }
 
 /// Runs a tool that `call` let through. Results are JSON objects; a screenshot puts its PNG
@@ -915,7 +1005,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             }
             let moved = sessions.len() + folders.len();
             let w = crate::move_op(&app, text("to")?, &sessions, &folders)?;
-            let _ = handle.emit_to("main", "workspaces", &w);
+            crate::wins::tell_others(handle, "", "workspaces", &w);
             Ok(json!({ "moved": moved, "to": text("to")? }))
         }
         "restore_points" => Ok(json!({ "restore_points": crate::snapshot::list() })),
@@ -930,18 +1020,18 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         "workspace_clone" => {
             let before = app.workspaces();
             let w = crate::workspace_op(&app, crate::WorkspaceOp::Clone { name: text("name")?.into() })?;
-            let _ = handle.emit_to("main", "workspaces", &w);
+            crate::wins::tell_others(handle, "", "workspaces", &w);
             Ok(json!({ "workspace": w.workspaces.iter().find(|n| !before.contains(n)) }))
         }
         "workspace_sync" => {
             let op = crate::WorkspaceOp::Sync { from: text("from")?.into(), to: text("to")?.into() };
             let w = crate::workspace_op(&app, op)?;
-            let _ = handle.emit_to("main", "workspaces", &w);
+            crate::wins::tell_others(handle, "", "workspaces", &w);
             Ok(json!({ "synced": true }))
         }
         "workspace_switch" => {
             let w = crate::workspace_op(&app, crate::WorkspaceOp::Switch { name: text("name")?.into() })?;
-            let _ = handle.emit_to("main", "workspaces", &w);
+            crate::wins::tell_others(handle, "", "workspaces", &w);
             Ok(json!({ "in_use": w.workspace, "sessions": w.store.sessions.iter().filter(|s| !agent(s)).count() }))
         }
         "layouts" => {
@@ -958,7 +1048,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             if !app.store.lock().unwrap().layouts.iter().any(|l| l.name == name) {
                 return Err(format!("no layout named {name}"));
             }
-            handle.emit_to("main", "automation-layout", name).map_err(|e| e.to_string())?;
+            handle.emit_to(crate::wins::front(handle), "automation-layout", name).map_err(|e| e.to_string())?;
             Ok(json!({ "opened": name }))
         }
         "detach" | "attach" => {
@@ -967,7 +1057,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 return Err(format!("tab {id} can't move to a window of its own: terminal and RDP tabs can"));
             }
             let on = tool == "detach";
-            handle.emit_to("main", "automation-detach", json!({ "tab": id, "on": on })).map_err(|e| e.to_string())?;
+            handle.emit("automation-detach", json!({ "tab": id, "on": on })).map_err(|e| e.to_string())?;
             Ok(json!({ "detached": on }))
         }
         "tabs" => {
@@ -1003,11 +1093,19 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 .collect();
             list.extend(crate::web::listed(handle));
             list.sort_by_key(|(id, _)| *id);
+            for (id, v) in &mut list {
+                if v.get("window").is_none()
+                    && let Some(w) = crate::wins::holder(handle, *id)
+                {
+                    v["window"] = json!(w);
+                }
+            }
             Ok(json!({ "tabs": list.into_iter().map(|(_, v)| v).collect::<Vec<_>>() }))
         }
         "open" => {
             let session = asked_session(&app.store.lock().unwrap(), args)?.0;
-            match asked(&app, handle, "automation-open", json!({ "session": session })).await? {
+            let window = crate::wins::named(handle, args.get("window").and_then(Value::as_str).unwrap_or_default()).await?;
+            match asked(&app, handle, Some(&window), "automation-open", json!({ "session": session })).await? {
                 0 => Err("that session opens outside xtermium (Settings > Websites)".into()),
                 id => Ok(json!({ "tab": id })),
             }
@@ -1015,13 +1113,13 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         "focus" => {
             let id = tab()?;
             is_desktop(id)?;
-            handle.emit_to("main", "automation-focus", json!({ "tab": id })).map_err(|e| e.to_string())?;
+            handle.emit("automation-focus", json!({ "tab": id })).map_err(|e| e.to_string())?;
             Ok(json!({ "focused": true }))
         }
         "reconnect" => {
             let id = tab()?;
             is_desktop(id)?;
-            match asked(&app, handle, "automation-reconnect", json!({ "tab": id })).await? {
+            match asked(&app, handle, None, "automation-reconnect", json!({ "tab": id })).await? {
                 0 => Err(format!("no tab {id}")),
                 new => Ok(json!({ "tab": new })),
             }
@@ -1264,6 +1362,57 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 })
                 .collect();
             Ok(json!({ "tunnels": list }))
+        }
+        "tab_edit" => {
+            let id = tab()?;
+            is_desktop(id)?;
+            let color = args.get("color").and_then(Value::as_str);
+            if color.is_some_and(|c| !c.is_empty() && !(c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|c| c.is_ascii_hexdigit()))) {
+                return Err("\"color\" is #rrggbb, or \"\" for none".into());
+            }
+            let window = match args.get("window").and_then(Value::as_str) {
+                Some(w) => Some(crate::wins::named(handle, w).await?),
+                None => None,
+            };
+            let name = args.get("name").and_then(Value::as_str).map(|n| crate::clean::text(n).chars().take(60).collect::<String>());
+            handle.emit("automation-tab", json!({ "tab": id, "name": name, "color": color, "window": window })).map_err(|e| e.to_string())?;
+            Ok(json!({ "changed": true }))
+        }
+        "panes" => {
+            let ids = args.get("tabs").and_then(Value::as_array).into_iter().flatten().map(|t| tab_id(Some(t))).collect::<Result<Vec<_>, _>>()?;
+            if ids.is_empty() {
+                return Err("name the tabs to show".into());
+            }
+            for &id in &ids {
+                is_desktop(id)?;
+                if agent_tab(id) {
+                    return Err(format!("no tab {id}"));
+                }
+            }
+            let windows: std::collections::BTreeSet<_> = ids.iter().map(|&id| crate::wins::holder(handle, id)).collect();
+            if windows.len() > 1 {
+                return Err("those tabs are in different windows: bring them into one with tab_edit first".into());
+            }
+            let arrangement = text("arrangement")?;
+            if !["single", "columns", "rows", "grid", "tiles"].contains(&arrangement) {
+                return Err(format!("no arrangement {arrangement}"));
+            }
+            handle.emit("automation-panes", json!({ "tabs": ids, "arrangement": arrangement })).map_err(|e| e.to_string())?;
+            Ok(json!({ "shown": ids }))
+        }
+        // `Shown` puts it on the screen.
+        "note" => match crate::clean::text(text("text")?).trim() {
+            "" => Err("say something".into()),
+            t => Ok(json!({ "told": t.chars().take(300).collect::<String>() })),
+        },
+        "file_read" | "file_write" | "file_manage" => {
+            let files = crate::files_browser(&app, handle.clone(), tab()?)?.ok_or("that tab's files aren't open: open its file panel in xtermium first")?;
+            let remote = text("remote")?;
+            match tool {
+                "file_read" => files.text(remote).await.map(|t| json!({ "remote": remote, "text": t })),
+                "file_write" => files.set_text(remote, text("text")?).await.map(|n| json!({ "written": remote, "bytes": n })),
+                _ => files.manage(text("do")?, remote, args.get("to").and_then(Value::as_str).unwrap_or_default()).await.map(|()| json!({ "done": true })),
+            }
         }
         "files" | "upload" | "download" => {
             let id = tab()?;
@@ -2008,7 +2157,7 @@ mod tests {
     fn tools_stay_small() {
         let list = tools();
         let names: Vec<&str> = list.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        assert!(list.to_string().len() < 17_000, "{} bytes for {} tools", list.to_string().len(), names.len());
+        assert!(list.to_string().len() < 20_000, "{} bytes for {} tools", list.to_string().len(), names.len());
         for n in READ_ONLY.iter().chain(DESTRUCTIVE) {
             assert!(names.contains(n), "{n} is marked but isn't a tool");
         }

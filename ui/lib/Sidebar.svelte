@@ -16,6 +16,7 @@
   import { dragged, follow } from "./drag";
   import { menu as menuAt } from "./menu";
   import Modal from "./Modal.svelte";
+  import { settle } from "./motion";
   import SessionIcon from "./SessionIcon.svelte";
   import { app, folderColor, inside, lookOf, saveStore, sessionId, sessionKey, tip, toast, useWorkspaces } from "./state.svelte";
 
@@ -122,6 +123,17 @@
   };
   /** A folder shows open: opened by hand, or holding what the search found. */
   const isOpen = (p: string) => !!open[p] || words.length > 0;
+  /** The folder just opened by hand: its rows come down out of it, not those a search or the start shows. */
+  let unfolding = "";
+  function fold(p: string) {
+    open[p] = !open[p];
+    unfolding = open[p] ? p : "";
+  }
+  function unfolds(el: HTMLElement, p: string) {
+    if (untrack(() => unfolding) !== p) return;
+    unfolding = "";
+    settle(el, -5);
+  }
 
   // ---- the order: as dragged (none), by name, or by date, the last changed first; each workspace
   // keeps its own (Settings `sidebar_sort`), on this computer ----
@@ -219,6 +231,7 @@
   $effect(() => {
     void [app.store, app.store.session.length];
     chosen = new Set();
+    untrack(() => menu?.i !== undefined || menu?.many) && (menu = null);
   });
   const keyOf = (el: HTMLElement) => (el.dataset.folder !== undefined ? "f" + el.dataset.folder : "s" + el.dataset.session);
 
@@ -283,11 +296,16 @@
   }
 
   /** The pick waiting for "Delete them?", and the one waiting for a workspace to move to. */
-  let deletingMany = $state<ReturnType<typeof picked> | null>(null);
-  let moving = $state<ReturnType<typeof picked> | null>(null);
+  let deletingMany = $state<Held | null>(null);
+  let moving = $state<Held | null>(null);
+  /** A pick that waits for an answer: by id, as another window can change the list meanwhile. */
+  type Held = { ids: string[]; folders: string[] };
+  const hold = (p: ReturnType<typeof picked>): Held => ({ ids: p.sessions.map((i) => sessionId(app.store.session[i])), folders: p.folders });
+  /** The rows it is by now. */
+  const held = (p: Held) => ({ sessions: app.store.session.flatMap((s, i) => (p.ids.includes(sessionId(s)) ? [i] : [])), folders: p.folders });
 
   function deleteChosen() {
-    const { sessions, folders } = deletingMany!;
+    const { sessions, folders } = held(deletingMany!);
     app.store.session = app.store.session.filter((s, i) => !sessions.includes(i) && !folders.some((p) => inside(s.folder, p)));
     app.store.folder = app.store.folder.filter((f) => !folders.some((p) => inside(f.path, p)));
     [deletingMany, chosen] = [null, new Set()];
@@ -301,9 +319,10 @@
     const keys = [...chosen];
     const sessions = keys.filter((k) => k[0] === "s").map((k) => Number(k.slice(1))).filter((i) => app.store.session[i]);
     const paths = keys.filter((k) => k[0] === "f").map((k) => k.slice(1));
+    const ids = sessions.map((i) => sessionId(app.store.session[i]));
     const before = { sessions: sessions.map((i) => app.store.session[i].color), folders: paths.map((p) => folderOf(p)?.color ?? "") };
     const paint = (sc: (n: number) => string, fc: (n: number) => string) => {
-      sessions.forEach((i, n) => app.store.session[i] && (app.store.session[i].color = sc(n)));
+      for (const s of app.store.session) if (ids.includes(sessionId(s))) s.color = sc(ids.indexOf(sessionId(s)));
       paths.forEach((p, n) => {
         const f = folderOf(p);
         if (f) f.color = fc(n);
@@ -325,11 +344,12 @@
 
   /** Moves the pick to workspace `to` (src/main.rs `move_to_workspace`). */
   async function toWorkspace(to: string) {
-    const { sessions, folders } = moving!;
-    const n = countPicked(moving!);
+    const pick = moving!;
     moving = null;
     try {
       await saveStore(); // the backend counts sessions as stored
+      const { sessions, folders } = held(pick);
+      const n = countPicked({ sessions, folders });
       useWorkspaces(await invoke<Workspaces>("move_to_workspace", { to, sessions, folders }));
       app.status = _("Moved {n} sessions to {workspace}.", { n, workspace: wsName(to) });
     } catch (e) {
@@ -532,14 +552,14 @@
     else if (key === "ArrowUp") go(at - 1);
     else if (key === "Home") go(0);
     else if (key === "End") go(all.length - 1);
-    else if (key === "ArrowRight" && p !== undefined) open[p] ? go(at + 1) : (open[p] = true);
+    else if (key === "ArrowRight" && p !== undefined) open[p] ? go(at + 1) : fold(p);
     else if (key === "ArrowLeft") {
       const up = p === undefined ? s!.folder : open[p] ? null : parentOf(p);
       if (up === null) open[p!] = false;
       else if (up) list.querySelector<HTMLElement>(`[data-folder="${CSS.escape(up)}"]`)?.focus();
     } else if (e.key === "Enter" && s) onopen(s);
     else if (e.key === "Escape" && chosen.size) (e.stopPropagation(), (chosen = new Set()));
-    else if (e.key === "Delete" && chosen.size) deletingMany = picked();
+    else if (e.key === "Delete" && chosen.size) deletingMany = hold(picked());
     else return;
     e.preventDefault();
   }
@@ -628,21 +648,21 @@
       data-folder={p}
       tabindex="-1"
       aria-expanded={isOpen(p)}
-      aria-label={tags.length
+      {...{ "aria-description": tags.length
         ? _("{folder}: {n} sessions, tagged {tags}", { folder: p.split("/").pop()!, n: child.count, tags: tags.join(", ") })
-        : _("{folder}: {n} sessions", { folder: p.split("/").pop()!, n: child.count })}
+        : _("{folder}: {n} sessions", { folder: p.split("/").pop()!, n: child.count }) }}
       title={tags.length ? `Tags: ${tags.join(", ")}` : p}
       onpointerdown={(e) => grabFolder(e, p)}
-      onclick={(e) => !dragged() && !choose(e, "f" + p) && (open[p] = !open[p])}
+      onclick={(e) => !dragged() && !choose(e, "f" + p) && fold(p)}
       oncontextmenu={(e) => contextMenu(e, { folder: p })}
     >
       <span class="caret" class:down={isOpen(p)}><Icon name="chevron-right" size={14} /></span><SessionIcon {icon} color={iconTint} still={folderOf(p)?.still} /><span class="name grow" class:tinted={!!tint} style:--tint={tint || null}>{name}</span>
-      {#each tags.slice(0, 2) as t (t)}<span class="tag">{t}</span>{/each}
-      {#if tags.length > 2}<span class="tag">+{tags.length - 2}</span>{/if}
-      <span class="count">{child.count}</span>
+      {#each tags.slice(0, 2) as t (t)}<span class="tag" aria-hidden="true">{t}</span>{/each}
+      {#if tags.length > 2}<span class="tag" aria-hidden="true">+{tags.length - 2}</span>{/if}
+      <span class="count" aria-hidden="true">{child.count}</span>
     </button>
     {#if isOpen(p)}
-      <div class="indent">{@render folder(child)}</div>
+      <div class="indent" {@attach (el) => unfolds(el, p)}>{@render folder(child)}</div>
     {/if}
   {/each}
   {#each n.items as i (i)}{@render row(i)}{/each}
@@ -724,7 +744,7 @@
 {#if menu?.many}
   {@const p = picked()}
   <div class="menu" {@attach menuAt(() => (menu = null), menu.x, menu.y)}>
-    {#if elsewhere.length}<button onclick={() => (moving = p)}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
+    {#if elsewhere.length}<button onclick={() => (moving = hold(p))}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
     <!-- the swatches are menu items too: arrow keys reach them, Enter or a click applies one -->
     <div class="sep tints" role="group" aria-label={_("Name colour")}>
       <span class="weak">{_("Name colour")}</span>
@@ -736,7 +756,7 @@
       </div>
     </div>
     <button onclick={() => (chosen = new Set())}>{_("Clear selection")}</button>
-    <button class="danger" onclick={() => (deletingMany = p)}><Icon name="trash" />{_("Delete…")}</button>
+    <button class="danger" onclick={() => (deletingMany = hold(p))}><Icon name="trash" />{_("Delete…")}</button>
   </div>
 {:else if menu?.i !== undefined}
   {@const s = app.store.session[menu.i]}
@@ -749,7 +769,7 @@
     {/if}
     <button onclick={() => onedit(s, i)}><Icon name="edit" />{_("Edit")}</button>
     <button onclick={() => onedit({ ...$state.snapshot(s), id: newId(), name: _("{name} (copy)", { name: s.name }) }, null)}><Icon name="copy" />{_("Duplicate")}</button>
-    {#if elsewhere.length}<button onclick={() => (moving = { sessions: [i], folders: [] })}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
+    {#if elsewhere.length}<button onclick={() => (moving = hold({ sessions: [i], folders: [] }))}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
     <button class="danger" onclick={() => remove(i)}><Icon name="trash" />{_("Delete")}</button>
   </div>
 {:else if menu?.folder !== undefined}
@@ -760,7 +780,7 @@
     <button onclick={() => newHere(p)}><Icon name="plus" />{_("New session here")}</button>
     <button onclick={() => newFolder(p)}><Icon name="folder-plus" />{_("New folder here")}</button>
     <button onclick={() => duplicateFolder(p)}><Icon name="copy" />{_("Duplicate folder")}</button>
-    {#if elsewhere.length}<button onclick={() => (moving = { sessions: [], folders: [p] })}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
+    {#if elsewhere.length}<button onclick={() => (moving = hold({ sessions: [], folders: [p] }))}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
     <button onclick={() => (exporting = p)}><Icon name="download" />{_("Export")}</button>
     <button class="danger" onclick={() => (deleting = p)}><Icon name="trash" />{_("Delete folder")}</button>
   </div>
@@ -821,7 +841,7 @@
 {/if}
 
 {#if deletingMany}
-  {@const p = deletingMany}
+  {@const p = held(deletingMany)}
   <Modal title={_("Delete {n} sessions?", { n: countPicked(p) })} width={377} onclose={() => (deletingMany = null)}>
     <p>
       {p.folders.length
@@ -836,7 +856,7 @@
 {/if}
 
 {#if moving}
-  {@const n = countPicked(moving)}
+  {@const n = countPicked(held(moving))}
   <Modal title={_("Move {n} sessions to", { n })} width={377} onclose={() => (moving = null)}>
     <div class="choices">
       {#each elsewhere as w (w)}

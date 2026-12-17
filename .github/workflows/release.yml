@@ -114,6 +114,10 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signed for xtermium to update itself, as nightly.yml does; the action then adds the
+          # latest.json that installed copies read.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Shown in Settings › About, to tell builds apart (src/support.rs).
           XTERMIUM_BUILD: ${{ github.run_number }}
         with:
@@ -122,7 +126,7 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config scripts/signed.json' || '' }}
 
       - if: runner.os == 'macOS' && env.APPLE_SIGNING_IDENTITY != ''
         run: |

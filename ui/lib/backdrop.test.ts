@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Background, Settings } from "./api.ts";
-import { alphas, backgroundOf } from "./backdrop.ts";
+import { alphas, backgroundOf, shaderIn, shadersIn, toggled } from "./backdrop.ts";
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 
@@ -25,4 +25,21 @@ test("a workspace's own background wins over every workspace's", () => {
   assert.deepEqual([backgroundOf(s, "aa").of, backgroundOf(s, "aa").b.kind], ["aa", "shader"]);
   assert.equal(backgroundOf(s, "bb").of, "");
   assert.equal(backgroundOf(s, "cc").b, s.background);
+  // Only where a shader shows is the sound listened to (sound.svelte.ts).
+  assert.deepEqual(["aa", "bb", "cc"].map((w) => shaderIn(s, w)), [true, false, false]);
+});
+
+test("several built-in shaders are one background", () => {
+  const all = ["Universe", "Golden rings", "Wind"];
+  const b = (name: string, kind: Background["kind"] = "shader"): Background => ({ kind, name, show: 0.25, fit: "fill", stamp: 1 });
+  assert.equal(toggled(b("", ""), all, "Wind"), "Wind");
+  // In the order they're offered in, whichever was picked first.
+  assert.equal(toggled(b("Wind"), all, "Universe"), "Universe + Wind");
+  assert.equal(toggled(b("Universe + Wind"), all, "Universe"), "Wind");
+  assert.equal(toggled(b("Wind"), all, "Wind"), "");
+  // A picture or a file of one's own isn't one of them: picking one takes its place.
+  assert.deepEqual(shadersIn(b("Wind.glsl"), all), []);
+  assert.equal(toggled(b("Wind", "image"), all, "Universe"), "Universe");
+  // One this version doesn't have is left out.
+  assert.deepEqual(shadersIn(b("Golden star + Wind"), all), ["Wind"]);
 });

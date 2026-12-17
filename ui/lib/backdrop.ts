@@ -1,6 +1,15 @@
 // The window's background and see-through, worked out (api.ts `seeThrough` and Backdrop.svelte
 // apply them). Nothing here touches the page, so `npm test` runs it.
-import type { Background, Settings } from "./api";
+import type { Background, Fit, Settings } from "./api";
+
+/** A picture's position, size and repeat for each way it fits (src/settings.rs `FITS`). */
+export const LAID: Record<Fit, string> = {
+  fill: "center / cover no-repeat",
+  stretch: "0 0 / 100% 100% no-repeat",
+  fit: "center / contain no-repeat",
+  tile: "0 0 / auto repeat",
+  center: "center / auto no-repeat",
+};
 
 /** How much of the see-through the window's ground takes: it lets through (1 - opacity) to this
  *  power, the panel on it the rest. Nearly all of it: the ground is the work area's own colour in
@@ -18,9 +27,25 @@ export function alphas(glass: number, show: number) {
   return { window: 1 - glass ** GROUND, chrome: behind ? 1 - behind ** (1 - GROUND) : 1, picture: show ** GROUND };
 }
 
+const AND = " + ";
+
+/** The built-in shaders a background is, by its name: one, or several shown together, in the order
+ *  they're offered in (`all`). Empty for anything else: a file's name carries its ending. */
+export const shadersIn = (b: Background, all: string[]) => (b.kind === "shader" ? all.filter((name) => b.name.split(AND).includes(name)) : []);
+
+/** The name of that background with the shader `one` added, or taken out when it's in. "" once
+ *  none is left. */
+export function toggled(b: Background, all: string[], one: string) {
+  const now = shadersIn(b, all);
+  return all.filter((name) => now.includes(name) !== (name === one)).join(AND);
+}
+
 /** The background a window shows while `workspace` (its id) is in use: the workspace's own when
  *  it has one, else every workspace's. `of` names whose it is, as `background_get` takes it. */
 export function backgroundOf(s: Settings, workspace: string): { of: string; b: Background } {
   const own = s.workspace_backgrounds?.[workspace];
   return own?.kind ? { of: workspace, b: own } : { of: "", b: s.background };
 }
+
+/** Whether the background in use there is a shader: only those move with the sound. */
+export const shaderIn = (s: Settings, workspace: string) => backgroundOf(s, workspace).b.kind === "shader";

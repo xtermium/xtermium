@@ -104,7 +104,10 @@ export const AGENT_RULES: [AgentRule, string][] = [["allow", N_("Allow")], ["ask
 /** An assistant waiting for a yes (src/agent_guard.rs `Question`). `what`: all it would do, with what doesn't show
  *  written out; `tab`: it can be allowed for the tab; `until`: when it counts as denied, in ms since 1970. */
 export type AgentQuestion = { id: number; who: string; tool: string; targets: { name: string; host: string }[]; what: string; tab: boolean; until: number };
-export type AgentAnswer = "once" | "tab" | "deny";
+/** `same` and `always` hold from now on: for exactly that call, or anything that tool does there. */
+export type AgentAnswer = "once" | "tab" | "same" | "always" | "deny";
+/** A call that was always allowed (src/agent_guard.rs `Grant`). `exactly`: the fingerprint of the one call, "" for any. */
+export type AgentGrant = { id: string; tool: string; name: string; host: string; exactly: string; what: string; who: string; at: number };
 /** What a tool that acts does, for the question (src/agent_guard.rs `ACTING`, whose test checks they're all here). */
 export const AGENT_DOES: Record<string, string> = {
   run: N_("Run a command"),
@@ -127,6 +130,11 @@ export const AGENT_DOES: Record<string, string> = {
   web_eval: N_("Run a script in the page"),
   upload: N_("Copy a file from this computer to the host"),
   download: N_("Copy a file from the host to this computer"),
+  file_read: N_("Read a file on the host"),
+  file_write: N_("Write a file on the host"),
+  file_manage: N_("Make, move or delete files on the host"),
+  tab_edit: N_("Name, colour or move the tab"),
+  panes: N_("Show tabs side by side"),
   session_save: N_("Save a session"),
   session_delete: N_("Delete a session, and its rule for assistants with it"),
   folder_save: N_("Change a folder"),
@@ -210,6 +218,9 @@ export type Settings = {
    *  picks); the pictures or shaders come from `background_get`. */
   background: Background;
   workspace_backgrounds: Record<string, Background>;
+  /** Shaders move with what this computer plays, and how strong each effect is (sound.svelte.ts
+   *  `EFFECTS`, `LEVELS`; 0 is off). `on` is this device's own: it doesn't sync. */
+  background_sound: { on: boolean; rush: number; zoom: number; glow: number; speed: number };
   scrollback: number;
   /** Output brings a terminal scrolled back to the bottom; off, it stays where it is. */
   scroll_on_output: boolean;
@@ -248,6 +259,8 @@ export type Settings = {
   automation_token: string;
   /** What assistants and scripts may do where a session doesn't say, and whether what they did is recorded. */
   agent_rule: AgentRule;
+  /** What they may always do (only `agent_grants_remove` and an answer change it). */
+  agent_grants: AgentGrant[];
   agent_log: boolean;
   /** Cloud sync (docs/sync.md): on while signed in; the server ("" = xtermium's), the account's token and email. */
   sync: boolean;
@@ -295,6 +308,17 @@ export type Settings = {
   quiet_hints: string[];
   /** A ui/locales file name; "" follows the system. */
   language: string;
+  /** The activity bar and the sidebar beside it show; off, the tabs have the whole window. */
+  sidebars: boolean;
+  /** The panels' corners and the room between them, in pixels (0 to 21; `shape`). */
+  corner_radius: number;
+  panel_spacing: number;
+  /** Scroll bars show, the terminals' (`scrollbar`) too. */
+  scrollbars: boolean;
+  /** Nothing glides or fades, whatever the system says of motion (motion.ts `still`). */
+  less_motion: boolean;
+  /** Starting xtermium while it runs opens another window (src/wins.rs). */
+  start_new_window: boolean;
   sidebar_width: number;
   /** The sidebar is a narrow column of buttons (App.svelte). */
   sidebar_collapsed: boolean;
@@ -450,8 +474,24 @@ export function seeThrough(s: Settings, picture?: Background) {
   root.setProperty("--solid", chrome < 1 ? "0" : "1");
   // For styles only a see-through window needs (app.css: stronger ink, tints, solid floats).
   document.documentElement.toggleAttribute("data-see-through", chrome < 1);
+  // Solid things over a shader are as dark as the ground looks under it (app.css).
+  root.setProperty("--ground", String(1 - (picture?.show ?? 0)));
+  document.documentElement.toggleAttribute("data-shader", picture?.kind === "shader");
   // A floating layer (`--float-alpha`) goes solid with the flag (app.css): on the glass, anything
   // less and the screen behind a dialog or menu shows through its text.
+}
+
+/** Gives the interface the shape set in Settings › Appearance: the panels' corners (menus and buttons
+ *  follow in proportion), the room between them, and whether scroll bars show (app.css). */
+export function shape(s: Settings) {
+  const root = document.documentElement;
+  root.style.setProperty("--r-window", `${s.corner_radius}px`);
+  root.style.setProperty("--panel-gap", `${s.panel_spacing}px`);
+  // Panels that meet share one line; so near, the focused pane's ring has no room around it.
+  root.toggleAttribute("data-merged", s.panel_spacing === 0);
+  root.toggleAttribute("data-snug", s.panel_spacing < 3);
+  root.toggleAttribute("data-still", s.less_motion);
+  root.dataset.bars = s.scrollbars ? "on" : "off";
 }
 
 export const css = (rgb: number, alpha = 1) =>
@@ -633,7 +673,7 @@ export function addressSession(a: { type: "ssh" | "rdp" | "telnet" | "vnc"; host
 }
 
 /** The latest release on GitHub (src/support.rs `update_check`). */
-export type Update = { version: string; newer: boolean; page: string; download: string | null };
+export type Update = { version: string; newer: boolean; page: string; download: string | null; keeper: { by: "own" | "person" } | { by: "manager"; name: string; command: string } };
 
 // ---- Terminal Co-op (src/coop.rs) ----
 //

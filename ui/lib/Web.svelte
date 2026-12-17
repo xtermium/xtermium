@@ -7,11 +7,15 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl, type Session } from "./api";
+  import AgentHand from "./AgentHand.svelte";
+  import type { AgentWork } from "./agents.svelte";
   import Icon from "./Icon.svelte";
   import { app, coopColor } from "./state.svelte";
 
   let {
     session,
+    attach = 0,
+    agent,
     active,
     visible,
     shared = 0,
@@ -20,6 +24,10 @@
     onfocus,
   }: {
     session: Session;
+    /** A view that's open already, moved here from another window (src/web.rs `rehome`). */
+    attach?: number;
+    /** An AI assistant or a script working in it now. */
+    agent?: AgentWork;
     /** In the focused pane: takes the keyboard. */
     active: boolean;
     visible: boolean;
@@ -67,8 +75,9 @@
     frame = requestAnimationFrame(place);
     if (!id) return;
     const r = area.getBoundingClientRect();
-    // The page would cover the broadcast outline (2px, inside the tab's edge): it stays clear of it.
-    const o = area.closest(".outline")?.getBoundingClientRect();
+    // The page would cover the broadcast outline (2px, inside the tab's edge), and the focused pane's
+    // ring where panels are too near for it to go around: it stays clear of them.
+    const o = area.closest(".outline, :root[data-snug] .ringed")?.getBoundingClientRect();
     const edges = o
       ? [Math.max(r.left, o.left + 2), Math.max(r.top, o.top + 2), Math.min(r.right, o.right - 2), Math.min(r.bottom, o.bottom - 2)]
       : [r.left, r.top, r.right, r.bottom];
@@ -163,7 +172,18 @@
       .catch((e) => (error = String(e)));
   };
   let gone = false;
+  /** The tab moves to another window: leaving this one doesn't end it. */
+  let released = false;
+  export function release(on = true) {
+    released = on;
+  }
   onMount(async () => {
+    const there = attach ? await invoke<Page | null>("web_attach", { id: attach }) : null;
+    if (there) {
+      id = attach;
+      [address, loading] = [there.url, there.loading];
+      return void (gone ? released || invoke("web_close", { id }) : onid(id));
+    }
     try {
       const k = session.kind;
       const credential = k.type === "browser" || k.type === "kvm" ? k.credential : undefined;
@@ -182,7 +202,7 @@
     unlisten.then((f) => f());
     unfocus.then((f) => f());
     unnotice.then((f) => f());
-    if (id) invoke("web_close", { id });
+    if (id && !released) invoke("web_close", { id });
   });
 </script>
 
@@ -195,6 +215,7 @@
       <Icon name={loading ? "loader-alt" : "refresh"} spin={loading} size={15} />
     </button>
     <input class="grow" bind:value={address} onfocus={() => (editing = true)} onblur={() => (editing = false)} spellcheck="false" aria-label={_("Address")} />
+    {#if agent}<AgentHand work={agent} />{/if}
     {#if kvm}
       <button type="button" class="flat icon-only" title={_("Paste: types the clipboard into the console as key presses (US layout)")} aria-label={_("Paste into the console")} onclick={paste}>
         <Icon name="paste" size={15} />

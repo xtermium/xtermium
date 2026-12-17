@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { catalogueName, parseScheme } from "./schemes.ts";
+import { catalogueName, parseScheme, isLight, schemeOf } from "./schemes.ts";
 
 test("terminal.sexy and Windows Terminal schemes", () => {
   const colors = Array.from({ length: 16 }, (_, i) => `#${i.toString(16).repeat(6)}`);
@@ -22,4 +22,13 @@ test("terminal.sexy and Windows Terminal schemes", () => {
   assert.throws(() => parseScheme("{}", "x"), /Expected/);
   assert.throws(() => parseScheme(JSON.stringify({ color: colors, foreground: "nope", background: "#000" }), "x"), /colour/);
   assert.equal(catalogueName("dist/schemes/base16/ashes.dark.json"), "ashes dark (base16)");
+});
+
+test("the scheme in effect, as src/settings.rs picks it", () => {
+  const all = ["xtermium Dark", "xtermium Light", "Nord"].map((name) => ({ name, bg: 0, fg: 0, cursor: 0, selection: 0, ansi: [] }));
+  assert.equal(schemeOf("Auto", all, true).name, "xtermium Dark");
+  assert.equal(schemeOf("Auto", all, false).name, "xtermium Light");
+  assert.equal(schemeOf("Nord", all, false).name, "Nord");
+  assert.equal(schemeOf("gone", all, false).name, "xtermium Dark");
+  assert.deepEqual([isLight(0xfdf6e3), isLight(0x1a1b26)], [true, false]);
 });

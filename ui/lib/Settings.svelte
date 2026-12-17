@@ -19,10 +19,11 @@
   import { onDestroy, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { ACTIONS, chord, defaultKeys, isWheel, keysOf, OS, score, shown, TERMINAL_KEYS, wheelChord } from "./actions";
-  import { ACCENTS, AGENT_RULES, COLORS, css, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Scheme, type Settings } from "./api";
+  import { ACCENTS, COLORS, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Settings } from "./api";
   import About from "./About.svelte";
   import AgentLog from "./AgentLog.svelte";
   import BackgroundPicker from "./BackgroundPicker.svelte";
+  import SoundPicker from "./SoundPicker.svelte";
   import Icon from "./Icon.svelte";
   import { appIcon } from "./images";
   import Logo from "./Logo.svelte";
@@ -33,10 +34,11 @@
   import PathInput from "./PathInput.svelte";
   import QualityBar from "./QualityBar.svelte";
   import Quota from "./Quota.svelte";
-  import { CATALOGUE, CATALOGUE_RAW, catalogueName, parseScheme } from "./schemes";
   import { _, LOCALES, N_, nativeName, pick } from "./i18n.svelte";
   import { ACCOUNT, boot, confirmIt, copyText, loadLock, lock, shortcut, signOut, syncNow, toast, workspaceOp } from "./state.svelte";
   import { passkeyMake, passkeysWork } from "./passkey";
+  import { settle } from "./motion";
+  import Permissions from "./Permissions.svelte";
   import { filled } from "./slider";
 
   /** What crosses RDP's shared clipboard (src/rdp.rs `TO_DESKTOP`, `FROM_DESKTOP`): the mode, its name and its tip. */
@@ -87,6 +89,7 @@
     ["sync", "user-circle", N_("Account and sync")],
     ["security", "lock-alt", N_("Security")],
     ["automation", "target-lock", N_("MCP")],
+    ["permissions", "shield", N_("Permissions")],
     ["activity", "history", N_("Agent activity")],
     ["troubleshoot", "error", N_("Troubleshoot")],
     ["about", "info-circle", N_("About")],
@@ -112,6 +115,7 @@
       N_("Keep running in the tray when the window is closed, so tabs and background tasks go on"),
       N_("Reopen the tabs that were open when xtermium closed"),
       N_("Show a status bar under each pane: connection, uptime, encryption and response time"),
+      N_("Open a new window when xtermium is started again while it runs"),
       N_("This computer"),
       N_("Start xtermium when you sign in"),
       N_("Desktop notifications: a new version, a connection that dropped"),
@@ -129,15 +133,22 @@
     appearance: [
       N_("Theme"),
       N_("Interface scale"),
+      N_("Corner radius"),
+      N_("Spacing"),
+      N_("Sidebars"),
+      N_("Show the activity bar and your sessions"),
+      N_("Scroll bars"),
+      N_("Show scroll bars, in terminals too"),
+      N_("Motion"),
+      N_("Less motion: things change without gliding or fading"),
       N_("Sidebar text size"),
       N_("Window effect"),
       N_("Opacity"),
       N_("Accent"),
       N_("Terminal colours"),
       N_("Background"),
-      N_("Show it in"),
-      N_("Every workspace"),
-      N_("This workspace"),
+      N_("Sound"),
+      N_("Move with what this computer plays"),
       N_("Focused pane"),
       N_("Broadcast outline"),
       N_("Reset appearance and terminal settings"),
@@ -203,7 +214,8 @@
       N_("Delete the cloud copy"),
     ],
     security: [N_("Encryption"), N_("Recovery passphrase"), N_("Lock"), N_("PIN"), N_("Passkey"), N_("Windows Hello"), N_("Lock after"), N_("Lock now"), N_("Trusted server keys"), N_("Certificate authorities for SSH servers")],
-    automation: [N_("Let AI assistants and scripts control xtermium"), N_("Listen on"), N_("Port"), N_("Token"), N_("What assistants and scripts may do"), N_("AI assistants (MCP)"), N_("Run"), N_("Command line")],
+    automation: [N_("Let AI assistants and scripts control xtermium"), N_("Listen on"), N_("Port"), N_("Token"), N_("AI assistants (MCP)"), N_("Run"), N_("Command line")],
+    permissions: [N_("What assistants and scripts may do"), N_("Sessions with a rule of their own"), N_("Always allowed")],
     activity: [N_("Keep a record of what AI assistants and scripts do through xtermium")],
     troubleshoot: [N_("Create bundle")],
     about: [N_("Built with"), N_("Check for updates"), N_("Tell me when a new version is out")],
@@ -544,6 +556,14 @@
   let nav = $state<HTMLElement>();
   /** Another page from the list: it opens at its top (the body is one scroller for every page,
    *  which would keep where the last one was scrolled to). */
+  function pageKey(e: KeyboardEvent) {
+    const at = PAGES.findIndex((p) => p[0] === page);
+    const to = { ArrowDown: (at + 1) % PAGES.length, ArrowUp: (at - 1 + PAGES.length) % PAGES.length, Home: 0, End: PAGES.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    goTo(PAGES[to][0]);
+    nav?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus();
+  }
   function goTo(id: string) {
     page = id;
     nav?.nextElementSibling?.scrollTo(0, 0);
@@ -570,6 +590,13 @@
   let showPassword = $state(false);
 
   /** What every setting is until someone changes it, as the backend says: null while asking. */
+  // Another page settles in where the last one was.
+  let opened = "";
+  $effect(() => {
+    if (opened && opened !== page) settle(nav?.closest(".main")?.querySelector<HTMLElement>(".body"));
+    opened = page;
+  });
+
   let defaults = $state<Settings | null>(null);
   invoke<Settings>("default_settings").then((d) => (defaults = d));
 
@@ -587,66 +614,15 @@
     // Saving only the defaults resets everything else (missing fields take their defaults).
     // Only appearance and terminal settings go back: defaults, automation, sync and the rest stay.
     // Everything with its own reset button (`back`) on those pages is in this list too.
-    const { theme, ui_scale, sidebar_font_size, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, ...keep } =
+    const { theme, ui_scale, corner_radius, panel_spacing, sidebars, scrollbars, less_motion, sidebar_font_size, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, ...keep } =
       $state.snapshot(s);
     // The backgrounds' strengths have reset buttons too (BackgroundPicker); the pictures stay.
     const show = defaults?.background.show;
     if (show !== undefined) for (const b of [keep.background, ...Object.values(keep.workspace_backgrounds)]) b.show = show;
+    // And the sound's effects (SoundPicker): whether it's listened to stays.
+    if (defaults) keep.background_sound = { ...defaults.background_sound, on: keep.background_sound.on };
     app.settings = await invoke<Settings>("save_settings", { settings: keep });
   }
-
-  // ---- colour schemes: imported from a link or pasted JSON, or picked from terminal.sexy ----
-  let schemeSource = $state("");
-  let schemeError = $state("");
-  let schemeBusy = $state(false);
-  /** terminal.sexy's catalogue: null until opened, then its file paths. */
-  let catalogue = $state<string[] | null>(null);
-  let catalogueQuery = $state("");
-  const addFromCatalogue = (p: string) => addScheme(async () => [await invoke<string>("fetch_text", { url: CATALOGUE_RAW + p }), catalogueName(p)]);
-  const catalogueHits = $derived(
-    (catalogue ?? [])
-      .map((p) => [p, catalogueQuery.trim() ? score(catalogueQuery, catalogueName(p)) : 0] as const)
-      .filter(([, sc]) => sc >= 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([p]) => p),
-  );
-
-  /** Adds (or replaces, by name) an imported scheme and switches to it. */
-  async function addScheme(get: () => Promise<[string, string]>) {
-    [schemeBusy, schemeError] = [true, ""];
-    try {
-      const [text, name] = await get();
-      const sc = parseScheme(text, name);
-      if (sc.name === "Auto" || app.schemes.some((b) => b.name === sc.name)) sc.name += " (imported)";
-      s.custom_schemes = [...s.custom_schemes.filter((c) => c.name !== sc.name), sc];
-      s.scheme = sc.name;
-      schemeSource = "";
-    } catch (e) {
-      schemeError = e instanceof Error ? e.message : String(e);
-    }
-    schemeBusy = false;
-  }
-  /** A link to a scheme's JSON, or the JSON itself. */
-  const importScheme = () =>
-    addScheme(async () => {
-      const src = schemeSource.trim();
-      if (src.startsWith("{")) return [src, "Imported"];
-      return [await invoke<string>("fetch_text", { url: src }), decodeURIComponent(src.split("/").pop()!.replace(/\.json$/i, ""))];
-    });
-  async function openCatalogue() {
-    [schemeBusy, schemeError] = [true, ""];
-    try {
-      const tree: { tree: { path: string }[] } = JSON.parse(await invoke<string>("fetch_text", { url: CATALOGUE }));
-      catalogue = tree.tree.map((t) => t.path).filter((p) => p.startsWith("dist/schemes/") && p.endsWith(".json"));
-    } catch (e) {
-      schemeError = _("The catalogue didn't load: {error}", { error: String(e) });
-    }
-    schemeBusy = false;
-  }
-  const removeScheme = (name: string) => {
-    s.custom_schemes = s.custom_schemes.filter((c) => c.name !== name);
-    if (s.scheme === name) s.scheme = "Auto";
-  };
 
   // ---- security ----
   let rec = $state({ current: "", pass: "", again: "", error: "", busy: false, done: false, show: false, copied: false });
@@ -900,17 +876,8 @@
   <button class="flat icon-only back" class:same disabled={same} {title} aria-label={title} onclick={(e) => resetTo(e, keys)}><Icon name="refresh" /></button>
 {/snippet}
 
-{#snippet card(sc: Scheme)}
-  <button class="scheme" class:selected={s.scheme === sc.name} style:background={css(sc.bg)} style:color={css(sc.fg)} onclick={() => (s.scheme = sc.name)}>
-    <span>{sc.name}</span>
-    <span class="swatches">
-      {#each sc.ansi as c, i (i)}<span style:background={css(c)}></span>{/each}
-    </span>
-  </button>
-{/snippet}
-
 {#snippet bar()}
-  <div class="pages" role="tablist" aria-orientation="vertical" bind:this={nav}>
+  <div class="pages" bind:this={nav}>
     <input
       type="search"
       bind:value={query}
@@ -919,6 +886,8 @@
       {@attach (el) => el.focus()}
       onkeydown={(e) => {
         if (e.key === "Enter" && found.length) reveal(...found[0]);
+        // Down steps into the list: the first hit, or the page that's open.
+        if (e.key === "ArrowDown") (e.preventDefault(), nav?.querySelector<HTMLElement>(".hit, [role=tab][tabindex='0']")?.focus());
         // Escape clears the search first; the next one closes the window.
         if (e.key === "Escape" && query) {
           e.stopPropagation();
@@ -933,9 +902,12 @@
         <p class="weak none">{_("Nothing matches.")}</p>
       {/each}
     {:else}
-      {#each PAGES as [id, icon, label] (id)}
-        <button class="flat" role="tab" aria-selected={page === id} class:current={page === id} onclick={() => goTo(id)}><Icon name={icon} />{_(label)}</button>
-      {/each}
+      <!-- One stop for Tab, as a list of tabs is: the arrows go through the pages, opening each. -->
+      <div class="tabs" role="tablist" tabindex="-1" aria-orientation="vertical" aria-label={_("Settings")} onkeydown={pageKey}>
+        {#each PAGES as [id, icon, label] (id)}
+          <button class="flat" role="tab" aria-selected={page === id} tabindex={page === id ? 0 : -1} class:current={page === id} onclick={() => goTo(id)}><Icon name={icon} />{_(label)}</button>
+        {/each}
+      </div>
     {/if}
   </div>
 {/snippet}
@@ -960,6 +932,7 @@
       <label class="check"><input type="checkbox" bind:checked={s.keep_running} />{_("Keep running in the tray when the window is closed, so tabs and background tasks go on")}</label>
       <label class="check"><input type="checkbox" bind:checked={s.tabs_by_workspace} />{_("Show only the tabs opened in the workspace in use; the others keep running until you switch back")}</label>
       <label class="check"><input type="checkbox" bind:checked={s.status_bar} />{_("Show a status bar under each pane: connection, uptime, encryption and response time")}</label>
+      <label class="check"><input type="checkbox" bind:checked={s.start_new_window} />{_("Open a new window when xtermium is started again while it runs")}</label>
       <!-- last, so the note under the list is read with it -->
       <label class="check"><input type="checkbox" bind:checked={s.restore_tabs} />{_("Reopen the tabs that were open when xtermium closed")}</label>
     </div>
@@ -1093,25 +1066,7 @@
           <span class="row weak"><Icon name="loader-alt" spin />{_("Starting…")}</span>
         {/if}
       </div>
-      <h3>{_("What assistants and scripts may do")}</h3>
-      <div class="form">
-        <span>{_("Unless a session says")}</span>
-        <select bind:value={s.agent_rule} aria-label={_("What assistants and scripts may do")}>
-          {#each AGENT_RULES as [id, name] (id)}<option value={id}>{_(name)}</option>{/each}
-        </select>
-      </div>
-      <p class="weak">
-        {#if s.agent_rule === "read"}
-          {_("They can list and read, and change nothing: not your hosts, not this computer, not xtermium.")}
-        {:else if s.agent_rule === "ask"}
-          {_("They can list and read. Anything that acts waits until you allow it here; no answer in 2 minutes is a no.")}
-        {:else}
-          {_("They can do anything their tools can, without asking.")}
-        {/if}
-        {_("It holds for sessions left on Default, local shells, typed addresses and xtermium itself. Each session's editor has a rule of its own, which also holds for anything else that reaches the same host and port.")}
-      </p>
-      <p class="weak">{_("These rules hold for xtermium's tools, not for the computer: an assistant that has a terminal of its own can run ssh there.")}</p>
-      <p class="weak"><button class="link quiet" onclick={() => (page = "activity")}>{_("What they did is in Settings › Agent activity.")}</button></p>
+      <p class="weak"><button class="link quiet" onclick={() => (page = "permissions")}>{_("What they may do, and what asks you first, is in Settings › Permissions.")}</button></p>
       <h3>{_("AI assistants (MCP)")}</h3>
       {#if s.automation_network}
         <p class="weak">
@@ -1329,6 +1284,20 @@ xtermium close 3`}</pre>
       </div>
       <span>{_("Interface scale")}</span>
       <div class="row"><input type="range" min="0.8" max="1.6" step="0.05" bind:value={s.ui_scale} {@attach filled(s.ui_scale)} />{s.ui_scale.toFixed(2)}×{@render back(["ui_scale"], (d) => `${d.ui_scale.toFixed(2)}×`)}</div>
+      <span>{_("Corner radius")}</span>
+      <div class="row"><input type="range" min="0" max="21" step="1" bind:value={s.corner_radius} {@attach filled(s.corner_radius)} aria-label={_("Corner radius")} />{s.corner_radius} {_("pixels")}{@render back(["corner_radius"], (d) => `${d.corner_radius} ${_("pixels")}`)}</div>
+      <span>{_("Spacing")}</span>
+      <div class="row"><input type="range" min="0" max="21" step="1" bind:value={s.panel_spacing} {@attach filled(s.panel_spacing)} aria-label={_("Spacing")} />{s.panel_spacing} {_("pixels")}{@render back(["panel_spacing"], (d) => `${d.panel_spacing} ${_("pixels")}`)}</div>
+      {#if !s.panel_spacing}
+        <span></span><p class="weak">{_("The sidebar, tabs and panes now share their lines.")} {#if s.corner_radius}<button class="link" onclick={() => (s.corner_radius = 0)}>{_("Make the corners square too")}</button>{/if}</p>
+      {/if}
+      <span>{_("Sidebars")}</span>
+      <label class="check"><input type="checkbox" bind:checked={s.sidebars} />{_("Show the activity bar and your sessions")}</label>
+      {#if shortcut("toggle-sidebar")}<span></span><p class="weak">{_("{keys} shows or hides them too.", { keys: shortcut("toggle-sidebar") })}</p>{/if}
+      <span>{_("Scroll bars")}</span>
+      <label class="check"><input type="checkbox" bind:checked={s.scrollbars} />{_("Show scroll bars, in terminals too")}</label>
+      <span>{_("Motion")}</span>
+      <label class="check"><input type="checkbox" bind:checked={s.less_motion} />{_("Less motion: things change without gliding or fading")}</label>
       <span>{_("Sidebar text size")}</span>
       <div class="row"><input type="range" min="10" max="20" step="1" bind:value={s.sidebar_font_size} {@attach filled(s.sidebar_font_size)} aria-label={_("Sidebar text size")} />{s.sidebar_font_size} {_("pixels")}{@render back(["sidebar_font_size"], (d) => `${d.sidebar_font_size} ${_("pixels")}`)}</div>
       <span>{_("Window effect")}</span>
@@ -1364,49 +1333,10 @@ xtermium close 3`}</pre>
         <p class="weak">{_("A click on the start screen's logo opens this address in your browser. Empty, the logo is just a picture.")}</p>
       </div>
     </div>
-    <h3>{_("Terminal colours")}</h3>
-    <div><button class:selected={s.scheme === "Auto"} onclick={() => (s.scheme = "Auto")}>{_("Auto (follows theme)")}</button></div>
-    <div class="schemes">
-      {#each app.schemes as sc (sc.name)}{@render card(sc)}{/each}
-      {#each s.custom_schemes as sc (sc.name)}
-        <div class="custom-scheme">
-          {@render card(sc)}
-          <button class="flat icon-only remove" title={_("Remove {name}", { name: sc.name })} aria-label={_("Remove {name}", { name: sc.name })} onclick={() => removeScheme(sc.name)}><Icon name="trash" size={14} /></button>
-        </div>
-      {/each}
+    <div class="looks">
+      <BackgroundPicker />
+      <SoundPicker />
     </div>
-    <p class="weak">
-      {_("Import a scheme from a link to its JSON, or paste the JSON: a terminal.sexy export or a Windows Terminal scheme.")}
-      <button class="link" onclick={() => openUrl("https://terminal.sexy/")}>terminal.sexy</button>
-    </p>
-    <div class="row">
-      <input class="grow" bind:value={schemeSource} placeholder={_("https://… .json, or the JSON itself")} onkeydown={(e) => e.key === "Enter" && schemeSource.trim() && importScheme()} />
-      <button disabled={!schemeSource.trim() || schemeBusy} onclick={importScheme}>{_("Import")}</button>
-      <button disabled={schemeBusy} onclick={() => (catalogue ? (catalogue = null) : openCatalogue())}>
-        {#if schemeBusy}<Icon name="loader-alt" spin />{/if}{catalogue ? _("Close catalogue") : _("Browse terminal.sexy")}
-      </button>
-    </div>
-    {#if schemeError}<p class="error">{schemeError}</p>{/if}
-    {#if catalogue}
-      <input
-        type="search"
-        placeholder={_("Search {n} schemes", { n: catalogue.length })}
-        bind:value={catalogueQuery}
-        onkeydown={(e) => e.key === "Enter" && catalogueHits.length && !schemeBusy && addFromCatalogue(catalogueHits[0])}
-      />
-      <div class="catalogue">
-        {#each catalogueHits as p (p)}
-          <button class="flat" disabled={schemeBusy} onclick={() => addFromCatalogue(p)}>
-            <Icon name="download" size={14} />{catalogueName(p)}
-          </button>
-        {/each}
-      </div>
-    {/if}
-    <h3>{_("Background")}</h3>
-    <div class="form"><BackgroundPicker /></div>
-    <p class="weak">
-      {_("A picture (PNG, JPEG, GIF, WebP or SVG) or an animated GLSL shader, such as one from Shadertoy. It shows behind the whole window, the title bar, the sidebar and the terminals alike, faded into their colours by the strength you set. A workspace with its own shows that one while you're in it; the others show every workspace's.")}
-    </p>
     <h3>{_("Focused pane")}</h3>
     <p class="weak">{_("The ring around the pane you type in, when the focus moves to another pane.")}</p>
     <div class="row" role="group" aria-label={_("Focused pane")}>
@@ -1481,7 +1411,7 @@ xtermium close 3`}</pre>
         {@render back(["pane_step"], (d) => `${d.pane_step} ${_("pixels")}`)}
       </label>
       <span></span>
-      <label class="check"><input type="checkbox" bind:checked={s.scrollbar} />{_("Show a scroll bar")}</label>
+      <label class="check"><input type="checkbox" bind:checked={s.scrollbar} disabled={!s.scrollbars} />{_("Show a scroll bar")}</label>
       <span></span>
       <label class="check" title={_("When off, new output doesn't move the text you've scrolled back to")}>
         <input type="checkbox" bind:checked={s.scroll_on_output} />{_("Scroll to the bottom on output")}
@@ -1503,7 +1433,7 @@ xtermium close 3`}</pre>
         {#each s.highlights as h, i (i)}
           <div class="row rule">
             <input type="color" bind:value={h.color} title={_("Colour")} aria-label={_("Colour")} />
-            <input class="grow mono" bind:value={h.pattern} spellcheck="false" aria-label={_("Pattern")} onchange={() => checkRule(i)} style:color={h.color} />
+            <input class="grow mono tinted" bind:value={h.pattern} spellcheck="false" aria-label={_("Pattern")} onchange={() => checkRule(i)} style:--tint={h.color} />
             <button class="flat icon-only" title={_("Remove")} aria-label={_("Remove")} onclick={() => (s.highlights.splice(i, 1), delete ruleErrors[i])}><Icon name="trash" /></button>
           </div>
           {#if ruleErrors[i]}<p class="error rule-error">{ruleErrors[i]}</p>{/if}
@@ -2066,6 +1996,8 @@ xtermium close 3`}</pre>
     {:else}
       <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>
     {/if}
+  {:else if page === "permissions"}
+    <Permissions ongoto={goTo} />
   {:else if page === "activity"}
     <AgentLog />
   {:else if page === "troubleshoot"}
@@ -2097,16 +2029,33 @@ xtermium close 3`}</pre>
     -webkit-user-select: text;
   }
   /* page list down the left: room for any number of pages at any interface scale */
+  /* the preview stays in view (BackgroundPicker `.stage`) over the settings it shows, the sound's too */
+  .looks {
+    --stage: 207px;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  /* so what the keyboard reaches isn't scrolled under it */
+  .looks > :global(:not(.stage) :is(button, input)) {
+    scroll-margin-top: calc(var(--stage) + 21px);
+  }
   .pages {
     flex: none;
     width: 183px;
     display: flex;
     flex-direction: column;
     gap: 1px;
-    /* in from the window's edge as far as the title above it */
-    padding: 8px 13px;
+    /* as far in on every side as the page beside it and the title above (Modal `.listed`) */
+    padding: 8px;
     border-inline-end: 1px solid var(--line);
     overflow-y: auto;
+  }
+  .tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
   }
   .pages button {
     justify-content: flex-start;
@@ -2167,6 +2116,9 @@ xtermium close 3`}</pre>
   h3 {
     margin-top: 5px;
   }
+  h3:first-child {
+    margin-top: 0;
+  }
   /* Settings is read down a long column of rows: they sit a gap apart (5px, not the 8px of a
      dialog's few fields), so a page shows more of itself at once */
   .form {
@@ -2197,61 +2149,6 @@ xtermium close 3`}</pre>
   }
   .col p {
     margin: 0;
-  }
-  .schemes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .scheme {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--gap);
-    padding: 5px 8px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-control);
-    text-align: start;
-  }
-  .scheme:hover:not(:disabled) {
-    background: inherit;
-    border-color: var(--weak);
-  }
-  .scheme.selected {
-    border: 2px solid var(--gold-fill);
-  }
-  /* a link that opens in the browser */
-  .custom-scheme {
-    position: relative;
-    display: grid;
-  }
-  .custom-scheme .remove {
-    position: absolute;
-    top: 2px;
-    inset-inline-end: 2px;
-  }
-  .catalogue {
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    max-height: 220px;
-    overflow-y: auto;
-    border: 1px solid var(--line);
-    border-radius: var(--r-control);
-  }
-  .catalogue button {
-    flex: none;
-    justify-content: flex-start;
-    gap: 8px;
-    border-radius: 0;
-  }
-  .swatches {
-    display: grid;
-    grid-template-columns: repeat(16, 1fr);
-    gap: 2px;
-  }
-  .swatches span {
-    height: 10px;
-    border-radius: 1px;
   }
   .snippet {
     /* The page is a fixed-height column: without this it squeezes the snippet to two lines. */

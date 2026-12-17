@@ -99,10 +99,10 @@ pub fn setup(handle: &AppHandle) {
         tauri::async_runtime::spawn(async move {
             // The UI is up and listening by then.
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            if let Ok(u) = update_check().await
+            if let Ok(u) = update_check(h.clone()).await
                 && u.newer
             {
-                let _ = h.emit_to("main", "update", &u);
+                let _ = h.emit_to(crate::wins::front(&h), "update", &u);
             }
         });
     }
@@ -185,6 +185,8 @@ pub struct Update {
     page: String,
     /// The installer or package for this system, when the release has one.
     download: Option<String>,
+    /// Who brings it here: xtermium itself, a package manager, or the person (updater.rs).
+    keeper: crate::updater::Keeper,
 }
 
 const RELEASES: &str = "https://github.com/xtermium/xtermium/releases/latest";
@@ -204,7 +206,7 @@ fn latest(v: &serde_json::Value, nightly: &str) -> (String, bool) {
 }
 
 #[tauri::command]
-pub async fn update_check() -> Res<Update> {
+pub async fn update_check(handle: AppHandle) -> Res<Update> {
     // GitHub's "latest" is never a pre-release, so releases don't see the nightly one.
     let which = if nightly().is_empty() { "latest" } else { "tags/nightly" };
     let (_, body) = crate::fetch(&format!("https://api.github.com/repos/xtermium/xtermium/releases/{which}"), 1 << 20, false).await?;
@@ -223,7 +225,7 @@ pub async fn update_check() -> Res<Update> {
             .and_then(|a| a["browser_download_url"].as_str())
             .map(String::from)
     });
-    Ok(Update { version, newer, page: v["html_url"].as_str().unwrap_or(RELEASES).into(), download })
+    Ok(Update { version, newer, page: v["html_url"].as_str().unwrap_or(RELEASES).into(), download, keeper: crate::updater::keeper(&handle) })
 }
 
 /// The numbers, whether it's a release (not a pre-release), and the pre-release's parts.
@@ -318,6 +320,7 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
         }
     }
     s.custom_icons.clear();
+    s.agent_grants.clear();
     s.open_in.clear();
     for b in std::iter::once(&mut s.background).chain(s.workspace_backgrounds.values_mut()) {
         b.name = if b.name.is_empty() { String::new() } else { "(set)".into() };

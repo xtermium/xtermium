@@ -1504,6 +1504,21 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    /// Several windows' tabs as one list, each by position still.
+    pub fn joined<'a>(all: impl Iterator<Item = &'a Tabs>) -> Tabs {
+        let mut t = Tabs::default();
+        for w in all {
+            let n = w.tabs.len();
+            let even = |l: &[String]| l.iter().cloned().chain(std::iter::repeat(String::new())).take(n).collect::<Vec<_>>();
+            t.tabs.extend_from_slice(&w.tabs);
+            t.labels.extend(even(&w.labels));
+            t.workspaces.extend(even(&w.workspaces));
+            t.grouped.extend(even(&w.grouped));
+            t.groups.extend_from_slice(&w.groups);
+        }
+        t
+    }
+
     pub fn load() -> Tabs {
         read("tabs", &[], |_| Ok(String::new())).ok().and_then(|t| toml::from_str::<Tabs>(&t).ok()).unwrap_or_default()
     }

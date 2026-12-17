@@ -28,7 +28,7 @@ pub struct Rect {
 
 /// What a website tab shows, for its title, address bar and status.
 #[derive(Serialize, Clone)]
-struct Page {
+pub struct Page {
     id: u32,
     url: String,
     title: Option<String>,
@@ -164,14 +164,14 @@ pub async fn web_open(
             if let Some(o) = OPEN.lock().unwrap().get_mut(&id) {
                 o.loading = started;
             }
-            let _ = h1.emit_to("main", "web-page", page(p.url(), None, started));
+            let _ = h1.emit("web-page", page(p.url(), None, started));
         })
         .on_document_title_changed(move |w, title| {
             if let Some(o) = OPEN.lock().unwrap().get_mut(&id) {
                 o.title = title.clone();
             }
             if let Ok(url) = w.url() {
-                let _ = h2.emit_to("main", "web-page", page(&url, Some(title), false));
+                let _ = h2.emit("web-page", page(&url, Some(title), false));
             }
         })
         // xtermium's own page has the interface's command rights, and a script an assistant runs
@@ -187,7 +187,7 @@ pub async fn web_open(
                     }
                 }
                 "http" | "https" => {
-                    let _ = h3.emit_to("main", "web-popup", Popup { id, url: url.to_string() });
+                    let _ = h3.emit("web-popup", Popup { id, url: url.to_string() });
                 }
                 _ => {}
             }
@@ -201,7 +201,7 @@ pub async fn web_open(
             tauri::webview::DownloadEvent::Requested { url, destination } => {
                 let java = url.path().contains(".jnlp") || destination.extension().is_some_and(|x| x == "jnlp");
                 if java {
-                    let _ = h.emit_to("main", "web-notice", Notice { id, message: crate::kvm::java_hint(&v).into() });
+                    let _ = h.emit("web-notice", Notice { id, message: crate::kvm::java_hint(&v).into() });
                 }
                 !java
             }
@@ -281,7 +281,7 @@ pub async fn web_open(
         let (h, h2) = (window.app_handle().clone(), window.app_handle().clone());
         let _ = view.with_webview(move |w| {
             let got = webview2_com::FocusChangedEventHandler::create(Box::new(move |_, _| {
-                let _ = h.emit_to("main", "web-focus", id);
+                let _ = h.emit("web-focus", id);
                 Ok(())
             }));
             let keys = webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
@@ -299,10 +299,12 @@ pub async fn web_open(
                     // SAFETY: as above.
                     unsafe { args.SetHandled(true)? };
                     // xtermium's page takes the keyboard back, then runs the shortcut (App.svelte).
-                    if let Some(main) = h2.get_webview("main") {
-                        let _ = main.set_focus();
+                    // The window the view is in by now: a tab can move to another.
+                    let host = h2.get_webview(&label(id)).map_or("main".into(), |v| v.window().label().to_string());
+                    if let Some(page) = h2.get_webview(&host) {
+                        let _ = page.set_focus();
                     }
-                    let _ = h2.emit_to("main", "web-key", c);
+                    let _ = h2.emit_to(&host, "web-key", c);
                 }
                 Ok(())
             }));
@@ -364,6 +366,29 @@ pub async fn web_open(
         });
     }
     Ok(id)
+}
+
+/// What a window that starts showing a website tab needs; None if the tab is gone.
+/// Async: asking the view waits for the main thread.
+#[tauri::command]
+pub async fn web_attach(handle: AppHandle, id: u32) -> Option<Page> {
+    let (title, loading) = OPEN.lock().unwrap().get(&id).map(|o| (o.title.clone(), o.loading))?;
+    let url = handle.get_webview(&label(id))?.url().ok()?.to_string();
+    Some(Page { id, url, title: Some(title).filter(|t| !t.is_empty()), loading })
+}
+
+/// Moves a website tab's view to another window, hidden until that one places it: its page, sign-in
+/// and what was typed in it stay.
+pub fn rehome(handle: &AppHandle, id: u32, to: &Window) -> Res<()> {
+    let Some(view) = handle.get_webview(&label(id)) else { return Ok(()) };
+    let _ = view.hide();
+    if let Some(o) = OPEN.lock().unwrap().get_mut(&id) {
+        o.shown = false;
+    }
+    view.reparent(to).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    let _ = view.with_webview(|w| overlay(&w.inner()));
+    Ok(())
 }
 
 /// Linux: Tauri packs a child view into the window's GtkBox under xtermium's own page, where it
@@ -571,6 +596,21 @@ pub async fn console_screenshot(handle: &AppHandle, id: u32) -> Res<Picture> {
     Ok(Picture { w: img.width() as usize, h: img.height() as usize, px: img.into_raw() })
 }
 
+/// Who works in each website tab, for the hand the page draws (`AWAKE` `__xtmAgent`).
+static WORKED_BY: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+
+pub fn worked_by(id: u32, who: &str) {
+    if OPEN.lock().unwrap().contains_key(&id) {
+        WORKED_BY.lock().unwrap().insert(id, who.into());
+    }
+}
+
+/// The script that has the page show the assistant's hand go to `el`, and waits till it's there.
+fn hand(id: u32, typing: bool) -> String {
+    let who = serde_json::to_string(WORKED_BY.lock().unwrap().get(&id).map_or("", String::as_str)).unwrap_or_default();
+    format!("await window.__xtmAgent?.(el, {who}, {typing});")
+}
+
 // ---- Automating website tabs (automation.rs `web_*` tools) ----
 //
 // Scripts run in the page through the view itself, so an assistant drives a website tab without
@@ -728,9 +768,10 @@ impl Target {
 /// the click opened to load.
 pub async fn page_click(handle: &AppHandle, id: u32, target: &Target) -> Res<serde_json::Value> {
     let script = format!(
-        r#"() => {{ {PAGE_HELPERS}
+        r#"async () => {{ {PAGE_HELPERS}
   const el = find({});
   el.scrollIntoView({{ block: 'center', inline: 'center' }});
+  {}
   const r = el.getBoundingClientRect(), at = {{ bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 }};
   // What a person's click sends, for pages that act on the press rather than the click.
   el.dispatchEvent(new PointerEvent('pointerdown', at)); el.dispatchEvent(new MouseEvent('mousedown', at));
@@ -739,7 +780,8 @@ pub async fn page_click(handle: &AppHandle, id: u32, target: &Target) -> Res<ser
   el.click();
   return {{ clicked: nameOf(el) || el.tagName.toLowerCase() }};
 }}"#,
-        target.js()
+        target.js(),
+        hand(id, false)
     );
     let r = page_run(handle, id, &script, Duration::from_secs(10)).await?;
     // A click that goes to another page starts loading a moment later.
@@ -754,9 +796,10 @@ pub async fn page_click(handle: &AppHandle, id: u32, target: &Target) -> Res<ser
 pub async fn page_fill(handle: &AppHandle, id: u32, target: &Target, value: &str, submit: bool) -> Res<serde_json::Value> {
     let v = serde_json::to_string(value).unwrap_or_default();
     let script = format!(
-        r#"() => {{ {PAGE_HELPERS}
+        r#"async () => {{ {PAGE_HELPERS}
   const el = find({target}), v = {v};
   el.scrollIntoView({{ block: 'center' }});
+  {hand}
   if (el.focus) el.focus();
   if (el.tagName === 'SELECT') {{
     const o = [...el.options].find((o) => o.value === v || o.text.trim() === v);
@@ -778,7 +821,8 @@ pub async fn page_fill(handle: &AppHandle, id: u32, target: &Target, value: &str
   }}
   return {{ filled: nameOf(el) || el.tagName.toLowerCase() }};
 }}"#,
-        target = target.js()
+        target = target.js(),
+        hand = hand(id, true)
     );
     let r = page_run(handle, id, &script, Duration::from_secs(10)).await?;
     if submit {
@@ -1110,6 +1154,7 @@ pub async fn site_input(_: &AppHandle, _: u32, _: Input) -> Res<()> {
 
 #[tauri::command]
 pub fn web_close(window: Window, id: u32) {
+    WORKED_BY.lock().unwrap().remove(&id);
     crate::coop::forget(id);
     let temp = OPEN.lock().unwrap().remove(&id).is_some_and(|o| o.temp);
     if let Ok(w) = web(&window, id) {
@@ -1188,13 +1233,49 @@ const AWAKE: &str = r##"(() => {
     el.style.cssText = css;
     return el;
   };
-  T.__xtmMarks = (marks, console) => {
+  const layer = () => {
     let box = document.getElementById("xtm-marks");
     if (!box) {
       box = make("div", "position:fixed;inset:0;pointer-events:none;z-index:2147483647;font:12px system-ui,sans-serif");
       box.id = "xtm-marks";
       document.documentElement.append(box);
     }
+    return box;
+  };
+  // An AI assistant's hand goes to what it is about to click or fill, and that is outlined: whoever
+  // watches the page sees it coming. Resolves once it's there; at once when nobody can see it.
+  let rest = 0;
+  T.__xtmAgent = async (el, who, typing) => {
+    if (document.hidden) return;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const box = layer(), r = el.getBoundingClientRect(), C = "#ec6a6a";
+    let hand = [...box.children].find((e) => e.dataset.id === "agent");
+    if (!hand) {
+      hand = make("div", "position:absolute;left:0;top:0;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))");
+      hand.dataset.id = "agent";
+      const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+      for (const [k, v] of [["width", 21], ["height", 21], ["viewBox", "0 0 21 21"]]) svg.setAttribute(k, v);
+      for (const [k, v] of [["d", "M2 2l6.2 16 2.5-6.6 6.6-2.5z"], ["fill", C], ["stroke", "#fff"], ["stroke-width", 1.5], ["stroke-linejoin", "round"]]) p.setAttribute(k, v);
+      svg.style.cssText = "display:block;margin:-2px 0 0 -2px";
+      svg.append(p);
+      hand.append(svg, make("b", `position:absolute;left:16px;top:16px;padding:1px 5px;border-radius:3px;background:${C};color:#200a0a;font-weight:600;font-size:11.5px;white-space:nowrap`));
+      hand.style.translate = `${innerWidth / 2}px ${innerHeight}px`;
+      box.append(hand);
+      hand.getBoundingClientRect();
+    }
+    hand.lastChild.textContent = who + (typing ? " …" : "");
+    hand.style.transition = still ? "none" : "translate 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms";
+    hand.style.opacity = 1;
+    hand.style.translate = `${r.left + r.width / 2}px ${r.top + r.height / 2}px`;
+    const ring = make("i", `position:absolute;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;box-sizing:border-box;border:2px solid ${C};border-radius:5px`);
+    box.append(ring);
+    ring.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: typing ? 1600 : 900 }).onfinish = () => ring.remove();
+    clearTimeout(rest);
+    rest = setTimeout(() => (hand.style.opacity = 0), 4000);
+    if (!still) await new Promise((done) => setTimeout(done, 280));
+  };
+  T.__xtmMarks = (marks, console) => {
+    const box = layer();
     let to = (x, y) => [x / devicePixelRatio, y / devicePixelRatio];
     if (console) {
       let c = null;
@@ -1231,7 +1312,7 @@ const AWAKE: &str = r##"(() => {
         ring.animate([{ width: "0px", height: "0px", opacity: 1 }, { width: "34px", height: "34px", opacity: 0 }], { duration: 700, easing: "ease-out" }).onfinish = () => ring.remove();
       }
     }
-    for (const el of [...box.children]) if (el.dataset.id && !seen.has(el.dataset.id)) el.remove();
+    for (const el of [...box.children]) if (el.dataset.id && el.dataset.id !== "agent" && !seen.has(el.dataset.id)) el.remove();
   };
 })();"##;
 

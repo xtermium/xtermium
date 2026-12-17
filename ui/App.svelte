@@ -7,7 +7,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { bindings, cell, chord, DIRECTIONS, EDGES, even, fill as fillIn, follow, MOVES, neighbour, nudge, resize as resized, placeholders, tile, tileRows, zoomed, type Filter, type Sizes } from "./lib/actions";
   import { arrange, dropPart, GROUP_ICON, groupAt, newGroup, type TabGroup } from "./lib/groups";
-  import { AGENT_DOES, broadcasts, COLORS, here, isDesktop, joinsBroadcast, MCP_TOOLS, newSession, openUrl, seeThrough, SKILL_TOOLS, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
+  import { AGENT_DOES, broadcasts, COLORS, here, isDesktop, joinsBroadcast, MCP_TOOLS, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
   import Guide, { guideRows, type Step } from "./lib/Guide.svelte";
   import Logo from "./lib/Logo.svelte";
   import Account from "./lib/Account.svelte";
@@ -33,10 +33,12 @@
   import Credentials from "./lib/Credentials.svelte";
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
-  import { app, boot, dismiss, guideDone, lastWorkspace, lock, lookOf, notify, restoredGroups, saveStore, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, workspaceOp, type SyncSide } from "./lib/state.svelte";
+  import { app, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
+  import { agentDoes, agents } from "./lib/agents.svelte";
+  import { DIALOG, glide, MENU, still } from "./lib/motion";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
   import Web from "./lib/Web.svelte";
@@ -99,8 +101,6 @@
   let focus = $state(0);
   /** A pane edge is being dragged: the focus ring follows it at once instead of gliding. */
   let sizing = $state(false);
-  /** The system asks for less motion; CSS motion obeys app.css, Svelte transitions read this. */
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let broadcasting = $state(false);
   let showFiles = $state(false);
   let showTunnels = $state(false);
@@ -117,7 +117,15 @@
   let asking = $state<{ snippet: Snippet; values: Record<string, string> } | null>(null);
   /** Broadcast was asked for with fewer than two terminals open. */
   let broadcastAlone = $state(false);
-  let showSidebar = $state(true);
+  /** The activity bar and the sidebar (Settings › Appearance, `toggle-sidebar`). */
+  const showSidebar = $derived(app.settings?.sidebars !== false);
+  // With both hidden a message has no place of its own: it comes up as a toast.
+  $effect(() => {
+    const text = app.status;
+    if (!text || untrack(() => showSidebar)) return;
+    const page = untrack(() => (app.statusLink?.text === text ? app.statusLink.page : ""));
+    untrack(() => toast(text, page ? { label: _("Show"), run: () => openSettings(page) } : undefined));
+  });
   /** A tab waiting for "close it anyway?". */
   let closing = $state<Tab | null>(null);
   let editor = $state<{ session: Session; index: number | null } | null>(null);
@@ -127,6 +135,8 @@
   const views: Record<number, Terminal | undefined> = $state({});
   /** Remote desktop views by tab key (detaching one releases it). */
   const desks: Record<number, Rdp | undefined> = $state({});
+  /** Website and console views by tab key (one moving to another window is let go of). */
+  const pages: Record<number, Web | undefined> = $state({});
   let nextKey = 1;
 
   boot().then(() => {
@@ -141,8 +151,10 @@
     }
     // The pane goes to the last tab reopened in this workspace, not to one the strip leaves out.
     settle();
-    for (const t of app.store.tunnel.filter((t) => t.autostart))
+    for (const t of first ? app.store.tunnel.filter((t) => t.autostart) : [])
       invoke("tunnel_start", { name: t.name }).catch((e) => (app.status = `${t.name}: ${e}`));
+    // Sessions and tabs can be sent here from now on (src/wins.rs).
+    Promise.all([opens, takes]).then(() => invoke("window_ready"));
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => (systemDark = e.matches));
   listen<Omit<Prompt, "answer" | "remember">>("prompt", (e) => prompts.push({ ...e.payload, answer: "", remember: false }));
@@ -157,7 +169,8 @@
   const addAsk = (q: AgentQuestion) => void (asks.some((a) => a.id === q.id) || asks.push(q));
   listen<AgentQuestion>("agent-ask", ({ payload: q }) => {
     addAsk(q);
-    if (!document.hasFocus()) notify(_("An assistant is waiting for your answer"), `${_(q.who)}: ${_(AGENT_DOES[q.tool] ?? q.tool)}`);
+    // Every window shows the question; one of them sends the notification, when none is in front.
+    if (wins.leads) invoke<boolean>("windows_focused").then((here) => here || notify(_("An assistant is waiting for your answer"), `${_(q.who)}: ${_(AGENT_DOES[q.tool] ?? q.tool)}`));
   }).then(() => invoke<AgentQuestion[]>("agent_questions").then((l) => l.forEach(addAsk)));
   const dropAsk = (id: number) => (asks = asks.filter((a) => a.id !== id));
   listen<number>("agent-ask-gone", ({ payload: id }) => dropAsk(id));
@@ -176,6 +189,7 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     seeThrough(s, backgroundOf(s, app.store.id).b);
     accent(s.accent);
+    shapeUi(s);
   });
   // Apart, so dragging the opacity slider or the accent picker doesn't call the backend each step.
   $effect(() => void (app.settings && getCurrentWebview().setZoom(app.settings.ui_scale).catch(() => {})));
@@ -199,12 +213,26 @@
   }
   let saveTimer = 0;
   let loaded = false;
+  /** The settings as last stored, by this window or another: they are to be shown, not stored again. */
+  let taken = "";
+  mine<NonNullable<typeof app.settings>>("settings-changed", ({ payload }) => {
+    // What was changed here in the last moment, not stored yet, is kept over the other window's.
+    const [mine, was] = [$state.snapshot(app.settings) as Record<string, unknown>, taken ? JSON.parse(taken) : null];
+    taken = JSON.stringify(payload);
+    const kept = was ? Object.keys(payload).filter((k) => JSON.stringify(mine[k]) !== JSON.stringify(was[k])) : [];
+    app.settings = Object.assign(payload, Object.fromEntries(kept.map((k) => [k, mine[k]])));
+  });
   $effect(() => {
     const settings = $state.snapshot(app.settings);
     if (!settings) return;
-    if (!loaded) return void (loaded = true); // just loaded: nothing to save
+    const now = JSON.stringify(settings);
+    if (!loaded) return void ([loaded, taken] = [true, now]); // just loaded: nothing to save
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => invoke("save_settings", { settings }).catch((e) => (app.status = String(e))), 150);
+    if (now === taken) return;
+    saveTimer = setTimeout(() => {
+      taken = now;
+      invoke("save_settings", { settings }).catch((e) => (app.status = String(e)));
+    }, 150);
   });
   // Open tabs are remembered (Settings > General > Reopen tabs).
   let tabsTimer = 0;
@@ -383,15 +411,17 @@
   const coopTab = (t: Tab) => (t.session.kind.type === "coop" ? t.session.kind.tab : 0);
   /** The strip shows the tab: always, unless it keeps to the workspace in use (Settings › General);
    *  then the tabs opened in it, and the ring's, which belong to no workspace. */
-  const inWorkspace = (t: Tab) => !app.settings?.tabs_by_workspace || t.workspace === app.store.id || !!coopTab(t);
+  const inWorkspace = (t: Tab) => !app.settings?.tabs_by_workspace || t.workspace === app.store.id || !!coopTab(t) || t.key === pin?.key;
   const remoteName = (r: CoopRemote) => (r.owner_name ? `${r.owner_name}: ${r.title}` : r.title);
   /** Ring tabs closed by hand: they stay closed until their owner stops sharing them. */
   const hidden = new Set<number>();
   $effect(() => {
     const list = app.coop.remote;
+    void wins.leads;
     untrack(() => syncRemote(list));
   });
 
+  /** One window opens the ring's tabs, the leading one; each lets go of those that ended. */
   function syncRemote(list: CoopRemote[]) {
     const ids = new Set(list.map((r) => r.id));
     for (const id of hidden) if (!ids.has(id)) hidden.delete(id);
@@ -404,7 +434,7 @@
       if (t) {
         t.title = r.title;
         t.session.name = remoteName(r);
-      } else if (!hidden.has(r.id)) openRemote(r);
+      } else if (wins.leads && !hidden.has(r.id)) openRemote(r);
     }
   }
 
@@ -447,27 +477,29 @@
   function toPane(key: number) {
     // Broadcast's tiles are the ticked tabs: a new one is ticked, so its pane comes by itself.
     if (tiling) return void tick().then(() => ((focus = Math.max(0, panes.indexOf(key))), refocus()));
-    if (layout === "tiles") panes =[...panes.filter((p) => p !== null), key];
+    if (pin) besidePin(key);
+    else if (layout === "tiles") panes = [...panes.filter((p) => p !== null), key];
     else panes[panes.includes(null) ? panes.indexOf(null) : focus] = key;
     focus = panes.indexOf(key);
+    homeward();
     tick().then(refocus);
   }
 
   // Automation (Settings > MCP) opens sessions here and gets the tab id once it exists.
   const automationOpens = new Map<number, number>(); // tab key → request
   // `session`: a saved one, a shell, a website or a typed address.
-  listen<{ req: number; session: Session }>("automation-open", (e) => {
+  const opens = mine<{ req: number; session: Session }>("automation-open", (e) => {
     const key = open(e.payload.session);
     if (key === undefined) invoke("automation_opened", { req: e.payload.req, id: 0 });
     else automationOpens.set(key, e.payload.req);
   });
   // "Open in xtermium" on a folder in File Explorer, while xtermium was running: a shell there.
-  listen<Session>("open-here", (e) => open(e.payload));
+  mine<Session>("open-here", (e) => open(e.payload));
   // A newer release is out (src/support.rs, Settings › About): a note, and a desktop notification.
-  listen<Update>("update", (e) => {
+  mine<Update>("update", (e) => {
     const u = e.payload;
     const text = _("xtermium {version} is out.", { version: u.version });
-    toast(text, { label: _("Get it"), run: () => openUrl(u.download ?? u.page) });
+    toast(text, { label: _("Get it"), run: () => (u.keeper.by === "person" ? openUrl(u.download ?? u.page) : openSettings("about")) });
     notify(_("xtermium update"), text);
   });
   /** Commands to type into a shell once it's up (Settings › MCP "Run", the start screen's prompt), by tab key. */
@@ -497,7 +529,7 @@
    *  prompt; Backspace takes one back, Escape clears it, Enter runs it. */
   function quickKey(e: KeyboardEvent) {
     if (e.isComposing || IGNORED.has(e.key)) return;
-    if (strip.length || app.settings?.quick_shell === false || document.querySelector(".backdrop, .menu")) return;
+    if (strip.length || app.settings?.quick_shell === false || document.querySelector(`${DIALOG}, ${MENU}`)) return;
     const el = e.target as HTMLElement;
     // A field takes its own typing, and the session list's goes to its search (Sidebar.svelte).
     if (el.closest?.("input, textarea, select, [contenteditable], .sessions")) return;
@@ -562,7 +594,7 @@
   // Connect again: the tab gets a new id, which the request waits for like an open's.
   listen<{ req: number; tab: number }>("automation-reconnect", (e) => {
     const t = tabs.find((t) => t.id === e.payload.tab);
-    if (!t) return void invoke("automation_opened", { req: e.payload.req, id: 0 });
+    if (!t) return; // another window's
     reconnect(t.key);
     automationOpens.set(t.key, e.payload.req);
   });
@@ -596,6 +628,52 @@
     }
   }
 
+  // ---- one tab can be pinned to its pane (its right-click menu): it stays there whatever the layout
+  // becomes, the others open beside it, and the keyboard comes back to it after anything xtermium
+  // does. A click on another pane, or the keys that move between panes, still go there. ----
+  /** `at`: the pane it was pinned in; a layout with fewer has it in its last, until there are more again.
+   *  ponytail: for this run only, as the panes themselves are. */
+  let pin = $state<{ key: number; at: number } | null>(null);
+  /** The pane of another tab that had the keyboard last. */
+  let beside = 0;
+  $effect(() => void (panes[focus] !== pin?.key && (beside = focus)));
+  const pinned = (pane: number) => !!pin && panes[pane] === pin.key;
+  function togglePin(key: number) {
+    if (pin?.key === key) return void (pin = null);
+    if (!panes.includes(key)) show(key);
+    pin = { key, at: Math.max(0, panes.indexOf(key)) };
+    homeward();
+    tick().then(refocus);
+  }
+  /** The keyboard goes back to the pinned pane. */
+  function homeward() {
+    if (pin && !tiling) focus = Math.min(pin.at, panes.length - 1);
+  }
+  /** Puts a tab on screen where the pinned one isn't: the pane used last, a new one, or, with one pane
+   *  only, side by side with it. */
+  function besidePin(key: number) {
+    if (layout === "tiles") return void (panes = [...panes.filter((p) => p !== null), key]);
+    if (panes.length < 2) setLayout("columns");
+    const others = panes.map((_, i) => i).filter((i) => !pinned(i) && i !== Math.min(pin!.at, panes.length - 1));
+    const free = others.find((i) => panes[i] === null);
+    if (!panes.includes(key)) panes[free ?? (others.includes(beside) ? beside : others[0])] = key;
+  }
+  // However the panes came to change, it has its place in them.
+  $effect.pre(() => {
+    void [pin, panes.slice(), strip.length];
+    untrack(() => {
+      if (!pin || tiling) return;
+      if (!strip.some((t) => t.key === pin!.key)) return void (pin = null);
+      const want = Math.min(pin.at, panes.length - 1);
+      const is = panes.indexOf(pin.key);
+      if (is === want) return;
+      const out = panes[want];
+      if (is >= 0) panes[is] = out;
+      else if (out !== null && panes.includes(null)) panes[panes.indexOf(null)] = out;
+      panes[want] = pin.key;
+    });
+  });
+
   /** Show a tab in the focused pane, or focus the pane already showing it; a background tab
    *  comes back to the strip. */
   function show(key: number) {
@@ -609,6 +687,7 @@
     if (g?.shut) g.shut = false;
     const p = panes.indexOf(key);
     if (p >= 0) focus = p;
+    else if (!tiling && pinned(focus)) besidePin(key);
     else if (!tiling) panes[focus] = key;
     else if (t && joinsBroadcast(t.session.kind)) {
       // Broadcast's tiles are the ticked tabs: showing one ticks it.
@@ -634,6 +713,7 @@
     panes = Array.from({ length: n }, (_, i) => panes[i] ?? null);
     if (was != null && !panes.includes(was)) panes[n - 1] = was;
     focus = Math.max(0, panes.indexOf(was ?? null));
+    homeward();
     fill();
     tick().then(refocus);
   }
@@ -672,13 +752,14 @@
    *  by mistake can be taken back; `now` ends it at once, as does closing it again from there. */
   function close(key: number, force = false, now = false) {
     const t = tabs.find((t) => t.key === key);
+    const heir = nextTo(key);
     if (!force && t?.alive && app.settings?.confirm_close && !coopTab(t)) return void (closing = t);
     const grace = (app.settings?.close_grace ?? 0) * 1000;
     if (t && !now && grace && !t.closed && !t.detached && !coopTab(t)) {
       t.closed = Date.now() + grace;
       // By the tab, not its key: connecting again gives it a new one.
       t.closeTimer = setTimeout(() => close(t.key, true, true), grace);
-      unpane(key);
+      unpane(key, heir);
       sayClosed(_("Closed {name}.", { name: titleOf(t) }), () => reopen(t.key));
       // Its note offers Reopen: it goes when the tab does, if no later close replaced it.
       const note = closeNote;
@@ -690,16 +771,27 @@
     if (t?.detached) invoke("close_tab", { id: t.id });
     if (t && coopTab(t)) hidden.add(coopTab(t));
     tabs = tabs.filter((t) => t.key !== key);
-    unpane(key);
+    unpane(key, heir);
   }
 
-  /** A tab leaves the panes (closed, to the background, to its own window): tiled, its pane goes
+  /** The tab that takes a leaving one's place: the next in the strip, else the one before it, of those
+   *  no pane shows. */
+  function nextTo(key: number): number | null {
+    const at = seen.findIndex((t) => t.key === key);
+    const free = (l: Tab[]) => l.find((t) => !panes.includes(t.key))?.key;
+    return at < 0 ? null : (free(seen.slice(at + 1)) ?? free(seen.slice(0, at).reverse()) ?? null);
+  }
+
+  /** A tab leaves the panes (closed, to the background, to its own window), and `heir` (`nextTo`, asked
+   *  while the tab was in the strip) takes its place: tiled, its pane goes
    *  too (the last one stays, empty). With one tab left, or none, the split ends: there is nothing
    *  to put beside it, and the layout buttons only show with two tabs. */
-  function unpane(key: number) {
-    panes = layout === "tiles" && strip.length ? panes.filter((p) => p !== key) : panes.map((p) => (p === key ? null : p));
+  function unpane(key: number, heir: number | null = null) {
+    const to = tiling || !strip.some((t) => t.key === heir) ? null : heir;
+    panes = layout === "tiles" && strip.length ? panes.filter((p) => p !== key) : panes.map((p) => (p === key ? to : p));
     focus = Math.min(focus, panes.length - 1);
     if (strip.length <= 1 && layout !== "single") return setLayout("single");
+    homeward();
     fill();
     tick().then(refocus);
   }
@@ -773,7 +865,7 @@
       // Already at that side, or past it: a whole page, so the click always moves the strip.
       if (room >= 21) by = Math.min(by, room);
     }
-    el.scrollBy({ left: way * (rtl ? -1 : 1) * by, behavior: still ? "auto" : "smooth" });
+    el.scrollBy({ left: way * (rtl ? -1 : 1) * by, behavior: still() ? "auto" : "smooth" });
   }
 
   // ---- background tasks: a tab off the strip and the panes, still running, listed under Tasks
@@ -790,8 +882,9 @@
   function toBackground(key: number) {
     const t = tabs.find((t) => t.key === key);
     if (!t) return;
+    const heir = nextTo(key);
     t.background = true; // out of the strip, so out of broadcast (`ticked`)
-    unpane(key);
+    unpane(key, heir);
   }
 
   /** Terminals and RDP desktops move to a window of their own; VNC, websites and consoles don't. */
@@ -820,8 +913,9 @@
       return void (app.status = String(e));
     }
     (views[key] ?? desks[key])?.release();
+    const heir = nextTo(key);
     Object.assign(t, { detached: true, attach: t.id });
-    unpane(key);
+    unpane(key, heir);
   }
 
   /** Back from its window into a pane; it brings its font zoom along. */
@@ -836,7 +930,7 @@
     if (t) reattach(t.key, e.payload.zoom);
   });
   // Automation opens a saved layout by name.
-  listen<string>("automation-layout", (e) => {
+  mine<string>("automation-layout", (e) => {
     const l = app.store.layout.find((l) => l.name === e.payload);
     if (l) openLayout(l);
   });
@@ -845,10 +939,83 @@
     const t = tabs.find((t) => t.id === e.payload.tab);
     if (t) (e.payload.on ? detach : reattach)(t.key);
   });
+  listen<{ tab: number; name: string | null; color: string | null; window: string | null }>("automation-tab", ({ payload: p }) => {
+    const t = tabs.find((t) => t.id === p.tab);
+    if (!t) return; // another window's
+    if (p.name !== null) t.label = p.name.trim() || undefined;
+    if (p.color !== null) t.color = p.color || undefined;
+    if (p.window && p.window !== getCurrentWebview().label) give([t], p.window);
+  });
+  listen<{ tabs: number[]; arrangement: Layout }>("automation-panes", ({ payload: p }) => {
+    const keys = p.tabs.flatMap((id) => tabs.find((t) => t.id === id)?.key ?? []);
+    if (!keys.length) return; // another window's
+    if (broadcasting) toggleBroadcast();
+    for (const k of keys) update(k, { background: false });
+    setLayout(p.arrangement);
+    panes = p.arrangement === "tiles" ? keys : panes.map((_, i) => keys[i] ?? null);
+    focus = 0;
+    homeward();
+    fill();
+    tick().then(refocus);
+  });
   // Ended there, or closed from its menu.
   listen<number>("detached-close", (e) => {
     const t = tabs.find((t) => t.id === e.payload);
     if (t) close(t.key, true);
+  });
+
+  // ---- tabs going to another window, running on (src/wins.rs): one from its menu, or all of them as
+  // this window closes ----
+  type Given = { tabs: (Omit<Tab, "key" | "closeTimer" | "attach"> & { closeTimer?: undefined })[]; groups: TabGroup[]; hidden: number[]; closing: boolean };
+
+  /** Lets go of these tabs and has window `to` ("": the other one used last) take them. */
+  async function give(list: Tab[], to: string, closing = false) {
+    // One still starting has no number yet to be found by.
+    for (let i = 0; i < 40 && list.some((t) => !t.id && t.alive && !coopTab(t)); i++) await new Promise((r) => setTimeout(r, 50));
+    // All there are by now: one may have opened, or closed, meanwhile.
+    list = closing ? [...tabs] : list.filter((t) => tabs.includes(t));
+    const held = list.map((t) => views[t.key] ?? desks[t.key] ?? pages[t.key]);
+    const web = list.filter((t) => t.id && ["browser", "kvm"].includes(t.session.kind.type)).map((t) => t.id);
+    const given: Given = {
+      tabs: list.map((t) => {
+        const { key: _key, closeTimer: _timer, attach: _attach, ...rest } = $state.snapshot(t) as Tab;
+        return { ...rest, group: closing ? rest.group : undefined };
+      }),
+      groups: closing ? $state.snapshot(groups) : [],
+      hidden: closing ? [...hidden] : [],
+      closing,
+    };
+    for (const v of held) v?.release();
+    try {
+      await invoke("tabs_give", { to, tabs: given, web, close: closing });
+    } catch (e) {
+      for (const v of held) v?.release(false);
+      return void (app.status = String(e));
+    }
+    for (const t of list) clearTimeout(t.closeTimer);
+    const gone = new Set(list.map((t) => t.key));
+    tabs = tabs.filter((t) => !gone.has(t.key));
+    for (const key of gone) unpane(key);
+  }
+  mine<{ to: string }>("give-tabs", ({ payload }) => {
+    if (broadcasting) toggleBroadcast();
+    give(tabs, payload.to, true);
+  });
+  const takes = mine<Given>("take-tabs", ({ payload: p }) => {
+    groups.push(...p.groups.filter((g) => !groups.some((x) => x.id === g.id)));
+    for (const id of p.hidden) hidden.add(id);
+    let last = 0;
+    for (const s of p.tabs) {
+      const key = (last = nextKey++);
+      tabs.push({ ...s, key, attach: s.id || undefined });
+      // Closed there a moment ago: it has the rest of its time here to be reopened.
+      if (s.closed) tabs[tabs.length - 1].closeTimer = setTimeout(() => close(key, true, true), Math.max(0, s.closed - Date.now()));
+    }
+    regroup();
+    if (!p.closing) return show(last);
+    fill();
+    tick().then(refocus);
+    if (p.tabs.some((t) => !t.closed)) toast(_("The tabs of the window you closed are here."));
   });
 
   // ---- saved layouts: sessions opened together in a pane arrangement, one click (the tab bar's
@@ -1036,6 +1203,9 @@
 
   /** The tab takes the pane; shown in another one, it swaps places with what was there. */
   function drop(key: number, pane: number) {
+    // Nothing takes the pinned tab's place; dragged itself, it's pinned where it's put.
+    if (pin?.key === key) pin.at = pane;
+    else if (pinned(pane)) return void toast(_("That pane has the pinned tab."));
     const from = panes.indexOf(key);
     if (from >= 0) panes[from] = panes[pane];
     panes[pane] = key;
@@ -1102,7 +1272,7 @@
   const tipOf = (t: Tab) => [titleOf(t), t.session.folder, t.title && t.title !== titleOf(t) ? t.title : ""].filter(Boolean).join("\n");
 
   // ---- the tray menu (src/tray.rs): every open tab, background ones marked, each with its icon ----
-  listen<number>("tray-show", (e) => show(e.payload));
+  mine<number>("tray-show", (e) => show(e.payload));
   /** A session's icon as a small PNG, as the tray menu takes it; drawn once per icon and colour. */
   const trayIcons = new Map<string, Promise<string>>();
   function trayIcon(icon: string, color: string): Promise<string> {
@@ -1125,8 +1295,8 @@
   }
   let trayTimer = 0;
   $effect(() => {
-    const list = tabs.map((t) => ({ key: t.key, name: titleOf(t), background: !!t.background, look: lookOf(t.session) }));
-    const labels = { open: _("Open"), tasks: _("Tasks"), none: _("No tasks"), background: _("background"), exit: _("Exit") };
+    const list = tabs.map((t) => ({ key: t.key, id: t.id, name: titleOf(t), background: !!t.background, look: lookOf(t.session) }));
+    const labels = { open: _("Open"), window: _("New window"), tasks: _("Tasks"), none: _("No tasks"), background: _("background"), exit: _("Exit") };
     clearTimeout(trayTimer);
     trayTimer = setTimeout(async () => {
       // the icon in its kind's colour, as in the tab strip
@@ -1151,6 +1321,7 @@
     if (!t) return;
     const k = nextKey++;
     panes = panes.map((p) => (p === key ? k : p));
+    if (pin?.key === key) pin.key = k;
     Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined });
   }
 
@@ -1213,13 +1384,15 @@
   $effect(() => {
     void panes[focus];
     // Gliding, so with tabs of one name you still see which way the strip went.
-    tick().then(() => document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still ? "auto" : "smooth" }));
+    tick().then(() => document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }));
   });
 
   const place = (pane: number) => {
     const [l, t, w, h] = rect(pane);
     // Half the panels' gap on every side (`--half`, `.panes`): a whole one between two panes.
-    return `left: calc(${l}% + var(--half)); top: calc(${t}% + var(--half)); width: calc(${w}% - 2 * var(--half)); height: calc(${h}% - 2 * var(--half))`;
+    // Panes that meet lap over the next one by their line (`--seam`), so there is one, not two.
+    const lap = (end: number) => (end < 99.9 ? " + var(--seam)" : "");
+    return `left: calc(${l}% + var(--half)); top: calc(${t}% + var(--half)); width: calc(${w}% - 2 * var(--half)${lap(l + w)}); height: calc(${h}% - 2 * var(--half)${lap(t + h)})`;
   };
 
   // ---- dialogs ----
@@ -1296,9 +1469,9 @@
 
   // A website with the keyboard hands xtermium's shortcuts back (src/web.rs, Windows).
   $effect(() => void (app.settings && invoke("web_shortcuts", { chords: [...keymap.keys()] })));
-  listen<string>("web-key", ({ payload }) => {
+  mine<string>("web-key", ({ payload }) => {
     const id = keymap.get(payload);
-    if (id && !document.querySelector(".backdrop")) run(id);
+    if (id && !document.querySelector(DIALOG)) run(id);
   });
 
   /** Runs before the terminal sees the key, so a bound chord never reaches it. */
@@ -1312,7 +1485,7 @@
     if (field && !(e.target as HTMLElement).classList.contains("sink") && /^(Arrow|Home$|End$|Page)/.test(e.key)) return;
     // A dialog is open: only the shortcuts that open or close dialogs act, not ones that would
     // close or change tabs behind it.
-    if (document.querySelector(".backdrop") && !DIALOGS.has(id)) return;
+    if (document.querySelector(DIALOG) && !DIALOGS.has(id)) return;
     // No pane that way: the keys stay the terminal's (Alt+arrows move by word in some shells).
     if ((DIRECTIONS[id] ?? MOVES[id]) && toward(DIRECTIONS[id] ?? MOVES[id]) < 0) return;
     // No pane that way to share an edge with: the keys stay the terminal's.
@@ -1354,10 +1527,12 @@
   /** Ticked tabs of more than one kind: terminals, remote desktops and consoles take keys differently. */
   const mixed = $derived(new Set(ticked.map((t) => (broadcasts(t.session.kind) ? "term" : t.session.kind.type === "kvm" ? "kvm" : "desktop"))).size > 1);
   $effect(() => {
-    if (broadcasting && mixed)
-      app.status = _(
-        "Broadcast is typing into different kinds of tabs. Terminals, remote desktops and BMC consoles handle keys differently, so some keys may come out wrong. What you type in a BMC console isn't sent to the others.",
-      );
+    if (!broadcasting || !mixed) return;
+    const said = (app.status = _(
+      "Broadcast is typing into different kinds of tabs. Terminals, remote desktops and BMC consoles handle keys differently, so some keys may come out wrong. What you type in a BMC console isn't sent to the others.",
+    ));
+    // It goes once that's no longer so.
+    return () => app.status === said && (app.status = "");
   });
   /** Tabs in the panes that have files to show (SFTP for SSH and VNC, the host's shares for RDP),
    *  in pane order. */
@@ -1430,6 +1605,7 @@
     if (!panes.length) panes = [null];
     focus = Math.min(focus, panes.length - 1);
     if (strip.length <= 1 && layout !== "single") return setLayout("single");
+    homeward();
     fill();
     tick().then(refocus);
   }
@@ -1455,7 +1631,7 @@
     if (s) s.font_size = Math.max(8, Math.min(32, s.font_size + by));
   }
   // A detached tab's window turns the wheel for everyone's size too; the settings live here.
-  listen<number>("font-step", (e) => fontStep(e.payload));
+  mine<number>("font-step", (e) => fontStep(e.payload));
 
   /** The panes' sizes with an edge of the focused pane moved [x, y] by the step in Settings ›
    *  Terminal (actions.ts `resize`); null if it has no neighbour that way. */
@@ -1481,7 +1657,8 @@
     if (MOVES[id]) {
       // The focused tab and the one in the pane that way trade places; the focus goes along.
       const p = toward(MOVES[id]);
-      if (p < 0) return;
+      if (p < 0 || pinned(p)) return;
+      if (pin && pinned(focus)) pin.at = p;
       [panes[focus], panes[p]] = [panes[p], panes[focus]];
       focus = p;
       tick().then(refocus);
@@ -1512,6 +1689,9 @@
       case "find-text":
         if (t) views[t.key]?.find();
         break;
+      case "new-window":
+        invoke("window_new").catch((e) => (app.status = String(e)));
+        break;
       case "new-session":
         createSession();
         break;
@@ -1537,6 +1717,9 @@
       case "detach-tab":
         if (t) detach(t.key);
         break;
+      case "pin-tab":
+        if (t) togglePin(t.key);
+        break;
       case "next-tab":
         cycle(1);
         break;
@@ -1548,12 +1731,12 @@
         tick().then(refocus);
         break;
       case "toggle-sidebar":
-        showSidebar = !showSidebar;
+        app.settings!.sidebars = !app.settings!.sidebars;
         break;
       case "collapse-sidebar":
         // A hidden sidebar comes back open.
         app.settings!.sidebar_collapsed = showSidebar && !app.settings!.sidebar_collapsed;
-        showSidebar = true;
+        app.settings!.sidebars = true;
         break;
       case "toggle-files":
         showFiles = !showFiles;
@@ -1648,6 +1831,7 @@
 
   /** Shows the sessions beside the activity bar. */
   function expandSidebar() {
+    app.settings!.sidebars = true;
     app.settings!.sidebar_collapsed = false;
   }
 
@@ -1684,7 +1868,7 @@
     if (showSidebar && !app.settings?.sidebar_collapsed) return pulseRows([sessionId(s)]);
     waiting.push(sessionId(s));
     unseen++;
-    if (!opening) toast(_("{name} is saved in your sessions.", { name: s.name }), { label: _("Show"), run: () => ((showSidebar = true), expandSidebar()) });
+    if (!opening) toast(_("{name} is saved in your sessions.", { name: s.name }), { label: _("Show"), run: expandSidebar });
   }
 
   /** Double-click on the handle: the sidebar opens out just wide enough for the rows on show (a
@@ -1946,7 +2130,7 @@
     {/if}
 
     <main class="center">
-      <header class="strip">
+      <div class="strip">
         <!-- The arrows lie over the faded ends and take every click there: what shows of a tab
              past the edge is mostly its X, so a click meant to go back would close it. -->
         <div class="tabs-wrap">
@@ -1965,6 +2149,7 @@
           class:over-start={tabsOver.start}
           class:over-end={tabsOver.end}
           bind:this={tabsEl}
+          {@attach glide((el) => el.dataset.tab ?? el.dataset.group)}
           onscroll={measureTabs}
           onwheel={(e) => !e.deltaX && (e.currentTarget.scrollLeft += e.deltaY)}
         >
@@ -2059,6 +2244,8 @@
                 >
                   {#if t.alive}<SessionIcon icon={look.icon} size={15} still={look.still} />{:else}<Icon name="error" size={15} />{/if}
                   <span class="title">{titleOf(t)}</span>
+                  {#if t.id && agents[t.id]}{@const w = agents[t.id]}{@const what = _("{who}: {does}", { who: w.who, does: agentDoes(w.tool) })}<span class="agent" class:busy={w.busy || w.typing} role="img" title={what} aria-label={what}><Icon name="bot" size={14} /></span>{/if}
+                  {#if pin?.key === t.key}<span class="pinned" role="img" title={_("Pinned in its pane")} aria-label={_("Pinned in its pane")}><Icon name="pin" size={13} /></span>{/if}
                   {#if t.id && app.coop.shared.includes(t.id)}{@const how = standingBy() ? _("Open on another computer of yours") : _("Shared with the ring")}<span class="shared" role="img" title={how} aria-label={how}></span>{/if}
                 </button>
               {/if}
@@ -2167,14 +2354,14 @@
             </button>
           {/if}
         </div>
-      </header>
+      </div>
 
       <!-- Under the tab bar: the panes, and beside them the file browsers and an agent's past sessions. -->
       <div class="work">
       <div class="panes" class:broadcasting class:sizing class:steady={app.settings?.focus_animated === false}>
         {#if !strip.length}
           {@const link = /^https?:\/\//.test(app.settings?.logo_link ?? "") ? app.settings!.logo_link : ""}
-          <div class="dashboard" out:fade={{ duration: arriving && !still ? LEAVE : 0, easing: cubicIn }} onoutroend={() => arriving && (arriving.clear = true)}>
+          <div class="dashboard" out:fade={{ duration: arriving && !still() ? LEAVE : 0, easing: cubicIn }} onoutroend={() => arriving && (arriving.clear = true)}>
             <div class="intro">
               <p class="prompt" aria-hidden={draft === null}>~/xtermium <b>$</b> {#if draft}<span class="typed">{draft}</span>{/if}<i class="cursor"></i></p>
               {#if link}
@@ -2243,6 +2430,7 @@
               class="view"
               dir="ltr"
               class:outline={drawn}
+              class:ringed={layout !== "single"}
               data-outline={drawn ? app.settings?.broadcast_outline : null}
               style:--oc={app.settings?.broadcast_outline_color || null}
               data-pane={pane}
@@ -2289,6 +2477,7 @@
                   bind:this={desks[t.key]}
                   session={t.session}
                   attach={t.attach}
+                  agent={agents[t.id]}
                   shared={t.id && app.coop.shared.includes(t.id) ? t.id : 0}
                   active={pane === focus}
                   onid={(id) => started(t.key, id)}
@@ -2299,7 +2488,10 @@
                 />
               {:else if t.session.kind.type === "browser" || t.session.kind.type === "kvm"}
                 <Web
+                  bind:this={pages[t.key]}
                   session={t.session}
+                  attach={t.attach}
+                  agent={agents[t.id]}
                   active={pane === focus}
                   visible={pane >= 0}
                   shared={t.id && app.coop.shared.includes(t.id) ? t.id : 0}
@@ -2313,6 +2505,7 @@
                   session={t.session}
                   zoom={t.zoom}
                   attach={t.attach}
+                  agent={agents[t.id]}
                   shared={t.id && app.coop.shared.includes(t.id) ? t.id : 0}
                   active={pane === focus}
                   visible={pane >= 0}
@@ -2417,6 +2610,7 @@
       <button disabled={!t || !!coopTab(t)} onclick={() => reconnect(k)}><Icon name="refresh" />{_("Reconnect tab")}{@render keys("reconnect")}</button>
       <button disabled={!t || !!coopTab(t)} onclick={() => t && duplicate(t)}><Icon name="copy" />{_("Duplicate tab")}{@render keys("duplicate-tab")}</button>
       <button disabled={!t || !detachable(t.session.kind)} onclick={() => detach(k)}><Icon name="log-out" />{_("Move to a new window")}{@render keys("detach-tab")}</button>
+      {#if t && wins.shown > 1 && !coopTab(t)}<button onclick={() => give([t], "")}><Icon name="log-out" />{_("Move to the other window")}</button>{/if}
       <!-- Only the ring's owner shares: your own tabs, and not the kinds that can't be (the tooltip says why). -->
       {#if t && app.coop.ring?.owner && !standingBy() && !coopTab(t)}
         {@const on = app.coop.shared.includes(t.id)}
@@ -2433,6 +2627,7 @@
           onclick={() => openInCode(t)}><Icon name="folder-open" />{_("Open the folder in VS Code")}</button
         >
       {/if}
+      <button class="sep" role="menuitemcheckbox" aria-checked={pin?.key === k} disabled={!t || tiling} onclick={() => togglePin(k)}><Icon name="pin" />{pin?.key === k ? _("Unpin from its pane") : _("Pin in its pane")}{@render keys("pin-tab")}</button>
       <button class="sep" onclick={() => group([k])}><Icon name="folder-plus" />{_("New group")}</button>
       {#each groups.filter((g) => g.id !== t?.group && inGroup(g).length) as g (g.id)}
         <button onclick={() => setGroup(k, g)}><SessionIcon icon={g.icon || GROUP_ICON} color={g.color} size={18} />{_("Move to {name}", { name: g.name })}</button>
@@ -2786,7 +2981,7 @@
 <div class="toasts" aria-live="polite">
   <!-- gone a little faster than it came -->
   {#each toasts as t (t.id)}
-    <div class="toast" out:fade={{ duration: still ? 0 : 100 }}>
+    <div class="toast" out:fade={{ duration: still() ? 0 : 100 }}>
       {t.text}
       {#if t.action}{@const act = t.action}<button class="link" onclick={() => (dismiss(t.id), act.run())}>{act.label}</button>{/if}
     </div>
@@ -2799,7 +2994,9 @@
      the tab bar and its panes in. The activity bar sits on the window itself, beside them, as the
      title bar does above. The splitter is the gap between the sidebar and the tabs. */
   .app {
-    height: 100%;
+    /* Merged, the panels' outer lines fall just outside the window: the window's edge is theirs. */
+    height: calc(100% + var(--seam));
+    margin-inline: calc(-1 * var(--seam));
     display: flex;
     padding: 0 var(--panel-gap) var(--panel-gap); /* the title bar is the room above */
   }
@@ -2814,6 +3011,29 @@
   /* ---- the session rack (sidebar) ---- */
   /* A panel like the tabs' beside it, a gap from the activity bar on the window, in the work
      area's own colour (`bg`, as the terminals and the start screen), so the two read as one. */
+  /* the sidebar, and the file panel, come in from their side of the window */
+  .rack {
+    --in: -13px;
+  }
+  .files {
+    --in: 13px;
+  }
+  .rack,
+  .files {
+    animation: panel-in var(--glide) var(--ease-out);
+  }
+  :global([dir="rtl"]) .rack {
+    --in: 13px;
+  }
+  :global([dir="rtl"]) .files {
+    --in: -13px;
+  }
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+      translate: var(--in) 0;
+    }
+  }
   .rack {
     flex: none;
     display: flex;
@@ -2853,7 +3073,7 @@
     width: var(--control);
     /* the first button level with the tab strip, inside the panels' 1px edge; a gap from them */
     padding-block: 1px 2px;
-    margin-inline-end: var(--panel-gap);
+    margin-inline: calc(var(--rim) - var(--panel-gap) + var(--seam)) var(--rim);
   }
   /* Rows as tall as the tab strip, the icons stepping back like the bar's until pointed at; no
      slab under the pointer. The one that's showing (Sessions open, a menu up) is in full ink with
@@ -2924,7 +3144,7 @@
     content: "";
     position: absolute;
     inset-block: 8px;
-    inset-inline-start: calc(-1 * var(--panel-gap));
+    inset-inline-start: calc(-1 * var(--rim));
     width: 2px;
     background: var(--gold-fill);
   }
@@ -2991,9 +3211,19 @@
     color: var(--gold);
   }
   .splitter {
+    position: relative;
+    z-index: 2;
     width: var(--panel-gap);
+    margin-inline-end: calc(-1 * var(--seam));
     flex: none;
     cursor: col-resize;
+  }
+  /* as wide as the gap, and where that is too thin to grab, 5px about the line */
+  .splitter::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: min(0px, calc((var(--panel-gap) - 5px) / 2));
   }
   /* ---- the title bar: the mark with tunnels and saved layouts, Lock and the field in the centre, the layouts at the end ---- */
   /* the bar's own tools step back like its text until pointed at */
@@ -3238,11 +3468,10 @@
   .tab.visible {
     color: var(--fg);
   }
-  /* The focused tab is the one lit tile of the strip: a raised ground, its name in `fg`, and the
-     accent's line under it, the colour the focused pane's ring wears. The others step back, their
-     icons dimmed too, so one look finds where the keyboard is. */
+  /* The focused tab wears the accent's line under it, the colour of the focused pane's ring, and its
+     name in `fg`, on the same ground as the rest of the strip. The others step back, their icons
+     dimmed too, so one look finds where the keyboard is. */
   .tab.active {
-    background: var(--raised);
     color: var(--fg);
     box-shadow: inset 0 -2px var(--gold-fill);
   }
@@ -3273,6 +3502,34 @@
     max-width: 180px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* an assistant or script at work in the tab, seen from any other: it breathes while it's at it */
+  .tab .agent {
+    display: inline-flex;
+    animation: fade-in var(--move) var(--ease-out);
+  }
+  .tab .agent :global(.icon) {
+    color: var(--k-agent);
+    opacity: 1;
+  }
+  .tab .agent.busy :global(.icon) {
+    animation: working 1.2s ease-in-out infinite;
+  }
+  @keyframes working {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  /* the pinned tab's pin, in the accent, as a thing that's on */
+  .tab .pinned {
+    display: inline-flex;
+  }
+  .tab .pinned :global(.icon) {
+    color: var(--gold-fill);
+    opacity: 1;
+  }
+  :global(:root[data-theme="light"]) .tab .pinned :global(.icon) {
+    color: var(--fg);
   }
   /* a tab shared with the ring wears a small ring after its name */
   .tab .shared {
@@ -3415,7 +3672,7 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
-    margin: var(--half) calc(-1 * var(--half)) calc(-1 * var(--half));
+    margin: calc(var(--half) - var(--seam)) calc(-1 * var(--half)) calc(-1 * var(--half));
   }
   .pane {
     position: absolute;
@@ -3439,6 +3696,14 @@
     transition-duration: var(--glide);
     transition-timing-function: var(--ease-out);
   }
+  /* panels this near leave it no room outside: it goes just inside the pane's edge (website views
+     step in from it, Web.svelte `place`) */
+  :global(:root[data-snug]) .ring {
+    outline-offset: -2px;
+  }
+  :global(:root[data-snug]) .broadcasting .ring {
+    outline-offset: -5px;
+  }
   /* it follows a dragged edge at once, and never glides when set to Static (Settings › Appearance) */
   :is(.sizing, .steady) .ring {
     transition: none;
@@ -3454,22 +3719,26 @@
   :global(:root[data-theme="light"]) .broadcasting .ring {
     outline-color: var(--weak);
   }
-  /* the lines between panes: as wide as the gap, above the panes */
+  /* the lines between panes: as wide as the gap, never too thin to grab, above the panes */
   .sizer {
+    --grip: max(5px, var(--panel-gap));
     position: absolute;
     z-index: 2;
   }
   .sizer.rows {
     left: 0;
     right: 0;
-    height: var(--panel-gap);
-    margin-top: calc(-1 * var(--half));
+    height: var(--grip);
+    margin-top: calc(var(--grip) / -2);
     cursor: row-resize;
   }
   .sizer.cols {
-    width: var(--panel-gap);
-    margin-left: calc(-1 * var(--half));
+    width: var(--grip);
+    margin-left: calc(var(--grip) / -2);
     cursor: col-resize;
+  }
+  .sizer {
+    transition: background-color var(--move);
   }
   .sizer:hover {
     background: color-mix(in srgb, var(--gold-fill) 45%, transparent);
@@ -3482,8 +3751,8 @@
     flex-direction: column;
     min-height: 0;
     /* under the tab bar, a gap from it and from the panes, as the panes are from each other */
-    margin-block-start: var(--panel-gap);
-    margin-inline-start: var(--panel-gap);
+    margin-block-start: calc(var(--panel-gap) - var(--seam));
+    margin-inline-start: calc(var(--panel-gap) - var(--seam));
     background: rgba(var(--panel-rgb), var(--chrome-alpha));
   }
   /* one chip per tab with files when there are more than panels, under them */
@@ -3504,6 +3773,12 @@
     background: var(--raised);
   }
   .view {
+    /* A pane changing places glides there, so you see which went where; its size changes at once, as
+       each step of it would be a resize for the shell in it. One coming into view fades up. */
+    transition:
+      left var(--glide) var(--ease-out),
+      top var(--glide) var(--ease-out),
+      opacity var(--move) var(--ease-out);
     position: absolute;
     z-index: 1;
     display: flex;
@@ -3511,6 +3786,14 @@
     border: 1px solid var(--line);
     border-radius: var(--r-window);
     overflow: hidden;
+  }
+  .sizing .view {
+    transition: none;
+  }
+  @starting-style {
+    .view {
+      opacity: 0.4;
+    }
   }
   .handle {
     flex: none;

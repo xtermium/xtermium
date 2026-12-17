@@ -4,6 +4,12 @@
 /** As src/settings.rs `Scheme`: colours are 0xRRGGBB. */
 export type Scheme = { name: string; bg: number; fg: number; cursor: number; selection: number; ansi: number[] };
 
+/** Whether its ground is a light one. */
+export const isLight = (bg: number) => 0.2126 * (bg >> 16) + 0.7152 * ((bg >> 8) & 255) + 0.0722 * (bg & 255) > 127.5;
+
+/** The scheme in effect by its `name`, "Auto" being the theme's own (as src/settings.rs `scheme`). */
+export const schemeOf = (name: string, all: Scheme[], dark: boolean) => all.find((s) => s.name === (name === "Auto" ? (dark ? "xtermium Dark" : "xtermium Light") : name)) ?? all[0];
+
 /** terminal.sexy's catalogue: its scheme files on GitHub. */
 export const CATALOGUE = "https://api.github.com/repos/stayradiated/terminal.sexy/git/trees/master?recursive=1";
 export const CATALOGUE_RAW = "https://raw.githubusercontent.com/stayradiated/terminal.sexy/master/";

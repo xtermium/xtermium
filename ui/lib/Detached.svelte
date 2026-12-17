@@ -8,7 +8,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { bindings, chord, zoomed } from "./actions";
   import { backgroundOf } from "./backdrop";
-  import { seeThrough, type Boot, type Session, type Settings } from "./api";
+  import { seeThrough, shape, type Boot, type Session, type Settings } from "./api";
   import { _, setLanguage } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import { menu } from "./menu";
@@ -53,6 +53,7 @@
     if (!s) return;
     document.documentElement.dataset.theme = s.theme === "Dark" || (s.theme === "System" && systemDark) ? "dark" : "light";
     seeThrough(s, backgroundOf(s, app.store.id).b);
+    shape(s);
     getCurrentWebview().setZoom(s.ui_scale).catch(() => {});
   });
 

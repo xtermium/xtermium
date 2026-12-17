@@ -72,13 +72,14 @@ wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8
 wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["simple_tempdir"] }
 russh-sftp = "4"
 smb2 = "0.44"
+tauri-plugin-updater = "2"
 
 # A website tab's WebView2 says when it gets the keyboard and which keys it got (web.rs), both
 # already in the build via wry; the lock asks Windows Hello and the time since the last input.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 # WindowsWebServices: webauthn.h's types, for SSH security keys (fido.rs).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_WinRT", "Security_Credentials_UI"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_WinRT", "Security_Credentials_UI"] }
 # Waits on Windows Hello's answer (lock.rs); the `windows` crate's own async types.
 windows-future = "0.3"
 
@@ -91,6 +92,17 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 webkit2gtk = { version = "3", features = ["v2_38"] }
+# Opens PulseAudio's library when backgrounds listen to the sound (sound/pulse.rs); already in the build.
+libloading = "0.9"
+
+# What a Mac plays, for backgrounds that move with it (sound/tap.rs); all but Core Audio's are already
+# in the build through Tauri.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }

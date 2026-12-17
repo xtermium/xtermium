@@ -11,6 +11,8 @@
   import Modal from "./Modal.svelte";
   import PathInput from "./PathInput.svelte";
   import QualityBar from "./QualityBar.svelte";
+  import { untrack } from "svelte";
+  import { putBack } from "./pick";
   import { app, folderColor, saveStore, siteIcon } from "./state.svelte";
 
   /** `index`: the session being edited, or null for a new one. `onconnect` opens a saved one.
@@ -107,6 +109,9 @@
     s.kind = next;
   }
 
+  /** The workspace the session is of: another window can switch to another while this is open. */
+  const home = untrack(() => app.store.id);
+
   /** Every folder there is, parents too: the Folder field suggests them. */
   const folders = $derived.by(() => {
     const all = new Set<string>();
@@ -120,6 +125,7 @@
   /** Why the session can't be saved yet; "" when it can. Where to connect comes first: the name
    *  follows from it. */
   const problem = $derived.by(() => {
+    if (app.store.id !== home) return _("Another workspace is in use now. Switch back to save this session.");
     const k = s.kind;
     if ("host" in k && !k.host.trim()) return _("Enter the host to connect to.");
     if ("host" in k && !(k.port >= 1 && k.port <= 65535)) return _("Use a port from 1 to 65535.");
@@ -140,9 +146,7 @@
       v.kind.mcp_known = add(v.kind.mcp_known, servers);
       v.kind.skills_known = add(v.kind.skills_known, skills);
     }
-    // a new session goes on the end
-    const at = index ?? app.store.session.length;
-    app.store.session[at] = v;
+    const at = putBack(app.store.session, v, index === null ? null : (x) => x.id === session.id);
     saveStore();
     siteIcon(v);
     // Props read the parent's state, which closing clears: what to open is settled first.

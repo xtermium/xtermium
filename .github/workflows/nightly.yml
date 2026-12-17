@@ -111,8 +111,13 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
 
-      - run: npx tauri build ${{ matrix.args }}
+      # Signed for xtermium to update itself (src/updater.rs), once the repository has the key: the
+      # secret TAURI_SIGNING_PRIVATE_KEY (and its password), whose public half is `pubkey` in
+      # tauri.conf.json. Without it the builds are as ever, and offer the download.
+      - run: npx tauri build ${{ matrix.args }} ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config scripts/signed.json' || '' }}
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Shown in Settings › About, to tell builds apart (src/support.rs).
           XTERMIUM_BUILD: ${{ github.run_number }}
           XTERMIUM_NIGHTLY: ${{ github.sha }}
@@ -148,6 +153,11 @@ jobs:
             target/release/bundle/rpm/*.rpm
             target/release/bundle/appimage/*.AppImage
             target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            target/release/bundle/msi/*.msi.sig
+            target/release/bundle/nsis/*-setup.exe.sig
+            target/release/bundle/appimage/*.AppImage.sig
+            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
             xtermium_nightly_x64-portable.zip
           retention-days: 1
           if-no-files-found: error
@@ -186,6 +196,11 @@ jobs:
             xtermium_nightly_universal.dmg; do
             test -f "out/$f" || { echo "missing: $f (built: $(ls out | tr '\n' ' '))"; exit 1; }
           done
+          # What an installed nightly build reads to update itself; the signatures go in it.
+          if ls out/*.sig > /dev/null 2>&1; then
+            node scripts/updater.mjs out "$version" "$GITHUB_SHA" "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly"
+            rm out/*.sig
+          fi
 
       # The first line names the commit: a nightly build finds out there whether it is the
       # latest (src/support.rs `latest`). Then what main has that the last release hasn't

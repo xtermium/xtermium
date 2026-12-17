@@ -1048,8 +1048,7 @@ impl Ring {
             h.tasks.iter().for_each(JoinHandle::abort);
             with_tab(&self.handle, tab, |t| share_tab(t, None));
         }
-        let _ = self.handle.emit_to(
-            "main",
+        let _ = self.handle.emit(
             "coop",
             &Payload {
                 ended: reason.map(str::to_string),
@@ -1075,7 +1074,7 @@ impl Ring {
     async fn emitter(self: Arc<Self>) {
         loop {
             self.changed.notified().await;
-            let _ = self.handle.emit_to("main", "coop", &self.payload());
+            let _ = self.handle.emit("coop", &self.payload());
             tokio::time::sleep(EMIT_EVERY).await;
         }
     }
@@ -1455,7 +1454,7 @@ impl Ring {
             return;
         }
         let (name, _) = self.person(user);
-        let _ = self.handle.emit_to("main", "coop-click", &ClickOut { tab, user_id: user.into(), name, col, row, button });
+        let _ = self.handle.emit("coop-click", &ClickOut { tab, user_id: user.into(), name, col, row, button });
     }
 
     /// Where the owner's own pointer is over a shared tab (negative: gone): every viewer hears.

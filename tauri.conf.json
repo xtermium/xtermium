@@ -27,6 +27,12 @@
       "devCsp": "default-src 'self'; script-src 'self' http://localhost:8400; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: https://cdn.jsdelivr.net; connect-src ipc: http://ipc.localhost http://localhost:8400; frame-ancestors 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRENDMyRTY0NzlENkMyRUEKUldUcXd0WjVaQzVEVFozbEt6TFIxcE51R3FUcDZRQTFnN2s3akVGekhQd0FjVUE5RFo4aU9yajgK",
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
@@ -57,7 +63,9 @@
       }
     },
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "assets/macos/entitlements.plist",
+      "infoPlist": "assets/macos/Info.plist"
     }
   }
 }

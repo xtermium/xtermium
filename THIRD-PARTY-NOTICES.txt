@@ -3908,8 +3908,8 @@ proc-macro2@1.0.107, quote@1.0.47, rsa@0.10.0, rustc-hash@2.1.4, rustix@1.1.6, r
 semver@1.0.28, serde_bytes@0.11.19, serde_core@1.0.230, serde_derive_internals@0.29.1,
 serde_derive@1.0.230, serde_json@1.0.157, serde_repr@0.1.21, serde-untagged@0.1.9, serde@1.0.230,
 servo_arc@0.5.0, sspi@0.24.0, syn@1.0.109, syn@2.0.119, syn@3.0.10, thiserror-impl@1.0.69,
-thiserror-impl@2.0.21, thiserror@1.0.69, thiserror@2.0.21, typeid@1.0.3, unicode-ident@1.0.27,
-wmi@0.18.4, x11-dl@2.21.0, x11@2.21.0, zmij@1.0.23, zvariant_utils@4.2.0
+thiserror-impl@2.0.21, thiserror@1.0.69, thiserror@2.0.21, typed-path@0.13.0, typeid@1.0.3,
+unicode-ident@1.0.27, wmi@0.18.4, x11-dl@2.21.0, x11@2.21.0, zmij@1.0.23, zvariant_utils@4.2.0
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4465,24 +4465,24 @@ dasp_sample@0.11.0, delegate@0.13.5, dispatch2@0.3.1, dlopen2_derive@0.4.3, dlop
 dpi@0.1.2, enum-assoc@1.4.2, iroh-base@1.7.0, iroh-dns@1.7.0, iroh-metrics-derive@1.0.1,
 iroh-relay@1.7.0, iroh@1.7.0, ironrdp-bulk@0.2.0, ironrdp-egfx-native@0.2.0, ironrdp-rdpei@0.3.1,
 libappindicator-sys@0.10.0, libm@0.2.16, mac-notification-sys@0.6.16, md5@0.8.1,
-n0-error-macros@1.0.3, netlink-packet-core@0.9.0, netlink-proto@0.13.0, netlink-sys@0.9.0,
-netwatch@0.20.3, objc2-app-kit@0.3.2, objc2-audio-toolbox@0.3.2, objc2-core-audio-types@0.3.2,
-objc2-core-audio@0.3.2, objc2-core-foundation@0.3.2, objc2-core-graphics@0.3.2, objc2-encode@4.1.0,
-objc2-exception-helper@0.1.1, objc2-foundation@0.3.2, objc2-quartz-core@0.3.2, objc2-security@0.3.2,
-objc2-service-management@0.3.2, objc2-system-configuration@0.3.2,
-objc2-uniform-type-identifiers@0.3.2, objc2-web-kit@0.3.2, objc2@0.6.5, profiling-procmacros@1.0.18,
-profiling@1.0.18, rcgen@0.14.12, simd_helpers@0.1.1, tauri-plugin-autostart@2.7.0,
-tauri-plugin-dialog@2.9.0, tauri-plugin-fs@2.8.0, tauri-plugin-notification@2.8.1,
-tauri-plugin-opener@2.7.3, tauri-winrt-notification@0.8.1, webview2-com-macros@0.8.1,
-webview2-com-sys@0.39.1, webview2-com@0.39.1, wezterm-bidi@0.2.3, wezterm-cell@0.1.0,
-wezterm-char-props@0.1.3, wezterm-escape-parser@0.1.0, wezterm-surface@0.1.0, wide@0.7.33,
-windows_x86_64_gnu@0.52.6, windows_x86_64_msvc@0.52.6, windows-collections@0.3.2,
-windows-core@0.62.2, windows-future@0.3.2, windows-implement@0.60.2, windows-interface@0.59.3,
-windows-link@0.101.0, windows-link@0.2.1, windows-numerics@0.3.1, windows-registry@0.101.0,
-windows-registry@0.6.1, windows-result@0.101.0, windows-result@0.4.1, windows-strings@0.101.0,
-windows-strings@0.5.1, windows-sys@0.101.0, windows-sys@0.52.0, windows-sys@0.61.2,
-windows-targets@0.52.6, windows-threading@0.2.1, windows-version@0.1.7, windows@0.62.2,
-winscard@0.5.0, zune-inflate@0.2.54
+minisign-verify@0.3.2, n0-error-macros@1.0.3, netlink-packet-core@0.9.0, netlink-proto@0.13.0,
+netlink-sys@0.9.0, netwatch@0.20.3, objc2-app-kit@0.3.2, objc2-audio-toolbox@0.3.2,
+objc2-core-audio-types@0.3.2, objc2-core-audio@0.3.2, objc2-core-foundation@0.3.2,
+objc2-core-graphics@0.3.2, objc2-encode@4.1.0, objc2-exception-helper@0.1.1, objc2-foundation@0.3.2,
+objc2-osa-kit@0.3.2, objc2-quartz-core@0.3.2, objc2-security@0.3.2, objc2-service-management@0.3.2,
+objc2-system-configuration@0.3.2, objc2-uniform-type-identifiers@0.3.2, objc2-web-kit@0.3.2,
+objc2@0.6.5, profiling-procmacros@1.0.18, profiling@1.0.18, rcgen@0.14.12, simd_helpers@0.1.1,
+tauri-plugin-autostart@2.7.0, tauri-plugin-dialog@2.9.0, tauri-plugin-fs@2.8.0,
+tauri-plugin-notification@2.8.1, tauri-plugin-opener@2.7.3, tauri-plugin-updater@2.14.1,
+tauri-winrt-notification@0.8.1, webview2-com-macros@0.8.1, webview2-com-sys@0.39.1,
+webview2-com@0.39.1, wezterm-bidi@0.2.3, wezterm-cell@0.1.0, wezterm-char-props@0.1.3,
+wezterm-escape-parser@0.1.0, wezterm-surface@0.1.0, wide@0.7.33, windows_x86_64_gnu@0.52.6,
+windows_x86_64_msvc@0.52.6, windows-collections@0.3.2, windows-core@0.62.2, windows-future@0.3.2,
+windows-implement@0.60.2, windows-interface@0.59.3, windows-link@0.101.0, windows-link@0.2.1,
+windows-numerics@0.3.1, windows-registry@0.101.0, windows-registry@0.6.1, windows-result@0.101.0,
+windows-result@0.4.1, windows-strings@0.101.0, windows-strings@0.5.1, windows-sys@0.101.0,
+windows-sys@0.52.0, windows-sys@0.61.2, windows-targets@0.52.6, windows-threading@0.2.1,
+windows-version@0.1.7, windows@0.62.2, winscard@0.5.0, zune-inflate@0.2.54
 
 MIT License
 
@@ -5252,8 +5252,8 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for cfg-if@1.0.5, humansize@2.1.3, openssl-probe@0.2.2, socket2@0.6.7,
-stacker@0.1.25
+MIT License (MIT), for cfg-if@1.0.5, filetime@0.2.30, humansize@2.1.3, openssl-probe@0.2.2,
+socket2@0.6.7, stacker@0.1.25
 
 Copyright (c) 2014 Alex Crichton
 
@@ -9231,6 +9231,36 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+MIT License (MIT), for osakit@0.3.1
+
+Copyright (c) 2024 Marat Dulin
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 MIT License (MIT), for p384@0.14.0
 
 Copyright (c) 2020-2021 RustCrypto Developers
@@ -10912,7 +10942,7 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for spin@0.10.1, spin@0.9.9, tracing-core@0.1.37
+MIT License (MIT), for spin@0.10.1, spin@0.9.9, tracing-core@0.1.37, zip@9.9.0
 
 The MIT License (MIT)
 
@@ -11114,6 +11144,36 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+MIT License (MIT), for tar@0.4.47
+
+Copyright (c) The tar-rs Project Contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 MIT License (MIT), for target-features@0.1.6
 
 Copyright 2022 Caleb Zulawski
@@ -11153,7 +11213,7 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for tempfile@3.27.0
+MIT License (MIT), for tempfile@3.27.0, xattr@1.7.0
 
 Copyright (c) 2015 Steven Allen
 
@@ -13776,6 +13836,33 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Star Nest, a shader by Pablo Roman Andrioli: the Star nest background,
+assets/shaders/star-nest.glsl, changed to fit xtermium.
+
+The MIT License (MIT)
+
+Copyright (c) Pablo Roman Andrioli
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Dashboard Icons (https://github.com/homarr-labs/dashboard-icons), Apache License 2.0, whose text is
 in LICENSE: the icon picker's catalogue of names and aliases, ui/lib/dashicons.json. The pictures
 load from its CDN when shown.
@@ -13784,3 +13871,8 @@ load from its CDN when shown.
 
 The built-in colour schemes take their colours from the Dracula, Solarized, Gruvbox, Nord, One Dark,
 Tokyo Night and Catppuccin themes, by their authors.
+
+--------------------------------------------------------------------------------
+
+Liquid Metal, a Shadertoy shader its author gave away (CC0 1.0): the Liquid metal background,
+assets/shaders/liquid-metal.glsl, changed to fit xtermium.

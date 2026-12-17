@@ -2,17 +2,19 @@
 // inside the window if it would spill over an edge. The keyboard goes to its first item; arrow
 // keys, Home and End move; Escape or Tab closes it and gives the keyboard back.
 import type { Attachment } from "svelte/attachments";
+import { keepScroll, leave } from "./motion";
 
 /** Moves a layer floating over everything (a dialog, a menu) to the end of the page while it's
  *  open. Left inside the sidebar, whose stacking it would share (the sidebar isolates its
  *  background), it would paint under the panes. Moving drops the keyboard: it goes back where
- *  it was inside. */
+ *  it was inside. Closed, it fades out on its own (motion.ts `leave`). */
 export function portal(el: HTMLElement) {
   const had = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
   document.body.append(el);
   had?.focus({ preventScroll: true });
+  keepScroll(el);
   // Svelte takes away only the nodes where it put them.
-  return () => el.remove();
+  return () => leave(el);
 }
 
 /** Without `x`, `y` the menu places itself (above its button, say) and only takes the keys. */
@@ -30,6 +32,11 @@ export function menu(close: () => void, x?: number, y?: number): Attachment<HTML
     }
     const items = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled)")];
     el.tabIndex = -1;
+    // Read as a menu, its items numbered: what holds anything else (the colours, a name) stays as it is.
+    if (!el.hasAttribute("role") && !el.querySelector("input, select, textarea")) {
+      el.setAttribute("role", "menu");
+      for (const b of el.querySelectorAll("button:not([role])")) b.setAttribute("role", "menuitem");
+    }
     (items()[0] ?? el).focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
       const all = items();
