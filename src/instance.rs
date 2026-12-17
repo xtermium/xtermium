@@ -1,5 +1,6 @@
 //! One xtermium per data folder (config::dir): two would overwrite each other's sessions and
-//! settings. A second start asks the running one to show its window, then quits. Copies with a
+//! settings. A second start asks the running one to show its window, or to open another (Settings ›
+//! General, wins.rs), then quits. Copies with a
 //! data folder of their own (`XTERMIUM_HOME`: portable installs, tests) run side by side.
 //!
 //! The running one holds `instance.lock` and listens on a local port for "show", which may carry
@@ -69,13 +70,15 @@ pub fn shell_in(dir: &str) -> crate::Session {
 /// opens the shell it asks for.
 pub fn listen(handle: AppHandle) {
     serve(&crate::config::dir(), move |here| {
-        if let Some(w) = handle.get_window("main") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
+        // Settings › General: another start is another window, unless it brings a folder.
+        if here.is_none() && handle.state::<crate::App>().settings.lock().unwrap().start_new_window {
+            let h = handle.clone();
+            tauri::async_runtime::spawn(async move { crate::wins::open(&h).await });
+            return;
         }
+        let label = crate::wins::show(&handle);
         if let Some(dir) = here.filter(|d| Path::new(d).is_dir()) {
-            let _ = handle.emit_to("main", "open-here", shell_in(&dir));
+            let _ = handle.emit_to(&label, "open-here", shell_in(&dir));
         }
     });
 }

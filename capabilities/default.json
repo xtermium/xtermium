@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What xtermium's windows (the main one, and detached tabs' tab-<id>) may call besides xtermium's own commands.",
+  "description": "What xtermium's windows (the first one, more of them, win-<n>, and detached tabs' tab-<id>) may call besides xtermium's own commands.",
   "windows": [
     "main",
+    "win-*",
     "tab-*"
   ],
   "permissions": [

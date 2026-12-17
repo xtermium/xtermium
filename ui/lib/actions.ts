@@ -19,6 +19,7 @@ export const ACTIONS: Action[] = [
   { id: "palette", label: "Command palette", keys: "Ctrl+Shift+P", mac: "Shift+Meta+P" },
   { id: "find", label: "Find a session", keys: "Ctrl+Shift+O", mac: "Shift+Meta+O" },
   { id: "find-text", label: "Find in terminal", keys: "Ctrl+Shift+F", mac: "Meta+F" },
+  { id: "new-window", label: "New window", keys: "Ctrl+Shift+M", mac: "Shift+Meta+N" },
   { id: "new-session", label: "New session", keys: "Ctrl+Shift+N", mac: "Meta+N" },
   { id: "local-shell", label: "Open a local shell", keys: "Ctrl+Shift+T", mac: "Meta+T" },
   { id: "close-tab", label: "Close tab", keys: "Ctrl+Shift+W", mac: "Meta+W" },
@@ -26,6 +27,7 @@ export const ACTIONS: Action[] = [
   { id: "reconnect", label: "Reconnect tab", keys: "Ctrl+Shift+R", mac: "Shift+Meta+R" },
   { id: "duplicate-tab", label: "Duplicate tab", keys: "Ctrl+Shift+D", mac: "Shift+Meta+D" },
   { id: "detach-tab", label: "Move tab to a new window", keys: "" },
+  { id: "pin-tab", label: "Pin or unpin the tab in its pane", keys: "" },
   { id: "next-tab", label: "Next tab", keys: "Ctrl+Tab" },
   { id: "prev-tab", label: "Previous tab", keys: "Ctrl+Shift+Tab" },
   ...tabs,
@@ -128,8 +130,8 @@ export function wheelAction(e: WheelEvent, overrides: Record<string, string>): "
 /** A tab's font zoom `by` points further (0: back to none), within the limits of Ctrl+= and Ctrl+-. */
 export const zoomed = (zoom: number, by: number) => (by ? Math.max(-8, Math.min(24, zoom + by)) : 0);
 
-/** Whether the interface may run here: xtermium's own windows (main.rs: `main`, detached tabs' `tab-<id>`), never framed. */
-export const ownWindow = (label: string, framed: boolean) => !framed && (label === "main" || label.startsWith("tab-"));
+/** Whether the interface may run here: xtermium's own windows (wins.rs: `main`, more of them, `win-<n>`, and detached tabs' `tab-<id>`), never framed. */
+export const ownWindow = (label: string, framed: boolean) => !framed && (label === "main" || /^(win|tab)-/.test(label));
 
 /** An action's chord before any change of yours: its own for macOS or Linux where those differ. */
 export const defaultKeys = (a: Action | undefined, os: Os = OS) => (a ? ((os === "macos" ? a.mac : os === "linux" ? a.linux : undefined) ?? a.keys) : "");

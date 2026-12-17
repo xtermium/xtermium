@@ -23,12 +23,25 @@ enum Ctl {
     Shot(tokio::sync::oneshot::Sender<Option<crate::rdp::Picture>>),
     /// Terminal Co-op: a second place the messages go (None stops it), after a catch-up.
     Share(Option<UnboundedSender<Vec<u8>>>),
+    /// Another window shows it (`attach`): it gets the whole picture.
+    Whole,
     Close,
+}
+
+/// Where the messages go: the window showing the tab, another one's after `attach`.
+type Out = Arc<Mutex<Channel>>;
+
+/// A window gone (the tab moving to another) drops messages until `attach`, which sends all.
+fn tell(out: &Out, m: Vec<u8>) {
+    let _ = out.lock().unwrap().send(InvokeResponseBody::Raw(m));
 }
 
 pub struct VncTab {
     pub session: Session,
     tx: UnboundedSender<Ctl>,
+    out: Out,
+    /// The last status message, for a window that starts showing it.
+    status: Arc<Mutex<Vec<u8>>>,
     /// Where the file panel's SFTP goes: the desktop's host on port 22, as its shared login's
     /// user, and the login's gateway (main.rs `open_rdp`).
     pub sftp: Option<(config::Endpoint, Option<config::Endpoint>)>,
@@ -139,17 +152,31 @@ impl VncTab {
     pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
         let (tx, mut rx) = unbounded_channel();
         let config::Kind::Vnc { host, port, .. } = session.kind.clone() else { unreachable!("not VNC") };
+        let (out, last): (Out, Arc<Mutex<Vec<u8>>>) = (Arc::new(Mutex::new(out)), Default::default());
+        let tab = Self { session, tx, out: out.clone(), status: last.clone(), sftp: None, files: None };
         tauri::async_runtime::spawn(async move {
             let status = |s: &str, closed: bool| {
                 let mut m = vec![MSG_STATUS, closed as u8];
                 m.extend_from_slice(s.as_bytes());
-                let _ = out.send(InvokeResponseBody::Raw(m));
+                *last.lock().unwrap() = m.clone();
+                tell(&out, m);
             };
             status("connecting…", false);
             let r = run(&host, port, gateway.as_ref(), password, &prompt, &out, &mut rx).await;
             status(&r.err().map_or("disconnected".to_string(), |e| format!("{e:#}")), true);
         });
-        Self { session, tx, sftp: None, files: None }
+        tab
+    }
+
+    /// Another window shows the tab from now on, on `out`: it gets the status, then the desktop's
+    /// size and the whole picture if there is one.
+    pub fn attach(&self, out: Channel) {
+        *self.out.lock().unwrap() = out;
+        let status = self.status.lock().unwrap().clone();
+        if !status.is_empty() {
+            tell(&self.out, status);
+        }
+        let _ = self.tx.send(Ctl::Whole);
     }
 
     pub fn input(&self, ev: Input) {
@@ -185,7 +212,7 @@ async fn run(
     gateway: Option<&config::Endpoint>,
     shared: Option<String>,
     prompt: &Prompter,
-    out: &Channel,
+    out: &Out,
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<Ctl>,
 ) -> anyhow::Result<()> {
     use anyhow::Context;
@@ -278,8 +305,8 @@ async fn run(
                             let _ = s.send(m.clone());
                             let _ = s.send(vec![MSG_STATUS, 0]);
                         }
-                        let _ = out.send(InvokeResponseBody::Raw(m));
-                        let _ = out.send(InvokeResponseBody::Raw(vec![MSG_STATUS, 0]));
+                        tell(out, m);
+                        tell(out, vec![MSG_STATUS, 0]);
                         if !first {
                             vnc.input(X11Event::FullRefresh).await?;
                         }
@@ -303,9 +330,7 @@ async fn run(
                     if let Some(s) = &share {
                         let _ = s.send(m.clone());
                     }
-                    if out.send(InvokeResponseBody::Raw(m)).is_err() {
-                        break;
-                    }
+                    tell(out, m);
                 }
                 vnc.input(X11Event::Refresh).await?;
             }
@@ -326,14 +351,14 @@ async fn run(
                 }
                 Some(Ctl::Share(sink)) => {
                     if let (Some(s), Some(scr)) = (&sink, &screen) {
-                        let mut size = vec![MSG_SIZE];
-                        size.extend_from_slice(&(scr.w as u16).to_le_bytes());
-                        size.extend_from_slice(&(scr.h as u16).to_le_bytes());
-                        for m in [size, vec![MSG_STATUS, 0], scr.whole()] {
-                            let _ = s.send(m);
-                        }
+                        catch_up(scr).into_iter().for_each(|m| _ = s.send(m));
                     }
                     share = sink;
+                }
+                Some(Ctl::Whole) => {
+                    if let Some(scr) = &screen {
+                        catch_up(scr).into_iter().for_each(|m| tell(out, m));
+                    }
                 }
                 Some(Ctl::Close) | None => break,
             },
@@ -341,6 +366,14 @@ async fn run(
     }
     let _ = vnc.close().await;
     Ok(())
+}
+
+/// What a place that just started showing the desktop needs: its size, and all of it.
+fn catch_up(scr: &Screen) -> [Vec<u8>; 3] {
+    let mut size = vec![MSG_SIZE];
+    size.extend_from_slice(&(scr.w as u16).to_le_bytes());
+    size.extend_from_slice(&(scr.h as u16).to_le_bytes());
+    [size, vec![MSG_STATUS, 0], scr.whole()]
 }
 
 /// What the desktop holds from us: the pointer (position and buttons, which every pointer event

@@ -7,15 +7,19 @@ use serde::Deserialize;
 use tauri::image::Image;
 use tauri::menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent, Wry};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 const ID: &str = "main";
 
 /// An open tab as the UI sends it: its key there, name, whether it runs in the background, and
 /// its session's icon as a PNG `data:` address.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Task {
     key: u32,
+    /// The tab's id, 0 while it starts.
+    id: u32,
     name: String,
     background: bool,
     icon: String,
@@ -25,6 +29,7 @@ pub struct Task {
 #[derive(Deserialize)]
 pub struct Labels {
     open: String,
+    window: String,
     tasks: String,
     none: String,
     background: String,
@@ -34,7 +39,7 @@ pub struct Labels {
 impl Default for Labels {
     fn default() -> Self {
         let s = |t: &str| t.to_string();
-        Self { open: s("Open"), tasks: s("Tasks"), none: s("No tasks"), background: s("background"), exit: s("Exit") }
+        Self { open: s("Open"), window: s("New window"), tasks: s("Tasks"), none: s("No tasks"), background: s("background"), exit: s("Exit") }
     }
 }
 
@@ -52,18 +57,28 @@ fn png(data_url: &str) -> Option<Image<'static>> {
     Some(Image::new_owned(img.into_raw(), w, h))
 }
 
-fn menu(h: &AppHandle, tasks: &[Task], l: &Labels) -> tauri::Result<Menu<Wry>> {
+/// Each window's open tabs (wins.rs).
+static TASKS: Mutex<BTreeMap<String, Vec<Task>>> = Mutex::new(BTreeMap::new());
+
+/// A window went: so did its part of the list.
+/// ponytail: the menu shows the rest from the next change on, which the tabs it handed over make.
+pub fn forget(label: &str) {
+    TASKS.lock().unwrap().remove(label);
+}
+
+fn menu(h: &AppHandle, tasks: &BTreeMap<String, Vec<Task>>, l: &Labels) -> tauri::Result<Menu<Wry>> {
     let list = Submenu::with_id(h, "tasks", plain(&l.tasks), true)?;
-    if tasks.is_empty() {
+    if tasks.values().all(Vec::is_empty) {
         list.append(&MenuItem::with_id(h, "none", plain(&l.none), false, None::<&str>)?)?;
     }
-    for t in tasks {
+    for (window, t) in tasks.iter().flat_map(|(w, l)| l.iter().map(move |t| (w, t))) {
         let name = if t.background { format!("{} ({})", t.name, l.background) } else { t.name.clone() };
-        list.append(&IconMenuItem::with_id(h, format!("task:{}", t.key), plain(&name), true, png(&t.icon), None::<&str>)?)?;
+        list.append(&IconMenuItem::with_id(h, format!("task:{window}:{}", t.key), plain(&name), true, png(&t.icon), None::<&str>)?)?;
     }
     let open = MenuItem::with_id(h, "open", plain(&l.open), true, None::<&str>)?;
+    let window = MenuItem::with_id(h, "window", plain(&l.window), true, None::<&str>)?;
     let exit = MenuItem::with_id(h, "exit", plain(&l.exit), true, None::<&str>)?;
-    Menu::with_items(h, &[&open, &list, &PredefinedMenuItem::separator(h)?, &exit])
+    Menu::with_items(h, &[&open, &window, &list, &PredefinedMenuItem::separator(h)?, &exit])
 }
 
 /// The mark has no tile behind it, so each OS theme needs its own: white diamonds vanish on a
@@ -136,7 +151,7 @@ fn light(h: &AppHandle) -> bool {
 
 /// Gives one window the app's icon. Windows has no large icon set for our windows, so its taskbar
 /// shows this one too.
-pub fn window_icon(w: &tauri::WebviewWindow, h: &AppHandle) {
+pub fn window_icon(w: &tauri::Window, h: &AppHandle) {
     if let Some(icon) = icon(h, WINDOW_ICON) {
         let _ = w.set_icon(icon);
     }
@@ -151,7 +166,7 @@ pub fn show_theme(h: &AppHandle) {
         let scale = h.get_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
         let _ = t.set_icon(icon(h, (TRAY_ICON * scale).round() as u32));
     }
-    for w in h.webview_windows().values() {
+    for w in h.windows().values() {
         window_icon(w, h);
     }
 }
@@ -189,35 +204,32 @@ fn follow_theme(h: &AppHandle) {
 #[cfg(not(windows))]
 fn follow_theme(_: &AppHandle) {}
 
-/// Brings the window back and gives it the keyboard.
-fn open(h: &AppHandle) {
-    if let Some(w) = h.get_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-}
-
-/// Makes the tray icon, and has closing the window hide it while Keep running is on.
+/// Makes the tray icon.
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     let h = app.handle();
     let mut tray = TrayIconBuilder::with_id(ID)
         .tooltip("xtermium")
-        .menu(&menu(h, &[], &Labels::default())?)
+        .menu(&menu(h, &BTreeMap::new(), &Labels::default())?)
         .show_menu_on_left_click(false)
         .on_menu_event(|h, e| match e.id().as_ref() {
-            "open" => open(h),
+            "open" => drop(crate::wins::show(h)),
+            "window" => {
+                let h = h.clone();
+                tauri::async_runtime::spawn(async move { crate::wins::open(&h).await });
+            }
             "exit" => h.exit(0),
             id => {
-                if let Some(key) = id.strip_prefix("task:").and_then(|k| k.parse::<u32>().ok()) {
-                    open(h);
-                    let _ = h.emit_to("main", "tray-show", key);
+                if let Some((window, key)) = id.strip_prefix("task:").and_then(|k| k.rsplit_once(':'))
+                    && let Ok(key) = key.parse::<u32>()
+                {
+                    crate::wins::raise(h, window);
+                    let _ = h.emit_to(window, "tray-show", key);
                 }
             }
         })
         .on_tray_icon_event(|t, e| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
-                open(t.app_handle());
+                crate::wins::show(t.app_handle());
             }
         });
     if let Some(icon) = icon(h, TRAY_ICON as u32) {
@@ -226,24 +238,12 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     tray.build(app)?;
     show_theme(h);
     follow_theme(h);
+    #[cfg(not(windows))]
     if let Some(w) = app.get_window("main") {
         let h = h.clone();
         w.on_window_event(move |e| {
-            #[cfg(not(windows))]
-            if let WindowEvent::ThemeChanged(_) = e {
+            if let tauri::WindowEvent::ThemeChanged(_) = e {
                 show_theme(&h);
-            }
-            if let WindowEvent::CloseRequested { api, .. } = e
-                && h.state::<App>().settings.lock().unwrap().keep_running
-            {
-                api.prevent_close();
-                if let Some(w) = h.get_window("main") {
-                    let _ = w.hide();
-                }
-            }
-            // Closed for good: detached tabs' windows don't keep xtermium running.
-            if let WindowEvent::Destroyed = e {
-                h.exit(0);
             }
         });
     }
@@ -260,7 +260,13 @@ pub fn apply(h: &AppHandle, keep_running: bool) {
 
 /// The open tabs changed (or the language): the menu follows.
 #[tauri::command]
-pub fn tray_tasks(h: AppHandle, tasks: Vec<Task>, labels: Labels) -> Result<(), String> {
+pub fn tray_tasks(h: AppHandle, window: tauri::Window, tasks: Vec<Task>, labels: Labels) -> Result<(), String> {
+    crate::wins::holds(window.label(), tasks.iter().map(|t| t.id).filter(|&id| id != 0).collect());
+    let tasks = {
+        let mut all = TASKS.lock().unwrap();
+        all.insert(window.label().into(), tasks);
+        all.clone()
+    };
     let Some(t) = h.tray_by_id(ID) else { return Ok(()) };
     t.set_menu(Some(menu(&h, &tasks, &labels).map_err(|e| e.to_string())?)).map_err(|e| e.to_string())
 }

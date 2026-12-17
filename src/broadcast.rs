@@ -23,11 +23,6 @@ pub fn joins(kind: &Kind) -> bool {
     !matches!(kind, Kind::Browser { .. })
 }
 
-/// Broadcast is on and tab `id` is ticked.
-fn ticked(app: &App, id: u32) -> bool {
-    app.broadcast.lock().unwrap().contains(&id)
-}
-
 fn kind(t: &Tab) -> &Kind {
     match t {
         Tab::Term(t) => &t.session.kind,
@@ -41,9 +36,11 @@ static MODS: Mutex<KeyModifiers> = Mutex::new(KeyModifiers::NONE);
 
 /// Passes what was typed in tab `src` (already typed there) on to every other ticked tab.
 pub fn share(app: &App, handle: &AppHandle, tabs: &HashMap<u32, Tab>, src: u32, typed: Typing) {
-    if !tabs.get(&src).is_some_and(|t| joins(kind(t))) || !ticked(app, src) {
+    if !tabs.get(&src).is_some_and(|t| joins(kind(t))) {
         return;
     }
+    // The ticked tabs of the window it was typed in; none: broadcast is off there, or it isn't ticked.
+    let Some(ticked) = app.broadcast.lock().unwrap().values().find(|s| s.contains(&src)).cloned() else { return };
     let (keys, desk): (Vec<Typed>, Vec<Input>) = match typed {
         Typing::Term(evs) => (evs.to_vec(), evs.iter().flat_map(to_desktop).collect()),
         Typing::Desktop(ev @ (Input::Key { .. } | Input::Text { .. })) => {
@@ -57,7 +54,7 @@ pub fn share(app: &App, handle: &AppHandle, tabs: &HashMap<u32, Tab>, src: u32, 
         Typing::Desktop(_) => return,
     };
     for (&id, t) in tabs {
-        if id == src || !joins(kind(t)) || !ticked(app, id) {
+        if id == src || !joins(kind(t)) || !ticked.contains(&id) {
             continue;
         }
         match t {
@@ -68,7 +65,7 @@ pub fn share(app: &App, handle: &AppHandle, tabs: &HashMap<u32, Tab>, src: u32, 
         }
     }
     if !desk.is_empty() {
-        for id in crate::web::consoles().into_iter().filter(|&id| id != src && ticked(app, id)) {
+        for id in crate::web::consoles().into_iter().filter(|&id| id != src && ticked.contains(&id)) {
             let _ = crate::web::console_input(handle, id, &desk);
         }
     }

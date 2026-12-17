@@ -96,13 +96,13 @@
     align-items: center;
     color: var(--bar-ink);
   }
-  /* The mark, the panels' gap in from the window's edge, over the activity bar below (which holds
+  /* The mark, the panels' gap (`--rim`) in from the window's edge, over the activity bar below (which holds
      the main window's tools). */
   .start {
     display: flex;
     align-items: center;
     gap: 3px;
-    padding-inline-start: var(--panel-gap);
+    padding-inline-start: var(--rim);
   }
   /* macOS's own buttons sit on the left, whichever way the text runs. */
   .mac .start {
