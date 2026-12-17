@@ -72,6 +72,7 @@ wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8
 wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["simple_tempdir"] }
 russh-sftp = "4"
 smb2 = "0.44"
+tauri-plugin-updater = "2"
 
 # A website tab's WebView2 says when it gets the keyboard and which keys it got (web.rs), both
 # already in the build via wry; the lock asks Windows Hello and the time since the last input.
