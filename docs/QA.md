@@ -163,6 +163,18 @@ key being OpenSSH's software one (`sk-dummy.so`). Still to see:
 - The trust prompt for a BMC's certificate: Enter trusts, and the fingerprint is set in the
   mono (seen with an SSH host key and an RDP server's key).
 
+## Windows of its own, look and updates
+
+Seen working on Windows 11 over the webview's DevTools. Still to see:
+
+- Several windows on macOS and Linux, and with a Terminal Co-op ring running.
+- Corner radius and Spacing at 0 and 21 on macOS and Linux (the system's own window corners).
+- xtermium updating itself: check, download and signature were seen working against a local server,
+  with good, changed and mislabelled files. Putting the new version in place hasn't been run on any
+  system: the Windows setup and MSI, the macOS app, the AppImage.
+- The package manager's command in Settings › About on a Scoop, Chocolatey, Homebrew and AUR copy
+  (the detection is unit-tested only).
+
 ## Automation
 
 - `run … --until` and `--wait` in an SSH tab right after `clear` (checked in a local cmd.exe

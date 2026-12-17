@@ -2,7 +2,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { keysOf, shown } from "./actions";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type EventCallback } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { memberColor } from "./coop";
 import { COLORS, KIND_COLOR, KIND_ICON, OWNER_COLOR, system, type Background, type CoopClick, type CoopControl, type CoopCursor, type CoopEvent, type CoopSelection, type CoopRemote, type CoopRing, type Session, type Scheme, type Settings, type Store, type WorkspaceInfo, type Workspaces } from "./api";
 import type { TabGroup } from "./groups";
@@ -87,6 +88,18 @@ function takeCoop(p: CoopEvent) {
   Object.assign(app.coop, Object.fromEntries(Object.entries(next).filter(([k]) => !same(k as keyof typeof next))));
 }
 
+/** Listens for what the backend sends to this window alone (`listen` hears what's sent to any). */
+export const mine = <T>(event: string, run: EventCallback<T>) => getCurrentWebview().listen<T>(event, run);
+
+/** The window xtermium started with: it reopens the tabs, starts the tunnels and syncs at the start. */
+export const first = getCurrentWebview().label === "main";
+/** xtermium's windows with tabs (src/wins.rs): how many show, and whether this one leads: it does
+ *  what must be done once, like opening the tabs a ring shares. */
+export const wins = $state({ shown: 1, leads: first });
+const takeWins = (w: { lead: string; shown: number }) => Object.assign(wins, { shown: w.shown, leads: w.lead === getCurrentWebview().label });
+listen<{ lead: string; shown: number }>("windows", ({ payload }) => takeWins(payload));
+invoke<{ lead: string; shown: number }>("windows_state").then(takeWins).catch(() => {});
+
 /** Everyone in the ring hears who drives a shared desktop, as it changes: a toast on each window, so
  *  nobody wonders why their clicks do nothing, or whose pointer that is. The desktop's own banner
  *  (Rdp.svelte) says the standing state. */
@@ -140,6 +153,7 @@ listen<CoopEvent>("coop", ({ payload: p }) => {
   const was = app.coop.ring;
   const [control, wants] = [app.coop.control, app.coop.wants];
   takeCoop(p);
+  if (!wins.leads) return; // said once, not by each window
   sayControl(control, wants);
   sayPeople(was);
   // Said once, as the ring goes; later events that still carry the reason don't repeat it. The backend's
@@ -185,8 +199,8 @@ function filled(s: Store): Store {
   return s;
 }
 
-// Automation (Settings > MCP) saved or deleted a session: show the sessions as stored.
-listen<Store>("store", ({ payload: s }) => (app.store = filled(s)));
+// Another window or automation (Settings > MCP) changed the sessions: show them as stored.
+mine<Store>("store", ({ payload: s }) => (app.store = filled(s)));
 
 /** The colour a ring member wears everywhere, the same on every computer (coop.ts `memberColor`). */
 export const coopColor = (id: string) => {
@@ -226,8 +240,8 @@ export function useWorkspaces(w: Workspaces) {
 }
 /** The note of the last workspace switch (`useWorkspaces`). */
 let switchNote = 0;
-// Automation switched workspaces.
-listen<Workspaces>("workspaces", ({ payload }) => useWorkspaces(payload));
+// Another window or automation switched workspaces: every window shows the one in use.
+mine<Workspaces>("workspaces", ({ payload }) => useWorkspaces(payload));
 
 /** Switches, adds, renames, deletes, clones or syncs workspaces (src/main.rs `workspace`). */
 export async function workspaceOp(
@@ -462,7 +476,7 @@ export async function boot() {
   lock.locked = b.lock;
   loadLock().catch(() => {});
   if (!b.locked) {
-    syncNow();
+    if (first) syncNow();
     // Whether Pro is still on, before anything shows it: `sync_pro` is only what the server said last time.
     loadAccount();
   }

@@ -26,14 +26,22 @@
   --phi: 1.618;
   /* dense text: body copy, rows, labels */
   --dense: 1.4;
+  /* Corners: the panels' (Settings › Appearance › Corner radius), and the smaller ones of menus and
+     controls, which keep their proportion to it: 8, 5 and 3 as it comes, all square at 0. */
   --r-window: 8px;
-  --r-menu: 5px;
-  --r-control: 3px;
+  --r-menu: calc(var(--r-window) * 5 / 8);
+  --r-control: calc(var(--r-window) * 3 / 8);
   /* the small gap: between panes, and inside rows and forms */
   --gap: 5px;
   /* between the window's main sections (the activity bar, the sidebar, the tabs, the file panel)
-     and round them at the window's edges: as far as the title bar's field stands from them */
+     and round them at the window's edges (Settings › Appearance › Spacing): as far as the title bar's
+     field stands from them */
   --panel-gap: 8px;
+  /* what panels that meet (a gap of 0) lap over each other, so two borders make one line */
+  --seam: 0px;
+  /* the room round what sits on the window without a panel (the activity bar, the mark): the gap, but
+     never so little that icons touch the edge */
+  --rim: max(3px, var(--panel-gap));
   /* interface icons: in controls and rows, and the smaller one in a search field */
   --icon: 18px;
   --icon-s: 16px;
@@ -41,9 +49,9 @@
   --control: 26px;
   --bar: 34px;
   /* The window's own title bar (TitleBar.svelte); the page, dialogs and the lock start under it.
-     Its controls (`--control`) get 8px of air above and below, the panels' gap (`--panel-gap`),
-     so the field stands as far from the panels under it as they stand from each other. */
-  --titlebar: calc(var(--control) + 2 * var(--panel-gap));
+     Its controls (`--control`) get the panels' gap above and below, 8px, so the field stands as
+     far from the panels under it as they stand from each other; a wider gap doesn't make it taller. */
+  --titlebar: calc(var(--control) + 2 * min(8px, var(--rim)));
   --t-s: 11.5px;
   --t: 13px;
   --t-l: 14.5px;
@@ -132,6 +140,10 @@
   --broadcast: var(--gold);
   /* the logo's three large tiles; its small tile is always the brand amber */
   --mark: #f2f2f2;
+}
+
+:root[data-merged] {
+  --seam: 1px;
 }
 
 :root[data-theme="light"] {
@@ -303,6 +315,7 @@ input[type="number"],
 input[type="password"],
 input[type="search"],
 input[type="email"],
+input[type="url"],
 input:not([type]),
 textarea,
 select {
@@ -314,6 +327,7 @@ select {
   outline: none;
   user-select: text;
   -webkit-user-select: text;
+  transition: border-color var(--move) var(--ease-out);
 }
 
 input:focus,
@@ -414,10 +428,25 @@ button {
   font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
+  /* What the pointer is on lights up nearly at once, and what it leaves lets go softly. */
+  transition:
+    background-color var(--move) var(--ease-out),
+    border-color var(--move) var(--ease-out),
+    color var(--move) var(--ease-out),
+    opacity var(--move) var(--ease-out);
 }
 
 button:hover:not(:disabled) {
   background: var(--hover);
+  transition-duration: 0.04s;
+}
+/* pressed: its icon gives a little, and comes back */
+button > .icon {
+  transition: scale var(--move) var(--ease-out);
+}
+button:active:not(:disabled) > .icon {
+  scale: 0.86;
+  transition-duration: 0.04s;
 }
 
 button:disabled {
@@ -487,6 +516,10 @@ button.primary:hover:not(:disabled) {
 }
 
 /* The main button of a question whose yes ends or deletes something. */
+/* Amber on amber can't be seen. */
+button.primary .icon.spin {
+  color: inherit;
+}
 button.primary.danger {
   background: var(--error);
   color: var(--error-ink);
@@ -605,6 +638,15 @@ input[type="range"]:disabled::-webkit-slider-thumb {
   background: var(--weak);
 }
 
+/* a slider gives way before its value's words do */
+.row > input[type="range"] {
+  flex: 0 1 200px;
+  min-width: 55px;
+}
+.row:has(> input[type="range"]) {
+  white-space: nowrap;
+}
+
 label.check {
   display: inline-flex;
   align-items: center;
@@ -696,8 +738,8 @@ h3 {
 }
 
 /* a label beside a column of things (or a box of text) reads with its first line, not its middle */
-.form > :is(.col, .picture, textarea, .wrap),
-.form > span:has(+ :is(.col, .picture, textarea, .wrap)) {
+.form > :is(.col, .picture, .ciphers, textarea, .wrap),
+.form > span:has(+ :is(.col, .picture, .ciphers, textarea, .wrap)) {
   align-self: first baseline;
 }
 
@@ -721,6 +763,16 @@ h3 {
   background: transparent;
 }
 
+/* Settings › Appearance › Scroll bars, off (api.ts `seeThrough`): everything scrolls on without one */
+:root[data-bars="off"] ::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+:root[data-bars="off"] ::-webkit-scrollbar-thumb {
+  background: none;
+}
+
 .menu {
   position: fixed;
   z-index: 50;
@@ -733,6 +785,9 @@ h3 {
   border: 1px solid var(--line);
   border-radius: var(--r-menu);
   box-shadow: var(--shadow-menu);
+  /* there at once for the pointer and the keys, its last few pixels and its ink a blink later */
+  --from: -3px;
+  animation: float-in var(--quick) var(--ease-out);
 }
 
 /* Code, keys and ASCII art run left to right in any interface language. */
@@ -809,6 +864,22 @@ kbd {
   line-height: var(--phi);
   white-space: pre-line;
   pointer-events: none;
+  animation: fade-in var(--quick) var(--ease-out);
+}
+
+/* A section that opens (`<details>`) unrolls, where the engine can animate to its own height. */
+:root {
+  interpolate-size: allow-keywords;
+}
+details::details-content {
+  block-size: 0;
+  overflow: clip;
+  transition:
+    block-size var(--glide) var(--ease-out),
+    content-visibility var(--glide) allow-discrete;
+}
+details[open]::details-content {
+  block-size: auto;
 }
 .tooltip kbd {
   flex: none;
@@ -866,14 +937,32 @@ input[type="color"] {
   background: none;
 }
 
+/* Drawn here: with `accent-color` alone the webview paints it a flat grey, however full it is.
+   One without a value yet breathes instead. */
 progress {
-  accent-color: var(--gold-fill);
-  height: 4px;
+  appearance: none;
+  height: 3px;
+  border: 0;
+  border-radius: min(2px, var(--r-control));
+  background: var(--line);
+  overflow: hidden;
+}
+progress::-webkit-progress-bar {
+  background: none;
+}
+progress::-webkit-progress-value {
+  background: var(--gold-fill);
+  transition: inline-size 0.12s linear;
+}
+progress:indeterminate {
+  background: var(--gold-fill);
+  animation: a-pulse 1.4s ease-in-out infinite;
 }
 
 /* What floats over the work arrives: it fades in from a few pixels short of where it hangs
-   (`--from`: below by default, negative for things hanging from the top). Menus don't; they
-   follow the pointer and the keyboard, and any delay there reads as lag. */
+   (`--from`: below by default, negative for things hanging from the top), and fades away when it
+   goes (motion.ts `leave`). Menus are quicker: they follow the pointer and the keyboard, and
+   take both from their first frame. */
 @keyframes float-in {
   from {
     opacity: 0;
@@ -893,6 +982,37 @@ progress {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+/* the same, asked for in Settings › Appearance */
+:root[data-still] * {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+:root[data-still] *::before,
+:root[data-still] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* The system asks for more contrast: lines and secondary text step forward, and the focus shows
+   twice as thick. */
+@media (prefers-contrast: more) {
+  :root {
+    --line: #6e6e7a;
+    --field-line: #8e8e99;
+    --weak: #c9c9d1;
+  }
+  :root[data-theme="light"] {
+    --line: #6e6e76;
+    --field-line: #55555c;
+    --weak: #3a3a40;
+  }
+  :focus-visible {
+    outline-width: 2px;
+    outline-offset: -2px;
   }
 }
 
@@ -980,6 +1100,9 @@ progress {
   .outline::after {
     animation: none !important;
   }
+}
+:root[data-still] .outline::after {
+  animation: none !important;
 }
 .outline[data-outline="off"]::after {
   display: none;

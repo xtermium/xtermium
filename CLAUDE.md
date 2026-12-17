@@ -9,7 +9,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
 
 - **Backend owns all state and connections** (`src/main.rs`: `App` in Tauri state, every
   `#[tauri::command]`, registered in `generate_handler!`). The UI calls commands and listens to
-  events (`emit_to("main", …)`; `emit` reaches every window). Commands that create windows must be
+  events (`emit` reaches every window, and so does `emit_to` for a page that uses plain `listen`;
+  what one window alone must do goes by `emit_to(label, …)` and is heard with state.svelte.ts `mine`). Commands that create windows must be
   `async` (a sync one deadlocks on Windows). Background connection tasks ask the UI for
   passwords and confirmations through `src/prompt.rs`.
 - **Terminal tabs** (`src/term.rs`): wezterm-term VT engine; `Inner::frame()` diffs the visible rows
@@ -41,7 +42,16 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   buttons call the window API (`capabilities/default.json`), and its centre (App.svelte `.where`)
   names the focused tab and opens the palette, empty while locked. The page, dialogs and the lock start
   under it (`--titlebar` in app.css, 0 in full screen).
-- **Tabs moving between windows**: a terminal or RDP tab's output channel can be swapped
+- **Several windows** (`src/wins.rs`, whose top says the rules): `main`, then `win-2`, `win-3`…
+  ("New window", `window_new`) run the same App.svelte, each with its own tabs, over one `App`.
+  Settings, sessions and the workspace in use are every window's: the one that changes them stores them
+  and `wins::tell_others` has the rest show them. The leading window (`wins.leads`) does what is
+  done once (a ring's tabs, notes), `wins::front` is where new tabs go, and what a window says of
+  its own tabs (`set_broadcast`, `save_tabs`, `tray_tasks`) is kept by its label. Closing one hands
+  its tabs to another (`give-tabs`, `tabs_give`, `take-tabs`), so nothing in it ends; `main` is only ever
+  hidden. Look windows up with `get_window`/`windows`: Tauri leaves one with a website's view in it
+  out of the `webview_window` ones.
+- **Tabs moving between windows**: a terminal, RDP or VNC tab's output channel can be swapped
   (`Tab::attach`, command `tab_attach`), so `detach_tab` opens a window `tab-<id>`
   (`ui/lib/Detached.svelte`, chosen in `ui/main.ts` by `window.__DETACHED__`) that attaches to the
   running backend tab. Views take an `attach` prop and have `release()` so unmounting doesn't end
@@ -72,7 +82,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   them unchanged to the channel `Terminal.svelte` / `Rdp.svelte` already decode; viewers' input goes
   through the owner's own key and mouse paths, never broadcast, and stops while xtermium is locked),
   **cloud sync** (`src/sync.rs`, end-to-end encrypted), **tray / keep running** (`src/tray.rs`),
-  **one instance per data folder** (`src/instance.rs`; a second start passes on `--open-here
+  **one instance per data folder** (`src/instance.rs`; a second start shows the window, or opens
+  another with `start_new_window`, and passes on `--open-here
   <folder>` from File Explorer's "Open in xtermium", `src/explorer.rs`, HKCU registry, Windows),
   importers (`src/formats/`), **AI agent sessions' MCP servers and skills** (`src/agent_mcp.rs`:
   read from each tool's own config, turned off per session), **Settings › SSH keys**
@@ -85,6 +96,16 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   (`XTERMIUM_BUILD`, stamped by release.yml) with the GitHub release check, the troubleshooting
   bundle, `custom.css` in the data folder (the UI applies it; a changed one is kept only on a yes
   within 30 s), and the native picker for background files.
+- **Updating itself** (`src/updater.rs`, Tauri's updater plugin): only a copy put there by our own
+  installer, the macOS app and the AppImage; `found_by` tells those from a package manager's copy, which gets
+  that manager's command, and a portable one, which gets the download. Off while `pubkey` in
+  tauri.conf.json is empty. nightly.yml and release.yml sign with the secret
+  `TAURI_SIGNING_PRIVATE_KEY` when there is one (`scripts/signed.json`; the bundler refuses to sign
+  while `pubkey` is empty, so the key goes in the config first) and publish the `latest.json`
+  installed copies read (`scripts/updater.mjs` for nightlies). A debug build takes another key and
+  address from `XTERMIUM_UPDATE_KEY` and `XTERMIUM_UPDATE_URL`.
+- **The sound backgrounds hear** (`src/sound.rs`) is listened to only while some window says it needs
+  it: `sound_listen` is a lease of 5 s, renewed by a page that is really drawing.
 - **Sync commands run on the main thread.** One that may read the clipboard (`term_key`,
   `term_mouse`) is `async`: on X11 a read waits for the clipboard's owner, and when that's our own
   page the answer needs the main loop (a 3 s freeze, then an empty paste).
@@ -182,9 +203,19 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   for what is read character by character: code, commands, `kbd`, fingerprints, passcodes.
   Rounded floating panels on a darker window, icon-only tool buttons with tooltips. Only layers
   floating over the work cast a shadow, from `--shadow-float/-menu/-dialog`, and they arrive with
-  `float-in` (menus excepted; app.css). Svelte transitions don't obey app.css's reduced-motion
-  rule: give them `duration: 0` when it's on. Menus end
+  `float-in` (app.css) and go through `leave` (`ui/lib/motion.ts`, which also glides things in a row
+  to their new places). What leaves stays on the page for a moment, `data-leaving` and inert: look for
+  open layers with its `DIALOG` and `MENU`. Svelte transitions don't obey app.css's reduced-motion
+  rule: give them `duration: 0` when `still()`. Menus end
   with their destructive item (`.danger`); `.sep` starts a group. Reuse tokens; no big padding.
+- The corners and the room between panels are the person's (Settings › Appearance: Corner radius,
+  Spacing, 0 to 21): `shape()` in `ui/lib/api.ts` sets `--r-window` and `--panel-gap`, the other radii
+  follow by `calc`, and at 0 room panels share one hairline (`data-merged`, `--seam`). So no raw radius or
+  panel gap anywhere, and look at a layout change at 0 and 21 too.
+- One tab can be pinned to its place (App.svelte `pin`): it stays put through every layout and keeps the
+  focus; `besidePin` and `homeward` do it.
+- Form fields get their names for screen readers from the label beside them (`ui/lib/names.ts`,
+  attached by Modal); a field outside a dialog needs its own `aria-label`.
 - Icons are Boxicons SVGs in `assets/icons` via `Icon.svelte`; session/folder icons go through
   `SessionIcon.svelte` and only those animate on hover (`.session-icon .a-*` in app.css).
 - Menus: `.menu` + `{@attach menu(close, x, y)}` (keyboard-driven, kept on screen); items without
@@ -229,8 +260,13 @@ saved session that reaches the same host and port, and the question to the perso
 (`agent_guard::ACTING`, with words in api.ts `AGENT_DOES`), says what it works on in
 `World::targets` if that's neither a tab nor xtermium's own data, and what the activity log may
 keep of it in `agent_log::summary`: never anything that may hold a password
-(`every_tool_is_classified` and `secrets_are_not_recorded` fail otherwise). UI-side actions are done by
-emitting an event to the main window (`automation-open`, `automation-detach`, `automation-layout`).
+(`every_tool_is_classified` and `secrets_are_not_recorded` fail otherwise). "Always allow" keeps a `Grant`
+for that tool on that target, for exactly what was asked or for anything the tool can do, whichever
+assistant asks next (Settings › Permissions, this device only). Every acting call on a tab also emits `agent-acts`, which
+`AgentHand.svelte` and `agents.svelte.ts` show as a hand, what is typed and a mark on the tab; a new tool that
+acts on one says so through `Shown`. Tools work on the tabs of every window (`tabs` names the window when there are several, `open`
+takes one). UI-side actions are done by emitting an event to the front window (`automation-open`,
+`automation-layout`) or to all, for the one with the tab (`automation-detach`, `automation-focus`).
 Every assistant session pays for the tool list and for each answer: keep descriptions short (the
 `tools_stay_small` test holds the list's size) and answers lean (`lean`, `shown`).
 

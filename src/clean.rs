@@ -359,6 +359,8 @@ impl Settings {
         self.line_height = finite(self.line_height, 0.8, 2.0, d.line_height);
         self.scrollback = self.scrollback.clamp(100, 200_000);
         self.pane_padding = self.pane_padding.min(48);
+        self.corner_radius = self.corner_radius.min(21);
+        self.panel_spacing = self.panel_spacing.min(21);
         self.highlights.retain(|h| h.color.len() == 7 && h.color.starts_with('#') && h.color[1..].chars().all(|c| c.is_ascii_hexdigit()));
         for h in &mut self.highlights {
             h.pattern = text(&h.pattern).chars().take(300).collect();
@@ -375,6 +377,10 @@ impl Settings {
             if !crate::settings::FITS.contains(&b.fit.as_str()) {
                 b.fit = crate::settings::FITS[0].into();
             }
+        }
+        let sound = &mut self.background_sound;
+        for much in [&mut sound.rush, &mut sound.zoom, &mut sound.glow, &mut sound.speed] {
+            *much = finite(*much, 0.0, 2.0, 1.0);
         }
         self.shell = text(&self.shell);
         self.start_shell = text(&self.start_shell);
@@ -604,6 +610,16 @@ mod tests {
         let mut st = Settings { guide_done: vec!["shell".into(), "shell".into(), "<b>".into()], ..Settings::default() };
         st.sanitize();
         assert_eq!(st.guide_done, ["shell"]);
+    }
+
+    #[test]
+    fn the_sounds_effects_stay_in_bounds() {
+        let mut s = Settings::default();
+        let sound = &mut s.background_sound;
+        (sound.rush, sound.zoom, sound.glow, sound.speed) = (9.0, -1.0, f32::NAN, 0.5);
+        s.sanitize();
+        let sound = &s.background_sound;
+        assert_eq!((sound.rush, sound.zoom, sound.glow, sound.speed), (2.0, 0.0, 1.0, 0.5));
     }
 
     /// The broadcast outline's colour is a picked one, or "" for the accent. Anything else follows
