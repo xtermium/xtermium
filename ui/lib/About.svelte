@@ -4,10 +4,11 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { GITHUB, HOMEPAGE, human, openUrl, type Update } from "./api";
-  import Logo from "./Logo.svelte";
   import Icon from "./Icon.svelte";
+  import Logo from "./Logo.svelte";
   import { app, copyText } from "./state.svelte";
-  // Settings › About: the version, build and kind of build, and the latest release on GitHub.
+  // Settings › About: one panel, framed as a pane is, with the version, the update check, and links
+  // to what's useful around xtermium.
 
   // A nightly build (main as it stood that night) also names its commit, and is checked against
   // the latest nightly instead (src/support.rs).
@@ -42,6 +43,16 @@
 
   // The licences of the code xtermium is built from, in the system's viewer for text.
   let noticesError = $state("");
+  /** What changed: the nightly's notes on a nightly build, every release's otherwise. */
+  const changelog = $derived(about?.kind === "nightly" ? `${GITHUB}/releases/tag/nightly` : `${GITHUB}/releases`);
+  /** Places worth a click, then the legal ones. */
+  const LINKS = $derived([
+    [_("Changelog"), "history", changelog],
+    [_("Documentation"), "file", `${GITHUB}/wiki`],
+    [_("Report a problem"), "error", `${GITHUB}/issues`],
+    [_("Status"), "radio-circle-marked", "https://status.xtermium.com"],
+    [_("Website"), "world", HOMEPAGE],
+  ] as const);
   function notices() {
     noticesError = "";
     invoke("open_notices").catch((e) => (noticesError = String(e)));
@@ -54,99 +65,132 @@
     {_("version {version}", { version: app.version })}
     {#if about}<span class="weak">{about.build ? _("build {build}", { build: about.build }) : ""} ({KINDS[about.kind]}{about.commit ? ` ${about.commit}` : ""})</span>{/if}
   </div>
-  <em>{_("co-created with Claude by Sotirios Roussis")}</em>
-  <div class="weak">{_("Logo, logo animations, colours and design system by")} <button class="link" onclick={() => openUrl("https://github.com/dehawk202")}>dehawk</button></div>
-  <div class="row">
-    <button onclick={() => openUrl(HOMEPAGE)}><Icon name="world" />xtermium.com</button>
-    <button onclick={() => openUrl(GITHUB)}><Icon name="github" />GitHub</button>
-  </div>
 
   <div class="update">
     {#if update.latest?.newer}
       {@const u = update.latest}
-      <strong>{_("xtermium {version} is out.", { version: u.version })}</strong>
-      {#if u.keeper.by === "manager"}
-        {@const k = u.keeper}
-        <p class="weak">{_("{name} keeps xtermium up to date here. Update it there:", { name: k.name })}</p>
-        <div class="row"><code>{k.command}</code><button onclick={() => copyText(k.command)}><Icon name="copy" />{_("Copy")}</button></div>
-        <button class="link quiet" onclick={() => openUrl(u.page)}>{_("What's new")}</button>
-      {:else if u.keeper.by === "own"}
-        <div class="row">
-          {#if own.stage === "ready"}
-            <button class="primary" onclick={install}><Icon name="refresh" />{_("Restart to update")}</button>
-          {:else}
-            <button class="primary" disabled={!!own.stage} onclick={download}><Icon name={own.stage ? "loader-alt" : "download"} spin={!!own.stage} />{own.stage === "installing" ? _("Updating…") : own.stage ? _("Downloading…") : _("Update now")}</button>
+      <div class="say">
+        <strong>{_("xtermium {version} is out.", { version: u.version })}</strong>
+        {#if u.keeper.by === "manager"}
+          <span class="weak">{_("{name} keeps xtermium up to date here. Update it there:", { name: u.keeper.name })}</span>
+          <div class="row"><code>{u.keeper.command}</code><button class="flat icon-only" title={_("Copy")} aria-label={_("Copy")} onclick={() => u.keeper.by === "manager" && copyText(u.keeper.command)}><Icon name="copy" /></button></div>
+        {:else if u.keeper.by === "own"}
+          <span class="weak">{_("Only a download signed by xtermium runs. Restarting ends open sessions; what you saved stays.")}</span>
+          {#if own.stage === "loading"}
+            <progress aria-label={_("Downloading…")} max={own.total || undefined} value={own.total ? own.done : undefined}></progress>
+            <span class="weak">{own.total ? _("{done} of {total}", { done: human(own.done), total: human(own.total) }) : human(own.done)}</span>
+          {:else if own.error}
+            <span class="row error"><Icon name="x-circle" />{own.error}</span>
+            <button class="link" onclick={() => openUrl(u.download ?? u.page)}>{_("Download for this computer")}</button>
           {/if}
-          <button class="link quiet" onclick={() => openUrl(u.page)}>{_("What's new")}</button>
-        </div>
-        {#if own.stage === "loading"}
-          <progress aria-label={_("Downloading…")} max={own.total || undefined} value={own.total ? own.done : undefined}></progress>
-          <span class="weak">{own.total ? _("{done} of {total}", { done: human(own.done), total: human(own.total) }) : human(own.done)}</span>
-        {:else if own.error}
-          <span class="row error"><Icon name="x-circle" />{own.error}</span>
-          <button class="link" onclick={() => openUrl(u.download ?? u.page)}>{_("Download for this computer")}</button>
+        {:else}
+          <span class="weak">{_("Updating is up to you: close xtermium, run the new installer, start it again. Your sessions and settings stay as they are.")}</span>
         {/if}
-        <p class="weak">{_("Only a download signed by xtermium runs. Restarting ends open sessions; what you saved stays.")}</p>
-      {:else}
-      <div class="row">
-        <button class="primary" onclick={() => openUrl(u.download ?? u.page)}><Icon name="download" />{u.download ? _("Download for this computer") : _("Open the release")}</button>
-        <button class="link quiet" onclick={() => openUrl(u.page)}>{_("What's new")}</button>
       </div>
-      <p class="weak">{_("Updating is up to you: close xtermium, run the new installer, start it again. Your sessions and settings stay as they are.")}</p>
+      {#if u.keeper.by === "own"}
+        {#if own.stage === "ready"}
+          <button class="primary" onclick={install}><Icon name="refresh" />{_("Restart to update")}</button>
+        {:else}
+          <button class="primary" disabled={!!own.stage} onclick={download}><Icon name={own.stage ? "loader-alt" : "download"} spin={!!own.stage} />{own.stage === "installing" ? _("Updating…") : own.stage ? _("Downloading…") : _("Update now")}</button>
+        {/if}
+      {:else if u.keeper.by !== "manager"}
+        <button class="primary" onclick={() => openUrl(u.download ?? u.page)}><Icon name="download" />{u.download ? _("Download for this computer") : _("Open the release")}</button>
       {/if}
-    {:else if update.latest}
-      <span class="row"><Icon name="check-circle" color="var(--ok)" />{about?.kind === "nightly" ? _("You have the latest nightly build.") : _("You have the latest release.")}</span>
-    {:else if update.error}
-      <span class="row error"><Icon name="x-circle" />{update.error}</span>
-    {/if}
-    <div class="row">
-      <button disabled={update.busy} onclick={check}>{#if update.busy}<Icon name="loader-alt" spin />{/if}{_("Check for updates")}</button>
-    </div>
-    {#if app.settings}
-      <label class="check"><input type="checkbox" bind:checked={app.settings.update_notify} />{_("Tell me when a new version is out")}</label>
+    {:else}
+      <div class="say">
+        {#if update.latest}
+          <strong>{about?.kind === "nightly" ? _("You have the latest nightly build.") : _("You have the latest release.")}</strong>
+        {:else if update.error}
+          <span class="row error"><Icon name="x-circle" />{update.error}</span>
+        {/if}
+        {#if app.settings}
+          <label class="check"><input type="checkbox" bind:checked={app.settings.update_notify} />{_("Tell me when a new version is out")}</label>
+        {/if}
+      </div>
+      <button class="primary" disabled={update.busy} onclick={check}><Icon name={update.busy ? "loader-alt" : "refresh"} spin={update.busy} />{_("Check for updates")}</button>
     {/if}
   </div>
 
-  <strong>{_("Built with")}</strong>
-  <div class="weak">Tauri, Svelte, wezterm-term, russh, russh-sftp, IronRDP, portable-pty, serialport.<br />{_("Icons from Boxicons, code and keys set in JetBrains Mono.")}</div>
-  <div class="weak">Apache License 2.0 · <button class="link" onclick={notices}>{_("Third-party notices")}</button></div>
+  <div class="weak">{_("co-created with Claude by Sotirios Roussis")} · {_("Logo, logo animations, colours and design system by")} <button class="link" onclick={() => openUrl("https://github.com/dehawk202")}>dehawk</button></div>
+  <nav class="links" aria-label={_("Links")}>
+    {#each LINKS as [name, icon, url] (url)}<button class="flat" onclick={() => openUrl(url)}><Icon name={icon} />{name}</button>{/each}
+  </nav>
+  <nav class="links small" aria-label={_("Legal")}>
+    <button class="flat" onclick={() => openUrl(`${HOMEPAGE}/privacy`)}>{_("Privacy")}</button>
+    <button class="flat" onclick={() => openUrl(`${HOMEPAGE}/terms`)}>{_("Terms")}</button>
+    <button class="flat" onclick={notices}>{_("Third-party notices")}</button>
+    <span class="weak">Apache License 2.0</span>
+  </nav>
   {#if noticesError}<span class="row error"><Icon name="x-circle" />{noticesError}</span>{/if}
 </div>
 
 <style>
+  /* one panel, framed as a pane: the same line and corners (Settings › Appearance) */
   .about {
+    flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    justify-content: center;
+    gap: 13px;
+    padding: 21px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-window);
+    /* solid, as a pane's own ground: what's behind the dialog doesn't show through the space */
+    background: rgb(var(--panel-rgb));
     text-align: center;
   }
   .logo {
     width: 233px;
-    margin-block: 8px;
   }
   .version {
+    margin-top: -8px;
     font-size: var(--t-l);
   }
   .version .weak {
     font-size: var(--t);
   }
-  /* the release check, a panel of its own */
+  /* the update check, a card of its own: what's so on the left, what to do on the right */
   .update {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 13px;
+    width: min(100%, 520px);
     padding: 8px 13px;
     border: 1px solid var(--line);
     border-radius: var(--r-menu);
+    background: var(--raised);
+    text-align: start;
   }
-  .update p {
-    margin: 0;
-    max-width: 55ch;
-    text-wrap: balance;
+  .say {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .update button.primary {
+    flex: none;
   }
   .update progress {
     width: 100%;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 3px 8px;
+  }
+  .links button {
+    gap: 5px;
+    color: var(--weak);
+  }
+  .links button:hover {
+    color: var(--fg);
+  }
+  .links.small {
+    margin-top: -8px;
+    font-size: var(--t-s);
   }
 </style>
