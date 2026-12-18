@@ -1017,14 +1017,15 @@ other person has selected is drawn row by row in their ring colour at 30%, under
 One picture or GLSL shader, or several of the built-in shaders together, behind the whole window: title bar, activity bar, sidebar, tab bar,
 terminals and status bar alike, detached tab windows too. It is one fixed layer
 (`.window-backdrop`, z-index -1, mounted by `TitleBar.svelte`; `Backdrop.svelte` takes no props)
-and shows through the panels at the strength set ("Visibility" in the interface: 10, 25, 50 or 80%, 25% by
+and shows through the panels at the strength set ("Visibility" in the interface: a slider, 5 to 95%, 25% by
 default; `BackgroundPicker.svelte`, in Settings ›
 Appearance). It is every workspace's, or a workspace's own while you're in it (`backgroundOf` in
 `ui/lib/backdrop.ts`). A flat button under the pointer is the `raised` or `hover` tint, as on a
 Transparent window. A picture fills the window by default, cut to fit; it can also stretch, fit
 whole, tile at its size, or sit centred at its size (`FITS`). A shader always fills. The app
-brings its own (`ui/lib/shaders.ts`, files in `assets/shaders`): black and white, the negative on
-light (Liquid metal and Star nest keep their own colours in both), always moving, drawn at full resolution and 60 frames a second, and calm enough for text at
+brings its own (`ui/lib/shaders.ts`, files in `assets/shaders`: Trace, Dots, Rain, Isolines, Scanlines,
+Horizon, the terminal's and the chart table's world): black and white, the negative on
+light, seen through a colour when one is picked (Colour: None, Accent, Custom; the accent follows the interface's), always moving, drawn at full resolution and 60 frames a second, and calm enough for text at
 25%. The picker is a row of kinds (Nothing, Built-in shaders, Your own file: joined buttons in a
 well, the picked one `picked`), and only what belongs to the picked kind shows under it. Since the
 Settings window covers the terminals, one is shown above, 207px tall (nine lines): sample text in the colour
@@ -1039,7 +1040,7 @@ click (`Levels.svelte`: 19 by 5px, `gold-fill` up to the one picked, with 21 by 
 takes the click; Faint, Low, Mid and High are only their tooltips). Joined
 buttons say whose background it is, every workspace's or this one's. Taking a background away, or picking a tile over a file of your own, has an Undo.
 Shaders can move with what the computer plays (`sound.svelte.ts`, `SoundPicker.svelte`, off by
-default), in every workspace: on the beat they run faster, come a little nearer and light up, and they
+default), in every workspace: on a hit (anything sudden, said as it falls) they run faster, come a little nearer and light up, and they
 run faster when it's loud. Each effect is a card across the full width, four in a row or two by
 two: a small picture that does what the effect does (arrows, frames coming nearer, dots lighting up; grey,
 `gold-fill` as far as the music drives it), and under it one word and three of the same bars (Mid is as made). The

@@ -377,11 +377,16 @@ impl Settings {
             if !crate::settings::FITS.contains(&b.fit.as_str()) {
                 b.fit = crate::settings::FITS[0].into();
             }
+            let hex = b.tint.len() == 7 && b.tint.starts_with('#') && b.tint[1..].bytes().all(|c| c.is_ascii_hexdigit());
+            if b.tint != "accent" && !hex {
+                b.tint.clear();
+            }
         }
         let sound = &mut self.background_sound;
         for much in [&mut sound.rush, &mut sound.zoom, &mut sound.glow, &mut sound.speed] {
             *much = finite(*much, 0.0, 2.0, 1.0);
         }
+        sound.sense = finite(sound.sense, 0.25, 4.0, 1.0);
         self.shell = text(&self.shell);
         self.start_shell = text(&self.start_shell);
         self.logo_link = text(&self.logo_link);
@@ -447,6 +452,7 @@ impl Settings {
         // Imported schemes: named, one per name, none hiding a built-in one; colours are 24-bit.
         let mut names: Vec<String> = crate::settings::SCHEMES.iter().map(|s| s.name.to_string()).collect();
         names.push("Auto".into());
+        names.extend(crate::settings::PAIRS.iter().map(|p| format!("{} Auto", p.0)));
         self.custom_schemes.retain_mut(|sc| {
             sc.name = text(&sc.name).chars().take(60).collect::<String>().into();
             for c in [&mut sc.bg, &mut sc.fg, &mut sc.cursor, &mut sc.selection].into_iter().chain(&mut sc.ansi) {
@@ -612,14 +618,25 @@ mod tests {
         assert_eq!(st.guide_done, ["shell"]);
     }
 
+    /// A background's colour is nothing, the accent, or a `#rrggbb`: it ends up in a canvas's fill.
+    #[test]
+    fn a_backgrounds_tint_is_a_colour() {
+        let mut s = Settings::default();
+        for (given, kept) in [("accent", "accent"), ("#12abEF", "#12abEF"), ("red", ""), ("#12345", ""), ("#12345g", ""), ("url(x)", "")] {
+            s.background.tint = given.into();
+            s.sanitize();
+            assert_eq!(s.background.tint, kept);
+        }
+    }
+
     #[test]
     fn the_sounds_effects_stay_in_bounds() {
         let mut s = Settings::default();
         let sound = &mut s.background_sound;
-        (sound.rush, sound.zoom, sound.glow, sound.speed) = (9.0, -1.0, f32::NAN, 0.5);
+        (sound.rush, sound.zoom, sound.glow, sound.speed, sound.sense) = (9.0, -1.0, f32::NAN, 0.5, 99.0);
         s.sanitize();
         let sound = &s.background_sound;
-        assert_eq!((sound.rush, sound.zoom, sound.glow, sound.speed), (2.0, 0.0, 1.0, 0.5));
+        assert_eq!((sound.rush, sound.zoom, sound.glow, sound.speed, sound.sense), (2.0, 0.0, 1.0, 0.5, 4.0));
     }
 
     /// The broadcast outline's colour is a picked one, or "" for the accent. Anything else follows

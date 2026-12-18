@@ -2,19 +2,23 @@
   // Picks what's behind the window (Settings › Appearance): nothing, one or several of the built-in
   // shaders (shaders.ts), or a picture or a shader of your own from a file or a link, for every
   // workspace or only the one in use. Only what belongs to the pick shows: the shaders, or the file's
-  // rows. This window covers the terminals, so one is shown here, in their colours (SchemePicker,
-  // between it and the background's rows) over the background at its strength. Shaders are compiled first: one that doesn't compile isn't kept, and says why.
+  // rows. This window covers the app, so a small one is shown at the top (AppMock) over the
+  // background at its strength; the page's other looks (`children`) sit between it and the
+  // background's rows. Shaders are compiled first: one that doesn't compile isn't kept, and says why.
   import { _, N_ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { css, FITS, type Background, type Settings } from "./api";
-  import { alphas, backgroundOf, LAID, shadersIn, toggled } from "./backdrop";
+  import type { Snippet } from "svelte";
+  import { FITS, type Background, type Settings } from "./api";
+  import AppMock from "./AppMock.svelte";
+  import { alphas, backgroundOf, LAID, shadersIn, tintOf, toggled } from "./backdrop";
   import Icon from "./Icon.svelte";
-  import Levels from "./Levels.svelte";
-  import SchemePicker from "./SchemePicker.svelte";
-  import { isLight, schemeOf } from "./schemes";
+  import { filled } from "./slider";
   import { fault, show } from "./shader";
   import { builtIn, NAMES, SHADERS } from "./shaders";
   import { app, backdrop, toast } from "./state.svelte";
+
+  /** The page's other settings, under the preview. */
+  let { children }: { children?: Snippet } = $props();
 
   /** Whose background this sets: every workspace's, or the one in use's own (it starts on the one
    *  this window shows). */
@@ -22,7 +26,7 @@
   /** Its id, as the backend takes it ("" for every workspace's). */
   const of = $derived(own ? app.store.id : "");
   /** A workspace with none of its own yet: nothing, at the starting strength. */
-  const none = $state<Background>({ kind: "", name: "", show: 0.25, fit: "fill", stamp: 0 });
+  const none = $state<Background>({ kind: "", name: "", show: 0.25, fit: "fill", tint: "", stamp: 0 });
   const it = (whose: string) => (whose ? (app.settings!.workspace_backgrounds[whose] ?? none) : app.settings!.background);
   const b = $derived(it(of));
   /** The built-in shaders it is now. */
@@ -32,19 +36,6 @@
   const seen = $derived(own && !b.kind ? { of: "", b: app.settings!.background } : { of, b });
   /** How much of it shows, and of the terminal's own ground over it. */
   const clear = $derived(alphas(0, seen.b.kind ? seen.b.show : 0));
-  /** The theme the page is in, which App.svelte sets. */
-  let dark = $state(true);
-  $effect(() => {
-    const root = document.documentElement;
-    const look = () => (dark = root.dataset.theme !== "light");
-    look();
-    const watch = new MutationObserver(look);
-    watch.observe(root, { attributeFilter: ["data-theme"] });
-    return () => watch.disconnect();
-  });
-  /** The terminals' colours. */
-  const scheme = $derived(schemeOf(app.settings!.scheme, [...app.schemes, ...app.settings!.custom_schemes], dark));
-
   type Kind = "none" | "built-in" | "own";
   /** The kind being looked at, before anything of it is picked. */
   let looking = $state<Kind | null>(null);
@@ -65,15 +56,15 @@
   });
   const data = $derived(seen.b.kind ? builtIn(seen.b).join("\0") || (inUse ? backdrop.data : fetched) : "");
 
-  /** How strong it can be. Any other strength, from when it was a slider, shows as the nearest, and
-   *  stays until another is picked. */
-  const STRENGTHS = [
-    [0.1, N_("Faint")],
-    [0.25, N_("Low")],
-    [0.5, N_("Mid")],
-    [0.8, N_("High")],
+  /** The colours a shader can be seen through: none, the accent (it follows it), or one's own. */
+  const TINTS = [
+    ["", N_("None")],
+    ["accent", N_("Accent")],
+    ["custom", N_("Custom")],
   ] as const;
-  const strength = $derived(STRENGTHS.map(([n]) => n as number).reduce((a, c) => (Math.abs(c - b.show) < Math.abs(a - b.show) ? c : a)));
+  const tint = $derived(!b.tint || b.tint === "accent" ? b.tint : "custom");
+  /** One's own colour starts as the one it's seen through now, so picking Custom changes nothing yet. */
+  const pickTint = (to: string) => (b.tint = to === "custom" ? tintOf({ ...b, tint: b.tint || "accent" }, app.settings!) : to);
   let url = $state("");
   let busy = $state(false);
   let error = $state("");
@@ -102,7 +93,7 @@
     return async () => {
       app.settings = await invoke<Settings>("background_set", { workspace: whose, kind: was.kind, name: was.name, data });
       looking = null;
-      Object.assign(it(whose), { show: was.show, fit: was.fit });
+      Object.assign(it(whose), { show: was.show, fit: was.fit, tint: was.tint });
     };
   }
 
@@ -154,27 +145,19 @@
   }
 </script>
 
-<!-- A terminal as it will look: the scheme's colours, let through as Terminal.svelte does. -->
+<!-- The window as it will look: the background, and the panels let through over it. -->
 <div class="stage">
   {#if seen.b.kind === "image"}
     <div class="picture" style:opacity={clear.picture} style:background="url('{data}') {LAID[seen.b.fit]}"></div>
   {:else if seen.b.kind && data}
-    {#key data}<canvas class="picture" style:opacity={clear.picture} {@attach (el) => show(el, data.split("\0"))}></canvas>{/key}
+    {#key data}<canvas class="picture" style:opacity={clear.picture} {@attach (el) => show(el, data.split("\0"), false, tintOf(seen.b, app.settings!))}></canvas>{/key}
   {/if}
-  <pre aria-hidden="true" style:color={css(scheme.fg)} style:background={css(scheme.bg, isLight(scheme.bg) === dark ? Math.max(clear.chrome, 0.9) : clear.chrome)}><b style:color={css(scheme.ansi[4])}>~/app</b> <b style:color={css(scheme.ansi[2])}>$</b> ls
-<b style:color={css(scheme.ansi[4])}>src</b>  <b style:color={css(scheme.ansi[2])}>run.sh</b>  <b style:color={css(scheme.ansi[1])}>old.tar.gz</b>  notes.txt
-<b style:color={css(scheme.ansi[4])}>~/app</b> <b style:color={css(scheme.ansi[2])}>$</b> git status -s
-<b style:color={css(scheme.ansi[2])}>M </b> src/main.rs
-<b style:color={css(scheme.ansi[1])}>??</b> notes.txt
-<b style:color={css(scheme.ansi[4])}>~/app</b> <b style:color={css(scheme.ansi[2])}>$</b> tail -f app.log
-<b style:color={css(scheme.ansi[6])}>14:02:10</b> <b style:color={css(scheme.ansi[2])}>INFO</b>  listening on :8080
-<b style:color={css(scheme.ansi[6])}>14:02:11</b> <b style:color={css(scheme.ansi[3])}>WARN</b>  slow query, <b style:color={css(scheme.ansi[5])}>812 ms</b>
-<b style:color={css(scheme.ansi[6])}>14:02:12</b> <b style:color={css(scheme.ansi[1])}>ERROR</b> disk full <i style:background={css(scheme.cursor)}></i></pre>
+  <AppMock chrome={clear.chrome} />
   {#if b.kind}
-    <div class="strength"><span>{_("Visibility")}</span><Levels label={_("Visibility")} levels={STRENGTHS} value={strength} onpick={(to) => (b.show = to)} /></div>
+    <label class="strength"><span>{_("Visibility")}</span><input type="range" min="5" max="95" step="1" value={Math.round(b.show * 100)} oninput={(e) => (b.show = +e.currentTarget.value / 100)} {@attach filled(b.show)} /><span class="amount">{Math.round(b.show * 100)}%</span></label>
   {/if}
 </div>
-<SchemePicker now={scheme} />
+{@render children?.()}
 <div class="head">
   <h3>{_("Background")}</h3>
   <div class="seg" role="group" aria-label={_("Background")}>
@@ -209,6 +192,15 @@
   <p class="weak">{_("This workspace shows the background every workspace has. Pick another kind to give it its own.")}</p>
 {/if}
 {#if error}<pre class="error">{error}</pre>{/if}
+{#if b.kind === "shader" && kind !== "none"}
+  <div class="now">
+    <span>{_("Colour")}</span>
+    <div class="seg" role="group" aria-label={_("Colour")}>
+      {#each TINTS as [id, name] (id)}<button class:selected={tint === id} aria-pressed={tint === id} onclick={() => pickTint(id)}>{_(name)}</button>{/each}
+    </div>
+    {#if tint === "custom"}<input type="color" title={_("Any colour")} aria-label={_("Any colour")} value={b.tint} oninput={(e) => (b.tint = (e.target as HTMLInputElement).value)} />{/if}
+  </div>
+{/if}
 {#if kind === "own" && b.kind && !on.length}
   <div class="now">
     <span class="name" title={b.name}><strong>{b.name}</strong><span class="weak">{b.kind === "image" ? _("Picture") : _("Shader")}</span></span>
@@ -267,13 +259,6 @@
     width: 100%;
     height: 100%;
   }
-  .stage pre {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    padding: 8px 13px;
-    line-height: var(--phi);
-  }
   /* on the picture it's for, across from the text (a terminal's starts on the left in
      every language), with ground of its own to be read on */
   .strength {
@@ -286,15 +271,16 @@
     border: 1px solid var(--line);
     border-radius: var(--r-control);
     background: rgb(var(--panel-rgb));
+    min-height: var(--control);
   }
-  .stage b {
-    font-weight: 400;
+  .strength input {
+    width: 89px;
   }
-  .stage i {
-    display: inline-block;
-    width: 8px;
-    height: 13px;
-    vertical-align: -2px;
+  /* as wide as "95%", so the slider doesn't move as the number changes */
+  .amount {
+    min-width: 4ch;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
   }
   /* the built-in shaders, all in one row where there's room: still, but for the one pointed at, which
      is named above them too */

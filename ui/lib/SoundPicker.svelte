@@ -7,6 +7,7 @@
   import { _ } from "./i18n.svelte";
   import Levels from "./Levels.svelte";
   import { still } from "./motion";
+  import { filled } from "./slider";
   import { EFFECTS, hearing, LEVELS, sound, trouble, tryOut, type Effect } from "./sound.svelte";
   import { app } from "./state.svelte";
 
@@ -104,6 +105,8 @@
   <p class="weak">{_("Only how loud it is gets measured: nothing is recorded or sent, and the microphone isn't used.")}</p>
 {:else}
   {#if trouble.why && !hears}<p class="error">{trouble.why}</p>{/if}
+  <!-- by doublings, a quarter to four times: the middle is as made -->
+  <label class="sense"><span>{_("Sensitivity")}</span><input type="range" min="-2" max="2" step="0.1" value={Math.log2(heed.sense)} oninput={(e) => (heed.sense = +(2 ** +e.currentTarget.value).toFixed(2))} {@attach filled(heed.sense)} title={_("How small a sound still moves it")} /><span class="weak">{heed.sense.toFixed(2)}×</span></label>
   {#if OS === "macos" && hears === false}<p class="weak">{_("Music is playing, but nothing moves? Allow xtermium in System Settings › Privacy & Security › Screen & System Audio Recording.")}</p>{/if}
   <div class="cards">
     {#each EFFECTS as [id, name, what] (id)}
@@ -132,6 +135,14 @@
   }
   h3 {
     margin: 0;
+  }
+  .sense {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sense input {
+    width: 144px;
   }
   .state {
     margin-inline-start: auto;

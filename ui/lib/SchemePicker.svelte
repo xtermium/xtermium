@@ -1,78 +1,75 @@
 <script lang="ts">
-  // The terminals' colours (Settings › Appearance): a small tile for each scheme, and one to add more,
-  // from a link, pasted JSON or terminal.sexy. The preview above (BackgroundPicker) shows the one
-  // picked.
+  // The terminals' colours (Settings › Terminal): the three built-in families, each dark, light or
+  // following the theme, then your own, and a tile to add one from terminal.sexy's JSON export (or
+  // a Windows Terminal scheme), pasted or by a link. The preview above shows the one picked.
   import { invoke } from "@tauri-apps/api/core";
-  import { score } from "./actions";
   import { css, openUrl, type Scheme } from "./api";
-  import { _ } from "./i18n.svelte";
+  import { _, N_ } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
-  import { CATALOGUE, CATALOGUE_RAW, catalogueName, parseScheme } from "./schemes";
+  import { PAIRS, pairOf, parseScheme } from "./schemes";
   import { app, toast } from "./state.svelte";
 
-  let { now }: { /** The scheme in effect. */ now: Scheme } = $props();
   const s = $derived(app.settings!);
+  const all = $derived([...app.schemes, ...s.custom_schemes]);
+  const byName = (name: string) => all.find((c) => c.name === name);
+  /** The family picked and how, none while one of your own is. */
+  const pick = $derived(pairOf(s.scheme));
+  /** Dark, light or the theme's: kept while one of your own is picked, for the next family. */
+  let chosen = $state<"dark" | "light" | "auto">("dark");
+  const mode = $derived(pick?.mode ?? chosen);
+  const MODES = [
+    ["dark", N_("Dark")],
+    ["light", N_("Light")],
+    ["auto", N_("Follows theme")],
+  ] as const;
+  /** The theme the page is in, for a family that follows it. */
+  const dark = () => document.documentElement.dataset.theme !== "light";
+  /** The name to store for `family` shown `how`. */
+  function nameOf(family: string, how: typeof mode) {
+    const [, d, l] = PAIRS.find(([f]) => f === family)!;
+    return how === "auto" ? `${family} Auto` : how === "dark" ? d : l;
+  }
+  /** A family's tile shows the scheme it would be now. */
+  const shown = (family: string) => byName(nameOf(family, mode === "auto" ? (dark() ? "dark" : "light") : mode))!;
+  function setMode(to: typeof mode) {
+    chosen = to;
+    if (pick) s.scheme = nameOf(pick.family, to);
+  }
 
-  /** The + tile's rows are open. */
   let adding = $state(false);
   let source = $state("");
   let error = $state("");
   let busy = $state(false);
-  /** terminal.sexy's catalogue: null until opened, then its file paths. */
-  let catalogue = $state<string[] | null>(null);
-  let catalogueQuery = $state("");
-  const addFromCatalogue = (p: string) => addScheme(async () => [await invoke<string>("fetch_text", { url: CATALOGUE_RAW + p }), catalogueName(p)]);
-  const catalogueHits = $derived(
-    (catalogue ?? [])
-      .map((p) => [p, catalogueQuery.trim() ? score(catalogueQuery, catalogueName(p)) : 0] as const)
-      .filter(([, sc]) => sc >= 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([p]) => p),
-  );
+  /** terminal.sexy's "JSON Scheme" export, as the box's example. */
+  const EXAMPLE = '{\n  "name": "",\n  "author": "",\n  "color": ["#090300", "#db2d20", … 16 colours],\n  "foreground": "#a5a2a2",\n  "background": "#090300"\n}';
 
-  /** Adds (or replaces, by name) an imported scheme and switches to it. */
-  async function addScheme(get: () => Promise<[string, string]>) {
+  /** Adds (or replaces, by name) a scheme of your own from JSON or a link to it, and picks it. */
+  async function add() {
     [busy, error] = [true, ""];
     try {
-      const [text, name] = await get();
+      const src = source.trim();
+      const [text, name] = src.startsWith("{") ? [src, _("My colours")] : [await invoke<string>("fetch_text", { url: src }), decodeURIComponent(src.split("/").pop()!.replace(/\.json$/i, ""))];
       const sc = parseScheme(text, name);
-      if (sc.name === "Auto" || app.schemes.some((b) => b.name === sc.name)) sc.name += " (imported)";
+      if (sc.name === "Auto" || sc.name.endsWith(" Auto") || app.schemes.some((b) => b.name === sc.name)) sc.name += ` (${_("mine")})`;
       s.custom_schemes = [...s.custom_schemes.filter((c) => c.name !== sc.name), sc];
       s.scheme = sc.name;
-      source = "";
-      // From the catalogue you may want to try a few.
-      adding = !!catalogue;
+      [source, adding] = ["", false];
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
-    }
-    busy = false;
-  }
-  /** A link to a scheme's JSON, or the JSON itself. */
-  const importScheme = () =>
-    addScheme(async () => {
-      const src = source.trim();
-      if (src.startsWith("{")) return [src, "Imported"];
-      return [await invoke<string>("fetch_text", { url: src }), decodeURIComponent(src.split("/").pop()!.replace(/\.json$/i, ""))];
-    });
-  async function openCatalogue() {
-    [busy, error] = [true, ""];
-    try {
-      const tree: { tree: { path: string }[] } = JSON.parse(await invoke<string>("fetch_text", { url: CATALOGUE }));
-      catalogue = tree.tree.map((t) => t.path).filter((p) => p.startsWith("dist/schemes/") && p.endsWith(".json"));
-    } catch (e) {
-      error = _("The catalogue didn't load: {error}", { error: String(e) });
     }
     busy = false;
   }
   function remove(sc: Scheme) {
     const was = s.scheme;
     s.custom_schemes = s.custom_schemes.filter((c) => c.name !== sc.name);
-    if (was === sc.name) s.scheme = "Auto";
-    const back = () => {
-      s.custom_schemes = [...s.custom_schemes, sc];
-      s.scheme = was;
-    };
-    toast(_("{name} is gone.", { name: sc.name }), { label: _("Undo"), run: back });
+    if (was === sc.name) s.scheme = nameOf("xtermium", chosen);
+    toast(_("{name} is gone.", { name: sc.name }), {
+      label: _("Undo"),
+      run: () => {
+        s.custom_schemes = [...s.custom_schemes, sc];
+        s.scheme = was;
+      },
+    });
   }
 
   /** A tile's three lines of "text": which of the scheme's colours, and how long. */
@@ -81,55 +78,44 @@
     [1, 13, 3, 8],
     [6, 5, 5, 13],
   ];
+  const mine = $derived(s.custom_schemes.find((c) => c.name === s.scheme));
 </script>
 
+{#snippet tile(sc: Scheme, picked: boolean, label: string, pickIt: () => void)}
+  <button class="tile" class:picked aria-pressed={picked} aria-label={label} title={label} style:background={css(sc.bg)} onclick={pickIt}>
+    {#each LINES as [a, long, b, longer] (a)}<span><i style:background={css(sc.ansi[a])} style:width="{long}px"></i><i style:background={css(sc.ansi[b])} style:width="{longer}px"></i></span>{/each}
+  </button>
+{/snippet}
+
 <div class="head">
-  <h3>{_("Terminal colours")}</h3>
-  <div class="seg" role="group" aria-label={_("Terminal colours")}>
-    <button class:selected={s.scheme === "Auto"} aria-pressed={s.scheme === "Auto"} onclick={() => (s.scheme = "Auto")}>{_("Auto (follows theme)")}</button>
-    <button class:selected={s.scheme !== "Auto"} aria-pressed={s.scheme !== "Auto"} onclick={() => (s.scheme = now.name)}>{_("Pick one")}</button>
+  <h3>{_("Colours")}</h3>
+  <div class="seg" role="group" aria-label={_("Dark or light")}>
+    {#each MODES as [id, name] (id)}<button class:selected={!mine && mode === id} aria-pressed={!mine && mode === id} onclick={() => setMode(id)}>{_(name)}</button>{/each}
   </div>
-  <span class="end">{now.name}</span>
-  {#if s.custom_schemes.some((c) => c.name === s.scheme)}
-    <button class="flat icon-only" title={_("Remove {name}", { name: now.name })} aria-label={_("Remove {name}", { name: now.name })} onclick={() => remove(s.custom_schemes.find((c) => c.name === s.scheme)!)}><Icon name="trash" /></button>
+  <span class="end">{mine?.name ?? byName(nameOf(pick?.family ?? "xtermium", mode === "auto" ? (dark() ? "dark" : "light") : mode))?.name}</span>
+  {#if mine}
+    <button class="flat icon-only" title={_("Remove {name}", { name: mine.name })} aria-label={_("Remove {name}", { name: mine.name })} onclick={() => remove(mine)}><Icon name="trash" /></button>
   {/if}
 </div>
-<div class="tiles" role="group" aria-label={_("Terminal colours")}>
-  {#each [...app.schemes, ...s.custom_schemes] as sc (sc.name)}
-    <button class="tile" class:picked={s.scheme === sc.name} aria-pressed={s.scheme === sc.name} aria-label={sc.name} title={sc.name} style:background={css(sc.bg)} onclick={() => (s.scheme = sc.name)}>
-      {#each LINES as [a, long, b, longer] (a)}<span><i style:background={css(sc.ansi[a])} style:width="{long}px"></i><i style:background={css(sc.ansi[b])} style:width="{longer}px"></i></span>{/each}
-    </button>
+<div class="tiles" role="group" aria-label={_("Colours")}>
+  {#each PAIRS as [family] (family)}
+    {@render tile(shown(family), pick?.family === family, family, () => (s.scheme = nameOf(family, mode)))}
   {/each}
-  <button class="tile more" class:selected={adding} aria-expanded={adding} title={_("Add colours")} aria-label={_("Add colours")} onclick={() => (adding = !adding)}><Icon name="plus" /></button>
+  {#each s.custom_schemes as sc (sc.name)}
+    {@render tile(sc, s.scheme === sc.name, sc.name, () => (s.scheme = sc.name))}
+  {/each}
+  <button class="tile more" class:selected={adding} aria-expanded={adding} title={_("Add your own")} aria-label={_("Add your own")} onclick={() => (adding = !adding)}><Icon name="plus" /></button>
 </div>
 {#if adding}
   <p class="weak">
-    {_("Import a scheme from a link to its JSON, or paste the JSON: a terminal.sexy export or a Windows Terminal scheme.")}
+    {_("Paste a scheme as JSON, or a link to one: terminal.sexy's “JSON Scheme” export, or a Windows Terminal scheme.")}
     <button class="link" onclick={() => openUrl("https://terminal.sexy/")}>terminal.sexy</button>
   </p>
+  <textarea class="mono" rows="7" spellcheck="false" {@attach (el) => el.focus()} bind:value={source} aria-label={_("Your scheme")} placeholder={EXAMPLE}></textarea>
   <div class="row">
-    <input class="grow" {@attach (el) => el.focus()} bind:value={source} aria-label={_("Import")} placeholder={_("https://… .json, or the JSON itself")} onkeydown={(e) => e.key === "Enter" && source.trim() && importScheme()} />
-    <button disabled={!source.trim() || busy} onclick={importScheme}>{_("Import")}</button>
-    <button disabled={busy} onclick={() => (catalogue ? (catalogue = null) : openCatalogue())}>
-      {#if busy}<Icon name="loader-alt" spin />{/if}{catalogue ? _("Close catalogue") : _("Browse terminal.sexy")}
-    </button>
+    <button class="primary" disabled={!source.trim() || busy} onclick={add}>{#if busy}<Icon name="loader-alt" spin />{/if}{_("Add")}</button>
+    {#if error}<span class="error">{error}</span>{/if}
   </div>
-  {#if error}<p class="error">{error}</p>{/if}
-  {#if catalogue}
-    <input
-      type="search"
-      placeholder={_("Search {n} schemes", { n: catalogue.length })}
-      bind:value={catalogueQuery}
-      onkeydown={(e) => e.key === "Enter" && catalogueHits.length && !busy && addFromCatalogue(catalogueHits[0])}
-    />
-    <div class="catalogue">
-      {#each catalogueHits as p (p)}
-        <button class="flat" disabled={busy} onclick={() => addFromCatalogue(p)}>
-          <Icon name="download" size={14} />{catalogueName(p)}
-        </button>
-      {/each}
-    </div>
-  {/if}
 {/if}
 
 <style>
@@ -152,15 +138,14 @@
   }
   .tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(47px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(55px, 1fr));
     gap: var(--gap);
   }
-  /* as tall as the background's tiles below */
   .tile {
     flex-direction: column;
     align-items: start;
     justify-content: center;
-    height: 55px;
+    height: 34px;
     padding: 0 8px;
     border-color: var(--line);
   }
@@ -186,19 +171,8 @@
     background: none;
     color: var(--weak);
   }
-  .catalogue {
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    max-height: 220px;
-    overflow-y: auto;
-    border: 1px solid var(--line);
-    border-radius: var(--r-control);
-  }
-  .catalogue button {
-    flex: none;
-    justify-content: flex-start;
-    gap: 8px;
-    border-radius: 0;
+  textarea {
+    resize: vertical;
+    font-size: var(--t-s);
   }
 </style>

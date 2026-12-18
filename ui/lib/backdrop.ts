@@ -47,5 +47,10 @@ export function backgroundOf(s: Settings, workspace: string): { of: string; b: B
   return own?.kind ? { of: workspace, b: own } : { of: "", b: s.background };
 }
 
+/** The colour a shader is seen through (`Background.tint`: "" none, "accent" the interface's accent,
+ *  or a `#rrggbb` of one's own), as a colour to draw with; "" for none, and for a picture. The
+ *  accent not set is the built-in amber. */
+export const tintOf = (b: Background | undefined, s: Settings) => (b?.kind !== "shader" || !b.tint ? "" : b.tint === "accent" ? s.accent || "#ffb000" : b.tint);
+
 /** Whether the background in use there is a shader: only those move with the sound. */
 export const shaderIn = (s: Settings, workspace: string) => backgroundOf(s, workspace).b.kind === "shader";

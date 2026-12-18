@@ -605,7 +605,7 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     settings.ensure_token();
     // Only switching changes the workspace (`workspace`), never a copy of the settings; only
     // `background_set` changes what a background is (a copy can still change how much shows,
-    // and how a picture fits).
+    // how a picture fits and the colour a shader is seen through).
     settings.workspace = config::workspace();
     let have = app.settings.lock().unwrap().clone();
     // What assistants may always do is given and taken back by its own commands (agent_guard.rs):
@@ -619,7 +619,7 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     }
     let theirs = std::mem::take(&mut settings.workspace_backgrounds);
     settings.workspace_backgrounds = have.workspace_backgrounds.clone();
-    let looks = |b: &mut settings::Background, from: &settings::Background| (b.show, b.fit) = (from.show, from.fit.clone());
+    let looks = |b: &mut settings::Background, from: &settings::Background| (b.show, b.fit, b.tint) = (from.show, from.fit.clone(), from.tint.clone());
     for (id, b) in &mut settings.workspace_backgrounds {
         if let Some(t) = theirs.get(id) {
             looks(b, t);

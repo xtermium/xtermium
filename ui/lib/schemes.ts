@@ -7,12 +7,30 @@ export type Scheme = { name: string; bg: number; fg: number; cursor: number; sel
 /** Whether its ground is a light one. */
 export const isLight = (bg: number) => 0.2126 * (bg >> 16) + 0.7152 * ((bg >> 8) & 255) + 0.0722 * (bg & 255) > 127.5;
 
-/** The scheme in effect by its `name`, "Auto" being the theme's own (as src/settings.rs `scheme`). */
-export const schemeOf = (name: string, all: Scheme[], dark: boolean) => all.find((s) => s.name === (name === "Auto" ? (dark ? "xtermium Dark" : "xtermium Light") : name)) ?? all[0];
+/** The built-in schemes, a pair for each family: its name, then its dark and its light scheme (as
+ *  src/settings.rs `PAIRS`). "<family> Auto", and "Auto" for xtermium's, follows the theme. */
+export const PAIRS = [
+  ["xtermium", "xtermium Dark", "xtermium Light"],
+  ["Solarized", "Solarized Dark", "Solarized Light"],
+  ["Catppuccin", "Catppuccin Mocha", "Catppuccin Latte"],
+] as const;
 
-/** terminal.sexy's catalogue: its scheme files on GitHub. */
-export const CATALOGUE = "https://api.github.com/repos/stayradiated/terminal.sexy/git/trees/master?recursive=1";
-export const CATALOGUE_RAW = "https://raw.githubusercontent.com/stayradiated/terminal.sexy/master/";
+/** The family a pick of `name` is in, and which of its two (or neither: it follows the theme); none for
+ *  one of your own. */
+export function pairOf(name: string): { family: string; mode: "dark" | "light" | "auto" } | null {
+  for (const [family, dark, light] of PAIRS) {
+    if (name === dark || name === light) return { family, mode: name === dark ? "dark" : "light" };
+    if (name === `${family} Auto` || (name === "Auto" && family === "xtermium")) return { family, mode: "auto" };
+  }
+  return null;
+}
+
+/** The scheme in effect by its `name`, a family's "Auto" being the theme's own (as src/settings.rs `scheme`). */
+export function schemeOf(name: string, all: Scheme[], dark: boolean) {
+  const pair = PAIRS.find(([f]) => name === `${f} Auto` || (name === "Auto" && f === "xtermium"));
+  const wanted = pair ? (dark ? pair[1] : pair[2]) : name;
+  return all.find((s) => s.name === wanted) ?? all[0];
+}
 
 const WT = ["black", "red", "green", "yellow", "blue", "purple", "cyan", "white"];
 
@@ -43,9 +61,3 @@ export function parseScheme(text: string, fallback: string): Scheme {
   const name = String(j.name || fallback).trim() || "Imported";
   return { name, bg, fg, cursor: j.cursorColor ? hex(j.cursorColor) : fg, selection: j.selectionBackground ? hex(j.selectionBackground) : ansi[8], ansi };
 }
-
-/** "dist/schemes/base16/ashes.dark.json" → "ashes dark (base16)". */
-export const catalogueName = (path: string) => {
-  const parts = path.split("/");
-  return `${parts.at(-1)!.replace(/\.json$/, "").replaceAll(/[._-]+/g, " ")} (${parts.at(-2)})`;
-};
