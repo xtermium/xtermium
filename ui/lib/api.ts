@@ -220,7 +220,7 @@ export type Settings = {
   workspace_backgrounds: Record<string, Background>;
   /** Shaders move with what this computer plays, and how strong each effect is (sound.svelte.ts
    *  `EFFECTS`, `LEVELS`; 0 is off). `on` is this device's own: it doesn't sync. */
-  background_sound: { on: boolean; rush: number; zoom: number; glow: number; speed: number };
+  background_sound: { on: boolean; rush: number; zoom: number; glow: number; speed: number; sense: number };
   scrollback: number;
   /** Output brings a terminal scrolled back to the bottom; off, it stays where it is. */
   scroll_on_output: boolean;
@@ -369,7 +369,7 @@ export type Login = { id: string; password: string };
 export type WorkspaceInfo = { id: string; name: string; color: string };
 export type Workspaces = { workspace_list: WorkspaceInfo[]; workspaces: string[]; workspace: string; store: Store };
 /** What's behind the window (src/settings.rs `Background`): a picture or a shader, how much shows. */
-export type Background = { kind: "" | "image" | "shader"; name: string; show: number; fit: Fit; stamp: number };
+export type Background = { kind: "" | "image" | "shader"; name: string; show: number; fit: Fit; tint: string; stamp: number };
 /** How a background picture fits the window (src/settings.rs `FITS`). */
 export type Fit = "fill" | "stretch" | "fit" | "tile" | "center";
 export const FITS: [Fit, string][] = [["fill", N_("Fill")], ["stretch", N_("Stretch")], ["fit", N_("Fit")], ["tile", N_("Tile")], ["center", N_("Centre")]];

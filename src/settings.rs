@@ -74,7 +74,8 @@ pub struct Settings {
     /// terminals. Older versions' window opacity loads as this; their terminal opacity is dropped.
     #[serde(alias = "window_opacity")]
     pub opacity: f32,
-    /// Colour scheme name; "Auto" follows the light/dark theme.
+    /// Colour scheme name; "Auto" (xtermium's) or "<family> Auto" follows the light/dark theme
+    /// (`PAIRS`).
     pub scheme: String,
     pub font: String,
     pub font_size: f32,
@@ -283,7 +284,7 @@ pub struct Settings {
 }
 
 /// What's behind the window. The picture or shader itself is in its own file (main.rs
-/// `background_set`); only `show` and `fit` change with the other settings.
+/// `background_set`); only `show`, `fit` and `tint` change with the other settings.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Background {
@@ -295,6 +296,9 @@ pub struct Background {
     pub show: f32,
     /// How a picture fits the window: one of `FITS`.
     pub fit: String,
+    /// The colour a shader is seen through: "" for none, "accent" for the interface's accent, or
+    /// a `#rrggbb` of one's own.
+    pub tint: String,
     /// When it was set (unix ms): windows fetch it again when this changes.
     pub stamp: u64,
 }
@@ -314,11 +318,13 @@ pub struct BackgroundSound {
     pub glow: f32,
     /// Faster when it's loud.
     pub speed: f32,
+    /// How small a sound still moves things: 0.25 to 4, 1 as made (src/sound/ear.rs).
+    pub sense: f32,
 }
 
 impl Default for BackgroundSound {
     fn default() -> Self {
-        BackgroundSound { on: false, rush: 1.0, zoom: 1.0, glow: 1.0, speed: 1.0 }
+        BackgroundSound { on: false, rush: 1.0, zoom: 1.0, glow: 1.0, speed: 1.0, sense: 1.0 }
     }
 }
 
@@ -337,7 +343,7 @@ impl Settings {
 
 impl Default for Background {
     fn default() -> Self {
-        Background { kind: String::new(), name: String::new(), show: 0.25, fit: "fill".into(), stamp: 0 }
+        Background { kind: String::new(), name: String::new(), show: 0.25, fit: "fill".into(), tint: String::new(), stamp: 0 }
     }
 }
 
@@ -478,7 +484,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             effect: Effect::None,
             opacity: 0.95,
-            scheme: "Auto".into(),
+            scheme: "xtermium Dark".into(),
             font: String::new(),
             font_size: 14.0,
             override_sessions: true,
@@ -678,10 +684,10 @@ impl Settings {
 
     /// The scheme in effect, resolving "Auto" against the current light/dark mode.
     pub fn scheme(&self, dark: bool) -> &Scheme {
-        let name = if self.scheme == "Auto" {
-            if dark { "xtermium Dark" } else { "xtermium Light" }
-        } else {
-            self.scheme.as_str()
+        let family = if self.scheme == "Auto" { Some("xtermium") } else { self.scheme.strip_suffix(" Auto") };
+        let name = match family.and_then(|f| PAIRS.iter().find(|p| p.0 == f)) {
+            Some(p) => if dark { p.1 } else { p.2 },
+            None => self.scheme.as_str(),
         };
         SCHEMES.iter().chain(&self.custom_schemes).find(|s| s.name == name).unwrap_or(&SCHEMES[0])
     }
@@ -700,6 +706,11 @@ pub struct Scheme {
 pub fn rgb(c: u32) -> [u8; 3] {
     [(c >> 16) as u8, (c >> 8) as u8, c as u8]
 }
+
+/// The built-in schemes come in pairs, one for each theme: a family's name, then its dark and its
+/// light scheme. `"<family> Auto"` (and `"Auto"`, xtermium's) is the one the theme in use asks for.
+/// ui/lib/schemes.ts `PAIRS` is the same list.
+pub const PAIRS: &[(&str, &str, &str)] = &[("xtermium", "xtermium Dark", "xtermium Light"), ("Solarized", "Solarized Dark", "Solarized Light"), ("Catppuccin", "Catppuccin Mocha", "Catppuccin Latte")];
 
 pub const SCHEMES: &[Scheme] = &[
     Scheme {
@@ -729,17 +740,6 @@ pub const SCHEMES: &[Scheme] = &[
         ],
     },
     Scheme {
-        name: Cow::Borrowed("Dracula"),
-        bg: 0x282a36,
-        fg: 0xf8f8f2,
-        cursor: 0xf8f8f2,
-        selection: 0x44475a,
-        ansi: [
-            0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2, //
-            0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
-        ],
-    },
-    Scheme {
         name: Cow::Borrowed("Solarized Dark"),
         bg: 0x002b36,
         fg: 0x839496,
@@ -762,50 +762,6 @@ pub const SCHEMES: &[Scheme] = &[
         ],
     },
     Scheme {
-        name: Cow::Borrowed("Gruvbox Dark"),
-        bg: 0x282828,
-        fg: 0xebdbb2,
-        cursor: 0xebdbb2,
-        selection: 0x504945,
-        ansi: [
-            0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984, //
-            0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
-        ],
-    },
-    Scheme {
-        name: Cow::Borrowed("Nord"),
-        bg: 0x2e3440,
-        fg: 0xd8dee9,
-        cursor: 0xd8dee9,
-        selection: 0x434c5e,
-        ansi: [
-            0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0, //
-            0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
-        ],
-    },
-    Scheme {
-        name: Cow::Borrowed("One Dark"),
-        bg: 0x282c34,
-        fg: 0xabb2bf,
-        cursor: 0x528bff,
-        selection: 0x3e4451,
-        ansi: [
-            0x282c34, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xabb2bf, //
-            0x5c6370, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff,
-        ],
-    },
-    Scheme {
-        name: Cow::Borrowed("Tokyo Night"),
-        bg: 0x1a1b26,
-        fg: 0xc0caf5,
-        cursor: 0xc0caf5,
-        selection: 0x33467c,
-        ansi: [
-            0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6, //
-            0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
-        ],
-    },
-    Scheme {
         name: Cow::Borrowed("Catppuccin Mocha"),
         bg: 0x1e1e2e,
         fg: 0xcdd6f4,
@@ -814,6 +770,17 @@ pub const SCHEMES: &[Scheme] = &[
         ansi: [
             0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de, //
             0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
+        ],
+    },
+    Scheme {
+        name: Cow::Borrowed("Catppuccin Latte"),
+        bg: 0xeff1f5,
+        fg: 0x4c4f69,
+        cursor: 0xdc8a78,
+        selection: 0xacb0be,
+        ansi: [
+            0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xacb0be, //
+            0x6c6f85, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xbcc0cc,
         ],
     },
 ];
@@ -841,6 +808,20 @@ mod tests {
 
     /// Text in any of the light scheme's colours reads on its background (white, slot 7, is for
     /// backgrounds).
+    #[test]
+    fn a_familys_auto_follows_the_theme() {
+        let mut s = Settings { scheme: "Catppuccin Auto".into(), ..Settings::default() };
+        assert_eq!((s.scheme(true).name.as_ref(), s.scheme(false).name.as_ref()), ("Catppuccin Mocha", "Catppuccin Latte"));
+        s.scheme = "Auto".into();
+        assert_eq!(s.scheme(false).name, "xtermium Light");
+        s.scheme = "Gone Auto".into();
+        assert_eq!(s.scheme(false).name, "xtermium Dark");
+        assert_eq!(Settings::default().scheme(false).name, "xtermium Dark", "dark terminals out of the box");
+        for p in PAIRS {
+            assert!(SCHEMES.iter().any(|s| s.name == p.1) && SCHEMES.iter().any(|s| s.name == p.2), "{p:?}");
+        }
+    }
+
     #[test]
     fn light_scheme_colours_read() {
         let light = SCHEMES.iter().find(|s| s.name == "xtermium Light").unwrap();

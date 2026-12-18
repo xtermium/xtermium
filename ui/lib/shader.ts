@@ -128,7 +128,7 @@ export async function fault(src: string): Promise<string> {
   }
 }
 
-type View = { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; srcs: string[]; sharp: boolean; preview: false | (() => boolean); at: number; drawn: string };
+type View = { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; srcs: string[]; sharp: boolean; preview: false | (() => boolean); tint: string; at: number; drawn: string };
 const views = new Set<View>();
 let fps = FPS;
 let raf = 0;
@@ -159,9 +159,11 @@ function size(list: View[]) {
  *  returned function runs: at each pixel the brightest of them, on the light theme the darkest, so
  *  several are no harder to read text on than one. They're light on black, as the built-in ones. A
  *  `preview` is the whole picture made small, not a part of the window's. It moves only while what
- *  it's given says so, and never when the system asks for less motion: nobody picked it yet. */
-export function show(target: HTMLCanvasElement, srcs: string[], preview: View["preview"] = false): () => void {
-  const view = { canvas: target, ctx: target.getContext("2d")!, srcs, sharp: !preview && srcs.every((s) => SHARP.test(s)), preview, at: 100, drawn: "" };
+ *  it's given says so, and never when the system asks for less motion: nobody picked it yet.
+ *  `tint` (a CSS colour, "" for none) is the colour it's seen through: its light takes that colour
+ *  on the dark theme, its ink on the light one. */
+export function show(target: HTMLCanvasElement, srcs: string[], preview: View["preview"] = false, tint = ""): () => void {
+  const view = { canvas: target, ctx: target.getContext("2d")!, srcs, sharp: !preview && srcs.every((s) => SHARP.test(s)), preview, tint, at: 100, drawn: "" };
   views.add(view);
   pace();
   wake();
@@ -273,6 +275,15 @@ function tick(now: number) {
       if (v.canvas.width !== vw || v.canvas.height !== vh) [v.canvas.width, v.canvas.height] = [vw, vh];
       v.ctx.imageSmoothingQuality = "high";
       v.ctx.drawImage(canvas, (w - sw) >> 1, ch - h + ((h - sh) >> 1), sw, sh, 0, 0, vw, vh);
+      // Through the colour, on the copy: one drawing serves views of every colour. White times it
+      // is the colour and black stays black; on the light theme black screened with it is the colour
+      // and white stays white.
+      if (v.tint) {
+        v.ctx.globalCompositeOperation = light ? "screen" : "multiply";
+        v.ctx.fillStyle = v.tint;
+        v.ctx.fillRect(0, 0, vw, vh);
+        v.ctx.globalCompositeOperation = "source-over";
+      }
       v.drawn = still(v);
     }
   }

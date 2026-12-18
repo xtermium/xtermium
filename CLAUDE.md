@@ -104,7 +104,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   while `pubkey` is empty, so the key goes in the config first) and publish the `latest.json`
   installed copies read (`scripts/updater.mjs` for nightlies). A debug build takes another key and
   address from `XTERMIUM_UPDATE_KEY` and `XTERMIUM_UPDATE_URL`.
-- **The sound backgrounds hear** (`src/sound.rs`) is listened to only while some window says it needs
+- **The sound backgrounds hear** (`src/sound.rs`; `sound/ear.rs` says a hit the moment something sudden
+  falls, no tempo worked out, as keenly as `background_sound.sense`) is listened to only while some window says it needs
   it: `sound_listen` is a lease of 5 s, renewed by a page that is really drawing.
 - **Sync commands run on the main thread.** One that may read the clipboard (`term_key`,
   `term_mouse`) is `async`: on X11 a read waits for the clipboard's owner, and when that's our own
@@ -169,9 +170,11 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   picks one in Settings › Appearance.
   The shaders the app brings are `ui/lib/shaders.ts` and `assets/shaders`, all `#pragma xtermium(sharp)`
   (full resolution, 60 frames, coarser while the computer can't keep up; others get half of each).
-  Several of them can be on together: the background's `name` lists them (`Universe + Wind`,
+  Several of them can be on together: the background's `name` lists them (`Trace + Dots`,
   `shadersIn` and `toggled` in `backdrop.ts`), its file holds the first one's source, and they're
-  blended by MAX (MIN on light), so they must stay light on black.
+  blended by MAX (MIN on light), so they must stay light on black. They are black and white: a
+  background's `tint` ("" none, `accent`, or `#rrggbb`; backdrop.ts `tintOf`) is the colour a shader is
+  seen through, laid over each view's copy of the frame in shader.ts (multiply, screen on light).
   Shaders run in `ui/lib/shader.ts`: one WebGL 2 context per window compiles each once, in the
   background, and draws one frame for every view showing it. Time a new one's first load: loops over
   arrays are written out by the Windows compiler at every call, so few calls and `vec4`s of four.

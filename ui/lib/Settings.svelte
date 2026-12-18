@@ -23,7 +23,9 @@
   import About from "./About.svelte";
   import AgentLog from "./AgentLog.svelte";
   import BackgroundPicker from "./BackgroundPicker.svelte";
+  import SchemePicker from "./SchemePicker.svelte";
   import SoundPicker from "./SoundPicker.svelte";
+  import TerminalPreview from "./TerminalPreview.svelte";
   import Icon from "./Icon.svelte";
   import { appIcon } from "./images";
   import Logo from "./Logo.svelte";
@@ -145,7 +147,8 @@
       N_("Window effect"),
       N_("Opacity"),
       N_("Accent"),
-      N_("Terminal colours"),
+      N_("App icon"),
+      N_("Logo link"),
       N_("Background"),
       N_("Sound"),
       N_("Move with what this computer plays"),
@@ -154,6 +157,7 @@
       N_("Reset appearance and terminal settings"),
     ],
     terminal: [
+      N_("Colours"),
       N_("Font and cursor"),
       N_("Family"),
       N_("Size"),
@@ -1274,102 +1278,89 @@ xtermium close 3`}</pre>
       </p>
     {/if}
   {:else if page === "appearance"}
-    <div class="form">
-      <span>{_("Theme")}</span>
-      <div class="row">
-        {#each [N_("System"), N_("Dark"), N_("Light")] as const as theme (theme)}
-          <button class:selected={s.theme === theme} aria-pressed={s.theme === theme} onclick={() => (s.theme = theme)}>{_(theme)}</button>
-        {/each}
-        {@render back(["theme"], (d) => _(d.theme))}
-      </div>
-      <span>{_("Interface scale")}</span>
-      <div class="row"><input type="range" min="0.8" max="1.6" step="0.05" bind:value={s.ui_scale} {@attach filled(s.ui_scale)} />{s.ui_scale.toFixed(2)}×{@render back(["ui_scale"], (d) => `${d.ui_scale.toFixed(2)}×`)}</div>
-      <span>{_("Corner radius")}</span>
-      <div class="row"><input type="range" min="0" max="21" step="1" bind:value={s.corner_radius} {@attach filled(s.corner_radius)} aria-label={_("Corner radius")} />{s.corner_radius} {_("pixels")}{@render back(["corner_radius"], (d) => `${d.corner_radius} ${_("pixels")}`)}</div>
-      <span>{_("Spacing")}</span>
-      <div class="row"><input type="range" min="0" max="21" step="1" bind:value={s.panel_spacing} {@attach filled(s.panel_spacing)} aria-label={_("Spacing")} />{s.panel_spacing} {_("pixels")}{@render back(["panel_spacing"], (d) => `${d.panel_spacing} ${_("pixels")}`)}</div>
-      {#if !s.panel_spacing}
-        <span></span><p class="weak">{_("The sidebar, tabs and panes now share their lines.")} {#if s.corner_radius}<button class="link" onclick={() => (s.corner_radius = 0)}>{_("Make the corners square too")}</button>{/if}</p>
-      {/if}
-      <span>{_("Sidebars")}</span>
-      <label class="check"><input type="checkbox" bind:checked={s.sidebars} />{_("Show the activity bar and your sessions")}</label>
-      {#if shortcut("toggle-sidebar")}<span></span><p class="weak">{_("{keys} shows or hides them too.", { keys: shortcut("toggle-sidebar") })}</p>{/if}
-      <span>{_("Scroll bars")}</span>
-      <label class="check"><input type="checkbox" bind:checked={s.scrollbars} />{_("Show scroll bars, in terminals too")}</label>
-      <span>{_("Motion")}</span>
-      <label class="check"><input type="checkbox" bind:checked={s.less_motion} />{_("Less motion: things change without gliding or fading")}</label>
-      <span>{_("Sidebar text size")}</span>
-      <div class="row"><input type="range" min="10" max="20" step="1" bind:value={s.sidebar_font_size} {@attach filled(s.sidebar_font_size)} aria-label={_("Sidebar text size")} />{s.sidebar_font_size} {_("pixels")}{@render back(["sidebar_font_size"], (d) => `${d.sidebar_font_size} ${_("pixels")}`)}</div>
-      <span>{_("Window effect")}</span>
-      <div class="row wrap">
-        {#each ["None", "Transparent"] as const as e (e)}
-          <button class:selected={s.effect === e} aria-pressed={s.effect === e} onclick={() => (s.effect = e)}>{_(EFFECTS[e])}</button>
-        {/each}
-      </div>
-      <span class:weak={!transparent}>{_("Opacity")}</span>
-      <div class="row"><input type="range" min="0.8" max="1" step="0.01" disabled={!transparent} bind:value={s.opacity} {@attach filled(s.opacity)} />{Math.round(s.opacity * 100)}%{@render back(["opacity"], (d) => `${Math.round(d.opacity * 100)}%`)}</div>
-      <span>{_("Accent")}</span>
-      <div class="row wrap">
-        <button class="swatch" class:selected={!s.accent} title={_("Amber (default)")} aria-label={_("Default accent")} style:--c="#ffb000" onclick={() => (s.accent = "")}></button>
-        {#each ACCENTS as [name, colour] (colour)}
-          <button class="swatch" class:selected={s.accent === colour} title={_(name)} aria-label={_("Accent {c}", { c: _(name) })} style:--c={colour} onclick={() => (s.accent = colour)}></button>
-        {/each}
-        <input type="color" title={_("Any colour")} value={s.accent || "#ffb000"} oninput={(e) => (s.accent = (e.target as HTMLInputElement).value)} />
-        {@render back(["accent"], (d) => _("Amber (default)"))}
-      </div>
-      <span>{_("App icon")}</span>
-      <div class="col">
-        <div class="row wrap">
-          <span class="app-icon"><Logo mark /></span>
-          <button onclick={() => iconFile?.click()}>{_("Choose a picture…")}</button>
-          {#if s.app_icon}<button onclick={() => (s.app_icon = "")}>{_("Use the xtermium mark")}</button>{/if}
-          <input bind:this={iconFile} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon" hidden onchange={pickAppIcon} />
-        </div>
-        <p class="weak">{_("Shown on the window, the taskbar, the tray, the title bar and the start screen. Shortcuts and the program's file keep the mark.")}</p>
-      </div>
-      <span>{_("Logo link")}</span>
-      <div class="col">
-        <input type="url" bind:value={s.logo_link} placeholder="https://" spellcheck="false" aria-label={_("Logo link")} />
-        <p class="weak">{_("A click on the start screen's logo opens this address in your browser. Empty, the logo is just a picture.")}</p>
-      </div>
-    </div>
     <div class="looks">
-      <BackgroundPicker />
+      <BackgroundPicker>
+        <div class="form pairs">
+          <span>{_("Theme")}</span>
+          <div class="row">
+            {#each [N_("System"), N_("Dark"), N_("Light")] as const as theme (theme)}
+              <button class:selected={s.theme === theme} aria-pressed={s.theme === theme} onclick={() => (s.theme = theme)}>{_(theme)}</button>
+            {/each}
+            {@render back(["theme"], (d) => _(d.theme))}
+          </div>
+          <span>{_("Accent")}</span>
+          <div class="row wrap">
+            <button class="swatch" class:selected={!s.accent} title={_("Amber (default)")} aria-label={_("Default accent")} style:--c="#ffb000" onclick={() => (s.accent = "")}></button>
+            {#each ACCENTS as [name, colour] (colour)}
+              <button class="swatch" class:selected={s.accent === colour} title={_(name)} aria-label={_("Accent {c}", { c: _(name) })} style:--c={colour} onclick={() => (s.accent = colour)}></button>
+            {/each}
+            <input type="color" title={_("Any colour")} value={s.accent || "#ffb000"} oninput={(e) => (s.accent = (e.target as HTMLInputElement).value)} />
+            {@render back(["accent"], (d) => _("Amber (default)"))}
+          </div>
+          <span>{_("Interface scale")}</span>
+          <div class="row"><input type="range" min="0.8" max="1.6" step="0.05" bind:value={s.ui_scale} {@attach filled(s.ui_scale)} aria-label={_("Interface scale")} /><span class="num">{s.ui_scale.toFixed(2)}×</span>{@render back(["ui_scale"], (d) => `${d.ui_scale.toFixed(2)}×`)}</div>
+          <span>{_("Sidebar text size")}</span>
+          <div class="row"><input type="range" min="10" max="20" step="1" bind:value={s.sidebar_font_size} {@attach filled(s.sidebar_font_size)} aria-label={_("Sidebar text size")} /><span class="num">{s.sidebar_font_size} px</span>{@render back(["sidebar_font_size"], (d) => `${d.sidebar_font_size} ${_("pixels")}`)}</div>
+          <span>{_("Corner radius")}</span>
+          <div class="row"><input type="range" min="0" max="21" step="1" bind:value={s.corner_radius} {@attach filled(s.corner_radius)} aria-label={_("Corner radius")} /><span class="num">{s.corner_radius} px</span>{@render back(["corner_radius"], (d) => `${d.corner_radius} ${_("pixels")}`)}</div>
+          <span>{_("Spacing")}</span>
+          <div class="row" title={s.panel_spacing ? "" : _("The sidebar, tabs and panes now share their lines.")}><input type="range" min="0" max="21" step="1" bind:value={s.panel_spacing} {@attach filled(s.panel_spacing)} aria-label={_("Spacing")} /><span class="num">{s.panel_spacing} px</span>{@render back(["panel_spacing"], (d) => `${d.panel_spacing} ${_("pixels")}`)}</div>
+          <span>{_("Window effect")}</span>
+          <div class="row">
+            {#each ["None", "Transparent"] as const as e (e)}
+              <button class:selected={s.effect === e} aria-pressed={s.effect === e} onclick={() => (s.effect = e)}>{_(EFFECTS[e])}</button>
+            {/each}
+          </div>
+          <span class:weak={!transparent}>{_("Opacity")}</span>
+          <div class="row"><input type="range" min="0.8" max="1" step="0.01" disabled={!transparent} bind:value={s.opacity} {@attach filled(s.opacity)} aria-label={_("Opacity")} /><span class="num">{Math.round(s.opacity * 100)}%</span>{@render back(["opacity"], (d) => `${Math.round(d.opacity * 100)}%`)}</div>
+          <span>{_("App icon")}</span>
+          <div class="row" title={_("Shown on the window, the taskbar, the tray, the title bar and the start screen. Shortcuts and the program's file keep the mark.")}>
+            <span class="app-icon"><Logo mark /></span>
+            <button onclick={() => iconFile?.click()}>{_("Choose a picture…")}</button>
+            {#if s.app_icon}<button class="flat" onclick={() => (s.app_icon = "")}>{_("Use the xtermium mark")}</button>{/if}
+            <input bind:this={iconFile} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon" hidden onchange={pickAppIcon} />
+          </div>
+          <span>{_("Logo link")}</span>
+          <input type="url" bind:value={s.logo_link} placeholder="https://" spellcheck="false" aria-label={_("Logo link")} title={_("A click on the start screen's logo opens this address in your browser. Empty, the logo is just a picture.")} />
+          <span>{_("Focused pane")}</span>
+          <div class="row" role="group" aria-label={_("Focused pane")} title={_("The ring around the pane you type in, when the focus moves to another pane.")}>
+            <button class:selected={s.focus_animated} aria-pressed={s.focus_animated} onclick={() => (s.focus_animated = true)} title={_("The ring glides to the next pane")}>{_("Animated")}</button>
+            <button class:selected={!s.focus_animated} aria-pressed={!s.focus_animated} onclick={() => (s.focus_animated = false)} title={_("The ring jumps straight to the next pane")}>{_("Static")}</button>
+          </div>
+          <span>{_("Show")}</span>
+          <div class="row wrap">
+            <label class="check" title={shortcut("toggle-sidebar") ? _("{keys} shows or hides them too.", { keys: shortcut("toggle-sidebar") }) : ""}><input type="checkbox" bind:checked={s.sidebars} />{_("Sidebars")}</label>
+            <label class="check" title={_("Show scroll bars, in terminals too")}><input type="checkbox" bind:checked={s.scrollbars} />{_("Scroll bars")}</label>
+            <label class="check" title={_("Less motion: things change without gliding or fading")}><input type="checkbox" bind:checked={s.less_motion} />{_("Less motion")}</label>
+          </div>
+          <span title={_("Drawn around every terminal that gets what you type while broadcast is on.")}>{_("Broadcast outline")}</span>
+          <div class="row wrap">
+            <select bind:value={s.broadcast_outline} aria-label={_("Broadcast outline")}>
+              {#each OUTLINES as [id, name] (id)}<option value={id}>{_(name)}</option>{/each}
+            </select>
+            <div class="outline preview" data-outline={s.broadcast_outline} style:--oc={s.broadcast_outline_color || null} {@attach offscreenStill}>$ uptime</div>
+            {@render back(["broadcast_outline"], (d) => _(OUTLINES.find(([id]) => id === d.broadcast_outline)?.[1] ?? d.broadcast_outline))}
+          </div>
+          <span class:weak={s.broadcast_outline === "rainbow"}>{_("Outline colour")}</span>
+          <div class="row wrap">
+            <button class="swatch" class:selected={!s.broadcast_outline_color} title={_("Default")} aria-label={_("Default")} style:--c="var(--broadcast)" onclick={() => (s.broadcast_outline_color = "")}></button>
+            {#each ["#9aa3ad", ...COLORS] as c (c)}
+              <button class="swatch" class:selected={s.broadcast_outline_color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => (s.broadcast_outline_color = c)}></button>
+            {/each}
+            <input type="color" title={_("Any colour")} value={s.broadcast_outline_color || s.accent || "#ffb000"} oninput={(e) => (s.broadcast_outline_color = (e.target as HTMLInputElement).value)} />
+            {@render back(["broadcast_outline_color"], (d) => d.broadcast_outline_color || _("Default"))}
+          </div>
+        </div>
+        {#if !s.panel_spacing && s.corner_radius}<p class="weak">{_("The sidebar, tabs and panes now share their lines.")} <button class="link" onclick={() => (s.corner_radius = 0)}>{_("Make the corners square too")}</button></p>{/if}
+      </BackgroundPicker>
       <SoundPicker />
-    </div>
-    <h3>{_("Focused pane")}</h3>
-    <p class="weak">{_("The ring around the pane you type in, when the focus moves to another pane.")}</p>
-    <div class="row" role="group" aria-label={_("Focused pane")}>
-      <button class:selected={s.focus_animated} aria-pressed={s.focus_animated} onclick={() => (s.focus_animated = true)} title={_("The ring glides to the next pane")}>{_("Animated")}</button>
-      <button class:selected={!s.focus_animated} aria-pressed={!s.focus_animated} onclick={() => (s.focus_animated = false)} title={_("The ring jumps straight to the next pane")}>{_("Static")}</button>
-    </div>
-    <h3>{_("Broadcast outline")}</h3>
-    <p class="weak">{_("Drawn around every terminal that gets what you type while broadcast is on.")}</p>
-    <div class="form">
-      <span>{_("Style")}</span>
-      <div class="row wrap">
-        {#each OUTLINES as [id, name] (id)}
-          <button class:selected={s.broadcast_outline === id} onclick={() => (s.broadcast_outline = id)}>{_(name)}</button>
-        {/each}
-        {@render back(["broadcast_outline"], (d) => _(OUTLINES.find(([id]) => id === d.broadcast_outline)?.[1] ?? d.broadcast_outline))}
-      </div>
-      <span class:weak={s.broadcast_outline === "rainbow"}>{_("Colour")}</span>
-      <div class="row wrap">
-        <button class="swatch" class:selected={!s.broadcast_outline_color} title={_("Default")} aria-label={_("Default")} style:--c="var(--broadcast)" onclick={() => (s.broadcast_outline_color = "")}></button>
-        {#each ["#9aa3ad", ...COLORS] as c (c)}
-          <button class="swatch" class:selected={s.broadcast_outline_color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => (s.broadcast_outline_color = c)}></button>
-        {/each}
-        <input type="color" title={_("Any colour")} value={s.broadcast_outline_color || s.accent || "#ffb000"} oninput={(e) => (s.broadcast_outline_color = (e.target as HTMLInputElement).value)} />
-        {@render back(["broadcast_outline_color"], (d) => d.broadcast_outline_color || _("Default"))}
-      </div>
-      <span>{_("Preview")}</span>
-      <div class="outline preview" data-outline={s.broadcast_outline} style:--oc={s.broadcast_outline_color || null} {@attach offscreenStill}>$ uptime</div>
     </div>
     <div class="foot"><button onclick={reset}>{_("Reset appearance and terminal settings")}</button></div>
   {:else if page === "terminal"}
-    <p class="weak"><button class="link quiet" onclick={() => (page = "appearance")}>{_("Terminal colours are under Appearance.")}</button></p>
+    <TerminalPreview />
+    <SchemePicker />
     <h3>{_("Font and cursor")}</h3>
-    <div class="form">
+    <div class="form pairs">
       <span>{_("Family")}</span>
       <div class="row">
         <input class="grow" list="mono-fonts" bind:value={s.font} placeholder={_("Built-in monospace")} />
@@ -1379,12 +1370,7 @@ xtermium close 3`}</pre>
         {#each fonts as f (f)}<option value={f}></option>{/each}
       </datalist>
       <span>{_("Size")}</span>
-      <div class="row"><input type="range" min="8" max="32" step="0.5" bind:value={s.font_size} {@attach filled(s.font_size)} />{s.font_size}{@render back(["font_size"], (d) => String(d.font_size))}</div>
-      <span></span>
-      <span class="weak">
-        {_("For every terminal. To make one tab's text bigger or smaller, use the font shortcuts in it:")}
-        <button class="link" onclick={() => (page = "shortcuts")}>{_("Settings › Shortcuts")}</button>
-      </span>
+      <div class="row" title={_("For every terminal. To make one tab's text bigger or smaller, use the font shortcuts in it:") + " " + _("Settings › Shortcuts")}><input type="range" min="8" max="32" step="0.5" bind:value={s.font_size} {@attach filled(s.font_size)} aria-label={_("Size")} /><span class="num">{s.font_size}</span>{@render back(["font_size"], (d) => String(d.font_size))}</div>
       <span>{_("Cursor")}</span>
       <div class="row">
         {#each [N_("Block"), N_("Bar"), N_("Underline")] as CursorShape[] as c (c)}
@@ -1394,11 +1380,11 @@ xtermium close 3`}</pre>
         {@render back(["cursor", "cursor_blink"], (d) => (d.cursor_blink ? `${_(d.cursor)}, ${_("Blink")}` : _(d.cursor)))}
       </div>
       <span>{_("Line height")}</span>
-      <div class="row"><input type="range" min="1" max="2" step="0.05" bind:value={s.line_height} {@attach filled(s.line_height)} />{s.line_height.toFixed(2)}×{@render back(["line_height"], (d) => `${d.line_height.toFixed(2)}×`)}</div>
+      <div class="row"><input type="range" min="1" max="2" step="0.05" bind:value={s.line_height} {@attach filled(s.line_height)} aria-label={_("Line height")} /><span class="num">{s.line_height.toFixed(2)}×</span>{@render back(["line_height"], (d) => `${d.line_height.toFixed(2)}×`)}</div>
       <span>{_("Pane padding")}</span>
-      <div class="row"><input type="range" min="0" max="32" step="1" bind:value={s.pane_padding} {@attach filled(s.pane_padding)} />{_("{n} px", { n: s.pane_padding })}{@render back(["pane_padding"], (d) => _("{n} px", { n: d.pane_padding }))}</div>
+      <div class="row"><input type="range" min="0" max="32" step="1" bind:value={s.pane_padding} {@attach filled(s.pane_padding)} aria-label={_("Pane padding")} /><span class="num">{_("{n} px", { n: s.pane_padding })}</span>{@render back(["pane_padding"], (d) => _("{n} px", { n: d.pane_padding }))}</div>
       <span>{_("Apply to")}</span>
-      <label class="check"><input type="checkbox" bind:checked={s.override_sessions} />{_("all sessions (ignore per-session colours and fonts)")}</label>
+      <label class="check" title={_("all sessions (ignore per-session colours and fonts)")}><input type="checkbox" bind:checked={s.override_sessions} />{_("All sessions")}</label>
     </div>
     <h3>{_("Behaviour")}</h3>
     <div class="form">
@@ -2030,6 +2016,28 @@ xtermium close 3`}</pre>
   }
   /* page list down the left: room for any number of pages at any interface scale */
   /* the preview stays in view (BackgroundPicker `.stage`) over the settings it shows, the sound's too */
+  /* two settings to a row where there's room, one where there isn't */
+  .form.pairs {
+    grid-template-columns: fit-content(144px) minmax(0, 1fr) fit-content(144px) minmax(0, 1fr);
+    gap: 5px 13px;
+  }
+  .form.pairs > span:nth-child(odd of :not(datalist)) {
+    min-width: 0;
+  }
+  @media (max-width: 900px) {
+    .form.pairs {
+      grid-template-columns: fit-content(144px) minmax(0, 1fr);
+    }
+  }
+  .form.pairs input[type="range"] {
+    flex: 1;
+    min-width: 55px;
+  }
+  /* a slider's number: as wide as its widest, so the slider doesn't move as it changes */
+  .num {
+    min-width: 5ch;
+    font-variant-numeric: tabular-nums;
+  }
   .looks {
     --stage: 207px;
     display: flex;
@@ -2283,9 +2291,12 @@ xtermium close 3`}</pre>
     justify-content: space-between;
     padding-top: 5px;
   }
+  /* a control's height, so its row stays as dense as the others */
   .preview {
-    height: 64px;
-    padding: 8px 13px;
+    display: flex;
+    align-items: center;
+    height: var(--control);
+    padding: 0 8px;
     font: var(--t) var(--mono);
     border-radius: var(--r-control);
     background: rgba(var(--deep-rgb), 1);

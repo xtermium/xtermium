@@ -1,6 +1,7 @@
 //! How loud what the computer plays is right now, for backgrounds that move with it
 //! (ui/lib/sound.svelte.ts). It listens to what goes to the speakers, never to a microphone, and tells the windows
-//! four numbers sixty times a second: bass, middle, treble and beat, each 0 to 1. The sound itself
+//! four numbers sixty times a second: bass, middle, treble and hit (something sudden, as it falls),
+//! each 0 to 1. The sound itself
 //! is dropped as soon as it's measured.
 //!
 //! Each system has a `Capture` of its own: `open` starts listening to the output there is, `rate` is
@@ -19,7 +20,7 @@ mod capture;
 
 use capture::Capture;
 use ear::Ear;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -31,6 +32,9 @@ use tauri::{AppHandle, Emitter};
 static NEED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 /// A window says it again every 2 seconds (ui/lib/sound.svelte.ts).
 const LEASE: Duration = Duration::from_secs(5);
+/// How small a hit still counts (`BackgroundSound::sense`, an f32's bits): the windows say it with
+/// their need.
+static SENSE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 /// Whether a thread is at it.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -61,7 +65,8 @@ const TICK: f32 = 0.016;
 /// from being heard comes as `sound-trouble`; it goes on trying, as an output may come (headphones
 /// plugged in).
 #[tauri::command]
-pub fn sound_listen(handle: AppHandle, window: tauri::Window, on: bool) {
+pub fn sound_listen(handle: AppHandle, window: tauri::Window, on: bool, sense: f32) {
+    SENSE.store(if sense.is_finite() { sense.clamp(0.25, 4.0) } else { 1.0 }.to_bits(), SeqCst);
     let mut need = NEED.lock().unwrap();
     if on {
         need.insert(window.label().into(), Instant::now());
@@ -108,6 +113,7 @@ fn listen(on: impl Fn() -> bool, mut tell: impl FnMut([f32; 4]), opened: impl Fn
         if missed > 3 {
             heard.resize((rate * TICK) as usize, 0.0);
         }
+        ear.sense = f32::from_bits(SENSE.load(SeqCst));
         heard.iter().for_each(|x| ear.hear(*x));
         tell(ear.levels());
     }
@@ -118,7 +124,7 @@ fn listen(on: impl Fn() -> bool, mut tell: impl FnMut([f32; 4]), opened: impl Fn
 mod tests {
     use super::*;
 
-    /// What the computer plays is heard, the beat too: play something with one first, then
+    /// What the computer plays is heard, its hits too: play something with drums first, then
     /// cargo test it_hears_this_computer -- --ignored --nocapture
     #[test]
     #[ignore]

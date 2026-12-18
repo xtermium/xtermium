@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { catalogueName, parseScheme, isLight, schemeOf } from "./schemes.ts";
+import { pairOf, parseScheme, isLight, schemeOf } from "./schemes.ts";
 
 test("terminal.sexy and Windows Terminal schemes", () => {
   const colors = Array.from({ length: 16 }, (_, i) => `#${i.toString(16).repeat(6)}`);
@@ -21,7 +21,6 @@ test("terminal.sexy and Windows Terminal schemes", () => {
   assert.equal(parseScheme(JSON.stringify({ color: colors, foreground: "#fff", background: "#000" }), "file").name, "file");
   assert.throws(() => parseScheme("{}", "x"), /Expected/);
   assert.throws(() => parseScheme(JSON.stringify({ color: colors, foreground: "nope", background: "#000" }), "x"), /colour/);
-  assert.equal(catalogueName("dist/schemes/base16/ashes.dark.json"), "ashes dark (base16)");
 });
 
 test("the scheme in effect, as src/settings.rs picks it", () => {
@@ -31,4 +30,13 @@ test("the scheme in effect, as src/settings.rs picks it", () => {
   assert.equal(schemeOf("Nord", all, false).name, "Nord");
   assert.equal(schemeOf("gone", all, false).name, "xtermium Dark");
   assert.deepEqual([isLight(0xfdf6e3), isLight(0x1a1b26)], [true, false]);
+});
+
+test("a family's Auto follows the theme, and a pick is known by its family", () => {
+  const all = ["xtermium Dark", "xtermium Light", "Catppuccin Mocha", "Catppuccin Latte"].map((name) => ({ name, bg: 0, fg: 0, cursor: 0, selection: 0, ansi: [] }));
+  assert.equal(schemeOf("Catppuccin Auto", all, false).name, "Catppuccin Latte");
+  assert.equal(schemeOf("Catppuccin Auto", all, true).name, "Catppuccin Mocha");
+  assert.deepEqual(pairOf("Catppuccin Latte"), { family: "Catppuccin", mode: "light" });
+  assert.deepEqual(pairOf("Auto"), { family: "xtermium", mode: "auto" });
+  assert.equal(pairOf("My own"), null);
 });

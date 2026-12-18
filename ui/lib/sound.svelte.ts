@@ -32,22 +32,22 @@ let drew = -Infinity;
 /** Whether this window has use for the sound now: it's on, and a shader is there, being drawn. */
 const needs = () => !!app.settings?.background_sound.on && shaderIn(app.settings, app.store.id) && performance.now() - drew < 1000;
 let said = false;
-/** Tells src/sound.rs, which listens only while some window goes on saying so. */
+/** Tells src/sound.rs, which listens only while some window goes on saying so, and how keenly. */
 function say() {
   const on = needs();
-  if (on || said) void invoke("sound_listen", { on }).catch(() => {}); // why not: `sound-trouble`
+  if (on || said) void invoke("sound_listen", { on, sense: app.settings?.background_sound.sense ?? 1 }).catch(() => {}); // why not: `sound-trouble`
   said = on;
 }
 setInterval(say, 2000);
 $effect.root(() => {
-  // At once when it's turned on or off, or the background changes.
-  $effect(() => void [app.settings?.background_sound.on, app.settings && shaderIn(app.settings, app.store.id), untrack(say)]);
+  // At once when it's turned on or off, the sensitivity or the background changes.
+  $effect(() => void [app.settings?.background_sound.on, app.settings?.background_sound.sense, app.settings && shaderIn(app.settings, app.store.id), untrack(say)]);
 });
 
 void listen<string>("sound-trouble", (e) => (trouble.why = e.payload));
 void invoke<string>("sound_trouble").then((why) => (trouble.why = why));
 
-/** What's heard: bass, middle, treble, beat. */
+/** What's heard: bass, middle, treble, hit. */
 let heard = [0, 0, 0, 0];
 /** When something last was. */
 let last = -Infinity;
@@ -60,8 +60,9 @@ export const sound = { ahead: 0, zoom: 1, glow: 1, beat: 0, loud: 0 };
 
 /** How much further than `sound.ahead` the sound takes each built-in shader. They all have a calm pace
  *  of their own, which slows what's added to their clock too; with these the most of each picture goes
- *  about as fast at the top of a beat (measured), and the fastest parts not so fast that they smear. */
-const PUSH: Record<string, number> = { Universe: 6, Vortex: 6, Swarm: 3, "Golden triangle": 4.5, Goo: 3.5, Contours: 5.5, Aura: 3.5, Wind: 3, "Golden rings": 4.5, Honeycomb: 14, "Golden spiral": 6, "Star nest": 4, "Liquid metal": 7 };
+ *  about as fast at the top of a beat, and the fastest parts not so fast that they smear.
+ *  ponytail: set by eye from their paces, not measured with sound playing; tune one if it lags or smears. */
+const PUSH: Record<string, number> = { Trace: 4, Dots: 4, Rain: 3, Isolines: 5, Scanlines: 5, Horizon: 4 };
 const pushes = new Map(SHADERS.map(([name, src]) => [src, PUSH[name]]));
 export const push = (src: string) => pushes.get(src) ?? 1;
 
@@ -81,10 +82,11 @@ export function hear(dt: number) {
   const swell = 0.5 - 0.5 * Math.cos(t / 480);
   const now = !heed?.on ? [0, 0, 0, 0] : !only ? heard : only === "speed" ? [swell, swell, swell, 0] : [0, 0, 0, 0.7 * Math.exp(-(t % 500) / 110)];
   const level = 0.5 * now[0] + 0.3 * now[1] + 0.2 * now[2];
-  sound.loud += (level - sound.loud) * Math.min(1, dt * 9);
-  // It swells and settles: a jump looks like a flicker. src/sound.rs says the beat that much sooner
-  // (LEAD there), so the top of the swell is on it, and that top is about 1.
-  sound.beat += (now[3] / 0.7 - sound.beat) * (1 - Math.exp(-dt / 0.03));
+  sound.loud += (level - sound.loud) * Math.min(1, dt * 20);
+  // Up within a frame, as the hit is said the moment it falls (src/sound/ear.rs), and down softly:
+  // a drop as sudden looks like a flicker. Its top is about 1.
+  const hit = now[3] / 0.7;
+  sound.beat += (hit - sound.beat) * (1 - Math.exp(-dt / (hit > sound.beat ? 0.008 : 0.03)));
   const { beat, loud } = sound;
   // Small enough that thin lines stay lines: faster or nearer than this and they smear, so more of
   // an effect would only show less of the picture.
