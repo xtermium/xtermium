@@ -362,8 +362,8 @@
   });
 
   /** The desktop gets to paste what the clipboard here holds (only what changed crosses, and
-   *  only if Settings › Defaults › Remote desktop lets it). RDP only; a viewer's would be the owner's. */
-  const clip = () => void (session.kind.type === "rdp" && !peer && send({ t: "clip" }));
+   *  only if Settings › Defaults › Remote desktop lets it). A viewer's would be the owner's. */
+  const clip = () => void (!peer && send({ t: "clip" }));
 
   function wheel(e: WheelEvent) {
     e.preventDefault();

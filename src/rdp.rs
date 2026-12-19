@@ -85,12 +85,12 @@ pub const TO_DESKTOP: u8 = 1;
 pub const FROM_DESKTOP: u8 = 2;
 static CLIPBOARD: AtomicU8 = AtomicU8::new(TO_DESKTOP | FROM_DESKTOP);
 
-/// Applies the clipboard setting to every RDP tab, open or to come.
+/// Applies the clipboard setting to every RDP and VNC tab, open or to come.
 pub fn set_clipboard(mode: u8) {
     CLIPBOARD.store(mode, Relaxed);
 }
 
-fn clipboard_allows(way: u8) -> bool {
+pub(crate) fn clipboard_allows(way: u8) -> bool {
     CLIPBOARD.load(Relaxed) & way != 0
 }
 

@@ -1683,7 +1683,8 @@ fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, hei
         Kind::Rdp { quality: Some(q), .. } => q,
         Kind::Rdp { quality: None, .. } => app.settings.lock().unwrap().rdp_quality,
         Kind::Vnc { .. } => {
-            let mut tab = vnc::VncTab::open(session, app.prompter.clone(), out, password, gateway.clone());
+            let user = sftp.as_ref().map(|ep| ep.user.clone()).unwrap_or_default();
+            let mut tab = vnc::VncTab::open(session, app.prompter.clone(), out, user, password, gateway.clone());
             tab.sftp = sftp.map(|ep| (ep, gateway));
             let id = app.next_id.fetch_add(1, Relaxed);
             app.tabs.lock().unwrap().insert(id, Tab::Vnc(Box::new(tab)));
