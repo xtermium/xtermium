@@ -514,6 +514,7 @@ async fn connect(
                 continue;
             }
             _ = sleep_until(if credits > 0 { due } else { due.max(sent + STALL) }), if !dirty.is_empty() => {
+                tracing::debug!(credits, waited_ms = sent.elapsed().as_millis() as u64, areas = dirty.len(), "frame to the window");
                 send_frame(&image, &mut dirty)?;
                 credits = credits.saturating_sub(1);
                 sent = Instant::now();
@@ -591,6 +592,7 @@ async fn connect(
                 }
                 Some(ToHelper::Connect { .. } | ToHelper::Trust(_)) => continue,
                 Some(ToHelper::Drawn) => {
+                    tracing::debug!(credits, since_frame_ms = sent.elapsed().as_millis() as u64, "the window drew a frame");
                     credits = (credits + 1).min(IN_FLIGHT);
                     continue;
                 }

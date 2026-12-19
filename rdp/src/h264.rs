@@ -18,6 +18,8 @@ impl GraphicsPipelineHandler for Gfx {}
 pub fn channel() -> GraphicsPipelineClient {
     // The first decoder says whether H.264 is offered at all; more come if the server encodes
     // several surfaces, each a stream of its own.
+    // `XTERMIUM_RDP_NO_H264` leaves H.264 out, to compare a server's other codecs with it.
+    let decoder = || if std::env::var_os("XTERMIUM_RDP_NO_H264").is_some() { None } else { decoder() };
     GraphicsPipelineClient::new(Box::new(Gfx), decoder())
         .with_h264_decoder_factory(Box::new(decoder))
         .with_progressive_tile_executor(Box::new(EveryCore))
