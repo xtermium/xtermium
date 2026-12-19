@@ -250,7 +250,8 @@
       position: sticky;
       top: 0; /* 8px under the bar: it counts from inside the page's padding */
       z-index: 1;
-      box-shadow: 0 0 0 var(--page-pad, 8px) rgb(var(--panel-rgb));
+      /* only over the room above it: the row under it is 8px away, nearer than that room is tall */
+      box-shadow: 0 calc(-1 * var(--page-pad, 8px)) 0 rgb(var(--panel-rgb));
     }
   }
   .picture {
@@ -286,7 +287,7 @@
      is named above them too */
   .strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(47px, 1fr));
+    grid-template-columns: repeat(auto-fill, 89px);
     gap: var(--gap);
   }
   .strip button {
@@ -297,7 +298,7 @@
   .strip canvas {
     display: block;
     width: 100%;
-    aspect-ratio: 1;
+    height: calc(55px - 2 * var(--pad) - 2px);
     border-radius: calc(var(--r-control) - var(--pad));
   }
   .name {

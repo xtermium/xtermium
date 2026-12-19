@@ -723,8 +723,7 @@
       <p class="none weak">{_("No session matches.")}</p>
     {:else if !tree.children.size && !tree.items.length}
       <div class="empty">
-        <p class="what">{_("No saved sessions yet")}</p>
-        <p class="weak">{_("Servers, desktops and websites you save wait here, in folders, one click from a tab.")}</p>
+        <p class="what" title={_("Servers, desktops and websites you save wait here, in folders, one click from a tab.")}>{_("No saved sessions yet")}</p>
         <button class="primary" onclick={() => newHere("")}><Icon name="plus" size={16} />{_("New session")}</button>
         <button onclick={onimport}><Icon name="import" size={16} />{_("Import sessions")}</button>
       </div>

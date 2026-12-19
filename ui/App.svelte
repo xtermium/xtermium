@@ -2364,7 +2364,7 @@
         {#if !strip.length}
           {@const link = /^https?:\/\//.test(app.settings?.logo_link ?? "") ? app.settings!.logo_link : ""}
           <div class="dashboard" out:fade={{ duration: arriving && !still() ? LEAVE : 0, easing: cubicIn }} onoutroend={() => arriving && (arriving.clear = true)}>
-            <div class="intro">
+            <div class="cell intro">
               <p class="prompt" aria-hidden={draft === null}>~/xtermium <b>$</b> {#if draft}<span class="typed">{draft}</span>{/if}<i class="cursor"></i></p>
               {#if link}
                 <button class="flat logo" title={link} aria-label={_("Open {url}", { url: link })} onclick={() => openUrl(link).catch((e) => (app.status = String(e)))}><Logo /></button>
@@ -2388,8 +2388,16 @@
                 {/if}
               </p>
               {/if}
+              <p class="weak">
+                {#if app.settings?.quick_shell !== false}{_("Type a command and press Enter to run it in a shell.")}{/if}
+                {_("Keyboard shortcuts are listed, and can be changed, in")}
+                <button class="link" onclick={() => openSettings("shortcuts")}>{_("Settings › Shortcuts")}</button>
+              </p>
+            </div>
+            <!-- beside it, across a line: the first steps, or once they're put away the ways to start -->
+            <div class="cell intro">
               {#if app.settings?.guide}
-                <Guide onstep={guideStep} onimport={() => (showImport = true)} />
+                <Guide inset onstep={guideStep} onimport={() => (showImport = true)} />
               {:else}
                 <div class="starts">
                   <button class="flat" onclick={localShell} style:--kind="var(--k-shell)" title={_("A terminal on this computer")}>
@@ -2406,11 +2414,6 @@
                   </button>
                 </div>
               {/if}
-              <p class="weak">
-                {#if app.settings?.quick_shell !== false}{_("Type a command and press Enter to run it in a shell.")}{/if}
-                {_("Keyboard shortcuts are listed, and can be changed, in")}
-                <button class="link" onclick={() => openSettings("shortcuts")}>{_("Settings › Shortcuts")}</button>
-              </p>
             </div>
           </div>
         {:else}
@@ -3871,6 +3874,8 @@
 
   /* ---- start screen ---- */
   /* The welcome sits on the golden section: the room above it and below it go 1 : φ. */
+  /* The start screen: one panel cut in two cells by a hairline, no cards in it. The welcome in one,
+     what to do first in the other; under each other, across a line, where the pane is narrow. */
   .dashboard {
     position: absolute;
     inset: var(--half);
@@ -3878,25 +3883,40 @@
     border-radius: var(--r-window);
     background: rgba(var(--bg-rgb), var(--chrome-alpha));
     overflow: auto;
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .cell {
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    justify-content: center;
+    gap: 13px;
     padding: 34px;
   }
-  .dashboard::before,
-  .dashboard::after {
-    content: "";
-    flex: 1 1 0;
+  .cell + .cell {
+    border-inline-start: 1px solid var(--line);
   }
-  .dashboard::after {
-    flex-grow: var(--phi);
+  /* no wider than reads well, towards the line between the two */
+  .cell > :global(*) {
+    width: min(480px, 100%);
   }
-  .intro {
-    flex: none;
-    width: min(610px, 100%);
-    display: flex;
-    flex-direction: column;
-    gap: 13px;
+  .cell:first-child > :global(*) {
+    margin-inline-start: auto;
+  }
+  @container (max-width: 720px) {
+    .dashboard {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: center;
+    }
+    .cell + .cell {
+      border-inline-start: 0;
+      border-top: 1px solid var(--line);
+    }
+    .cell:first-child > :global(*) {
+      margin-inline-start: 0;
+    }
   }
   .intro p {
     margin: 0;
@@ -3959,16 +3979,20 @@
     animation: fade-in var(--glide) var(--ease-out);
   }
   /* the ways to start, side by side */
+  /* the ways to start, a plain list: rows split by hairlines, no boxes */
   .starts {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--gap);
+    flex-direction: column;
   }
   .starts button {
+    justify-content: flex-start;
     gap: 8px;
-    padding: 5px 8px 5px 5px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-menu);
+    padding: 8px 5px;
+    border: 0;
+    border-radius: 0;
+  }
+  .starts button + button {
+    border-top: 1px solid var(--line);
   }
   .tools .tasks {
     gap: var(--gap);

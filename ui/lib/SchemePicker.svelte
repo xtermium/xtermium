@@ -138,14 +138,15 @@
   }
   .tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(55px, 1fr));
+    /* as the background's tiles (BackgroundPicker): one size, never stretched */
+    grid-template-columns: repeat(auto-fill, 89px);
     gap: var(--gap);
   }
   .tile {
     flex-direction: column;
     align-items: start;
     justify-content: center;
-    height: 34px;
+    height: 55px;
     padding: 0 8px;
     border-color: var(--line);
   }
