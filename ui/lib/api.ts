@@ -50,7 +50,7 @@ export type Kind =
   /** PowerShell remoting: `https` 5986, `insecure` skips the certificate check; no `user`: the Windows login;
    *  `credential`: a shared login, whose user and password are used. */
   | { type: "winrm"; host: string; port: number; user: string; https: boolean; insecure: boolean; credential?: string }
-  | { type: "vnc"; host: string; port: number; credential?: string; /** Looking only: nothing typed, clicked or copied goes to the desktop. */ view_only?: boolean }
+  | { type: "vnc"; host: string; port: number; credential?: string; /** Looking only: nothing typed, clicked or copied goes to the desktop. */ view_only?: boolean; /** Over TLS, the server known by its certificate (VeNCrypt X509). */ tls?: boolean; /** Busy areas may come as JPEG, for slow links. */ jpeg?: boolean }
   /** A BMC's console (`vendor` from KVM_VENDORS), signed in with the shared login. */
   | { type: "kvm"; vendor: string; host: string; port: number; credential?: string }
   /** An AI agent's command line in folder `dir` ("" = home): `tool` from AGENTS, run with the flags for `mode`

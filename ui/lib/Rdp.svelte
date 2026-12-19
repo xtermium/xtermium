@@ -79,7 +79,7 @@
   /** A VNC session reached through an SSH gateway (its shared login's) or a tunnel's port here. */
   function tunneled() {
     const k = session.kind;
-    if (k.type !== "vnc") return true;
+    if (k.type !== "vnc" || k.tls) return true;
     return /^(127\.|localhost$|::1$|\[::1\]$)/i.test(k.host.trim()) || !!app.store.credential.find((c) => c.id === k.credential)?.gateway;
   }
   let move: PointerEvent | null = null;

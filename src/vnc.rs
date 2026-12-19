@@ -169,7 +169,7 @@ impl VncTab {
     /// reached through.
     pub fn open(session: Session, prompt: Prompter, out: Channel, user: String, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
         let (tx, mut rx) = unbounded_channel();
-        let config::Kind::Vnc { host, port, view_only, .. } = session.kind.clone() else { unreachable!("not VNC") };
+        let config::Kind::Vnc { host, port, view_only, tls, jpeg, .. } = session.kind.clone() else { unreachable!("not VNC") };
         let (out, last): (Out, Arc<Mutex<Vec<u8>>>) = (Arc::new(Mutex::new(out)), Default::default());
         let tab = Self { session, tx, out: out.clone(), status: last.clone(), sftp: None, files: None };
         tauri::async_runtime::spawn(async move {
@@ -180,17 +180,17 @@ impl VncTab {
                 tell(&out, m);
             };
             status("connecting…", false);
-            let mut with = With { user, password, saved: false, view_only, up: false, share: None };
+            let mut with = With { user, password, saved: false, view_only, tls, jpeg, up: false, share: None };
             let mut tries = 0;
             let end = loop {
                 with.up = false;
                 let r = run(&host, port, gateway.as_ref(), &mut with, &prompt, &out, &mut rx, &|s| status(s, false)).await;
                 // A desktop that was up and went away (the network, the server restarting) is
-                // connected to again, with the password that worked; one that never came up, or
-                // keeps failing, ends with what went wrong.
+                // connected to again, with the password that worked; one that never came up, keeps
+                // failing or was refused (`Final`) ends with what went wrong.
                 tries = if with.up { 1 } else { tries + 1 };
                 let Err(e) = r else { break "disconnected".to_string() };
-                if !with.up && (tries == 1 || tries > RETRIES) {
+                if e.is::<Final>() || (!with.up && (tries == 1 || tries > RETRIES)) {
                     break format!("{e:#}");
                 }
                 status("reconnecting…", false);
@@ -258,6 +258,213 @@ impl Drop for VncTab {
     }
 }
 
+/// What the server may send the picture as, best first, and what else we take.
+fn encodings<S, F>(connector: VncConnector<S, F>, jpeg: bool) -> VncConnector<S, F>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + Sync + 'static,
+    F: Future<Output = Result<String, vnc::VncError>> + Send + Sync + 'static,
+{
+    let connector = if jpeg {
+        // Tight with a JPEG quality, for slow links: busy areas (photos, video) come as JPEG in
+        // a fraction of the bytes, and a server like TigerVNC sends them again exactly once the
+        // picture rests. 8 of 9 is what TigerVNC's own viewer asks for. Not the default: text
+        // with smoothed edges counts as busy, and comes twice (measured: 2.7 times the bytes).
+        connector
+            .add_encoding(VncEncoding::Tight)
+            .add_encoding(VncEncoding::JpegQualityPseudo(8))
+            .add_encoding(VncEncoding::CompressLevelPseudo(2))
+            .add_encoding(VncEncoding::Zrle)
+    } else {
+        connector.add_encoding(VncEncoding::Zrle).add_encoding(VncEncoding::Tight)
+    };
+    connector
+        .add_encoding(VncEncoding::Trle)
+        .add_encoding(VncEncoding::CopyRect)
+        .add_encoding(VncEncoding::Raw)
+        // The pointer's shape comes by itself and becomes this computer's pointer: it moves at once.
+        .add_encoding(VncEncoding::CursorPseudo)
+        .add_encoding(VncEncoding::LastRectPseudo)
+        .add_encoding(VncEncoding::DesktopSizePseudo)
+        .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
+        .allow_shared(true)
+        .set_pixel_format(PixelFormat::rgba())
+}
+
+/// A Tight JPEG rectangle as RGBA; None if it isn't a picture of that size.
+fn jpeg(r: Rect, data: &[u8]) -> Option<Vec<u8>> {
+    use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let px = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options).decode().ok()?;
+    (px.len() == r.width as usize * r.height as usize * 4).then_some(px)
+}
+
+/// VeNCrypt's ways to sign in once TLS is up with the server's certificate: none, the VNC
+/// password, a user and password. (Its other TLS ways are anonymous: no certificate, and not
+/// spoken by our TLS.)
+const X509_NONE: u32 = 260;
+const X509_VNC: u32 = 261;
+const X509_PLAIN: u32 = 262;
+
+type Tls = tokio_rustls::client::TlsStream<tokio::net::TcpStream>;
+
+/// The RFB handshake done by us, for TLS (security type 19, VeNCrypt, its X509 ways): the
+/// versions, TLS with a certificate the person trusts (asked the first time, like a BMC's),
+/// then the sign-in inside it. Ok(Err) is the server refusing the sign-in, with its reason.
+async fn secure(
+    mut tcp: tokio::net::TcpStream,
+    host: &str,
+    port: u16,
+    user: &str,
+    password: impl Future<Output = Result<String, vnc::VncError>>,
+    prompt: &Prompter,
+) -> anyhow::Result<Result<Tls, String>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // What the server or the person refuses stays refused: trying again wouldn't change it.
+    macro_rules! bail {
+        ($($t:tt)*) => { return Err(Final(format!($($t)*)).into()) };
+    }
+    macro_rules! ensure {
+        ($ok:expr, $($t:tt)*) => { if !$ok { bail!($($t)*) } };
+    }
+    // A reason the server gives: a length, then text.
+    async fn reason<S: tokio::io::AsyncRead + Unpin>(s: &mut S) -> String {
+        let mut text = vec![0; (s.read_u32().await.unwrap_or(0) as usize).min(4096)];
+        let _ = s.read_exact(&mut text).await;
+        String::from_utf8_lossy(&text).into_owned()
+    }
+    let mut version = [0u8; 12];
+    tcp.read_exact(&mut version).await?;
+    // "RFB 003.008\n": 3.7 brought the list of security types TLS is chosen from.
+    let minor: u32 = std::str::from_utf8(&version[8..11]).ok().and_then(|m| m.parse().ok()).unwrap_or(0);
+    ensure!(version.starts_with(b"RFB 003.") && minor >= 7, "the server is too old for TLS");
+    let reasons = minor >= 8;
+    tcp.write_all(if reasons { b"RFB 003.008\n" } else { b"RFB 003.007\n" }).await?;
+    let mut types = vec![0; tcp.read_u8().await? as usize];
+    if types.is_empty() {
+        bail!("{}", reason(&mut tcp).await);
+    }
+    tcp.read_exact(&mut types).await?;
+    ensure!(types.contains(&19), "the server doesn't offer TLS (VeNCrypt); turn TLS off in the session to connect without it");
+    tcp.write_u8(19).await?;
+    // VeNCrypt 0.2: versions, then the ways it offers.
+    let mut theirs = [0u8; 2];
+    tcp.read_exact(&mut theirs).await?;
+    ensure!(theirs >= [0, 2], "the server's VeNCrypt is too old");
+    tcp.write_all(&[0, 2]).await?;
+    ensure!(tcp.read_u8().await? == 0, "the server refused VeNCrypt 0.2");
+    let mut offered = vec![];
+    for _ in 0..tcp.read_u8().await? {
+        offered.push(tcp.read_u32().await?);
+    }
+    // A user and password where the login has a user, else the VNC password, else nothing.
+    let wanted: &[u32] = if user.is_empty() { &[X509_VNC, X509_NONE] } else { &[X509_PLAIN, X509_VNC, X509_NONE] };
+    let Some(way) = wanted.iter().copied().find(|w| offered.contains(w)) else {
+        if offered.contains(&X509_PLAIN) {
+            bail!("the server wants a user name: give the session a shared login with one");
+        }
+        bail!("the server offers TLS only without a certificate (anonymous), which xtermium doesn't speak");
+    };
+    tcp.write_u32(way).await?;
+    ensure!(tcp.read_u8().await? == 1, "the server couldn't start TLS");
+
+    // Any certificate gets through the handshake; nothing is sent until the person trusts it.
+    let seen: Arc<Mutex<Option<String>>> = Default::default();
+    // Deliberately ring, as the BMC relay's TLS (kvm/relay.rs).
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Seen { seen: seen.clone(), provider }))
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from(host.to_string())?;
+    let mut tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await?;
+    let fp = seen.lock().unwrap().take().ok_or_else(|| anyhow::anyhow!("the server showed no certificate"))?;
+    if !crate::kvm::trust(prompt, "VNC server", &format!("{host}:{port}"), &fp).await.map_err(anyhow::Error::msg)? {
+        bail!("the server's certificate isn't trusted");
+    }
+
+    match way {
+        X509_VNC => {
+            let mut challenge = [0u8; 16];
+            tls.read_exact(&mut challenge).await?;
+            let password = password.await.map_err(|e| Final(e.to_string()))?;
+            tls.write_all(&vnc::vnc_auth_response(&challenge, &password)).await?;
+        }
+        X509_PLAIN => {
+            let password = password.await.map_err(|e| Final(e.to_string()))?;
+            tls.write_u32(user.len() as u32).await?;
+            tls.write_u32(password.len() as u32).await?;
+            tls.write_all(user.as_bytes()).await?;
+            tls.write_all(password.as_bytes()).await?;
+        }
+        _ => {}
+    }
+    tls.flush().await?;
+    if tls.read_u32().await? != 0 {
+        return Ok(Err(if reasons { reason(&mut tls).await } else { "the server refused the sign-in".into() }));
+    }
+    Ok(Ok(tls))
+}
+
+/// Lets any certificate through the TLS handshake and keeps its fingerprint (hex SHA-256 of
+/// its DER, as the pins keep them) for `kvm::trust` to ask about; signatures are still checked.
+#[derive(Debug)]
+struct Seen {
+    seen: Arc<Mutex<Option<String>>>,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for Seen {
+    fn verify_server_cert(
+        &self,
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        use sha2::Digest;
+        *self.seen.lock().unwrap() = Some(crate::vault::hex(&sha2::Sha256::digest(cert.as_ref())));
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(m, c, d, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// An end that trying again wouldn't change: a refused sign-in or certificate, a prompt
+/// cancelled, a server that can't do what the session asks.
+#[derive(Debug)]
+struct Final(String);
+
+impl std::fmt::Display for Final {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Final {}
+
 /// How many times in a row a desktop that went away is tried again before the tab gives up.
 const RETRIES: u64 = 5;
 
@@ -271,6 +478,10 @@ struct With {
     saved: bool,
     /// Nothing typed, clicked or copied goes to the desktop.
     view_only: bool,
+    /// Over TLS (`secure`), or not at all.
+    tls: bool,
+    /// Busy areas may come as JPEG (`encodings`).
+    jpeg: bool,
     /// The desktop came up in this connection.
     up: bool,
     /// Terminal Co-op: where the messages go as well, through a reconnect too.
@@ -326,35 +537,34 @@ async fn run(
             Ok(p)
         }
     };
-    let mut connector = VncConnector::new(tcp).set_auth_method(auth);
-    // A Mac takes its own account (Apple Remote Desktop's sign-in) where a shared login names
-    // one; any other server is signed in to as before.
-    if let (false, Some(p)) = (with.user.is_empty(), &stored) {
-        connector = connector.set_ard_credentials(with.user.clone(), p.clone());
-    }
-    let started = connector
-        .add_encoding(VncEncoding::Zrle)
-        .add_encoding(VncEncoding::Trle)
-        .add_encoding(VncEncoding::CopyRect)
-        .add_encoding(VncEncoding::Raw)
-        // The pointer's shape comes by itself and becomes this computer's pointer: it moves at once.
-        .add_encoding(VncEncoding::CursorPseudo)
-        .add_encoding(VncEncoding::DesktopSizePseudo)
-        .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
-        .allow_shared(true)
-        .set_pixel_format(PixelFormat::rgba())
-        .build()?
-        .try_start()
-        .await;
-    let vnc = match started.and_then(|s| s.finish()) {
+    let started = if with.tls {
+        // Signed in over TLS by us, then the library takes the stream from there.
+        match secure(tcp, host, port, &with.user, auth, prompt).await? {
+            Ok(tls) => encodings(VncConnector::<_, std::future::Ready<Result<String, vnc::VncError>>>::new(tls).authenticated(), with.jpeg).build()?.try_start().await.and_then(|s| s.finish()),
+            Err(refused) => Err(vnc::VncError::General(refused)),
+        }
+    } else {
+        let mut connector = VncConnector::new(tcp).set_auth_method(auth);
+        // A Mac takes its own account (Apple Remote Desktop's sign-in) where a shared login names
+        // one; any other server is signed in to as before.
+        if let (false, Some(p)) = (with.user.is_empty(), &stored) {
+            connector = connector.set_ard_credentials(with.user.clone(), p.clone());
+        }
+        encodings(connector, with.jpeg).build()?.try_start().await.and_then(|s| s.finish())
+    };
+    let vnc = match started {
         Ok(v) => v,
         Err(e) => {
             // A remembered password that no longer works is forgotten.
+            // The link failing says nothing about the password, and is worth another try.
+            if matches!(e, vnc::VncError::IoError(_)) {
+                anyhow::bail!("{e}");
+            }
             if with.saved {
                 crate::config::forget(&login_id);
             }
             with.password = None;
-            anyhow::bail!("{e}");
+            return Err(Final(e.to_string()).into());
         }
     };
     if let Some((p, remember)) = asked.lock().unwrap().take() {
@@ -398,7 +608,7 @@ async fn run(
                         // The server names the size: a picture this big would take gigabytes,
                         // and failing to get them ends all of xtermium, not just this tab.
                         if usize::from(w) * usize::from(h) > MAX_PIXELS {
-                            anyhow::bail!("the remote desktop is too large ({w} × {h})");
+                            return Err(Final(format!("the remote desktop is too large ({w} × {h})")).into());
                         }
                         let first = screen.is_none();
                         with.up = true;
@@ -420,6 +630,11 @@ async fn run(
                         VncEvent::RawImage(r, data) => {
                             if let Some(s) = &mut screen {
                                 s.put(r, &data);
+                            }
+                        }
+                        VncEvent::JpegImage(r, data) => {
+                            if let (Some(s), Some(px)) = (&mut screen, jpeg(r, &data)) {
+                                s.put(r, &px);
                             }
                         }
                         VncEvent::Copy(dst, src) => {
@@ -770,6 +985,7 @@ mod tests {
     /// busy stretch. Against a throwaway server whose screen is one terminal that echoes letters
     /// and prints 2.7 MB of dense text at Enter (it types into whatever has the keyboard there):
     /// `XT_VNC=host:port XT_VNC_PASSWORD=… cargo test --release vnc_live -- --ignored --nocapture`.
+    /// `XT_VNC_TLS=1` connects over TLS (VeNCrypt X509), `XT_VNC_JPEG=1` takes JPEG.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn vnc_live() {
@@ -811,11 +1027,20 @@ mod tests {
             })
         };
         let out: Out = Arc::new(Mutex::new(channel));
-        let (prompt, _asked) = Prompter::new();
+        // A trusted certificate is kept under the data key: a throwaway one, in the tests' own folder.
+        crate::config::set_key([7; 32]);
+        // Whatever is asked (a certificate to trust, with `XT_VNC_TLS`) gets a yes, and is shown.
+        let (prompt, asked) = Prompter::new();
+        std::thread::spawn(move || {
+            for r in asked {
+                println!("asked: {}: {}", r.title, r.text.replace('\n', " | "));
+                let _ = r.reply.send(Some((String::new(), false)));
+            }
+        });
         let (host, started) = (host.to_string(), Instant::now());
         let port = port.parse().unwrap();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password, saved: false, view_only: false, up: false, share: None };
+            let mut with = With { user: String::new(), password, saved: false, view_only: false, tls: std::env::var("XT_VNC_TLS").is_ok(), jpeg: std::env::var("XT_VNC_JPEG").is_ok(), up: false, share: None };
             run(&host, port, None, &mut with, &prompt, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
         });
         let frames = |from: Instant| seen.lock().unwrap().iter().filter(|m| m.0 >= from && (m.1 == MSG_FRAME || m.1 == 8)).cloned().collect::<Vec<_>>();
