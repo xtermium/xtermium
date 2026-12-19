@@ -1082,7 +1082,7 @@ pub(crate) fn catch_up(status: &[u8], p: &Picture) -> Vec<Vec<u8>> {
 /// costs per byte (about 13 ms a megabyte on WebView2) and a dragged window sends a megabyte or
 /// more each frame, while desktop pictures shrink ten- to thirty-fold at the fastest level in a
 /// few milliseconds. The page inflates them natively (`DecompressionStream`).
-fn frame_msg(body: &[u8]) -> Vec<u8> {
+pub(crate) fn frame_msg(body: &[u8]) -> Vec<u8> {
     use std::io::Write as _;
     if body.len() >= PACK_FROM {
         let mut z = flate2::write::ZlibEncoder::new(vec![MSG_FRAME_PACKED], flate2::Compression::fast());

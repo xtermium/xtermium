@@ -97,9 +97,9 @@
   let inbox: Promise<void> = Promise.resolve();
   function message(m: unknown) {
     const b = bytes(m);
-    // A frame drawn: the helper may send the next (it holds them back while we're behind), so
+    // A frame drawn: the backend may send the next (it holds them back while we're behind), so
     // frames never pile up here waiting to be inflated and drawn.
-    const frame = (b[0] === 3 || b[0] === 8) && id && !peer && session.kind.type === "rdp";
+    const frame = (b[0] === 3 || b[0] === 8) && id && !peer;
     inbox = inbox
       .then(() => handle(b))
       .catch(() => {})
