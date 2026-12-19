@@ -452,6 +452,17 @@ pub enum Kind {
         /// A folder of this computer the desktop gets as a drive ("xtermium"), to read and write.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         folder: String,
+        /// The desktop hears this computer's microphone.
+        #[serde(default, skip_serializing_if = "is_false")]
+        microphone: bool,
+        /// The domain controller (KDC) to sign in through with Kerberos, `host` or `host:port`;
+        /// "" signs in with NTLM.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        kdc: String,
+        /// The RD Gateway the host is reached through, `host` or `host:port` (HTTPS); "" for none.
+        /// It is signed in to as the desktop is.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rd_gateway: String,
     },
     Browser {
         url: String,
@@ -1871,7 +1882,7 @@ mod tests {
         assert!(text.contains("credential = \"c1\"") && !text.contains("s3cret"), "{text}");
 
         let mut rdp =
-            Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false, folder: String::new() };
+            Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false, folder: String::new(), microphone: false, kdc: String::new(), rd_gateway: String::new() };
         assert_eq!(store.resolve(&mut rdp).as_deref(), Some("s3cret"));
         assert!(matches!(&rdp, Kind::Rdp { user, .. } if user == "admin"));
         let mut own = Kind::Vnc { host: "v".into(), port: 5900, credential: "gone".into(), view_only: false, tls: false, jpeg: false };

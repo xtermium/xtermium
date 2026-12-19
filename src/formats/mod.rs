@@ -167,7 +167,7 @@ pub(crate) mod tests {
                 Session::new(
                     "win",
                     "Lab",
-                    Kind::Rdp { host: "192.0.2.19".into(), port: 3389, user: r"CORP\admin".into(), quality: None, credential: String::new(), smb_login: None, no_shares: false, folder: String::new() },
+                    Kind::Rdp { host: "192.0.2.19".into(), port: 3389, user: r"CORP\admin".into(), quality: None, credential: String::new(), smb_login: None, no_shares: false, folder: String::new(), microphone: false, kdc: String::new(), rd_gateway: String::new() },
                 ),
                 Session::new("console", "Lab", Kind::Serial { port: "COM3".into(), baud: 115200 }),
                 Session::new("wiki", "", Kind::Browser { url: "https://wiki.example".into(), credential: String::new(), profile: String::new() }),

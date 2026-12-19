@@ -23,6 +23,12 @@ pub enum ToHelper {
         scale: u16,
         /// A folder of this computer the desktop gets as a drive; "" for none.
         folder: String,
+        /// The desktop hears this computer's microphone.
+        microphone: bool,
+        /// The domain controller to sign in through with Kerberos; "" for NTLM.
+        kdc: String,
+        /// The RD Gateway the host is reached through; "" for none.
+        gateway: String,
     },
     /// Answer to `FromHelper::Certificate`.
     Trust(bool),
@@ -183,9 +189,9 @@ impl ToHelper {
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
         let mut o = vec![];
         match self {
-            Self::Connect { host, port, user, domain, password, width, height, quality, sound, scale, folder } => {
+            Self::Connect { host, port, user, domain, password, width, height, quality, sound, scale, folder, microphone, kdc, gateway } => {
                 o.push(1);
-                for s in [host, user, domain, password, folder] {
+                for s in [host, user, domain, password, folder, kdc, gateway] {
                     put_bytes(&mut o, s.as_bytes());
                 }
                 for n in [port, width, height] {
@@ -193,6 +199,7 @@ impl ToHelper {
                 }
                 o.extend_from_slice(&[*quality, *sound]);
                 o.extend_from_slice(&scale.to_le_bytes());
+                o.push(*microphone as u8);
             }
             Self::Trust(t) => o.extend_from_slice(&[2, *t as u8]),
             Self::Key { scancode, pressed } => {
@@ -254,8 +261,9 @@ impl ToHelper {
         Ok(match u8_(r)? {
             1 => {
                 let (host, user, domain, password, folder) = (string(r)?, string(r)?, string(r)?, string(r)?, string(r)?);
+                let (kdc, gateway) = (string(r)?, string(r)?);
                 let (port, width, height) = (u16_(r)?, u16_(r)?, u16_(r)?);
-                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)?, sound: u8_(r)?, scale: u16_(r)?, folder }
+                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)?, sound: u8_(r)?, scale: u16_(r)?, folder, microphone: u8_(r)? != 0, kdc, gateway }
             }
             2 => Self::Trust(u8_(r)? != 0),
             3 => Self::Key { scancode: u16_(r)?, pressed: u8_(r)? != 0 },
@@ -377,6 +385,9 @@ mod tests {
                 sound: 2,
                 scale: 150,
                 folder: "C:\\Users\\sotiris\\Shared".into(),
+                microphone: true,
+                kdc: "dc.corp.example:88".into(),
+                gateway: "rdgw.example.com".into(),
             },
             ToHelper::Trust(true),
             ToHelper::Key { scancode: 0xE048, pressed: true },

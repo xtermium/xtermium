@@ -143,6 +143,19 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   several runs, a beep wasn't heard here and the next two were heard here while the setting
   was Leave on the remote computer: not seen again with a meter on the output. Still to see: a
   Windows host, music over minutes (drift, gaps), and macOS and Linux.
+- RDP's microphone (since 2026-12-20). Seen against GNOME 50: with the option on, GNOME made a
+  "Remoteaudio Source" and its default microphone, and recording from it there opened this
+  computer's microphone (44.1 kHz, A-law) and brought samples. They were silence: the only
+  microphone here gave none at the time (its level in Windows read 0). Still to hear: a voice
+  arriving, a Windows host, and macOS and Linux.
+- RDP with Kerberos (a session's Advanced › Kerberos). Never run against a domain: with a
+  domain controller named that didn't answer, the helper offered Kerberos first, GNOME chose
+  NTLM, and the sign-in went on with NTLM. Still to see: everything real, a domain that turned
+  NTLM off, a domain account as user@domain and as DOMAIN\user, and a clock out of step.
+- RDP through an RD Gateway (a session's Advanced › RD Gateway). Never run against one: a wrong
+  address fails in 3 seconds and says why. Still to see: a real gateway, its certificate being
+  one this computer doesn't trust, a gateway account other than the desktop's (not offered
+  yet), and a connection kept for hours.
 - RDP on the IronRDP of 2026-12-20 (connector 0.14, pdu 0.12, graphics 0.12). Seen from Windows
   against xrdp 0.9 (sign-in, picture, keys) and GNOME 50 on Fedora 44 with H.264 (picture, keys,
   the pointer). Still to see: a Windows host, RemoteFX progressive tiles through IronRDP's own

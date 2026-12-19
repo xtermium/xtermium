@@ -88,3 +88,15 @@ impl RdpsndClientHandler for Playback {
         self.with(RdpsndBackend::close);
     }
 }
+
+/// The channel a desktop records this computer's default microphone through (MS-RDPEAI), with
+/// IronRDP's own capture backend: it opens the microphone only when a program on the desktop
+/// starts recording, and lets go of it when that stops. What it records goes to `out`, for the
+/// session to send.
+pub fn microphone(out: tokio::sync::mpsc::UnboundedSender<Vec<ironrdp_svc::SvcMessage>>) -> ironrdp_rdpeai::client::RdpeaiClient {
+    let backend = ironrdp_rdpsnd_native::RdpeaiCaptureBackend::new();
+    ironrdp_rdpeai::client::RdpeaiClient::new(
+        Box::new(backend),
+        Box::new(move |_channel, messages| out.send(messages).map_err(|_| ironrdp_pdu::pdu_other_err!("the session ended"))),
+    )
+}

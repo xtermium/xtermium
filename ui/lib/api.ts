@@ -43,7 +43,7 @@ export type Kind =
   /** `quality`: 0 quality, 1 balanced, 2 speed (RDP_QUALITY); null = the global setting. */
   /** `smb_login`: the file panel logs in to the shares as the desktop's login; null = the global setting.
    *  `no_shares`: the file panel doesn't open the host's shared folders at all. */
-  | { type: "rdp"; host: string; port: number; user: string; quality: number | null; credential?: string; smb_login?: boolean | null; no_shares?: boolean; /** A folder here the desktop gets as a drive. */ folder?: string }
+  | { type: "rdp"; host: string; port: number; user: string; quality: number | null; credential?: string; smb_login?: boolean | null; no_shares?: boolean; /** A folder here the desktop gets as a drive. */ folder?: string; /** The desktop hears this computer's microphone. */ microphone?: boolean; /** The domain controller to sign in through with Kerberos; none: NTLM. */ kdc?: string; /** The RD Gateway the host is reached through. */ rd_gateway?: string }
   /** `credential`: a shared login whose SSH gateway carries the pages. */
   | { type: "browser"; url: string; credential?: string; /** Its own browser profile (src/web.rs), given when stored. */ profile?: string }
   | { type: "telnet"; host: string; port: number }
