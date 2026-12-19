@@ -285,12 +285,14 @@ impl Hop {
         } else {
             None
         };
-        let named = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+        // The redirection's strings as plain ones; an empty one is none.
+        let text = |s: &dyn std::fmt::Display| Some(s.to_string()).filter(|s| !s.is_empty());
+        let named = |s: Option<&dyn std::fmt::Display>| s.and_then(text);
         // An address first, as mstsc does; no target at all means the same server, which routes
         // the connection by the load-balancing information.
-        let host = named(&pdu.target_net_address)
-            .or_else(|| pdu.target_net_addresses.iter().flatten().find(|a| !a.is_empty()).cloned())
-            .or_else(|| named(&pdu.target_fqdn))
+        let host = named(pdu.target_net_address.as_ref().map(|a| a as _))
+            .or_else(|| pdu.target_net_addresses.iter().flatten().find_map(|a| text(a)))
+            .or_else(|| named(pdu.target_fqdn.as_ref().map(|a| a as _)))
             .unwrap_or_else(|| from.host.clone());
         let routing = pdu.load_balance_info.as_deref().map(|lb| {
             let lb = lb.strip_suffix(b"\r\n").unwrap_or(lb);
@@ -299,8 +301,8 @@ impl Hop {
         Ok(Hop {
             login: Login {
                 host,
-                user: named(&pdu.username).unwrap_or_else(|| from.user.clone()),
-                domain: pdu.domain.clone().unwrap_or_else(|| from.domain.clone()),
+                user: named(pdu.username.as_ref().map(|a| a as _)).unwrap_or_else(|| from.user.clone()),
+                domain: pdu.domain.as_ref().map_or_else(|| from.domain.clone(), ToString::to_string),
                 ..from.clone()
             },
             session_id: pdu.session_id,
@@ -424,7 +426,14 @@ async fn connect(
         if format!("{e:?}").contains("CredSSP") {
             anyhow::anyhow!("login failed: wrong username or password")
         } else {
-            anyhow::anyhow!("RDP login: {e}")
+            // With what is behind it: the step alone ("custom error") says nothing.
+            let mut text = format!("RDP login: {e}");
+            let mut cause = std::error::Error::source(&e);
+            while let Some(c) = cause {
+                text += &format!(": {c}");
+                cause = c.source();
+            }
+            anyhow::anyhow!(text)
         }
     })?;
     let res = match res {
@@ -994,6 +1003,8 @@ fn config(user: String, password: String, domain: String, (width, height, scale)
         performance_flags,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
+        dynamic_time_zone: None,
+        redirect_multiple_audio_devices: false,
         compression_type: None,
         // The desktop's pointer becomes this computer's (`FromHelper::Pointer*`), as mstsc does:
         // painted into the picture instead, it trails the real one by a round trip and shows

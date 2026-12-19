@@ -18,7 +18,23 @@ impl GraphicsPipelineHandler for Gfx {}
 pub fn channel() -> GraphicsPipelineClient {
     // The first decoder says whether H.264 is offered at all; more come if the server encodes
     // several surfaces, each a stream of its own.
-    GraphicsPipelineClient::new(Box::new(Gfx), decoder()).with_h264_decoder_factory(Box::new(decoder))
+    GraphicsPipelineClient::new(Box::new(Gfx), decoder())
+        .with_h264_decoder_factory(Box::new(decoder))
+        .with_progressive_tile_executor(Box::new(EveryCore))
+}
+
+/// A region's RemoteFX progressive tiles decoded on every core (rayon's pool, one thread per
+/// core or as many as Settings › Defaults › Remote desktop › Processor threads says, kept
+/// between frames): full-motion video from GNOME or Windows without H.264. A few tiles, a
+/// blinking cursor's, stay on this thread: handing them over costs more than decoding them.
+struct EveryCore;
+impl ironrdp_graphics::progressive::TileExecutor for EveryCore {
+    fn run(&self, jobs: &mut [ironrdp_graphics::progressive::TileJob<'_>]) {
+        use rayon::prelude::*;
+        if jobs.len() >= 8 {
+            jobs.par_iter_mut().with_min_len(4).for_each(|job| job.run());
+        }
+    }
 }
 
 #[cfg(windows)]
