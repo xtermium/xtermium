@@ -2153,7 +2153,7 @@
           onscroll={measureTabs}
           onwheel={(e) => !e.deltaX && (e.currentTarget.scrollLeft += e.deltaY)}
         >
-          {#each entries as en (en.id)}
+          {#each entries as en, ei (en.id)}
             {#if en.g}
               {@const g = en.g}
               {@const n = inGroup(g).length}
@@ -2162,6 +2162,7 @@
               <button
                 class="flat tab-group"
                 class:shut={g.shut}
+                class:end={g.shut || entries[ei + 1]?.t?.group !== g.id}
                 class:active={g.shut && activeTab?.group === g.id}
                 class:lifted={draggingGroup === g.id}
                 class:join={dropInto?.group === g.id}
@@ -2189,6 +2190,7 @@
             <div
               class="tab"
               class:grouped={!!g}
+              class:end={!!g && entries[ei + 1]?.t?.group !== g.id}
               class:join={dropInto?.tab === t.key}
               data-tab={t.key}
               style:--g={g?.color || "var(--gold-fill)"}
@@ -3382,6 +3384,9 @@
     flex: 1;
     min-width: 0;
     display: flex;
+    align-items: center;
+    gap: 3px;
+    padding-inline: 5px;
     overflow-x: auto;
     scrollbar-width: none;
     --hide-start: 0px;
@@ -3444,45 +3449,33 @@
       transparent calc(100% - var(--hide-end))
     );
   }
+  /* A tab is a rounded chip, a little apart from the next: its corners follow the panes' (Settings ›
+     Appearance, never rounder than a control's room allows). The focused one is filled; one shown in
+     a pane is in `fg`, the rest step back. No accent line: a group's colour is the only line here. */
   .tab {
     position: relative;
     display: flex;
     align-items: center;
-    padding: 0 5px 0 5px;
+    height: calc(var(--control) + 2px);
+    padding: 0 3px;
+    border: 1px solid transparent;
+    border-radius: min(var(--r-window), 8px);
     color: var(--weak);
-    border-inline-end: 1px solid var(--line);
     flex: none;
   }
-  /* the connector: a line on top in the tab's mark (its own, its session's or folder's), else
-     the cable colour of its kind: dim on every tab, half on a tiled one, full on the focused one */
-  .tab::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 0;
-    height: 2px;
-    background: var(--tint, var(--kind));
-    opacity: 0.3;
+  .tab:hover {
+    background: var(--raised);
   }
   .tab.visible {
     color: var(--fg);
   }
-  /* The focused tab wears the accent's line under it, the colour of the focused pane's ring, and its
-     name in `fg`, on the same ground as the rest of the strip. The others step back, their icons
-     dimmed too, so one look finds where the keyboard is. */
   .tab.active {
     color: var(--fg);
-    box-shadow: inset 0 -2px var(--gold-fill);
+    background: var(--hover);
+    border-color: var(--line);
   }
   .tab:not(.visible) .label :global(.icon) {
     opacity: var(--dim);
-  }
-  .tab.visible::before {
-    opacity: var(--dim);
-  }
-  .tab.active::before {
-    opacity: 1;
   }
   .tab.dead .label {
     color: var(--warn);
@@ -3495,8 +3488,9 @@
   .tab .label:hover:not(:disabled) {
     background: transparent;
   }
+  /* the icon in the tab's mark (its own colour, its session's or folder's), else its kind's */
   .tab .label :global(.icon) {
-    color: var(--kind);
+    color: var(--tint, var(--kind));
   }
   .tab .title {
     max-width: 180px;
@@ -3542,24 +3536,24 @@
   .tab.lifted {
     opacity: var(--dim);
   }
-  /* a tab group: its header in the group's colour, then its tabs under a line of it */
+  /* A tab group, as browsers draw one: its name on a chip in the group's colour, then one bar of
+     that colour under the chip and every tab of the group, across the gaps between them (`.end` is
+     the group's last). Folded, the bar is under the chip alone. */
   .tab-group {
     position: relative;
     flex: none;
-    align-self: center;
     gap: 5px;
-    min-height: var(--row);
-    margin: 0 5px;
+    height: calc(var(--control) + 2px);
     padding: 0 8px;
-    border: 1px solid color-mix(in srgb, var(--g) 55%, transparent);
-    border-radius: var(--r-control);
-    background: color-mix(in srgb, var(--g) 13%, transparent);
+    border: 0;
+    border-radius: min(var(--r-window), 8px);
+    background: color-mix(in srgb, var(--g) 21%, transparent);
     color: oklab(from var(--g) clamp(var(--tint-lo), l, var(--tint-hi)) a b);
-    font-weight: 500;
+    font-weight: 600;
     touch-action: none;
   }
   .tab-group:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--g) 21%, transparent);
+    background: color-mix(in srgb, var(--g) 34%, transparent);
     color: oklab(from var(--g) clamp(var(--tint-lo), l, var(--tint-hi)) a b);
   }
   .tab-group .title {
@@ -3569,18 +3563,32 @@
     white-space: nowrap;
   }
   .tab-group .count {
+    min-width: 13px;
+    padding: 0 3px;
+    border-radius: var(--r-control);
+    background: color-mix(in srgb, var(--g) 34%, transparent);
     font-size: var(--t-s);
-    opacity: 0.75;
   }
-  /* folded over the tab in use: the accent's line the tab itself would wear */
+  /* folded over the tab in use: filled as that tab would be */
   .tab-group.active {
-    box-shadow: 0 2px var(--gold-fill);
+    background: color-mix(in srgb, var(--g) 34%, var(--hover));
   }
   .tab-group.lifted {
     opacity: var(--dim);
   }
-  .tab.grouped:not(.active) {
-    box-shadow: inset 0 -2px color-mix(in srgb, var(--g) 55%, transparent);
+  .tab-group::before,
+  .tab.grouped::before {
+    content: "";
+    position: absolute;
+    inset-inline: -1px calc(-3px - 1px);
+    /* at the strip's foot, under the chip's own edge */
+    bottom: calc((var(--bar) + 2px - var(--control) - 2px) / -2);
+    height: 2px;
+    background: var(--g);
+  }
+  .tab-group.end::before,
+  .tab.grouped.end::before {
+    inset-inline-end: -1px;
   }
   /* A tab held over another's middle, or over a header: the two light up as one, in the group's
      colour, before anything is let go. */
@@ -3623,14 +3631,12 @@
     width: 2px;
     background: var(--gold);
   }
-  .tab-group.before::after {
-    inset-inline-start: -5px;
-  }
+  .tab-group.before::after,
   .tab.before::after {
-    inset-inline-start: 0;
+    inset-inline-start: -3px;
   }
   .tab.after::after {
-    inset-inline-end: 0;
+    inset-inline-end: -3px;
   }
   .rename {
     width: 160px;
