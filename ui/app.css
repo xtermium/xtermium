@@ -63,7 +63,7 @@
   --chrome-alpha: 1;
   /* a background picture on a see-through window (Backdrop.svelte) */
   --picture-alpha: 1;
-  /* menus, dialogs, the palette: near solid, and solid with a window effect (below), so what's
+  /* menus, the palette (dialogs are solid, Modal.svelte): near solid, and solid with a window effect (below), so what's
      behind never shows through their text */
   --float-alpha: 0.98;
   --solid: 1;
@@ -73,7 +73,8 @@
      menu or toast, a dialog or the palette. Panels, tabs, rows and buttons stay flat. */
   --shadow-float: 0 4px 14px rgba(0, 0, 0, 0.3);
   --shadow-menu: 0 6px 20px rgba(0, 0, 0, 0.36);
-  --shadow-dialog: 0 8px 28px rgba(0, 0, 0, 0.4);
+  /* a dialog has its line and the dimmed window behind it: no shadow */
+  --shadow-dialog: none;
   /* The lightness a marked name's colour is held to (`.tinted`), so any mark reads on the theme
      while keeping its hue and strength. */
   --tint-lo: 0.72;
@@ -187,7 +188,7 @@
   --bar-ink: color-mix(in srgb, var(--weak) calc(var(--solid) * 100%), var(--fg));
   --shadow-float: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.1);
   --shadow-menu: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14);
-  --shadow-dialog: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 18px 48px rgba(0, 0, 0, 0.2);
+  --shadow-dialog: none;
   --scrim: rgba(0, 0, 0, 0.18);
   --scrim-soft: rgba(0, 0, 0, 0.12);
   --error: #a4242d;

@@ -647,14 +647,16 @@ export const COLORS = ["#5c8df0", "#33b8a6", "#b5c14a", "#9c70e6", "#dd6b9c", "#
 /** A Co-op ring's owner wears amber on every computer, whatever accent each has picked (coop.ts `memberColor`). */
 export const OWNER_COLOR = "#ffb000";
 
-/** Accents offered besides the default amber: metals, apart from the kinds' colours, each with
- *  the colour that is stored. On the light theme it is the fill, the wash and the marks, as the
- *  amber is there, and text stays in ink (App.svelte `accent`). */
+/** Accents offered besides the default amber: five hues that can't be taken for it or for each
+ *  other, each light enough to carry dark text as a fill; with the amber and the picker, seven ways.
+ *  On the light theme it is the fill, the wash and the marks, as the amber is there, and text stays
+ *  in ink (App.svelte `accent`). */
 export const ACCENTS: [name: string, colour: string][] = [
-  [N_("Brushed gold"), "#d8a84e"],
-  [N_("Platinum"), "#c3ccd8"],
-  [N_("Bronze"), "#a99a78"],
-  [N_("Rose gold"), "#e2a395"],
+  [N_("Coral"), "#f0776a"],
+  [N_("Green"), "#7fd88f"],
+  [N_("Teal"), "#4fc9c0"],
+  [N_("Blue"), "#6ea8fe"],
+  [N_("Violet"), "#b592f5"],
 ];
 
 /** RDP picture quality against speed, by level (the helper's `config` has the details). */

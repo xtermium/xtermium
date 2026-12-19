@@ -252,7 +252,7 @@
     background: rgba(var(--panel-rgb), var(--float-alpha));
     border: 1px solid var(--line);
     border-radius: var(--r-menu);
-    box-shadow: var(--shadow-dialog);
+    box-shadow: var(--shadow-menu);
     overflow: hidden;
     /* it hangs from the top, so it drops into place */
     --from: -5px;

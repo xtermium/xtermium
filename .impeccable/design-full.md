@@ -376,8 +376,8 @@ From the back of the window to the hand, the website's near-black, with no blue 
 - **Base** (`bg`): the content area under the tabs and the
   sidebar's panel, so the sessions and the work read as one.
 - **Surface** (`panel`): the tab strip, the file panel, the status bar, and every
-  floating layer (menus, dialogs, palette, toasts at 98% opacity, solid with the Transparent effect
-  on). It is the ground's own colour, near-black or white, told apart by hairlines: a grey step
+  floating layer (menus, palette, toasts at 98% opacity, solid with the Transparent effect
+  on; dialogs always solid). It is the ground's own colour, near-black or white, told apart by hairlines: a grey step
   here read as a leftover of another theme. On dark, over a shader, the ground looks darker the stronger the shader is, and
   `deep`, `bg` and `panel` go along (`--ground`, `data-shader` in `ui/app.css`).
 - **Raised** (`raised`): button faces, menu-item hover, the current Settings page, scrollbar
@@ -464,7 +464,7 @@ more solid than the setting: a terminal in the other theme's colours (a dark sch
 light one on dark) is painted at 0.9 or more (`--term-alpha`), since the ground under it is the
 theme's colour and its text would stand on the wrong ground, so a picture hardly shows there. A floating layer is one layer at `--float-alpha`, over what's already there, as a window
 is over another: 0.98, and solid while the window is see-through, since on the glass even 2% lets
-the screen behind a dialog show through its text. The lock screen stays solid: it hides what's behind it. `--solid` (1, or 0 with
+the screen behind a menu show through its text; a dialog (`Modal.svelte`) is solid always. The lock screen stays solid: it hides what's behind it. `--solid` (1, or 0 with
 the Transparent effect) switches off a detached window's own fill so the pane
 shows through. The title bar and the activity bar have only the ground under them, so a dark desktop
 turns them grey on light: there the title bar's icons (`--bar-ink`) go from `weak` to ink while

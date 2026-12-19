@@ -78,7 +78,8 @@
       position: sticky;
       top: 0;
       z-index: 1;
-      box-shadow: 0 0 0 var(--page-pad, 8px) rgb(var(--panel-rgb));
+      /* only over the room above it: the row under it is 8px away, nearer than that room is tall */
+      box-shadow: 0 calc(-1 * var(--page-pad, 8px)) 0 rgb(var(--panel-rgb));
     }
   }
   b {
