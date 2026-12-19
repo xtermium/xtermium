@@ -7,7 +7,7 @@
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { score } from "./actions";
-  import { COLORS, ICONS } from "./api";
+  import { AMBER, COLORS, ICONS } from "./api";
   import type { DashIcon } from "./dashicons";
   import Icon from "./Icon.svelte";
   import { shrinkIcon } from "./images";
@@ -140,7 +140,7 @@
     <button class="swatch" class:selected={color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => (color = c)}></button>
   {/each}
   <label class="swatch custom" class:selected={color && !COLORS.includes(color)} title={_("Any colour")} style:--c={color || autoColor}>
-    <input type="color" value={color || "#ffb000"} oninput={(e) => (color = (e.target as HTMLInputElement).value)} />
+    <input type="color" value={color || AMBER} oninput={(e) => (color = (e.target as HTMLInputElement).value)} />
   </label>
 </div>
 

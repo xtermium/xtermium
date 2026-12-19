@@ -155,7 +155,7 @@
     display: flex;
     align-items: center;
     gap: 13px;
-    width: min(100%, 520px);
+    width: min(100%, 610px);
     padding: 8px 13px;
     border: 1px solid var(--line);
     border-radius: var(--r-menu);

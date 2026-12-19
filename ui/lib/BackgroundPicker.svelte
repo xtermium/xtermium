@@ -248,7 +248,7 @@
   @media (min-height: 610px) {
     .stage {
       position: sticky;
-      top: 0; /* 8px under the bar: it counts from inside the page's padding */
+      top: 0; /* `--page-pad` under the bar: it counts from inside the page's padding */
       z-index: 1;
       /* only over the room above it: the row under it is 8px away, nearer than that room is tall */
       box-shadow: 0 calc(-1 * var(--page-pad, 8px)) 0 rgb(var(--panel-rgb));

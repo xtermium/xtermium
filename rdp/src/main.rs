@@ -54,6 +54,10 @@ const IN_FLIGHT: u8 = 2;
 /// (the tab moving to another) or never answers mustn't stop the picture.
 const STALL: Duration = Duration::from_millis(250);
 
+/// A desktop that is connected and has sent no picture for this long is said to be waiting: the
+/// tab would else read "up" over a black pane (GNOME shares no screen while it is locked).
+const NO_PICTURE: Duration = Duration::from_secs(5);
+
 /// Typed text goes one character per this on average, a few at a time at most. A desktop fed a
 /// paste's worth of characters at once garbles them: Windows Terminal reorders and drops some.
 /// ponytail: a fixed pace, so 4 KB of text takes about 16 s; a clipboard channel would be instant.
@@ -329,6 +333,9 @@ async fn connect(
     // in about a minute instead of hanging forever.
     let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(15)).with_interval(Duration::from_secs(5));
     let _ = socket2::SockRef::from(&tcp).set_tcp_keepalive(&keepalive);
+    // A key or a pointer move is a few bytes: it goes now, not once the packet before it was
+    // acknowledged (tens of milliseconds, on Wi-Fi more).
+    let _ = tcp.set_nodelay(true);
     let client_addr = tcp.local_addr()?;
     let mut framed = TokioFramed::new(tcp);
     // Dynamic channels: Display Control resizes the remote desktop with the pane; the graphics
@@ -457,6 +464,9 @@ async fn connect(
     // Frames the window may still take, and when the last one went (`IN_FLIGHT`, `STALL`).
     let mut credits = IN_FLIGHT;
     let mut sent = Instant::now();
+    // No picture came yet, and when that is said (`NO_PICTURE`), once.
+    let mut blank = Some(Instant::now() + NO_PICTURE);
+    let mut waiting = false;
     // The clipboard lets go of the desktop's copies nobody reads any more (`clip::tick`).
     let mut tick = tokio::time::interval(Duration::from_secs(1));
 
@@ -472,6 +482,12 @@ async fn connect(
                     send(&FromHelper::Size { width: shown.0, height: shown.1 })?;
                 }
                 out
+            }
+            _ = sleep_until(blank.unwrap_or(due)), if blank.is_some() => {
+                blank = None;
+                waiting = true;
+                send(&FromHelper::Status("connected, waiting for the desktop's picture (a locked GNOME screen shares none: unlock it there)…".into()))?;
+                continue;
             }
             _ = sleep_until(if credits > 0 { due } else { due.max(sent + STALL) }), if !dirty.is_empty() => {
                 send_frame(&image, &mut dirty)?;
@@ -608,8 +624,15 @@ async fn connect(
             match out {
                 ActiveStageOutput::ResponseFrame(f) => framed.write_all(&f).await?,
                 ActiveStageOutput::GraphicsUpdate(r) => {
+                    blank = None;
+                    // The picture came after all: the size again takes the notice away.
+                    if std::mem::take(&mut waiting) {
+                        send(&FromHelper::Size { width: shown.0, height: shown.1 })?;
+                    }
                     if dirty.is_empty() {
-                        due = Instant::now() + BATCH;
+                        // With nothing on its way the first change goes at once (a typed letter's
+                        // echo); behind a frame, changes are collected.
+                        due = Instant::now() + if credits == IN_FLIGHT { Duration::ZERO } else { BATCH };
                     }
                     dirty.push(r);
                 }

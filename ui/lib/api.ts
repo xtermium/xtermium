@@ -644,8 +644,11 @@ export const ICONS = [
 /** Swatches for marking a session, folder or tab (its name and tab line; the icon keeps its kind's
  *  colour), and for the broadcast outline. No amber: amber text means picked, or a link. */
 export const COLORS = ["#5c8df0", "#33b8a6", "#b5c14a", "#9c70e6", "#dd6b9c", "#4fb86a", "#ec6a6a", "#e08a3c", "#8a96a3"];
+/** The default accent, phosphor amber (`--gold` in app.css), for the few places that must name it
+ *  whatever accent is picked: its own swatch, a colour field with nothing picked yet. */
+export const AMBER = "#ffb000";
 /** A Co-op ring's owner wears amber on every computer, whatever accent each has picked (coop.ts `memberColor`). */
-export const OWNER_COLOR = "#ffb000";
+export const OWNER_COLOR = AMBER;
 
 /** Accents offered besides the default amber: five hues that can't be taken for it or for each
  *  other, each light enough to carry dark text as a fill; with the amber and the picker, seven ways.

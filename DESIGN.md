@@ -152,12 +152,15 @@ components:
   menu-item-hover:
     backgroundColor: "{colors.raised}"
   tab:
-    backgroundColor: "{colors.panel}"
+    backgroundColor: "transparent"
     textColor: "{colors.weak}"
-    padding: "0 5px"
-    height: "{spacing.bar}"
-  tab-active:
+    rounded: "{rounded.window}"
+    padding: "0 3px"
+    height: "28px"
+  tab-hover:
     backgroundColor: "{colors.raised}"
+  tab-active:
+    backgroundColor: "{colors.hover}"
     textColor: "{colors.fg}"
   title-bar:
     backgroundColor: "transparent"
@@ -261,15 +264,15 @@ Rules:
 Elevation:
 - Float: --shadow-float
 - Menu: --shadow-menu
-- Dialog: --shadow-dialog
+- Dialog: --shadow-dialog (none: solid, hairline, over the scrim)
 - Scrim: --scrim
 Don't:
 - Don't use off-scale spacing (4px, 6px, 10px, 12px, 16px) in padding, margin, gap, inset,
-- Don't put a shadow on a resting panel, tab, row or button or write a new shadow value for a floating layer: use `--shadow-float`, `--shadow-menu` or `--shadow-dialog`.
+- Don't put a shadow on a resting panel, tab, row or button or write a new shadow value for a floating layer: use `--shadow-float` or `--shadow-menu` (a dialog has none: `--shadow-dialog` is `none`).
 - Don't use amber for headings, icons, illustration or large fills other than the primary
 - Don't use a kind hue to show state, or a status colour to mean a kind of connection.
 - Don't let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tab
-- Don't hard-code the accent's hex (but for the Amber (default) swatch in Settings ›
+- Don't hard-code the accent's hex (the places that must show the default take `AMBER`
 - Don't animate the interface's own icons, bar a spinner or a pulse that says something is
 - Don't add big padding or wide gaps.
 - Don't set a title, button, tag, status line, menu or list in the mono, or bring back a

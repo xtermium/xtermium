@@ -178,14 +178,12 @@
   .body {
     flex: 1;
     min-width: 0;
-    padding: 13px 13px 13px;
+    padding: 13px;
     overflow: auto;
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
-  /* With a list beside it (Settings) the same 8px is around everything: the title, the list and the
-     page. */
   /* Beside a list (Settings). The page's scroll bar runs in a lane of its own at the end (`--lane`,
      there or not, so nothing moves with it), after the same 8px of room the page has at its start;
      with scroll bars off the lane is gone and the room alone is left. The close button stands over

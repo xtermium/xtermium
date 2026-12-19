@@ -94,7 +94,7 @@
     flex: none;
     width: 8px;
     height: 8px;
-    border-radius: 2px;
+    border-radius: calc(var(--r-control) - 1px);
     background: var(--k-ssh);
   }
   .row.on {

@@ -19,7 +19,7 @@
   import { onDestroy, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { ACTIONS, chord, defaultKeys, isWheel, keysOf, OS, score, shown, TERMINAL_KEYS, wheelChord } from "./actions";
-  import { ACCENTS, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Settings } from "./api";
+  import { ACCENTS, AMBER, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Settings } from "./api";
   import About from "./About.svelte";
   import AgentLog from "./AgentLog.svelte";
   import BackgroundPicker from "./BackgroundPicker.svelte";
@@ -1306,11 +1306,11 @@ xtermium close 3`}</pre>
           </div>
           <span>{_("Accent")}</span>
           <div class="row wrap">
-            <button class="swatch" class:selected={!s.accent} title={_("Amber (default)")} aria-label={_("Default accent")} style:--c="#ffb000" onclick={() => (s.accent = "")}></button>
+            <button class="swatch" class:selected={!s.accent} title={_("Amber (default)")} aria-label={_("Default accent")} style:--c={AMBER} onclick={() => (s.accent = "")}></button>
             {#each ACCENTS as [name, colour] (colour)}
               <button class="swatch" class:selected={s.accent === colour} title={_(name)} aria-label={_("Accent {c}", { c: _(name) })} style:--c={colour} onclick={() => (s.accent = colour)}></button>
             {/each}
-            <input type="color" title={_("Any colour")} value={s.accent || "#ffb000"} oninput={(e) => (s.accent = (e.target as HTMLInputElement).value)} />
+            <input type="color" title={_("Any colour")} value={s.accent || AMBER} oninput={(e) => (s.accent = (e.target as HTMLInputElement).value)} />
             {@render back(["accent"], (d) => _("Amber (default)"))}
           </div>
           <span>{_("Interface scale")}</span>
@@ -1365,7 +1365,7 @@ xtermium close 3`}</pre>
             {#each OUTLINE_COLORS as c (c)}
               <button class="swatch" class:selected={s.broadcast_outline_color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => (s.broadcast_outline_color = c)}></button>
             {/each}
-            <input type="color" title={_("Any colour")} value={s.broadcast_outline_color || s.accent || "#ffb000"} oninput={(e) => (s.broadcast_outline_color = (e.target as HTMLInputElement).value)} />
+            <input type="color" title={_("Any colour")} value={s.broadcast_outline_color || s.accent || AMBER} oninput={(e) => (s.broadcast_outline_color = (e.target as HTMLInputElement).value)} />
             {@render back(["broadcast_outline_color"], (d) => d.broadcast_outline_color || _("Default"))}
           </div>
         </div>
@@ -2043,7 +2043,7 @@ xtermium close 3`}</pre>
   .form.pairs > span:nth-child(odd of :not(datalist)) {
     min-width: 0;
   }
-  @media (max-width: 900px) {
+  @media (max-width: 987px) {
     .form.pairs {
       grid-template-columns: fit-content(144px) minmax(0, 1fr);
     }
@@ -2058,7 +2058,7 @@ xtermium close 3`}</pre>
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 3px 21px;
   }
-  @media (max-width: 900px) {
+  @media (max-width: 987px) {
     .checks {
       grid-template-columns: minmax(0, 1fr);
     }
