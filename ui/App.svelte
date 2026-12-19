@@ -2933,7 +2933,7 @@
 {/if}
 
 <!-- The bar's centre says where the keyboard goes, the focused tab, and opens the palette, which goes anywhere else. Locked, it says nothing. -->
-<TitleBar>
+<TitleBar newWindow={lock.locked ? undefined : () => void invoke("window_new").catch((e) => (app.status = String(e)))}>
   <!-- The centre: what has the keyboard (a way into the palette), and the workspace's picker. Locked, nothing. -->
   {#if ready && app.locked === null && !lock.locked}
     {@const ws = _("Workspace: {name}", { name: app.workspace || _("Default") })}

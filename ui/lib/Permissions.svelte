@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Pager from "./Pager.svelte";
   // Settings › Permissions: what AI assistants and scripts may do through xtermium (src/agent_guard.rs).
   // The default, the sessions with a rule of their own, and what was answered "always".
   import { invoke } from "@tauri-apps/api/core";
@@ -30,6 +31,16 @@
     }
     return [...at.values()];
   });
+  /** A long list is searched and read eight places to a page. */
+  const PER = 8;
+  let query = $state("");
+  let page = $state(0);
+  const does = (g: AgentGrant) => (AGENT_DOES[g.tool] ? _(AGENT_DOES[g.tool]) : g.tool);
+  const found = $derived(
+    places
+      .map((list) => list.filter((g) => !query.trim() || `${g.name} ${g.host} ${does(g)} ${g.what}`.toLowerCase().includes(query.trim().toLowerCase())))
+      .filter((list) => list.length),
+  );
   const take = (list: AgentGrant[]) =>
     invoke("agent_grants_remove", { ids: list.map((g) => g.id) })
       .then(() => toast(_("It asks again from now on.")))
@@ -87,7 +98,11 @@
 <h3>{_("Always allowed")}</h3>
 {#if places.length}
   <p class="weak">{_("These don't ask any more, whichever assistant it is. “Read only” still stops them.")}</p>
-  {#each places as list (list[0].name + "\n" + list[0].host)}
+  {#if s.agent_grants.length > PER}
+    <input type="search" placeholder={_("Search what's allowed")} aria-label={_("Search what's allowed")} bind:value={query} oninput={() => (page = 0)} />
+    {#if !found.length}<p class="weak">{_("Nothing matches.")}</p>{/if}
+  {/if}
+  {#each found.slice(page * PER, (page + 1) * PER) as list (list[0].name + "\n" + list[0].host)}
     {@const at = list[0]}
     <section>
       <div class="where"><b>{at.name || (at.host ? "" : _("xtermium itself"))}</b>{#if at.host && at.host !== at.name}<code>{at.host}</code>{/if}</div>
@@ -106,6 +121,7 @@
       </div>
     </section>
   {/each}
+  <Pager bind:page count={found.length} per={PER} />
   <div><button onclick={() => take(s.agent_grants)}>{_("Ask again for all of them")}</button></div>
 {:else}
   <p class="weak">{_("Nothing yet. When an assistant asks, answer with “Always” and it is listed here, to take back any time.")}</p>

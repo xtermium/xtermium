@@ -791,7 +791,7 @@
   "beta": "beta",
   "release": "julkaisu",
   "build {build}": "versio {build}",
-  "co-created with Claude by Sotirios Roussis": "luotu yhdessä Clauden kanssa, Sotirios Roussis",
+  "co-created with Claude by": "luotu yhdessä Clauden kanssa,",
   "Logo, logo animations, colours and design system by": "Logo, logoanimaatiot, värit ja design system:",
   "Download for this computer": "Lataa tälle tietokoneelle",
   "Open the release": "Avaa julkaisu",

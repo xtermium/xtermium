@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Pager from "./Pager.svelte";
   import { _, N_ } from "./i18n.svelte";
   import { onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
@@ -20,6 +21,18 @@
   /** The tunnel being edited, by the name it has, or null for a new one. */
   let editing = $state<string | null>(null);
   let formOpen = $state(false);
+
+  /** A long list is searched, shown running or stopped, and read five to a page. */
+  const PER = 5;
+  let query = $state("");
+  let only = $state<"all" | "on" | "off">("all");
+  let page = $state(0);
+  const found = $derived(
+    app.store.tunnel
+      .map((t, i) => [t, i] as const)
+      .filter(([t]) => only === "all" || !!stats[t.name]?.live === (only === "on"))
+      .filter(([t]) => !query.trim() || `${t.name} ${t.ssh.host} ${t.dest_host} ${t.listen_port} ${t.dest_port}`.toLowerCase().includes(query.trim().toLowerCase())),
+  );
 
   async function poll() {
     stats = await invoke<Record<string, TunnelStats>>("tunnel_stats");
@@ -91,7 +104,18 @@
 <Modal title={_("SSH tunnels")} width={610} {onclose}>
   {#if error}<div class="error">{error}</div>{/if}
   {#if !app.store.tunnel.length}<div class="weak">{_("No tunnels yet. Add one below.")}</div>{/if}
-  {#each app.store.tunnel as t, i (t.name)}
+  {#if app.store.tunnel.length > 3}
+    <div class="row">
+      <input class="grow" type="search" placeholder={_("Search tunnels")} aria-label={_("Search tunnels")} bind:value={query} oninput={() => (page = 0)} />
+      <div class="seg" role="group" aria-label={_("Show")}>
+        <button class:selected={only === "all"} aria-pressed={only === "all"} onclick={() => ([only, page] = ["all", 0])}>{_("All")}</button>
+        <button class:selected={only === "on"} aria-pressed={only === "on"} onclick={() => ([only, page] = ["on", 0])}>{_("Running")}</button>
+        <button class:selected={only === "off"} aria-pressed={only === "off"} onclick={() => ([only, page] = ["off", 0])}>{_("Stopped")}</button>
+      </div>
+    </div>
+    {#if !found.length}<div class="weak">{_("No tunnel matches.")}</div>{/if}
+  {/if}
+  {#each found.slice(page * PER, (page + 1) * PER) as [t, i] (t.name)}
     {@const s = stats[t.name]}
     <section class="card">
       <div class="row">
@@ -118,6 +142,8 @@
     </section>
   {/each}
 
+  <Pager bind:page count={found.length} per={PER} />
+
   <details bind:open={formOpen}>
     <summary><strong>{editing === null ? _("New tunnel") : _("Edit {name}", { name: editing })}</strong></summary>
     <!-- Only while the form is open: the preview animates every frame, and a closed <details> still mounts it. -->
@@ -126,9 +152,11 @@
       <span>{_("Name")}</span><input bind:value={draft.name} />
       <span>{_("Type")}</span>
       <div class="row">
-        {#each [N_("Local"), N_("Remote"), N_("Dynamic")] as TunnelKind[] as k (k)}
-          <button class:selected={draft.kind === k} onclick={() => (draft.kind = k)}>{_(k)}</button>
-        {/each}
+        <div class="seg" role="group" aria-label={_("Type")}>
+          {#each [N_("Local"), N_("Remote"), N_("Dynamic")] as TunnelKind[] as k (k)}
+            <button class:selected={draft.kind === k} onclick={() => (draft.kind = k)}>{_(k)}</button>
+          {/each}
+        </div>
       </div>
       <span>{_("Listen on (address / port)")}</span>
       <div class="row">

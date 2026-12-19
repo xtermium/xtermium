@@ -26,9 +26,10 @@
 </div>
 
 <style>
+  /* as many to a row as there's room for: three in Settings, one in a narrow dialog */
   .ciphers {
-    display: flex;
-    flex-direction: column;
-    gap: var(--gap);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(233px, 1fr));
+    gap: 3px 13px;
   }
 </style>

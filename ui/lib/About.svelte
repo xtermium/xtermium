@@ -111,7 +111,7 @@
     {/if}
   </div>
 
-  <div class="weak">{_("co-created with Claude by Sotirios Roussis")} · {_("Logo, logo animations, colours and design system by")} <button class="link" onclick={() => openUrl("https://github.com/dehawk202")}>dehawk</button></div>
+  <div class="weak">{_("co-created with Claude by")} <button class="link" onclick={() => openUrl("https://github.com/xtonousou")}>xtonousou</button> · {_("Logo, logo animations, colours and design system by")} <button class="link" onclick={() => openUrl("https://github.com/dehawk202")}>dehawk</button></div>
   <nav class="links" aria-label={_("Links")}>
     {#each LINKS as [name, icon, url] (url)}<button class="flat" onclick={() => openUrl(url)}><Icon name={icon} />{name}</button>{/each}
   </nav>

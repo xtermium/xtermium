@@ -17,8 +17,9 @@
 
   /** `title`: the window's name, shown in the centre unless `children` draw the centre themselves.
    *  `start`: buttons after the mark (the main window's tunnels and saved layouts).
-   *  `end`: buttons before the window's own (the main window's layouts). */
-  let { title = "", children, start, end }: { title?: string; children?: Snippet; start?: Snippet; end?: Snippet } = $props();
+   *  `end`: buttons before the window's own (the main window's layouts).
+   *  `newWindow`: opens another window, from a window with tabs: its menu then offers it. */
+  let { title = "", children, start, end, newWindow }: { title?: string; children?: Snippet; start?: Snippet; end?: Snippet; newWindow?: () => void } = $props();
 
   const w = getCurrentWindow();
   let max = $state(false);
@@ -35,13 +36,16 @@
   const keep = (e: MouseEvent) => e.preventDefault();
 
   /** The window's menu a right click on the bar's free space, or the mark, opens: on Windows the
-   *  system's own (main.rs `window_menu`: Restore, Move, Size, Minimize, Maximize, Close), on
+   *  system's own (main.rs `window_menu`: Restore, Move, Size, Minimize, Maximize, New window, Close), on
    *  Linux one drawn here at this point; macOS has none. A click on a tool or the field is theirs. */
   let winMenu = $state<{ x: number; y: number } | null>(null);
   function context(e: MouseEvent) {
     if (OS === "macos" || (e.target as Element).closest("button, input, .field")) return;
     e.preventDefault();
-    if (OS === "windows") invoke("window_menu").catch(() => {});
+    if (OS === "windows")
+      invoke<boolean>("window_menu", { newWindow: newWindow ? _("New window") : null })
+        .then((picked) => picked && newWindow?.())
+        .catch(() => {});
     else winMenu = { x: e.clientX, y: e.clientY };
   }
 </script>
@@ -79,7 +83,8 @@
   <div class="menu" aria-label={_("Window")} {@attach menu(() => (winMenu = null), winMenu.x, winMenu.y)}>
     <button onclick={() => w.minimize()}>{_("Minimize")}</button>
     <button onclick={() => w.toggleMaximize()}>{max ? _("Restore down") : _("Maximize")}</button>
-    <button class="sep" onclick={() => w.close()}>{_("Close")}</button>
+    {#if newWindow}<button class="sep" onclick={newWindow}>{_("New window")}</button>{/if}
+    <button class:sep={!newWindow} onclick={() => w.close()}>{_("Close")}</button>
   </div>
 {/if}
 

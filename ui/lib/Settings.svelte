@@ -43,6 +43,10 @@
   import Permissions from "./Permissions.svelte";
   import { filled } from "./slider";
 
+  /** Settings › Shortcuts: what's typed to find one, and which to show. */
+  let chordQuery = $state("");
+  let keyShow = $state<"all" | "changed" | "default">("all");
+
   /** The broadcast outline's own colours, besides the default (the accent, amber) and the picker:
    *  five that can't be taken for each other or for it. */
   const OUTLINE_COLORS = ["#ec6a6a", "#4fb86a", "#33b8a6", "#5c8df0", "#9c70e6"];
@@ -245,12 +249,13 @@
   });
 
   /** Opens the setting's page and scrolls to it: its heading, check box, or label (with its
-   *  field, the label's neighbour in the form). */
+   *  field, the label's neighbour in the form), by what it says or by its tooltip, where the long
+   *  wording went. */
   async function locate(id: string, text: string): Promise<HTMLElement[]> {
     page = id;
     await tick();
     const body = document.querySelector(".window .body");
-    const el = [...(body?.querySelectorAll<HTMLElement>("h3, label, .form > span, button, p") ?? [])].find((e) => e.textContent?.trim().startsWith(text));
+    const el = [...(body?.querySelectorAll<HTMLElement>("h3, label, .form > span, .form > [title], button, p") ?? [])].find((e) => e.textContent?.trim().startsWith(text) || e.title.startsWith(text));
     if (!el) return [];
     el.scrollIntoView({ block: "center" });
     const field = el.matches(".form > span") ? el.nextElementSibling : null;
@@ -923,90 +928,95 @@
 <!-- Fixed height: switching pages doesn't make the window jump. -->
 <Modal title={_("Settings")} width={987} height={610} {onclose} {bar}>
   {#if page === "general"}
-    <h3>{_("Language")}</h3>
-    <select bind:value={s.language}>
-      <option value="">{_("System ({language})", { language: nativeName(pick("")) })}</option>
-      {#each languages as [code, name] (code)}<option value={code}>{name}</option>{/each}
-    </select>
-    <p class="weak">{_("Messages from servers and connections stay in English.")}</p>
-    <h3>{_("Tabs")}</h3>
-    <div class="col">
-      <label class="check"><input type="checkbox" bind:checked={s.confirm_close} />{_("Ask before closing a tab that is still connected")}</label>
+    <div class="form pairs">
+      <span>{_("Language")}</span>
+      <select bind:value={s.language} title={_("Messages from servers and connections stay in English.")}>
+        <option value="">{_("System ({language})", { language: nativeName(pick("")) })}</option>
+        {#each languages as [code, name] (code)}<option value={code}>{name}</option>{/each}
+      </select>
+      <span>{_("Open Browser sessions")}</span>
+      <div
+        class="seg"
+        role="group"
+        aria-label={_("Open Browser sessions")}
+        title={_("Tabs use your system's browser engine ({engine}). Each website session keeps its own cookies and sign-ins, even after a restart; BMC consoles keep nothing once closed. xtermium keeps open pages from timing out, and websites can't reach xtermium itself.", {
+          engine: app.os === "windows" ? "Edge WebView2" : app.os === "macos" ? "WebKit" : "WebKitGTK",
+        })}
+      >
+        <button class:selected={s.web === "External"} aria-pressed={s.web === "External"} title={_("External: in your default web browser")} onclick={() => (s.web = "External")}>{_("External")}</button>
+        <button class:selected={s.web === "Embedded"} aria-pressed={s.web === "Embedded"} title={_("Embedded: inside an xtermium tab")} onclick={() => (s.web = "Embedded")}>{_("Embedded")}</button>
+      </div>
+      <span title={_("Keep a closed tab running, to reopen it, for")}>{_("Closed tabs run for")}</span>
       <label class="row" title={_("A closed tab waits under Tasks in the tab bar until its time is up; 0 ends it at once.")}>
-        {_("Keep a closed tab running, to reopen it, for")}
         <input type="number" min="0" max="120" step="1" bind:value={s.close_grace} aria-label={_("Seconds a closed tab keeps running")} />{_("seconds")}
         {@render back(["close_grace"], (d) => `${d.close_grace} ${_("seconds")}`)}
       </label>
-      <label class="check"><input type="checkbox" bind:checked={s.keep_running} />{_("Keep running in the tray when the window is closed, so tabs and background tasks go on")}</label>
-      <label class="check"><input type="checkbox" bind:checked={s.tabs_by_workspace} />{_("Show only the tabs opened in the workspace in use; the others keep running until you switch back")}</label>
-      <label class="check"><input type="checkbox" bind:checked={s.status_bar} />{_("Show a status bar under each pane: connection, uptime, encryption and response time")}</label>
-      <label class="check"><input type="checkbox" bind:checked={s.start_new_window} />{_("Open a new window when xtermium is started again while it runs")}</label>
-      <!-- last, so the note under the list is read with it -->
-      <label class="check"><input type="checkbox" bind:checked={s.restore_tabs} />{_("Reopen the tabs that were open when xtermium closed")}</label>
+      <span>{_("Getting started")}</span>
+      <div class="row" title={_("It shows when no tab is open. Steps tick themselves as you do them.")}>
+        <label class="check" title={_("Show the getting started list on the start screen")}><input type="checkbox" bind:checked={s.guide} />{_("On the start screen")}</label>
+        <button class="flat" disabled={s.guide && !s.guide_done.length} onclick={() => ((s.guide_done = []), (s.guide = true), toast(_("Getting started starts over on the start screen.")))}>{_("Start over")}</button>
+      </div>
     </div>
-    <p class="weak">{_("Reopened tabs start new connections; what ran in them before is gone.")}</p>
-    <h3>{_("AI agents in this workspace")}</h3>
+    <h3>{_("Tabs")}</h3>
+    <div class="checks">
+      <label class="check" title={_("Ask before closing a tab that is still connected")}><input type="checkbox" bind:checked={s.confirm_close} />{_("Ask before closing a connected tab")}</label>
+      <label class="check" title={_("Keep running in the tray when the window is closed, so tabs and background tasks go on")}><input type="checkbox" bind:checked={s.keep_running} />{_("Keep running in the tray")}</label>
+      <label class="check" title={_("Show only the tabs opened in the workspace in use; the others keep running until you switch back")}><input type="checkbox" bind:checked={s.tabs_by_workspace} />{_("Only this workspace's tabs")}</label>
+      <label class="check" title={_("Show a status bar under each pane: connection, uptime, encryption and response time")}><input type="checkbox" bind:checked={s.status_bar} />{_("Status bar under each pane")}</label>
+      <label class="check" title={_("Open a new window when xtermium is started again while it runs")}><input type="checkbox" bind:checked={s.start_new_window} />{_("New window on a second start")}</label>
+      <label class="check" title={`${_("Reopen the tabs that were open when xtermium closed")}. ${_("Reopened tabs start new connections; what ran in them before is gone.")}`}><input type="checkbox" bind:checked={s.restore_tabs} />{_("Reopen tabs at start")}</label>
+    </div>
+    <h3>{_("Sessions")}</h3>
+    <div class="checks">
+      <label class="check" title={_("Open a session with one click (instead of a double-click)")}><input type="checkbox" bind:checked={s.single_click_open} />{_("Open with one click")}</label>
+      <label class="check" title={_("Remember which folders are open in the sidebar")}><input type="checkbox" bind:checked={s.remember_folders} />{_("Remember open folders")}</label>
+      <label class="check" title={_("Type a command on the start screen and press Enter to run it in a shell")}><input type="checkbox" bind:checked={s.quick_shell} />{_("Run commands from the start screen")}</label>
+      {#if explorerMenu !== null}
+        <label class="check" title={`${_("Add \"Open in xtermium\" to folders in File Explorer: a local shell in that folder")}. ${_("On Windows 11 it is under Show more options. It starts this copy of xtermium.")}`}><input type="checkbox" checked={explorerMenu} onchange={(e) => setExplorerMenu((e.target as HTMLInputElement).checked)} />{_("\"Open in xtermium\" in File Explorer")}</label>
+      {/if}
+    </div>
+    {#if s.quick_shell}
+      <div class="form">
+        <span>{_("Shell for it")}</span>
+        <PathInput bind:value={s.start_shell} single exec placeholder={_("Local shell's program (Settings › Defaults)")} />
+      </div>
+    {/if}
+    <h3>{_("This computer")}</h3>
+    <div class="checks">
+      <label class="check" title={_("Start xtermium when you sign in")}><input type="checkbox" bind:checked={s.start_at_login} />{_("Start at sign-in")}</label>
+      <label class="check" title={_("Desktop notifications: a new version, a connection that dropped")}><input type="checkbox" bind:checked={s.notifications} />{_("Desktop notifications")}</label>
+      <label class="check" title={_("Run above the normal process priority (may need administrator rights; turning it off takes a restart)")}><input type="checkbox" bind:checked={s.high_priority} />{_("Higher process priority")}</label>
+    </div>
+    <h3
+      title={_("Added to the tool's own prompt when a session of this workspace opens (Claude Code and omp as an appended system prompt, Codex as developer instructions); a custom command doesn't get it. Each workspace has its own; the tools' settings don't change.")}
+    >
+      {_("AI agents in this workspace")}
+    </h3>
     <textarea
       bind:value={app.store.agent_prompt}
-      rows="4"
+      rows="3"
       spellcheck="false"
       placeholder={_("A system prompt for every AI agent session of this workspace, such as the team's rules or the servers' names")}
       onchange={() => saveStore()}
     ></textarea>
-    <p class="weak">
-      {_("Added to the tool's own prompt when a session of this workspace opens (Claude Code and omp as an appended system prompt, Codex as developer instructions); a custom command doesn't get it. Each workspace has its own; the tools' settings don't change.")}
-    </p>
-    <h3>{_("This computer")}</h3>
-    <div class="col">
-      <label class="check"><input type="checkbox" bind:checked={s.start_at_login} />{_("Start xtermium when you sign in")}</label>
-      <label class="check"><input type="checkbox" bind:checked={s.notifications} />{_("Desktop notifications: a new version, a connection that dropped")}</label>
-      <label class="check"><input type="checkbox" bind:checked={s.high_priority} />{_("Run above the normal process priority (may need administrator rights; turning it off takes a restart)")}</label>
-    </div>
-    <h3>{_("Sessions")}</h3>
-    <div class="col">
-      <label class="check"><input type="checkbox" bind:checked={s.single_click_open} />{_("Open a session with one click (instead of a double-click)")}</label>
-      <label class="check"><input type="checkbox" bind:checked={s.quick_shell} />{_("Type a command on the start screen and press Enter to run it in a shell")}</label>
-      {#if s.quick_shell}
-        <div class="form">
-          <span>{_("Shell for it")}</span>
-          <PathInput bind:value={s.start_shell} single exec placeholder={_("Local shell's program (Settings › Defaults)")} />
-        </div>
-      {/if}
-      <label class="check"><input type="checkbox" bind:checked={s.remember_folders} />{_("Remember which folders are open in the sidebar")}</label>
-      {#if explorerMenu !== null}
-        <label class="check"><input type="checkbox" checked={explorerMenu} onchange={(e) => setExplorerMenu((e.target as HTMLInputElement).checked)} />{_("Add \"Open in xtermium\" to folders in File Explorer: a local shell in that folder")}</label>
-      {/if}
-    </div>
-    {#if explorerMenu}<p class="weak">{_("On Windows 11 it is under Show more options. It starts this copy of xtermium.")}</p>{/if}
-    <h3>{_("Getting started")}</h3>
-    <div class="col">
-      <label class="check"><input type="checkbox" bind:checked={s.guide} />{_("Show the getting started list on the start screen")}</label>
-    </div>
-    <div class="row">
-      <button disabled={s.guide && !s.guide_done.length} onclick={() => ((s.guide_done = []), (s.guide = true), toast(_("Getting started starts over on the start screen.")))}>{_("Start over")}</button>
-      <span class="weak">{_("It shows when no tab is open. Steps tick themselves as you do them.")}</span>
-    </div>
-    <h3>{_("Browser")}</h3>
-    <div class="form">
-      <span>{_("Open Browser sessions")}</span>
-      <div class="col">
-        <label class="check"><input type="radio" bind:group={s.web} value="External" />{_("External: in your default web browser")}</label>
-        <label class="check"><input type="radio" bind:group={s.web} value="Embedded" />{_("Embedded: inside an xtermium tab")}</label>
-        <span class="weak">
-          {_("Tabs use your system's browser engine ({engine}). Each website session keeps its own cookies and sign-ins, even after a restart; BMC consoles keep nothing once closed. xtermium keeps open pages from timing out, and websites can't reach xtermium itself.", {
-            engine: app.os === "windows" ? "Edge WebView2" : app.os === "macos" ? "WebKit" : "WebKitGTK",
-          })}
-        </span>
-      </div>
-    </div>
     {#if s.quiet_hints.length}
       <div><button onclick={() => (s.quiet_hints = [])}>{_("Show the tips I turned off again ({n})", { n: s.quiet_hints.length })}</button></div>
     {/if}
   {:else if page === "shortcuts"}
-    <p class="weak">{_("Click a shortcut, then press the new keys. Backspace removes it, Escape keeps it as it was.")}</p>
+    {@const changed = Object.keys(s.shortcuts).length}
+    {@const list = ACTIONS.filter((a) => (keyShow === "all" || a.id in s.shortcuts === (keyShow === "changed")) && (!chordQuery.trim() || score(chordQuery, _(a.label)) >= 0 || shown(keysOf(a.id, s.shortcuts)).toLowerCase().includes(chordQuery.trim().toLowerCase())))}
+    <div class="row keys-bar" title={_("Click a shortcut, then press the new keys. Backspace removes it, Escape keeps it as it was.")}>
+      <input class="grow" type="search" bind:value={chordQuery} placeholder={_("Search shortcuts")} aria-label={_("Search shortcuts")} />
+      <div class="seg" role="group" aria-label={_("Show")}>
+        <button class:selected={keyShow === "all"} aria-pressed={keyShow === "all"} onclick={() => (keyShow = "all")}>{_("All")}</button>
+        <button class:selected={keyShow === "changed"} aria-pressed={keyShow === "changed"} onclick={() => (keyShow = "changed")}>{_("Changed")}{#if changed}<span class="weak">{changed}</span>{/if}</button>
+        <button class:selected={keyShow === "default"} aria-pressed={keyShow === "default"} onclick={() => (keyShow = "default")}>{_("Unchanged")}</button>
+      </div>
+    </div>
     {#if hint}<p class="warn">{hint}</p>{/if}
+    {#if !list.length}<p class="weak">{keyShow === "changed" && !chordQuery.trim() ? _("No shortcut is changed.") : _("No shortcut matches.")}</p>{/if}
     <div class="shortcuts">
-      {#each ACTIONS as a (a.id)}
+      {#each list as a (a.id)}
         {@const keys = keysOf(a.id, s.shortcuts)}
         {@const why = clash(a.id, keys)}
         <div class="row shortcut">
@@ -1287,9 +1297,11 @@ xtermium close 3`}</pre>
         <div class="form pairs">
           <span>{_("Theme")}</span>
           <div class="row">
-            {#each [N_("System"), N_("Dark"), N_("Light")] as const as theme (theme)}
-              <button class:selected={s.theme === theme} aria-pressed={s.theme === theme} onclick={() => (s.theme = theme)}>{_(theme)}</button>
-            {/each}
+            <div class="seg" role="group" aria-label={_("Theme")}>
+              {#each [N_("System"), N_("Dark"), N_("Light")] as const as theme (theme)}
+                <button class:selected={s.theme === theme} aria-pressed={s.theme === theme} onclick={() => (s.theme = theme)}>{_(theme)}</button>
+              {/each}
+            </div>
             {@render back(["theme"], (d) => _(d.theme))}
           </div>
           <span>{_("Accent")}</span>
@@ -1311,9 +1323,11 @@ xtermium close 3`}</pre>
           <div class="row" title={s.panel_spacing ? "" : _("The sidebar, tabs and panes now share their lines.")}><input type="range" min="0" max="21" step="1" bind:value={s.panel_spacing} {@attach filled(s.panel_spacing)} aria-label={_("Spacing")} /><span class="num">{s.panel_spacing} px</span>{@render back(["panel_spacing"], (d) => `${d.panel_spacing} ${_("pixels")}`)}</div>
           <span>{_("Window effect")}</span>
           <div class="row">
-            {#each ["None", "Transparent"] as const as e (e)}
-              <button class:selected={s.effect === e} aria-pressed={s.effect === e} onclick={() => (s.effect = e)}>{_(EFFECTS[e])}</button>
-            {/each}
+            <div class="seg" role="group" aria-label={_("Window effect")}>
+              {#each ["None", "Transparent"] as const as e (e)}
+                <button class:selected={s.effect === e} aria-pressed={s.effect === e} onclick={() => (s.effect = e)}>{_(EFFECTS[e])}</button>
+              {/each}
+            </div>
           </div>
           <span class:weak={!transparent}>{_("Opacity")}</span>
           <div class="row"><input type="range" min="0.8" max="1" step="0.01" disabled={!transparent} bind:value={s.opacity} {@attach filled(s.opacity)} aria-label={_("Opacity")} /><span class="num">{Math.round(s.opacity * 100)}%</span>{@render back(["opacity"], (d) => `${Math.round(d.opacity * 100)}%`)}</div>
@@ -1327,13 +1341,13 @@ xtermium close 3`}</pre>
           <span>{_("Logo link")}</span>
           <input type="url" bind:value={s.logo_link} placeholder="https://" spellcheck="false" aria-label={_("Logo link")} title={_("A click on the start screen's logo opens this address in your browser. Empty, the logo is just a picture.")} />
           <span>{_("Focused pane")}</span>
-          <div class="row" role="group" aria-label={_("Focused pane")} title={_("The ring around the pane you type in, when the focus moves to another pane.")}>
+          <div class="seg" role="group" aria-label={_("Focused pane")} title={_("The ring around the pane you type in, when the focus moves to another pane.")}>
             <button class:selected={s.focus_animated} aria-pressed={s.focus_animated} onclick={() => (s.focus_animated = true)} title={_("The ring glides to the next pane")}>{_("Animated")}</button>
             <button class:selected={!s.focus_animated} aria-pressed={!s.focus_animated} onclick={() => (s.focus_animated = false)} title={_("The ring jumps straight to the next pane")}>{_("Static")}</button>
           </div>
           <span>{_("Show")}</span>
           <div class="row wrap">
-            <label class="check" title={shortcut("toggle-sidebar") ? _("{keys} shows or hides them too.", { keys: shortcut("toggle-sidebar") }) : ""}><input type="checkbox" bind:checked={s.sidebars} />{_("Sidebars")}</label>
+            <label class="check" title={_("Show the activity bar and your sessions") + (shortcut("toggle-sidebar") ? ". " + _("{keys} shows or hides them too.", { keys: shortcut("toggle-sidebar") }) : "")}><input type="checkbox" bind:checked={s.sidebars} />{_("Sidebars")}</label>
             <label class="check" title={_("Show scroll bars, in terminals too")}><input type="checkbox" bind:checked={s.scrollbars} />{_("Scroll bars")}</label>
             <label class="check" title={_("Less motion: things change without gliding or fading")}><input type="checkbox" bind:checked={s.less_motion} />{_("Less motion")}</label>
           </div>
@@ -1377,9 +1391,11 @@ xtermium close 3`}</pre>
       <div class="row" title={_("For every terminal. To make one tab's text bigger or smaller, use the font shortcuts in it:") + " " + _("Settings › Shortcuts")}><input type="range" min="8" max="32" step="0.5" bind:value={s.font_size} {@attach filled(s.font_size)} aria-label={_("Size")} /><span class="num">{s.font_size}</span>{@render back(["font_size"], (d) => String(d.font_size))}</div>
       <span>{_("Cursor")}</span>
       <div class="row">
-        {#each [N_("Block"), N_("Bar"), N_("Underline")] as CursorShape[] as c (c)}
-          <button class:selected={s.cursor === c} onclick={() => (s.cursor = c)}>{_(c)}</button>
-        {/each}
+        <div class="seg" role="group" aria-label={_("Cursor")}>
+          {#each [N_("Block"), N_("Bar"), N_("Underline")] as CursorShape[] as c (c)}
+            <button class:selected={s.cursor === c} onclick={() => (s.cursor = c)}>{_(c)}</button>
+          {/each}
+        </div>
         <label class="check"><input type="checkbox" bind:checked={s.cursor_blink} />{_("Blink")}</label>
         {@render back(["cursor", "cursor_blink"], (d) => (d.cursor_blink ? `${_(d.cursor)}, ${_("Blink")}` : _(d.cursor)))}
       </div>
@@ -1659,87 +1675,86 @@ xtermium close 3`}</pre>
     <h3>{_("Local shell")}</h3>
     <div class="form">
       <span>{_("Program")}</span>
-      <PathInput bind:value={s.shell} single exec placeholder={_("System default ({shell})", { shell: app.os === "windows" ? "cmd.exe" : "$SHELL" })} />
+      <div title={_("Used by Local shell, and by shell sessions that don't name a program. Arguments are allowed, e.g. <code>wsl.exe -d Debian</code>.").replace(/<\/?code>/g, "")}>
+        <PathInput bind:value={s.shell} single exec placeholder={_("System default ({shell})", { shell: app.os === "windows" ? "cmd.exe" : "$SHELL" })} />
+      </div>
     </div>
-    <p class="weak">{@html _("Used by Local shell, and by shell sessions that don't name a program. Arguments are allowed, e.g. <code>wsl.exe -d Debian</code>.")}</p>
-    <h3>{_("SSH")}</h3>
-    <p class="weak">{_("Used when a session leaves these empty.")}</p>
-    <div class="form">
+    <h3 title={_("Used when a session leaves these empty.")}>{_("SSH")}</h3>
+    <div class="form pairs">
       <span>{_("User")}</span>
       <input bind:value={s.ssh_user} placeholder={_("ask each time")} />
       <span>{_("Private key")}</span>
       <PathInput bind:value={s.ssh_key} single start="~/.ssh/" placeholder={_("path, e.g. ~/.ssh/id_ed25519")} />
       <span>{_("Password")}</span>
-      <div class="row">
+      <div class="row" title={_("The password is tried after keys and before asking, and is stored encrypted with your other settings.")}>
         <input class="grow" type={showPassword ? "text" : "password"} bind:value={s.ssh_password} placeholder={_("ask each time")} autocomplete="off" />
         <button class="flat" onclick={() => (showPassword = !showPassword)}>{showPassword ? _("Hide") : _("Show")}</button>
       </div>
+      <span>{_("Saved logins")}</span>
+      <div class="row" title={_("Passwords you chose to remember for one host are in")}><button class="link" onclick={() => (page = "logins")}>{_("Settings › Saved logins")}</button></div>
     </div>
-    <p class="weak">
-      {_("The password is tried after keys and before asking, and is stored encrypted with your other settings.")}
-      {_("Passwords you chose to remember for one host are in")}
-      <button class="link" onclick={() => (page = "logins")}>{_("Settings › Saved logins")}</button>
-    </p>
-    <h3>{_("SSH connections")}</h3>
-    <p class="weak">{_("For SSH sessions that don't have their own, and for tunnels.")}</p>
-    <div class="form">
-      <span>{_("Ciphers")}</span>
-      <Ciphers bind:value={s.ssh_ciphers} />
+    <h3 title={_("For SSH sessions that don't have their own, and for tunnels.")}>{_("SSH connections")}</h3>
+    <div class="form pairs">
       <span>{_("Keepalive")}</span>
-      <div class="row"><input type="number" min="0" max="3600" bind:value={s.ssh_keepalive} />{_("seconds; 0 turns it off")}</div>
+      <div class="row" title={_("How often xtermium checks that an SSH connection is still up; after three missed checks it counts as lost. Applies to new connections.")}><input type="number" min="0" max="3600" bind:value={s.ssh_keepalive} />{_("seconds; 0 turns it off")}</div>
+      <span>{_("Reconnect")}</span>
+      <label class="check" title={_("Reconnect by itself when a connection drops (up to 8 tries, waiting longer each time)")}><input type="checkbox" bind:checked={s.auto_reconnect} />{_("By itself when a connection drops")}</label>
       <span>{_("Compression")}</span>
-      <label class="check"><input type="checkbox" bind:checked={s.ssh_compression} />{_("Squeezes the traffic: helps on slow links, costs CPU on fast ones")}</label>
+      <label class="check" title={_("Squeezes the traffic: helps on slow links, costs CPU on fast ones")}><input type="checkbox" bind:checked={s.ssh_compression} />{_("Squeeze the traffic")}</label>
+      <span></span><span></span>
+      <span>{_("Ciphers")}</span>
+      <div class="wide col"><Ciphers bind:value={s.ssh_ciphers} /></div>
     </div>
-    <p class="weak">{_("How often xtermium checks that an SSH connection is still up; after three missed checks it counts as lost. Applies to new connections.")}</p>
-    <label class="check"><input type="checkbox" bind:checked={s.auto_reconnect} />{_("Reconnect by itself when a connection drops (up to 8 tries, waiting longer each time)")}</label>
-    <h3>{_("Remote desktop")}</h3>
+    <h3 title={_("For RDP sessions that don't have their own setting. Applies the next time a session connects.")}>{_("Remote desktop")}</h3>
+    <!-- one to a row: the clipboard's and the sound's choices need the width -->
     <div class="form">
       <span>{_("Picture")}</span>
       <QualityBar bind:value={s.rdp_quality} />
-    </div>
-    <p class="weak">{_("For RDP sessions that don't have their own setting. Applies the next time a session connects.")}</p>
-    <div class="form">
       <span>{_("Processor threads")}</span>
-      <div class="row"><input type="number" min="0" max="256" aria-label={_("Processor threads")} bind:value={s.rdp_threads} />{_("0 uses all {n} of this computer", { n: navigator.hardwareConcurrency })}</div>
-    </div>
-    <p class="weak">{_("How many decode an RDP desktop's picture when the server doesn't send H.264. Fewer use less power, but video may play slower. Applies the next time a session connects, on this device only.")}</p>
-    <div class="form">
+      <div class="row wrap" title={_("How many decode an RDP desktop's picture when the server doesn't send H.264. Fewer use less power, but video may play slower. Applies the next time a session connects, on this device only.")}>
+        <input type="number" min="0" max="256" aria-label={_("Processor threads")} bind:value={s.rdp_threads} />{_("0 uses all {n} of this computer", { n: navigator.hardwareConcurrency })}
+      </div>
       <span>{_("Shared clipboard")}</span>
-      <div class="row wrap" role="group" aria-label={_("Shared clipboard")}>
-        {#each CLIPBOARD as [mode, name, tip] (mode)}
-          <button class:selected={s.rdp_clipboard === mode} aria-pressed={s.rdp_clipboard === mode} title={_(tip)} onclick={() => (s.rdp_clipboard = mode)}>{_(name)}</button>
-        {/each}
+      <div
+        class="row wrap"
+        title={app.os === "windows"
+          ? _("What you copy crosses between this computer and RDP desktops: text, pictures and files.")
+          : _("What you copy crosses between this computer and RDP desktops: text and pictures both ways, files to the desktop.")}
+      >
+        <div class="seg" role="group" aria-label={_("Shared clipboard")}>
+          {#each CLIPBOARD as [mode, name, tip] (mode)}
+            <button class:selected={s.rdp_clipboard === mode} aria-pressed={s.rdp_clipboard === mode} title={_(tip)} onclick={() => (s.rdp_clipboard = mode)}>{_(name)}</button>
+          {/each}
+        </div>
         {@render back(["rdp_clipboard"], (d) => _(CLIPBOARD.find(([mode]) => mode === d.rdp_clipboard)?.[1] ?? ""))}
       </div>
-    </div>
-    <p class="weak">
-      {app.os === "windows"
-        ? _("What you copy crosses between this computer and RDP desktops: text, pictures and files.")
-        : _("What you copy crosses between this computer and RDP desktops: text and pictures both ways, files to the desktop.")}
-    </p>
-    <div class="form">
       <span>{_("Sound")}</span>
-      <div class="row wrap" role="group" aria-label={_("Sound")}>
-        {#each SOUND as [mode, name] (mode)}
-          <button class:selected={s.rdp_sound === mode} aria-pressed={s.rdp_sound === mode} onclick={() => (s.rdp_sound = mode)}>{_(name)}</button>
-        {/each}
+      <div class="row wrap" title={_("Where the sound of RDP desktops plays. Applies the next time a session connects.")}>
+        <div class="seg" role="group" aria-label={_("Sound")}>
+          {#each SOUND as [mode, name] (mode)}
+            <button class:selected={s.rdp_sound === mode} aria-pressed={s.rdp_sound === mode} onclick={() => (s.rdp_sound = mode)}>{_(name)}</button>
+          {/each}
+        </div>
         {@render back(["rdp_sound"], (d) => _(SOUND.find(([mode]) => mode === d.rdp_sound)?.[1] ?? ""))}
       </div>
     </div>
-    <p class="weak">{_("Where the sound of RDP desktops plays. Applies the next time a session connects.")}</p>
-    <label
-      class="check"
-      title={app.os === "windows"
-        ? _("Off: they act on this computer. Ctrl+Alt+Del and Win+L always do.")
-        : app.os === "macos"
-          ? _("Off: they act on this Mac.")
-          : _("Off: they act on this computer. On Wayland your desktop may ask whether to allow it; in GNOME, Super+Esc takes them back.")}
-    >
-      <input type="checkbox" bind:checked={s.rdp_keyboard} />{app.os === "macos"
-        ? _("System shortcuts (⌘Tab, ⌘Space) go to the remote desktop while it has the keyboard; ⌘ is its Windows key")
-        : _("The Windows key and system shortcuts (Win+E, Alt+Tab) go to the remote desktop while it has the keyboard")}
-    </label>
-    <label class="check"><input type="checkbox" bind:checked={s.smb_auto_login} />{_("The file panel opens the host's shared folders (SMB) with the desktop's login, without asking")}</label>
+    <div class="checks">
+      <label
+        class="check"
+        title={(app.os === "macos"
+          ? _("System shortcuts (⌘Tab, ⌘Space) go to the remote desktop while it has the keyboard; ⌘ is its Windows key")
+          : _("The Windows key and system shortcuts (Win+E, Alt+Tab) go to the remote desktop while it has the keyboard")) +
+          ". " +
+          (app.os === "windows"
+            ? _("Off: they act on this computer. Ctrl+Alt+Del and Win+L always do.")
+            : app.os === "macos"
+              ? _("Off: they act on this Mac.")
+              : _("Off: they act on this computer. On Wayland your desktop may ask whether to allow it; in GNOME, Super+Esc takes them back."))}
+      >
+        <input type="checkbox" bind:checked={s.rdp_keyboard} />{_("System shortcuts go to the remote desktop")}
+      </label>
+      <label class="check" title={_("The file panel opens the host's shared folders (SMB) with the desktop's login, without asking")}><input type="checkbox" bind:checked={s.smb_auto_login} />{_("Shared folders with the desktop's login")}</label>
+    </div>
   {:else if page === "backup"}
     <h3>{_("Sessions")}</h3>
     <p class="weak">{_("Bring sessions in from MobaXterm, an OpenSSH config or another xtermium, or send them out in those formats. Sessions you already have are kept as they are.")}</p>
@@ -2033,6 +2048,21 @@ xtermium close 3`}</pre>
       grid-template-columns: fit-content(144px) minmax(0, 1fr);
     }
   }
+  /* a setting that needs the whole row (the ciphers' list) */
+  .form.pairs > .wide {
+    grid-column: 2 / -1;
+  }
+  /* check boxes two to a row, each a short name: what it does in full is its tooltip */
+  .checks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 21px;
+  }
+  @media (max-width: 900px) {
+    .checks {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .form.pairs input[type="range"] {
     flex: 1;
     min-width: 55px;
@@ -2041,6 +2071,18 @@ xtermium close 3`}</pre>
   .num {
     min-width: 5ch;
     font-variant-numeric: tabular-nums;
+  }
+  /* the shortcuts' search and filter stay in view over the list */
+  .keys-bar {
+    position: sticky;
+    top: calc(-1 * var(--page-pad));
+    z-index: 1;
+    margin-block: calc(-1 * var(--page-pad)) 0;
+    padding-block: var(--page-pad) 8px;
+    background: rgb(var(--panel-rgb));
+  }
+  .keys-bar .seg button {
+    gap: 5px;
   }
   .looks {
     --stage: 207px;
