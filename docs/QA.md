@@ -130,6 +130,36 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 - A shared RDP desktop in a Terminal Co-op ring: the guest's picture and pointer, and what a
   guest with control can paste (the owner's clipboard once it was offered to the desktop).
 - The RDP helper's macOS and Linux builds (compiled first by the nightly).
+- RDP to GNOME's screen sharing under load. Seen from Windows against GNOME 50 on Fedora 44 at
+  2560 × 1600 on 2026-12-19: keys and mouse, the clipboard both ways and plain reconnects, at
+  about 30 frames a second. A locked screen there gives a new
+  connection no picture until it's unlocked (the tab says so after 5 seconds). Still to see:
+  the same against a Windows host, and with H.264.
+- VNC's speed (since 2026-12-19). Measured with `vnc_live` (src/vnc.rs) against TigerVNC's Xvnc
+  1.16 on a laptop over Wi-Fi (ping 22 ms at best, 223 ms at worst): the first 2560 × 1600
+  picture in 0.2 s (16.2 s before), a 2.7 MB burst of scrolling text caught up with in 0.5 to
+  0.9 s (46 to 85 s before) at 50 to 80 frames a second, a key shown in 21 ms at the median,
+  which is that link's own delay; the worst key took 110 to 300 ms, the link's spikes. Still to
+  see: a wired link (where the client's own share would show), a desktop playing video, and a
+  server that answers one update request at a time slowly (a BMC).
+- VNC to a real desktop with the new session loop: TigerVNC's `w0vncserver` sharing GNOME 50
+  on Wayland was connected to once with the old loop (picture seen); every new connection
+  waits for a click at that screen, so it wasn't repeated.
+- VNC through the page: mouse buttons, the wheel, a drag and Shift+Insert's typed paste (keys,
+  pointer moves, resizing and the clipboard were seen; the rest went through the backend only).
+- VNC's Mac sign-in (Apple Remote Desktop, with a shared login's user): compiled and covered by
+  the library's tests, never run against a Mac. A Mac that offers it gets the login's password
+  as the account's: a login holding the VNC password instead fails there.
+- VNC over TLS: seen with X509Vnc against Xvnc 1.16 and a self-signed certificate (trust, reject,
+  a changed certificate, the password inside TLS). Still to see: X509Plain (a user and
+  password), X509None, QEMU and libvirt, and TLS through a login's SSH gateway.
+- VNC's JPEG option on what it is for: photos or video over a slow link. On scrolling text it
+  took 2.7 times the bytes of the default (8.2 MiB against 3.0 MiB), and TigerVNC went on
+  sending the same areas again exactly for 6 to 8 seconds; a photo looked right.
+- A VNC tab shared in a ring through a reconnect (the viewers should keep their picture), and a
+  view-only one shared with a guest given control.
+- VNC on macOS and Linux, and against servers other than TigerVNC (RealVNC, UltraVNC,
+  x11vnc, wayvnc, a BMC's).
 - Broadcast's ticks with a BMC console among the tabs: an unticked one gets no keys and leaves
   the tiles. Seen with local shells and with an RDP tab to the xrdp container on 2026-11-14 (a
   key typed in a shell reached the desktop only while its tab was ticked); text typed in a
