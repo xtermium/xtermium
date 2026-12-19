@@ -135,6 +135,14 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   about 30 frames a second. A locked screen there gives a new
   connection no picture until it's unlocked (the tab says so after 5 seconds). Still to see:
   the same against a Windows host, and with H.264.
+- RDP sound by ear, against GNOME 50 on Fedora 44 (2026-12-20, AAC at 44.1 kHz): with Play on
+  this computer a beep played on the remote computer came out of this one about a quarter of a
+  second later (measured at the Windows output device, three times), also one played 1.5 s
+  after connecting; with Leave on the remote computer and with Off nothing came out here. GNOME's
+  screen sharing goes on playing on the shared computer's own speakers in all three. Once, of
+  several runs, a beep wasn't heard here and the next two were heard here while the setting
+  was Leave on the remote computer: not seen again with a meter on the output. Still to see: a
+  Windows host, music over minutes (drift, gaps), and macOS and Linux.
 - RDP on the IronRDP of 2026-12-20 (connector 0.14, pdu 0.12, graphics 0.12). Seen from Windows
   against xrdp 0.9 (sign-in, picture, keys) and GNOME 50 on Fedora 44 with H.264 (picture, keys,
   the pointer). Still to see: a Windows host, RemoteFX progressive tiles through IronRDP's own
