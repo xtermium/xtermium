@@ -19,7 +19,7 @@
   import { onDestroy, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { ACTIONS, chord, defaultKeys, isWheel, keysOf, OS, score, shown, TERMINAL_KEYS, wheelChord } from "./actions";
-  import { ACCENTS, COLORS, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Settings } from "./api";
+  import { ACCENTS, openUrl, OS_NAME, OUTLINES, type CursorShape, type Login, type ReachStatus, type Settings } from "./api";
   import About from "./About.svelte";
   import AgentLog from "./AgentLog.svelte";
   import BackgroundPicker from "./BackgroundPicker.svelte";
@@ -42,6 +42,10 @@
   import { settle } from "./motion";
   import Permissions from "./Permissions.svelte";
   import { filled } from "./slider";
+
+  /** The broadcast outline's own colours, besides the default (the accent, amber) and the picker:
+   *  five that can't be taken for each other or for it. */
+  const OUTLINE_COLORS = ["#ec6a6a", "#4fb86a", "#33b8a6", "#5c8df0", "#9c70e6"];
 
   /** What crosses RDP's shared clipboard (src/rdp.rs `TO_DESKTOP`, `FROM_DESKTOP`): the mode, its name and its tip. */
   const CLIPBOARD: [number, string, string][] = [
@@ -1344,7 +1348,7 @@ xtermium close 3`}</pre>
           <span class:weak={s.broadcast_outline === "rainbow"}>{_("Outline colour")}</span>
           <div class="row wrap">
             <button class="swatch" class:selected={!s.broadcast_outline_color} title={_("Default")} aria-label={_("Default")} style:--c="var(--broadcast)" onclick={() => (s.broadcast_outline_color = "")}></button>
-            {#each ["#9aa3ad", ...COLORS] as c (c)}
+            {#each OUTLINE_COLORS as c (c)}
               <button class="swatch" class:selected={s.broadcast_outline_color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => (s.broadcast_outline_color = c)}></button>
             {/each}
             <input type="color" title={_("Any colour")} value={s.broadcast_outline_color || s.accent || "#ffb000"} oninput={(e) => (s.broadcast_outline_color = (e.target as HTMLInputElement).value)} />
@@ -2293,6 +2297,8 @@ xtermium close 3`}</pre>
   }
   /* a control's height, so its row stays as dense as the others */
   .preview {
+    /* its ring's z-index (app.css .outline) stays inside it: under the sticky preview when it scrolls by */
+    isolation: isolate;
     display: flex;
     align-items: center;
     height: var(--control);
