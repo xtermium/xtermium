@@ -154,9 +154,11 @@
   .backdrop.top .window {
     max-height: calc(88vh - var(--titlebar) - 21px);
   }
+  /* The title on a bar of its own, a step taller than a control row: its text starts where the
+     dialog's content does (13px in), and the close button keeps the same room to the edge. */
   header {
-    padding: 8px;
-    padding-inline-start: 13px;
+    min-height: calc(var(--bar) + 13px);
+    padding: 0 8px 0 13px;
     border-bottom: 1px solid var(--line);
   }
   /* a long name in "Edit …" ends in … rather than widening the dialog */
@@ -164,6 +166,8 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+    font-size: var(--t-xl);
+    line-height: 1.2;
   }
   footer {
     padding: 8px 13px;
@@ -184,22 +188,31 @@
     gap: 8px;
   }
   /* With a list beside it (Settings) the same 8px is around everything: the title, the list and the
-     page. The scroll bar is the page's 8px at the end, there or not, so nothing moves with it. */
+     page. */
+  /* Beside a list (Settings). The page's scroll bar runs in a lane of its own at the end (`--lane`,
+     there or not, so nothing moves with it), after the same 8px of room the page has at its start;
+     with scroll bars off the lane is gone and the room alone is left. The close button stands over
+     the page's end, not the lane's, so the end of the title row and of the page are one line. */
+  .listed {
+    --lane: 8px;
+  }
+  :global(:root[data-bars="off"]) .listed {
+    --lane: 0px;
+  }
+  /* the title over the list's icons, which sit a button's padding in from its edge */
   .listed header {
-    padding-inline-start: 8px;
+    padding-inline: calc(8px + 8px) calc(8px + var(--lane));
   }
   .listed .body {
     padding: 8px;
-    padding-inline-end: 0;
     overflow-y: scroll;
   }
-  /* with the scroll bars off too (app.css): it's the page's margin there */
   /* a page longer than the window scrolls: none of it gives way (a text box shrank to a line) */
   .listed .body > :global(*) {
     flex-shrink: 0;
   }
   .listed .body::-webkit-scrollbar,
   :global(:root[data-bars="off"]) .listed .body::-webkit-scrollbar {
-    width: 8px;
+    width: var(--lane);
   }
 </style>
