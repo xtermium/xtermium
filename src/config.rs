@@ -449,6 +449,9 @@ pub enum Kind {
         /// The file panel doesn't open the host's shared folders for this session at all.
         #[serde(default, skip_serializing_if = "is_false")]
         no_shares: bool,
+        /// A folder of this computer the desktop gets as a drive ("xtermium"), to read and write.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        folder: String,
     },
     Browser {
         url: String,
@@ -1868,7 +1871,7 @@ mod tests {
         assert!(text.contains("credential = \"c1\"") && !text.contains("s3cret"), "{text}");
 
         let mut rdp =
-            Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false };
+            Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false, folder: String::new() };
         assert_eq!(store.resolve(&mut rdp).as_deref(), Some("s3cret"));
         assert!(matches!(&rdp, Kind::Rdp { user, .. } if user == "admin"));
         let mut own = Kind::Vnc { host: "v".into(), port: 5900, credential: "gone".into(), view_only: false, tls: false, jpeg: false };

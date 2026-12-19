@@ -21,6 +21,8 @@ pub enum ToHelper {
         /// The scaling of the screen the desktop is shown on, in percent (150 on a screen at
         /// 150%); 100 asks for none.
         scale: u16,
+        /// A folder of this computer the desktop gets as a drive; "" for none.
+        folder: String,
     },
     /// Answer to `FromHelper::Certificate`.
     Trust(bool),
@@ -181,9 +183,9 @@ impl ToHelper {
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
         let mut o = vec![];
         match self {
-            Self::Connect { host, port, user, domain, password, width, height, quality, sound, scale } => {
+            Self::Connect { host, port, user, domain, password, width, height, quality, sound, scale, folder } => {
                 o.push(1);
-                for s in [host, user, domain, password] {
+                for s in [host, user, domain, password, folder] {
                     put_bytes(&mut o, s.as_bytes());
                 }
                 for n in [port, width, height] {
@@ -251,9 +253,9 @@ impl ToHelper {
     pub fn read(r: &mut impl Read) -> io::Result<Self> {
         Ok(match u8_(r)? {
             1 => {
-                let (host, user, domain, password) = (string(r)?, string(r)?, string(r)?, string(r)?);
+                let (host, user, domain, password, folder) = (string(r)?, string(r)?, string(r)?, string(r)?, string(r)?);
                 let (port, width, height) = (u16_(r)?, u16_(r)?, u16_(r)?);
-                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)?, sound: u8_(r)?, scale: u16_(r)? }
+                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)?, sound: u8_(r)?, scale: u16_(r)?, folder }
             }
             2 => Self::Trust(u8_(r)? != 0),
             3 => Self::Key { scancode: u16_(r)?, pressed: u8_(r)? != 0 },
@@ -374,6 +376,7 @@ mod tests {
                 quality: 1,
                 sound: 2,
                 scale: 150,
+                folder: "C:\\Users\\sotiris\\Shared".into(),
             },
             ToHelper::Trust(true),
             ToHelper::Key { scancode: 0xE048, pressed: true },

@@ -6,6 +6,7 @@
 #[path = "../../src/rdp_proto.rs"]
 mod proto;
 mod clip;
+mod drive;
 mod h264;
 mod sound;
 #[cfg(target_os = "macos")]
@@ -98,6 +99,12 @@ fn main() {
         }
         // stdin closed = xtermium went away; the dropped sender ends the session.
     });
+    // For finding out why a desktop misbehaves: what IronRDP's crates say as they work, written
+    // to the file `XTERMIUM_RDP_TRACE` names (nothing without it). It can hold file names and
+    // what was typed: for the person's own eyes.
+    if let Some(file) = std::env::var_os("XTERMIUM_RDP_TRACE").and_then(|p| std::fs::File::create(p).ok()) {
+        let _ = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_ansi(false).with_writer(std::sync::Mutex::new(file)).try_init();
+    }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     let reason = match rt.block_on(run(in_rx)) {
         Ok(r) => r,
@@ -141,13 +148,15 @@ struct Login {
     quality: u8,
     /// Where the desktop's sound plays, as `ToHelper::Connect`'s `sound`.
     sound: u8,
+    /// The folder the desktop gets as a drive, "" for none.
+    folder: String,
 }
 
 async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
-    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound, scale }) = rx.recv().await else {
+    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound, scale, folder }) = rx.recv().await else {
         bail!("expected Connect");
     };
-    let login = Login { host, port, user, domain, password, quality, sound };
+    let login = Login { host, port, user, domain, password, quality, sound, folder };
     // The desktop size and scaling the pane last asked for: a reconnection asks for them again.
     let mut size = (width, height, scale);
     // The server's key once the user trusted it: a reconnection must find the same one.
@@ -326,7 +335,7 @@ async fn connect(
     up: &mut bool,
     kit: &mut clip::Kit,
 ) -> Result<Next> {
-    let Login { host, port, user, domain, password, quality, sound } = hop.map_or(login, |h| &h.login);
+    let Login { host, port, user, domain, password, quality, sound, folder } = hop.map_or(login, |h| &h.login);
     let tcp = within(TcpStream::connect((host.as_str(), *port)))
         .await
         .and_then(|r| Ok(r?))
@@ -358,6 +367,12 @@ async fn connect(
     let mut connector = ClientConnector::new(cfg, client_addr).with_static_channel(dynamic).with_static_channel(kit.channel());
     if let Some(p) = &playback {
         connector = connector.with_static_channel(p.channel());
+    }
+    // A folder of this computer as a drive on the desktop.
+    match drive::channel(folder) {
+        Ok(Some(d)) => connector = connector.with_static_channel(d),
+        Ok(None) => {}
+        Err(e) => send(&FromHelper::Status(format!("the shared folder isn't shared: {e}")))?,
     }
     // Redirections are followed (`session`), so say so, as mstsc always does; a redirected
     // connection names the session it goes to.
@@ -546,7 +561,7 @@ async fn connect(
                 continue;
             }
             _ = tick.tick() => {
-                for f in clip::tick(&mut stage) {
+                for f in clip::tick(&mut stage).into_iter().chain(drive::tick(&mut stage)) {
                     framed.write_all(&f).await?;
                 }
                 continue;
@@ -1025,7 +1040,7 @@ mod tests {
     fn follows_a_gnome_redirection() {
         use super::{Hop, Login};
         use ironrdp_pdu::rdp::server_redirection::{ServerRedirectionFlags as F, ServerRedirectionPdu, TargetCertificateContainer};
-        let from = Login { host: "box".into(), port: 3389, user: "me".into(), domain: String::new(), password: "pw".into(), quality: 0, sound: 0 };
+        let from = Login { host: "box".into(), port: 3389, user: "me".into(), domain: String::new(), password: "pw".into(), quality: 0, sound: 0, folder: String::new() };
         let mut pdu = ServerRedirectionPdu {
             session_id: 7,
             flags: F::PASSWORD_IS_PK_ENCRYPTED,

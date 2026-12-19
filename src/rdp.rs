@@ -396,7 +396,7 @@ impl RdpTab {
             dropped: Default::default(),
             pointer: Default::default(),
         };
-        let config::Kind::Rdp { host, port, user, .. } = tab.session.kind.clone() else { unreachable!("not RDP") };
+        let config::Kind::Rdp { host, port, user, folder, .. } = tab.session.kind.clone() else { unreachable!("not RDP") };
         let (stdin, child, login, picture) = (tab.stdin.clone(), tab.child.clone(), tab.login.clone(), tab.picture.clone());
         let (out, last_status, sink, clipped) = (tab.out.clone(), tab.status.clone(), tab.sink.clone(), tab.clipped.clone());
         let (last_pointer, dropped) = (tab.pointer.clone(), tab.dropped.clone());
@@ -481,6 +481,7 @@ impl RdpTab {
                 quality,
                 sound,
                 scale: size[2],
+                folder,
             });
             status("connecting…", false);
 
