@@ -438,7 +438,7 @@ fn quick_connect(q: &str) -> Option<Session> {
     let kind = match proto {
         "rdp" => Kind::Rdp { host, port, user: user.into(), quality: None, credential: String::new(), smb_login: None, no_shares: false },
         "telnet" => Kind::Telnet { host, port },
-        "vnc" => Kind::Vnc { host, port, credential: String::new(), view_only: false },
+        "vnc" => Kind::Vnc { host, port, credential: String::new(), view_only: false, tls: false, jpeg: false },
         _ => Kind::Ssh(crate::config::Ssh { target: crate::config::Endpoint { host, port, user: user.into(), ..Default::default() }, ..Default::default() }),
     };
     Some(Session::new(label, "", kind))

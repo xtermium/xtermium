@@ -122,26 +122,26 @@ pub fn pem_fingerprint(pem: &str) -> Option<String> {
     Some(crate::vault::hex(&Sha256::digest(der)))
 }
 
-/// Trust on first use for a BMC's certificate (`id`: `host:port`), like SSH host keys: true when
+/// Trust on first use for the certificate of a BMC or a VNC server (`what`; `id`: `host:port`), like SSH host keys: true when
 /// it's the one trusted before, or the person trusts it now (a changed one too, asked about with both fingerprints).
-pub async fn trust(prompter: &crate::prompt::Prompter, id: &str, fp: &str) -> Res<bool> {
+pub async fn trust(prompter: &crate::prompt::Prompter, what: &str, id: &str, fp: &str) -> Res<bool> {
     match Known::with(|k| k.https.get(id).cloned()).map_err(|e| e.to_string())? {
         Some(k) if k == fp => Ok(true),
         // Asked about, as a changed SSH host key is (ssh.rs): no refuses.
         Some(old) => {
             let text = format!(
-                "The certificate of {id} differs from the one you trusted before.\nThis may be an attack (a man-in-the-middle), or the BMC's certificate was renewed.\n\n\
+                "The certificate of {id} differs from the one you trusted before.\nThis may be an attack (a man-in-the-middle), or the {what}'s certificate was renewed.\n\n\
                  Trusted before, certificate SHA256:\n{old}\nPresented now, certificate SHA256:\n{fp}\n\nTrust the new certificate and forget the old one?"
             );
-            if !prompter.confirm("BMC certificate CHANGED", text).await {
+            if !prompter.confirm(&format!("{what} certificate CHANGED"), text).await {
                 return Ok(false);
             }
             Known::with(|k| k.https.insert(id.into(), fp.into())).map_err(|e| e.to_string())?;
             Ok(true)
         }
         None => {
-            let text = format!("{id}\ncertificate SHA256:\n{fp}\n\nTrust this BMC and remember its certificate?");
-            if !prompter.confirm("Unknown BMC certificate", text).await {
+            let text = format!("{id}\ncertificate SHA256:\n{fp}\n\nTrust this {what} and remember its certificate?");
+            if !prompter.confirm(&format!("Unknown {what} certificate"), text).await {
                 return Ok(false);
             }
             Known::with(|k| k.https.insert(id.into(), fp.into())).map_err(|e| e.to_string())?;

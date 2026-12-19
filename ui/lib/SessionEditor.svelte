@@ -324,10 +324,18 @@
         <label class="check" title={_("Nothing you type, click or copy goes to the desktop, and it keeps its own size")}>
           <input type="checkbox" checked={!!k.view_only} onchange={(e) => (k.view_only = e.currentTarget.checked)} />{_("View only")}
         </label>
+        <span></span>
+        <label class="check" title={_("The server must offer TLS with a certificate (VeNCrypt X509). You're shown the certificate to trust the first time, and asked again if it changes.")}>
+          <input type="checkbox" checked={!!k.tls} onchange={(e) => (k.tls = e.currentTarget.checked)} />{_("Encrypt with TLS")}
+        </label>
+        <span></span>
+        <label class="check" title={_("Photos and video come as JPEG, a little soft until the picture rests. Text stays sharper and lighter without it.")}>
+          <input type="checkbox" checked={!!k.jpeg} onchange={(e) => (k.jpeg = e.currentTarget.checked)} />{_("JPEG for slow links")}
+        </label>
       {/if}
       <span></span>
       <p class="weak">
-        {_("{protocol} isn't encrypted: use it on networks you trust, or through an SSH tunnel.", { protocol: s.kind.type === "vnc" ? "VNC" : "Telnet" })}
+        {#if !(s.kind.type === "vnc" && s.kind.tls)}{_("{protocol} isn't encrypted: use it on networks you trust, or through an SSH tunnel.", { protocol: s.kind.type === "vnc" ? "VNC" : "Telnet" })}{/if}
         {#if s.kind.type === "vnc"}{_("The password is asked for when the server wants one.")}{/if}
       </p>
     {/if}

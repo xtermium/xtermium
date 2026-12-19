@@ -344,7 +344,7 @@ pub async fn web_open(
                 } else if !asking.swap(true, Ordering::Relaxed) {
                     let (h, prompter, pin, home, asking) = (h.clone(), prompter.clone(), pin.clone(), home.clone(), asking.clone());
                     tauri::async_runtime::spawn(async move {
-                        if crate::kvm::trust(&prompter, &pin, &fp).await == Ok(true)
+                        if crate::kvm::trust(&prompter, "BMC", &pin, &fp).await == Ok(true)
                             && let Some(v) = h.get_webview(&label(id))
                         {
                             let _ = v.navigate(home);
