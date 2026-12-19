@@ -318,7 +318,13 @@
     {:else if s.kind.type === "telnet" || s.kind.type === "vnc"}
       {@const k = s.kind}
       {@render hostPort(k)}
-      {#if k.type === "vnc"}<Login bind:value={() => k.credential ?? "", (v) => (k.credential = v)} />{/if}
+      {#if k.type === "vnc"}
+        <Login bind:value={() => k.credential ?? "", (v) => (k.credential = v)} />
+        <span></span>
+        <label class="check" title={_("Nothing you type, click or copy goes to the desktop, and it keeps its own size")}>
+          <input type="checkbox" checked={!!k.view_only} onchange={(e) => (k.view_only = e.currentTarget.checked)} />{_("View only")}
+        </label>
+      {/if}
       <span></span>
       <p class="weak">
         {_("{protocol} isn't encrypted: use it on networks you trust, or through an SSH tunnel.", { protocol: s.kind.type === "vnc" ? "VNC" : "Telnet" })}

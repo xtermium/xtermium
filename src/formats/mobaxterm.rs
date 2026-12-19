@@ -63,7 +63,7 @@ fn session(name: &str, folder: &str, val: &str) -> Option<Session> {
             ..Default::default()
         }),
         "1" => Kind::Telnet { host: get(1), port: port(2, 23) },
-        "5" => Kind::Vnc { host: get(1), port: port(2, 5900), credential: String::new() },
+        "5" => Kind::Vnc { host: get(1), port: port(2, 5900), credential: String::new(), view_only: false },
         "4" => Kind::Rdp { host: get(1), port: port(2, 3389), user: get(3), quality: None, credential: String::new(), smb_login: None, no_shares: false },
         "8" => Kind::Serial { port: get(8).split_whitespace().next().unwrap_or("").to_string(), baud: baud(&get(2)) },
         "11" => Kind::Browser { url: get(1), credential: String::new(), profile: String::new() },

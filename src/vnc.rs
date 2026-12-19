@@ -22,6 +22,11 @@ const MSG_POINTER: u8 = 7;
 const PACE: Duration = Duration::from_millis(8);
 /// The window holds this many frames it hasn't drawn; more wait and go as one (`Ctl::Drawn`).
 const UNDRAWN: u8 = 2;
+/// The longest clipboard text sent to the desktop (the library takes a megabyte).
+const CLIP_MAX: usize = 1 << 20;
+/// With nothing coming, the server is asked again this often: an update with nothing in it for
+/// us would otherwise be the last, and a quiet wireless link falls asleep and wakes late.
+const ASK_AGAIN: Duration = Duration::from_millis(48);
 /// A window that hasn't said it drew for this long gets the next frame anyway (it may have
 /// been swapped for another, `attach`).
 const STALL: Duration = Duration::from_millis(500);
@@ -159,11 +164,12 @@ impl Screen {
 
 impl VncTab {
     /// Connects right away; the UI sees "connecting…", then the desktop.
-    /// `password`: a shared login's (Credentials), used instead of the keychain or asking;
-    /// `gateway`: its SSH gateway, which the server is reached through.
-    pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
+    /// `password`: a shared login's (Credentials), used instead of the keychain or asking, and
+    /// `user` its user, which a Mac signs in as; `gateway`: its SSH gateway, which the server is
+    /// reached through.
+    pub fn open(session: Session, prompt: Prompter, out: Channel, user: String, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
         let (tx, mut rx) = unbounded_channel();
-        let config::Kind::Vnc { host, port, .. } = session.kind.clone() else { unreachable!("not VNC") };
+        let config::Kind::Vnc { host, port, view_only, .. } = session.kind.clone() else { unreachable!("not VNC") };
         let (out, last): (Out, Arc<Mutex<Vec<u8>>>) = (Arc::new(Mutex::new(out)), Default::default());
         let tab = Self { session, tx, out: out.clone(), status: last.clone(), sftp: None, files: None };
         tauri::async_runtime::spawn(async move {
@@ -174,8 +180,38 @@ impl VncTab {
                 tell(&out, m);
             };
             status("connecting…", false);
-            let r = run(&host, port, gateway.as_ref(), password, &prompt, &out, &mut rx).await;
-            status(&r.err().map_or("disconnected".to_string(), |e| format!("{e:#}")), true);
+            let mut with = With { user, password, saved: false, view_only, up: false, share: None };
+            let mut tries = 0;
+            let end = loop {
+                with.up = false;
+                let r = run(&host, port, gateway.as_ref(), &mut with, &prompt, &out, &mut rx, &|s| status(s, false)).await;
+                // A desktop that was up and went away (the network, the server restarting) is
+                // connected to again, with the password that worked; one that never came up, or
+                // keeps failing, ends with what went wrong.
+                tries = if with.up { 1 } else { tries + 1 };
+                let Err(e) = r else { break "disconnected".to_string() };
+                if !with.up && (tries == 1 || tries > RETRIES) {
+                    break format!("{e:#}");
+                }
+                status("reconnecting…", false);
+                // The tab may close meanwhile; what else it's asked waits for the desktop.
+                let wait = tokio::time::sleep(Duration::from_secs(2 * tries));
+                tokio::pin!(wait);
+                let closed = loop {
+                    tokio::select! {
+                        _ = &mut wait => break false,
+                        ctl = rx.recv() => match ctl {
+                            Some(Ctl::Close) | None => break true,
+                            Some(Ctl::Share(sink)) => with.share = sink,
+                            _ => {}
+                        },
+                    }
+                };
+                if closed {
+                    break "disconnected".to_string();
+                }
+            };
+            status(&end, true);
         });
         tab
     }
@@ -222,15 +258,37 @@ impl Drop for VncTab {
     }
 }
 
-/// The session: until the server hangs up or the tab closes (both Ok).
+/// How many times in a row a desktop that went away is tried again before the tab gives up.
+const RETRIES: u64 = 5;
+
+/// What a session connects with, kept from one connection to the next (a reconnect).
+struct With {
+    /// The shared login's user: a Mac signs in as it (Apple's own way), others don't ask.
+    user: String,
+    /// The shared login's password, then whichever worked.
+    password: Option<String>,
+    /// The password came from the saved ones: forgotten if it stops working.
+    saved: bool,
+    /// Nothing typed, clicked or copied goes to the desktop.
+    view_only: bool,
+    /// The desktop came up in this connection.
+    up: bool,
+    /// Terminal Co-op: where the messages go as well, through a reconnect too.
+    share: Option<UnboundedSender<Vec<u8>>>,
+}
+
+/// The session: until the tab closes (Ok) or the server hangs up (an error). `says`: what the
+/// tab shows while there's no picture yet.
+#[allow(clippy::too_many_arguments)]
 async fn run(
     host: &str,
     port: u16,
     gateway: Option<&config::Endpoint>,
-    shared: Option<String>,
+    with: &mut With,
     prompt: &Prompter,
     out: &Out,
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<Ctl>,
+    says: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<()> {
     use anyhow::Context;
     // Through a gateway: a local port forwarded to the server (kept open while this runs).
@@ -244,10 +302,17 @@ async fn run(
         .map_err(|_| anyhow::anyhow!("{host}:{port} didn't answer within 15 s"))?
         .with_context(|| format!("connecting to {host}:{port}"))?;
     tcp.set_nodelay(true)?;
-    // The VNC password: a saved one, else asked for (only if the server wants one).
+    // The server answered: what's left is its part, and a shared desktop may first ask someone
+    // sitting at it.
+    says("waiting for the desktop…");
+    // The VNC password: the login's or the one that worked, a saved one, else asked for (only
+    // if the server wants one).
     let login_id = format!("vnc:{host}:{port}");
-    let from_saved = shared.is_none();
-    let stored = shared.or_else(|| crate::config::login(&login_id));
+    if with.password.is_none() {
+        with.password = crate::config::login(&login_id);
+        with.saved = with.password.is_some();
+    }
+    let stored = with.password.clone();
     let asked: Arc<Mutex<Option<(String, bool)>>> = Default::default();
     let auth = {
         let (prompt, asked, stored, who) = (prompt.clone(), asked.clone(), stored.clone(), format!("{host}:{port}"));
@@ -261,8 +326,13 @@ async fn run(
             Ok(p)
         }
     };
-    let started = VncConnector::new(tcp)
-        .set_auth_method(auth)
+    let mut connector = VncConnector::new(tcp).set_auth_method(auth);
+    // A Mac takes its own account (Apple Remote Desktop's sign-in) where a shared login names
+    // one; any other server is signed in to as before.
+    if let (false, Some(p)) = (with.user.is_empty(), &stored) {
+        connector = connector.set_ard_credentials(with.user.clone(), p.clone());
+    }
+    let started = connector
         .add_encoding(VncEncoding::Zrle)
         .add_encoding(VncEncoding::Trle)
         .add_encoding(VncEncoding::CopyRect)
@@ -280,19 +350,24 @@ async fn run(
         Ok(v) => v,
         Err(e) => {
             // A remembered password that no longer works is forgotten.
-            if stored.is_some() && from_saved {
+            if with.saved {
                 crate::config::forget(&login_id);
             }
+            with.password = None;
             anyhow::bail!("{e}");
         }
     };
-    if let Some((p, true)) = asked.lock().unwrap().take() {
-        let _ = crate::config::remember(&login_id, &p);
+    if let Some((p, remember)) = asked.lock().unwrap().take() {
+        if remember {
+            let _ = crate::config::remember(&login_id, &p);
+        }
+        (with.password, with.saved) = (Some(p), remember);
     }
 
     let mut screen: Option<Screen> = None;
-    let mut share: Option<UnboundedSender<Vec<u8>>> = None;
     let mut held = Held::default();
+    // The clipboard text the desktop and this computer last had in common.
+    let mut clip = String::new();
     // The pointer's shape as it last came, for a window or viewer that starts showing the desktop.
     let mut pointer: Option<Vec<u8>> = None;
     // Frames the window has yet to draw, and when the last one went.
@@ -326,11 +401,12 @@ async fn run(
                             anyhow::bail!("the remote desktop is too large ({w} × {h})");
                         }
                         let first = screen.is_none();
+                        with.up = true;
                         screen = Some(Screen::new(w, h));
                         let mut m = vec![MSG_SIZE];
                         m.extend_from_slice(&w.to_le_bytes());
                         m.extend_from_slice(&h.to_le_bytes());
-                        if let Some(s) = &share {
+                        if let Some(s) = &with.share {
                             let _ = s.send(m.clone());
                             let _ = s.send(vec![MSG_STATUS, 0]);
                         }
@@ -353,11 +429,17 @@ async fn run(
                         }
                         VncEvent::SetCursor(r, rgba) => {
                             let m = pointer_msg(r, &rgba);
-                            if let Some(s) = &share {
+                            if let Some(s) = &with.share {
                                 let _ = s.send(m.clone());
                             }
                             tell(out, m.clone());
                             pointer = Some(m);
+                        }
+                        // What was copied on the desktop is on this computer's clipboard too, if
+                        // Settings › Defaults › Remote desktop lets it.
+                        VncEvent::Text(t) if !with.view_only && t != clip && crate::rdp::clipboard_allows(crate::rdp::FROM_DESKTOP) => {
+                            clip = t.clone();
+                            crate::term::clipboard(|c| c.set_text(t));
                         }
                         VncEvent::Error(e) => anyhow::bail!("{e}"),
                         _ => {}
@@ -367,13 +449,27 @@ async fn run(
             }
             // Paces what follows, and asks again now and then: an update with nothing in it
             // for us would otherwise be the last.
-            _ = tick.tick() => asked &= asked_at.elapsed() < STALL,
+            _ = tick.tick() => asked &= asked_at.elapsed() < ASK_AGAIN,
             ctl = rx.recv() => match ctl {
+                // Looking only: nothing reaches the desktop, which keeps its size too.
+                Some(Ctl::Input(_)) if with.view_only => {}
                 Some(Ctl::Input(Input::Resize { width, height })) => {
                     // The desktop follows the pane if the server can (ExtendedDesktopSize); the
                     // answer can take seconds, and events must keep flowing meanwhile.
                     let v = vnc.clone();
                     tokio::spawn(async move { v.resize_desktop(width, height).await });
+                }
+                // The view took the keyboard: what this computer copied since can be pasted on
+                // the desktop.
+                // ponytail: plain RFB cut text, sure only for ASCII; other text is still pasted
+                // by typing it (`Input::Paste`). The extended clipboard would carry Unicode.
+                Some(Ctl::Input(Input::Clip)) if !crate::rdp::clipboard_allows(crate::rdp::TO_DESKTOP) => {}
+                Some(Ctl::Input(Input::Clip)) => {
+                    let text = crate::term::clipboard(|c| c.get_text()).filter(|t| *t != clip && t.is_ascii() && t.len() <= CLIP_MAX);
+                    if let Some(t) = text {
+                        vnc.input(X11Event::CopyText(t.clone())).await?;
+                        clip = t;
+                    }
                 }
                 Some(Ctl::Input(ev)) => {
                     for e in events(ev, &mut held) {
@@ -387,7 +483,7 @@ async fn run(
                     if let (Some(s), Some(scr)) = (&sink, &screen) {
                         catch_up(scr).into_iter().chain(pointer.clone()).for_each(|m| _ = s.send(m));
                     }
-                    share = sink;
+                    with.share = sink;
                 }
                 Some(Ctl::Whole) => {
                     // Another window: it owes nothing for what the last one was sent.
@@ -415,7 +511,7 @@ async fn run(
         {
             // Packing a large frame takes milliseconds: other tasks needn't wait for it.
             let m = tokio::task::block_in_place(|| crate::rdp::frame_msg(&m[1..]));
-            if let Some(s) = &share {
+            if let Some(s) = &with.share {
                 let _ = s.send(m.clone());
             }
             tell(out, m);
@@ -524,7 +620,7 @@ fn events(ev: Input, h: &mut Held) -> Vec<X11Event> {
             }
             v
         }
-        // RFB has no way to set the lock keys; the shared clipboard is RDP's.
+        // RFB has no way to set the lock keys; the clipboard is the session's (`run`).
         Input::Sync { .. } | Input::Clip => vec![],
         Input::Resize { .. } => vec![], // handled by the session (`run`)
     }
@@ -718,7 +814,10 @@ mod tests {
         let (prompt, _asked) = Prompter::new();
         let (host, started) = (host.to_string(), Instant::now());
         let port = port.parse().unwrap();
-        let session = tokio::spawn(async move { run(&host, port, None, password, &prompt, &out, &mut rx).await.map_err(|e| e.to_string()) });
+        let session = tokio::spawn(async move {
+            let mut with = With { user: String::new(), password, saved: false, view_only: false, up: false, share: None };
+            run(&host, port, None, &mut with, &prompt, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+        });
         let frames = |from: Instant| seen.lock().unwrap().iter().filter(|m| m.0 >= from && (m.1 == MSG_FRAME || m.1 == 8)).cloned().collect::<Vec<_>>();
         let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
 

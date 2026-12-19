@@ -539,6 +539,9 @@ pub enum Kind {
         /// A shared login's id: its password is used.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         credential: String,
+        /// Looking only: no keys, pointer, clipboard or resizing go to the desktop.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        view_only: bool,
     },
     /// A server's BMC console: the BMC's own HTML5 console in a website view (web.rs), signed in
     /// with the shared login. `vendor`: whose BMC (`KVM_VENDORS`), which decides how it signs in and
@@ -1862,7 +1865,7 @@ mod tests {
             Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false };
         assert_eq!(store.resolve(&mut rdp).as_deref(), Some("s3cret"));
         assert!(matches!(&rdp, Kind::Rdp { user, .. } if user == "admin"));
-        let mut own = Kind::Vnc { host: "v".into(), port: 5900, credential: "gone".into() };
+        let mut own = Kind::Vnc { host: "v".into(), port: 5900, credential: "gone".into(), view_only: false };
         assert_eq!(store.resolve(&mut own), None, "an unknown login changes nothing");
         assert!(store.gateway(&rdp).is_none());
 
@@ -2017,7 +2020,7 @@ mod tests {
     /// the workspace's sessions follow its new id.
     #[test]
     fn workspaces_keep_only_sessions_apart() {
-        let s = |name: &str, credential: &str| Session::new(name, "", Kind::Vnc { host: "h".into(), port: 5900, credential: credential.into() });
+        let s = |name: &str, credential: &str| Session::new(name, "", Kind::Vnc { host: "h".into(), port: 5900, credential: credential.into(), view_only: false });
         let login = |id: &str, user: &str| Credential { id: id.into(), name: id.into(), user: user.into(), ..Default::default() };
         let snippet = |name: &str, text: &str| Snippet { name: name.into(), text: text.into(), run: true };
         let mut all = Store { sessions: vec![s("home", "c1")], credentials: vec![login("c1", "root")], snippets: vec![snippet("ls", "ls")], ..Default::default() };
@@ -2059,7 +2062,7 @@ mod tests {
     #[test]
     fn moving_between_workspaces() {
         let s = |name: &str, folder: &str, credential: &str| {
-            Session::new(name, folder, Kind::Vnc { host: "h".into(), port: 5900, credential: credential.into() })
+            Session::new(name, folder, Kind::Vnc { host: "h".into(), port: 5900, credential: credential.into(), view_only: false })
         };
         let names = |st: &Store| st.sessions.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
         let login = |id: &str| Credential { id: id.into(), name: id.into(), ..Default::default() };
