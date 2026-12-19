@@ -668,7 +668,7 @@ async fn run(
             ctl = rx.recv() => match ctl {
                 // Looking only: nothing reaches the desktop, which keeps its size too.
                 Some(Ctl::Input(_)) if with.view_only => {}
-                Some(Ctl::Input(Input::Resize { width, height })) => {
+                Some(Ctl::Input(Input::Resize { width, height, .. })) => {
                     // The desktop follows the pane if the server can (ExtendedDesktopSize); the
                     // answer can take seconds, and events must keep flowing meanwhile.
                     let v = vnc.clone();
@@ -1063,7 +1063,7 @@ mod tests {
         pause(1500).await;
 
         // The desktop follows the pane, if the server can: the picture must keep coming after.
-        tx.send(Ctl::Input(Input::Resize { width: 2218, height: 1276 })).unwrap();
+        tx.send(Ctl::Input(Input::Resize { width: 2218, height: 1276, scale: 0 })).unwrap();
         pause(1500).await;
         let (w, h) = *size.lock().unwrap();
         println!("after asking for 2218 x 1276: {w} x {h}");

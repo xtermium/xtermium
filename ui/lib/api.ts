@@ -249,6 +249,8 @@ export type Settings = {
   rdp_sound: number;
   /** A remote desktop with the keyboard takes the Windows keys and system shortcuts from this computer. */
   rdp_keyboard: boolean;
+  /** RDP desktops draw at this screen's scaling (150% on a dense one). */
+  rdp_scale: boolean;
   /** RDP file panels log in to the host's shares as the desktop's login (sessions can override). */
   smb_auto_login: boolean;
   /** Local automation: MCP server and the `xtermium` command line (Settings > MCP). */

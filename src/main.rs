@@ -1664,7 +1664,7 @@ fn open_term(app: State<App>, mut session: Session, out: Channel) -> u32 {
 
 /// A remote desktop tab: RDP or VNC.
 #[tauri::command]
-fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, height: u16) -> Res<u32> {
+fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, height: u16, scale: u16) -> Res<u32> {
     let (password, gateway, sftp) = {
         let store = app.store.lock().unwrap();
         // A VNC tab's file panel: SFTP to the same host, as its shared login's user (with its key
@@ -1693,7 +1693,7 @@ fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, hei
         _ => return Err("not a remote desktop session".into()),
     };
     // RDP wants an even width; clamp to what servers accept.
-    let size = [width.clamp(640, 8192) & !1, height.clamp(480, 8192)];
+    let size = [width.clamp(640, 8192) & !1, height.clamp(480, 8192), scale.clamp(100, 500)];
     let (sound, threads) = {
         let s = app.settings.lock().unwrap();
         (s.rdp_sound, s.rdp_threads)

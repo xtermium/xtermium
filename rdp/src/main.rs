@@ -144,12 +144,12 @@ struct Login {
 }
 
 async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
-    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound }) = rx.recv().await else {
+    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound, scale }) = rx.recv().await else {
         bail!("expected Connect");
     };
     let login = Login { host, port, user, domain, password, quality, sound };
-    // The desktop size the pane last asked for: a reconnection asks for it again.
-    let mut size = (width, height);
+    // The desktop size and scaling the pane last asked for: a reconnection asks for them again.
+    let mut size = (width, height, scale);
     // The server's key once the user trusted it: a reconnection must find the same one.
     let mut trusted = None;
     // The shared clipboard: what this side offers outlives a connection.
@@ -177,7 +177,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
                 _ = sleep_until(until) => break,
                 msg = rx.recv() => match msg {
                     None | Some(ToHelper::Close) => return Ok("disconnected".into()),
-                    Some(ToHelper::Resize { width, height }) => size = (width, height),
+                    Some(ToHelper::Resize { width, height, scale }) => size = (width, height, scale),
                     Some(ToHelper::ClipVirtual) => kit.look(),
                     Some(ToHelper::Drop { .. }) => send(&FromHelper::Dropped(false))?,
                     Some(m) => _ = take_offer(m, &kit),
@@ -224,7 +224,7 @@ async fn within<T>(fut: impl Future<Output = T>) -> Result<T> {
 /// gives a fresh one.
 async fn session(
     login: &Login,
-    size: &mut (u16, u16),
+    size: &mut (u16, u16, u16),
     rx: &mut mpsc::UnboundedReceiver<ToHelper>,
     trusted: &mut Option<Vec<u8>>,
     up: &mut bool,
@@ -318,7 +318,7 @@ impl Hop {
 async fn connect(
     login: &Login,
     hop: Option<&Hop>,
-    size: &mut (u16, u16),
+    size: &mut (u16, u16, u16),
     rx: &mut mpsc::UnboundedReceiver<ToHelper>,
     trusted: &mut Option<Vec<u8>>,
     up: &mut bool,
@@ -342,7 +342,7 @@ async fn connect(
     // pipeline (MS-RDPEGFX) carries the picture as Windows' own clients get it, 32-bit and well
     // compressed whatever colour depth the server allows old bitmap updates. The session
     // composites its output into `image` (ActiveStage::process).
-    let mut cfg = config(user.clone(), password.clone(), domain.clone(), size.0, size.1, *quality, *sound);
+    let mut cfg = config(user.clone(), password.clone(), domain.clone(), *size, *quality, *sound);
     // An RDSTLS redirection's password signs the user in on the target, as FreeRDP does.
     cfg.autologon |= hop.is_some_and(|h| h.guid.is_some());
     let mut dynamic = DrdynvcClient::new()
@@ -552,12 +552,14 @@ async fn connect(
                     }
                     return Ok(Next::Done("disconnected".into()));
                 }
-                Some(ToHelper::Resize { width, height }) => {
-                    *size = (width, height);
+                Some(ToHelper::Resize { width, height, scale }) => {
+                    // The same size on a screen scaled otherwise (the window moved to another) is a change too.
+                    let rescaled = scale != size.2;
+                    *size = (width, height, scale);
                     let (w, h) = MonitorLayoutEntry::adjust_display_size(width.into(), height.into());
                     // None: the server has no Display Control; the UI keeps scaling the desktop.
-                    if (w, h) != (image.width().into(), image.height().into())
-                        && let Some(frame) = stage.encode_resize(w, h, None, None)
+                    if ((w, h) != (image.width().into(), image.height().into()) || rescaled)
+                        && let Some(frame) = stage.encode_resize(w, h, scaling(scale).map(|s| s.0), None)
                     {
                         framed.write_all(&frame?).await?;
                     }
@@ -889,7 +891,34 @@ fn merge(mut rects: Vec<Rect>) -> Vec<Rect> {
 /// `sound`: as `ToHelper::Connect`'s, `.rdp` files' `audiomode` (0 here, 1 on the remote computer,
 /// 2 nowhere).
 #[allow(deprecated)] // `enable_audio_playback` is still a field; `audio_playback_mode` rules
-fn config(user: String, password: String, domain: String, width: u16, height: u16, quality: u8, sound: u8) -> connector::Config {
+/// The scale factors a screen at `scale` percent asks the desktop for: the desktop's (100 to
+/// 500) and the device's, which RDP has in three steps (100, 140, 180). None at 100: nothing asked.
+fn scaling(scale: u16) -> Option<(u32, u32)> {
+    let desktop = u32::from(scale).min(500);
+    (desktop > 100).then_some((desktop, if desktop >= 180 { 180 } else if desktop >= 140 { 140 } else { 100 }))
+}
+
+/// The keyboard layout in use here as RDP names it (Windows' own identifier, 0x409 for US), so
+/// the desktop's keys are where they are here. 0 leaves it to the server.
+/// ponytail: Windows only, and the layout of the window in front as the session connects
+/// (xtermium's, as mstsc sends its own); a variant of a language's layout (US-International,
+/// Dvorak) goes as the language's plain one. Other systems name layouts their own way, and
+/// would need a table to Windows' identifiers.
+fn keyboard_layout() -> u32 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        // SAFETY: plain queries; no window in front gives thread 0, this thread's own layout.
+        let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
+        // The low word is the language, whose plain layout has the same number.
+        layout.0 as usize as u32 & 0xffff
+    }
+    #[cfg(not(windows))]
+    0
+}
+
+fn config(user: String, password: String, domain: String, (width, height, scale): (u16, u16, u16), quality: u8, sound: u8) -> connector::Config {
     use PerformanceFlags as F;
     use ironrdp_pdu::gcc::ConnectionType;
     let looks = F::ENABLE_FONT_SMOOTHING | F::ENABLE_DESKTOP_COMPOSITION;
@@ -909,11 +938,13 @@ fn config(user: String, password: String, domain: String, width: u16, height: u1
         enable_tls: true,
         enable_credssp: true,
         desktop_size: DesktopSize { width, height },
-        desktop_scale_factor: 0,
+        // A screen scaled here (150% on a dense one) has the desktop draw at that scale too,
+        // sharp at the pane's own pixels, where the server can (Windows; not xrdp).
+        desktop_scale_factor: scaling(scale).map_or(0, |s| s.0),
         monitor_layout: None,
         desktop_physical_size: None,
         desktop_orientation: None,
-        device_scale_factor: None,
+        device_scale_factor: scaling(scale).map(|s| s.1),
         monitor_extended_layout: None,
         relative_mouse_input: false,
         enable_standard_rdp_security: false,
@@ -925,7 +956,7 @@ fn config(user: String, password: String, domain: String, width: u16, height: u1
         support_dyn_vc_gfx_protocol: true,
         keyboard_type: KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
-        keyboard_layout: 0,
+        keyboard_layout: keyboard_layout(),
         keyboard_functional_keys_count: 12,
         ime_file_name: String::new(),
         dig_product_id: String::new(),
@@ -1032,16 +1063,23 @@ mod tests {
     /// password the server's own login screen is the way in, so autologon stays off.
     #[test]
     fn a_password_logs_on_by_itself() {
-        let with = super::config("u".into(), "p".into(), String::new(), 1920, 1080, 0, 0);
+        let with = super::config("u".into(), "p".into(), String::new(), (1920, 1080, 100), 0, 0);
         assert!(with.autologon);
-        let without = super::config("u".into(), String::new(), String::new(), 1920, 1080, 0, 0);
+        let without = super::config("u".into(), String::new(), String::new(), (1920, 1080, 100), 0, 0);
         assert!(!without.autologon);
+    }
+
+    #[test]
+    fn a_scaled_screen_asks_for_its_scale() {
+        assert_eq!([super::scaling(100), super::scaling(150), super::scaling(200), super::scaling(900)], [None, Some((150, 140)), Some((200, 180)), Some((500, 180))]);
+        let c = super::config("u".into(), "p".into(), String::new(), (1920, 1080, 150), 0, 0);
+        assert_eq!((c.desktop_scale_factor, c.device_scale_factor), (150, Some(140)));
     }
 
     #[test]
     fn every_quality_level_makes_a_config() {
         for q in 0..=3 {
-            let c = super::config("u".into(), "p".into(), String::new(), 1920, 1080, q, 0);
+            let c = super::config("u".into(), "p".into(), String::new(), (1920, 1080, 100), q, 0);
             let codecs = c.bitmap.unwrap().codecs.0.len();
             assert_eq!(codecs > 0, q > 0, "RemoteFX only when trading quality for speed");
         }
@@ -1052,7 +1090,7 @@ mod tests {
     fn sound_goes_where_the_setting_says() {
         use ironrdp_connector::AudioPlaybackMode as M;
         for (sound, mode) in [(0, M::Client), (1, M::Server), (2, M::Disabled)] {
-            let c = super::config("u".into(), "p".into(), String::new(), 1920, 1080, 0, sound);
+            let c = super::config("u".into(), "p".into(), String::new(), (1920, 1080, 100), 0, sound);
             assert_eq!(c.audio_playback_mode, Some(mode));
         }
     }

@@ -203,6 +203,7 @@
       N_("Processor threads"),
       N_("Shared clipboard"),
       N_("Sound"),
+      N_("Match this screen's scaling"),
       N_("The Windows key and system shortcuts (Win+E, Alt+Tab) go to the remote desktop while it has the keyboard"),
       N_("The file panel opens the host's shared folders (SMB) with the desktop's login, without asking"),
     ],
@@ -1752,6 +1753,9 @@ xtermium close 3`}</pre>
               : _("Off: they act on this computer. On Wayland your desktop may ask whether to allow it; in GNOME, Super+Esc takes them back."))}
       >
         <input type="checkbox" bind:checked={s.rdp_keyboard} />{_("System shortcuts go to the remote desktop")}
+      </label>
+      <label class="check" title={_("An RDP desktop draws its text and buttons at this screen's scaling (150% on a dense screen), sharp and as large as here. Off: at 100%, with more room and smaller text. Servers that can't (xrdp) stay at 100%. Applies the next time a session connects.")}>
+        <input type="checkbox" bind:checked={s.rdp_scale} />{_("Match this screen's scaling")}
       </label>
       <label class="check" title={_("The file panel opens the host's shared folders (SMB) with the desktop's login, without asking")}><input type="checkbox" bind:checked={s.smb_auto_login} />{_("Shared folders with the desktop's login")}</label>
     </div>

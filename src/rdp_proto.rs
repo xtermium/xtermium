@@ -18,6 +18,9 @@ pub enum ToHelper {
         /// Where the desktop's sound plays, as `.rdp` files' `audiomode`: 0 here, 1 on the
         /// remote computer, 2 nowhere (Settings › Defaults › Remote desktop › Sound).
         sound: u8,
+        /// The scaling of the screen the desktop is shown on, in percent (150 on a screen at
+        /// 150%); 100 asks for none.
+        scale: u16,
     },
     /// Answer to `FromHelper::Certificate`.
     Trust(bool),
@@ -43,6 +46,8 @@ pub enum ToHelper {
     Resize {
         width: u16,
         height: u16,
+        /// As `Connect`'s.
+        scale: u16,
     },
     /// Let go of every key and mouse button held on the desktop (the view lost the keyboard).
     ReleaseAll,
@@ -176,7 +181,7 @@ impl ToHelper {
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
         let mut o = vec![];
         match self {
-            Self::Connect { host, port, user, domain, password, width, height, quality, sound } => {
+            Self::Connect { host, port, user, domain, password, width, height, quality, sound, scale } => {
                 o.push(1);
                 for s in [host, user, domain, password] {
                     put_bytes(&mut o, s.as_bytes());
@@ -185,6 +190,7 @@ impl ToHelper {
                     o.extend_from_slice(&n.to_le_bytes());
                 }
                 o.extend_from_slice(&[*quality, *sound]);
+                o.extend_from_slice(&scale.to_le_bytes());
             }
             Self::Trust(t) => o.extend_from_slice(&[2, *t as u8]),
             Self::Key { scancode, pressed } => {
@@ -207,10 +213,11 @@ impl ToHelper {
                 o.extend_from_slice(&units.to_le_bytes());
             }
             Self::Close => o.push(8),
-            Self::Resize { width, height } => {
+            Self::Resize { width, height, scale } => {
                 o.push(9);
-                o.extend_from_slice(&width.to_le_bytes());
-                o.extend_from_slice(&height.to_le_bytes());
+                for n in [width, height, scale] {
+                    o.extend_from_slice(&n.to_le_bytes());
+                }
             }
             Self::ReleaseAll => o.push(10),
             Self::Sync { caps, num, scroll } => o.extend_from_slice(&[11, *caps as u8 | (*num as u8) << 1 | (*scroll as u8) << 2]),
@@ -246,7 +253,7 @@ impl ToHelper {
             1 => {
                 let (host, user, domain, password) = (string(r)?, string(r)?, string(r)?, string(r)?);
                 let (port, width, height) = (u16_(r)?, u16_(r)?, u16_(r)?);
-                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)?, sound: u8_(r)? }
+                Self::Connect { host, user, domain, password, port, width, height, quality: u8_(r)?, sound: u8_(r)?, scale: u16_(r)? }
             }
             2 => Self::Trust(u8_(r)? != 0),
             3 => Self::Key { scancode: u16_(r)?, pressed: u8_(r)? != 0 },
@@ -255,7 +262,7 @@ impl ToHelper {
             6 => Self::MouseButton { button: u8_(r)?, pressed: u8_(r)? != 0 },
             7 => Self::Wheel { vertical: u8_(r)? != 0, units: u16_(r)? as i16 },
             8 => Self::Close,
-            9 => Self::Resize { width: u16_(r)?, height: u16_(r)? },
+            9 => Self::Resize { width: u16_(r)?, height: u16_(r)?, scale: u16_(r)? },
             10 => Self::ReleaseAll,
             11 => {
                 let b = u8_(r)?;
@@ -366,6 +373,7 @@ mod tests {
                 height: 1080,
                 quality: 1,
                 sound: 2,
+                scale: 150,
             },
             ToHelper::Trust(true),
             ToHelper::Key { scancode: 0xE048, pressed: true },
@@ -374,7 +382,7 @@ mod tests {
             ToHelper::MouseButton { button: 2, pressed: false },
             ToHelper::Wheel { vertical: true, units: -120 },
             ToHelper::Close,
-            ToHelper::Resize { width: 2560, height: 1440 },
+            ToHelper::Resize { width: 2560, height: 1440, scale: 100 },
             ToHelper::ReleaseAll,
             ToHelper::Sync { caps: true, num: false, scroll: true },
             ToHelper::Sync { caps: false, num: true, scroll: false },
