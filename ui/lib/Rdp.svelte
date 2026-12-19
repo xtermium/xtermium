@@ -91,6 +91,11 @@
     const fit = (v: number) => Math.max(200, Math.min(8192, Math.round((v * devicePixelRatio) / 2) * 2));
     return [fit(r.width), fit(r.height)];
   };
+  /** This screen's scaling in percent, which an RDP desktop draws at too (Settings › Defaults ›
+   *  Remote desktop); 100 asks for none. */
+  const scaling = () => ((app.settings?.rdp_scale ?? true) ? Math.round(devicePixelRatio * 100) : 100);
+  /** The scaling the desktop was last asked for. */
+  let scaled = 100;
 
   /** Messages are handled one after another: a packed frame inflates asynchronously, and a size
    *  or a pointer that comes after it must not overtake it. */
@@ -241,6 +246,7 @@
         out,
         width,
         height,
+        scale: (scaled = scaling()),
       });
     }
     // Closed while starting: end it now (onDestroy found no id yet).
@@ -305,10 +311,18 @@
   /** The Windows keys held, by code. WebKitGTK says neither of the two things other webviews do: it names
    *  these keys OSLeft and OSRight, and leaves `metaKey` off for the keys pressed with them. */
   const win = new Set<string>();
+  /** Ctrl+Alt+End is held as the desktop's Delete. */
+  let cad = false;
 
   function key(e: KeyboardEvent, down: boolean) {
     e.preventDefault();
-    const code = e.code.replace(/^OS(?=Left|Right)/, "Meta");
+    let code = e.code.replace(/^OS(?=Left|Right)/, "Meta");
+    // Ctrl+Alt+End is Ctrl+Alt+Del on the desktop, as in mstsc: the real one never gets here
+    // on Windows. The End let go is the Delete let go, whatever is still held by then.
+    if (code === "End" && (down ? e.ctrlKey && e.altKey : cad)) {
+      cad = down;
+      code = "Delete";
+    }
     const isWin = code === "MetaLeft" || code === "MetaRight";
     if (isWin) down ? win.add(code) : win.delete(code);
     // A dialog is open over the window: the key is its (a release still goes, nothing stays held).
@@ -420,7 +434,9 @@
       const r = box.getBoundingClientRect();
       if (!size || closed || peer || r.width < 50 || r.height < 50) return; // hidden or not connected yet; a viewer follows the owner
       const [width, height] = desktop(r);
-      if (width !== size[0] || height !== size[1]) send({ t: "resize", width, height });
+      // A window moved to a screen scaled otherwise asks again, at the same size too.
+      const scale = scaling();
+      if (width !== size[0] || height !== size[1] || scale !== scaled) send({ t: "resize", width, height, scale: (scaled = scale) });
     }, 400);
   });
 

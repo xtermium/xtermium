@@ -43,7 +43,7 @@ export type Kind =
   /** `quality`: 0 quality, 1 balanced, 2 speed (RDP_QUALITY); null = the global setting. */
   /** `smb_login`: the file panel logs in to the shares as the desktop's login; null = the global setting.
    *  `no_shares`: the file panel doesn't open the host's shared folders at all. */
-  | { type: "rdp"; host: string; port: number; user: string; quality: number | null; credential?: string; smb_login?: boolean | null; no_shares?: boolean }
+  | { type: "rdp"; host: string; port: number; user: string; quality: number | null; credential?: string; smb_login?: boolean | null; no_shares?: boolean; /** A folder here the desktop gets as a drive. */ folder?: string }
   /** `credential`: a shared login whose SSH gateway carries the pages. */
   | { type: "browser"; url: string; credential?: string; /** Its own browser profile (src/web.rs), given when stored. */ profile?: string }
   | { type: "telnet"; host: string; port: number }
@@ -249,6 +249,8 @@ export type Settings = {
   rdp_sound: number;
   /** A remote desktop with the keyboard takes the Windows keys and system shortcuts from this computer. */
   rdp_keyboard: boolean;
+  /** RDP desktops draw at this screen's scaling (150% on a dense one). */
+  rdp_scale: boolean;
   /** RDP file panels log in to the host's shares as the desktop's login (sessions can override). */
   smb_auto_login: boolean;
   /** Local automation: MCP server and the `xtermium` command line (Settings > MCP). */

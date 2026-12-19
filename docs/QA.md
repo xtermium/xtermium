@@ -135,6 +135,33 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   about 30 frames a second. A locked screen there gives a new
   connection no picture until it's unlocked (the tab says so after 5 seconds). Still to see:
   the same against a Windows host, and with H.264.
+- RDP sound by ear, against GNOME 50 on Fedora 44 (2026-12-20, AAC at 44.1 kHz): with Play on
+  this computer a beep played on the remote computer came out of this one about a quarter of a
+  second later (measured at the Windows output device, three times), also one played 1.5 s
+  after connecting; with Leave on the remote computer and with Off nothing came out here. GNOME's
+  screen sharing goes on playing on the shared computer's own speakers in all three. Once, of
+  several runs, a beep wasn't heard here and the next two were heard here while the setting
+  was Leave on the remote computer: not seen again with a meter on the output. Still to see: a
+  Windows host, music over minutes (drift, gaps), and macOS and Linux.
+- RDP on the IronRDP of 2026-12-20 (connector 0.14, pdu 0.12, graphics 0.12). Seen from Windows
+  against xrdp 0.9 (sign-in, picture, keys) and GNOME 50 on Fedora 44 with H.264 (picture, keys,
+  the pointer). Still to see: a Windows host, RemoteFX progressive tiles through IronRDP's own
+  tile executor (GNOME sent H.264 here), sound and the clipboard again, and macOS and Linux.
+- RDP's frame rate against GNOME 50 with H.264 (AVC444, VAAPI): 2 to 4 frames a second while
+  the overview opens, 10 while text scrolls, in a 940 × 589 pane over Wi-Fi (ping 7 to 14 ms),
+  the same with the helper from before the IronRDP upgrade. A key showed in 50 ms at the median.
+  The cause isn't found; an earlier look the same day had counted about 30 a second.
+- Ctrl+Alt+End as Ctrl+Alt+Del: seen against xrdp (XFCE's log-out dialog came up). Still to see:
+  a Windows host's security screen, and the tab menu's item on a VNC desktop.
+- The keyboard layout told to an RDP server (Windows only): xrdp logged the one in use here
+  (0x408). Still to see: a Windows host starting a session with it, and a layout other than a
+  language's plain one.
+- RDP at this screen's scaling: the numbers are checked by a test; no screen scaled above 100%
+  and no server that honours it (Windows) were at hand.
+- A shared folder (RDP drive redirection): seen from Windows against xrdp 0.9 with FUSE: reading,
+  writing, a new folder, a rename, and a 20 MB file with the same checksum on both sides, at
+  330 kB/s over Wi-Fi. Still to see: a Windows host (Explorer, large copies, a watched folder),
+  and sharing from macOS and Linux, where another backend serves it.
 - VNC's speed (since 2026-12-19). Measured with `vnc_live` (src/vnc.rs) against TigerVNC's Xvnc
   1.16 on a laptop over Wi-Fi (ping 22 ms at best, 223 ms at worst): the first 2560 × 1600
   picture in 0.2 s (16.2 s before), a 2.7 MB burst of scrolling text caught up with in 0.5 to

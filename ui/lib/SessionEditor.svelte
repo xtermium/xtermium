@@ -436,6 +436,12 @@
               <option value="no">{_("Ask which account")}</option>
             </select>
           </div>
+          <span>{_("Share a folder")}</span>
+          <input
+            bind:value={() => rdp.folder ?? "", (v) => (rdp.folder = v)}
+            placeholder={_("a folder on this computer; empty shares none")}
+            title={_("The desktop gets this folder as a drive named xtermium, to read and write, while the session is connected")}
+          />
         {/if}
         {#if broadcasts(s.kind)}
           <span>{_("Font")}</span>

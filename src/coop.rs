@@ -3563,7 +3563,7 @@ mod tests {
         assert!(!key_ok(&key("v", false, false, true)));
         assert!(desktop_ok(&rdp::Input::Wheel { dx: 0.0, dy: 1.0 }));
         assert!(!desktop_ok(&rdp::Input::Paste));
-        assert!(!desktop_ok(&rdp::Input::Resize { width: 1, height: 1 }));
+        assert!(!desktop_ok(&rdp::Input::Resize { width: 1, height: 1, scale: 0 }));
         assert!(desktop_ok(&rdp::Input::Release));
     }
 

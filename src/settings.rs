@@ -138,6 +138,9 @@ pub struct Settings {
     /// A remote desktop with the keyboard takes the Windows keys and the system's shortcuts
     /// (Alt+Tab, Win+E…) from this computer (rdp.rs `grab`).
     pub rdp_keyboard: bool,
+    /// An RDP desktop draws at the scaling of the screen it is shown on (150% on a dense one):
+    /// off, it draws at 100% and everything on it is as small as the pixels are.
+    pub rdp_scale: bool,
     /// An RDP tab's file panel logs in to the host's shares as the desktop's login (sessions
     /// can say otherwise).
     pub smb_auto_login: bool,
@@ -518,6 +521,7 @@ impl Default for Settings {
             rdp_clipboard: 3,
             rdp_sound: 0,
             rdp_keyboard: true,
+            rdp_scale: true,
             smb_auto_login: true,
             automation: false,
             automation_port: 8721,

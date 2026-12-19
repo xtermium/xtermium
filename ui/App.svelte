@@ -892,6 +892,11 @@
   }
 
   /** Terminals and RDP desktops move to a window of their own; VNC, websites and consoles don't. */
+  /** Ctrl+Alt+Del on a remote desktop: this computer keeps the real one (Windows always does). */
+  async function ctrlAltDel(id: number) {
+    const keys = ["ControlLeft", "AltLeft", "Delete"];
+    for (const [code, down] of [...keys.map((k) => [k, true] as const), ...keys.reverse().map((k) => [k, false] as const)]) await invoke("rdp_input", { id, ev: { t: "key", code, down } }).catch(() => {});
+  }
   const detachable = (k: Session["kind"]) => k.type === "rdp" || !(isDesktop(k) || k.type === "browser" || k.type === "kvm" || k.type === "coop");
 
   // ---- detached tabs: a terminal in a window of its own (Detached.svelte), its connection kept.
@@ -2620,6 +2625,9 @@
       <button disabled={!t || !!coopTab(t)} onclick={() => t && duplicate(t)}><Icon name="copy" />{_("Duplicate tab")}{@render keys("duplicate-tab")}</button>
       <button disabled={!t || !detachable(t.session.kind)} onclick={() => detach(k)}><Icon name="log-out" />{_("Move to a new window")}{@render keys("detach-tab")}</button>
       {#if t && wins.shown > 1 && !coopTab(t)}<button onclick={() => give([t], "")}><Icon name="log-out" />{_("Move to the other window")}</button>{/if}
+      {#if t && isDesktop(t.session.kind)}
+        <button disabled={!t.id || !!coopTab(t)} title={_("Also Ctrl+Alt+End while the desktop has the keyboard")} onclick={() => ctrlAltDel(t.id)}><Icon name="lock-alt" />{_("Send Ctrl+Alt+Del")}</button>
+      {/if}
       <!-- Only the ring's owner shares: your own tabs, and not the kinds that can't be (the tooltip says why). -->
       {#if t && app.coop.ring?.owner && !standingBy() && !coopTab(t)}
         {@const on = app.coop.shared.includes(t.id)}

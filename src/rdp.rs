@@ -64,6 +64,10 @@ pub enum Input {
     Resize {
         width: u16,
         height: u16,
+        /// The scaling of the screen it is shown on, in percent; RDP desktops draw at it
+        /// (0: unsaid, as 100).
+        #[serde(default)]
+        scale: u16,
     },
     /// Let go of every key and button held on the desktop: the view lost the keyboard, so their
     /// releases would go elsewhere (and the desktop would keep, say, Ctrl down).
@@ -369,7 +373,7 @@ impl RdpTab {
         session: Session,
         prompt: Prompter,
         out: Channel,
-        size: [u16; 2],
+        size: [u16; 3],
         quality: u8,
         sound: u8,
         threads: u16,
@@ -392,7 +396,7 @@ impl RdpTab {
             dropped: Default::default(),
             pointer: Default::default(),
         };
-        let config::Kind::Rdp { host, port, user, .. } = tab.session.kind.clone() else { unreachable!("not RDP") };
+        let config::Kind::Rdp { host, port, user, folder, .. } = tab.session.kind.clone() else { unreachable!("not RDP") };
         let (stdin, child, login, picture) = (tab.stdin.clone(), tab.child.clone(), tab.login.clone(), tab.picture.clone());
         let (out, last_status, sink, clipped) = (tab.out.clone(), tab.status.clone(), tab.sink.clone(), tab.clipped.clone());
         let (last_pointer, dropped) = (tab.pointer.clone(), tab.dropped.clone());
@@ -476,6 +480,8 @@ impl RdpTab {
                 height: size[1],
                 quality,
                 sound,
+                scale: size[2],
+                folder,
             });
             status("connecting…", false);
 
@@ -669,7 +675,7 @@ impl RdpTab {
                     typing(&s).into_iter().for_each(|m| _ = self.send(m));
                 }
             }
-            Input::Resize { width, height } => _ = self.send(ToHelper::Resize { width, height }),
+            Input::Resize { width, height, scale } => _ = self.send(ToHelper::Resize { width, height, scale: scale.max(100) }),
             Input::Release => {
                 self.win.store(0, Relaxed);
                 self.send(ToHelper::ReleaseAll);
