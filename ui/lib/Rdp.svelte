@@ -405,9 +405,16 @@
     if (active) box.focus();
   });
 
+  /** The picture is drawn for the pane's own pixels (surface.ts `fit`). */
+  function room() {
+    const r = box.getBoundingClientRect();
+    if (r.width >= 1 && r.height >= 1) screen.fit(Math.round(r.width * devicePixelRatio), Math.round(r.height * devicePixelRatio));
+  }
+
   // Ask for the pane's size once it has stopped changing (dragging a splitter resizes it often).
   let resizeTimer = 0;
   const observer = new ResizeObserver(() => {
+    room();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       const r = box.getBoundingClientRect();

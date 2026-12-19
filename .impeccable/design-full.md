@@ -152,12 +152,15 @@ components:
   menu-item-hover:
     backgroundColor: "{colors.raised}"
   tab:
-    backgroundColor: "{colors.panel}"
+    backgroundColor: "transparent"
     textColor: "{colors.weak}"
-    padding: "0 5px"
-    height: "{spacing.bar}"
+    rounded: "{rounded.window}"
+    padding: "0 3px"
+    height: "28px"
+  tab-hover:
+    backgroundColor: "{colors.raised}"
   tab-active:
-    backgroundColor: "{colors.bg}"
+    backgroundColor: "{colors.hover}"
     textColor: "{colors.fg}"
   title-bar:
     backgroundColor: "transparent"
@@ -300,17 +303,18 @@ colours.
   (with `gold-soft` behind amber text), links that go to another place, drop targets, the focused
   pane's outline, the active Settings page's edge, the start screen's prompt sigil and block
   cursor, and fill on the single primary button of a dialog. Users can change it (Settings ›
-  Appearance shows the default as "Amber (default)"): the presets are Brushed gold `#d8a84e` (the
-  app's accent before the brand's), then Platinum `#c3ccd8`, Bronze `#a99a78` and Rose gold
-  `#e2a395`, metals apart from every kind hue and the error red (`ACCENTS` in `api.ts`). On the
+  Appearance shows the default as "Amber (default)"): the presets are Coral `#f0776a`, Green `#7fd88f`, Teal `#4fc9c0`, Blue `#6ea8fe` and Violet
+  `#b592f5`, five hues a step apart and each light enough to carry dark text as a fill, then any
+  colour from the picker: with the amber, seven ways (`ACCENTS` in `api.ts`). On the
   light theme any accent does what the amber does: text and lines stay ink, and the colour itself
   is the fill, the wash and the marks, so no darkened (mustard or brown) accent shows as text.
   With the default amber the tokens are `ui/app.css`'s own static values; with a custom accent the
   app sets `--gold` as `light-dark(#141414, colour)`, `gold-fill` as the colour, and derives
   `gold-ink` and `gold-fill-ink` (`#111` or white, by luminance) and `gold-soft` (14%, 22% on
   light) at runtime (`App.svelte`). So never hard-code its hex in a component; use `var(--gold)`.
-  The one exception is the Amber (default) swatch in Settings › Appearance, which hard-codes it
-  so it shows the default whatever accent is picked.
+  The few places that must show the default whatever accent is picked (its own swatch in
+  Settings › Appearance, a colour field with nothing picked yet, a Co-op ring's owner) take it
+  from one name, `AMBER` in `api.ts`.
 - **Amber Ink** (`gold-ink`): text on a solid amber fill (the primary button): the ground,
   `#050506`, on dark, and white on light, where `gold` is ink; `#111` or white, whichever reads,
   on a custom accent.
@@ -596,7 +600,7 @@ amber-tinted on hover.
 Spacing is the Fibonacci scale only: 1 2 3 5 8 13 21 34px (55 and 89 are allowed but unused).
 Padding pairs keep both values on the scale, the horizontal at least the vertical, usually
 adjacent steps: `3px 8px` for controls, `5px 8px` for compact blocks, `8px 13px` for cards and
-asides, `13px` for a dialog body (in Settings 8px on every side of the title, the page list and the page, its scroll bar filling the 8px at the end, there with scroll bars turned off too). Panel and column widths are Fibonacci (144, 233, 377, 610, 987)
+asides, `13px` for a dialog body (in Settings 8px around the title and the page list, 13px around the page, `--page-pad`, so a wide page has less empty middle; its scroll bar runs in a lane of its own at the end, `--lane`, 8px, there or not, so nothing moves with it and the close button and the page end on one line). Panel and column widths are Fibonacci (144, 233, 377, 610, 987)
 or derived with `calc()`; a content-driven maximum (a tab title, a tooltip) may be any value; the
 ones that are neither yet are in the token audit. Heights come from three
 tokens: `--row` 21px (list rows, status bar, small buttons), `--control` 26px (buttons, fields,
@@ -604,8 +608,10 @@ menu items), `--bar` 34px (the tab strip). Dialogs are 377, 610 or 987px wide (9
 alone) and keep 21px from the window's edge and from the title bar, so on a short window the
 body scrolls and the buttons stay in view.
 
-The start screen sits on the golden section: the room above the welcome and below it go 1 : φ,
-in a column at most 610px wide, 13px between its parts. The welcome starts at the website's
+The start screen is one panel in two cells, side by side with a hairline between them and 34px
+around each: the welcome in the first, the ways to start (or Getting started) in the second, each
+centred in its cell's height, at most 610px wide and held towards the line between the two, 13px
+between its parts. Under two 377px columns (754px) the cells stack, the hairline across. The welcome starts at the website's
 prompt (`~/xtermium $` and a blinking amber block cursor; what you type shows after the sigil in
 `fg`, as the shell will get it), then the brand kit's horizontal logo
 (the mark beside the "XTermium" wordmark, `assets/logo-horizontal.svg` through
@@ -663,8 +669,28 @@ A customisable setting with more than two values ends its row with a flat reset 
 only once the value differs from the default and naming that default in its tooltip; it keeps
 its place while hidden, so rows never move, and a reset offers Undo.
 
-This is a desktop app with no breakpoints: things shrink, ellipsize and scroll rather than
-reflow. Long names truncate with an ellipsis; Settings page names wrap to two lines instead.
+Settings pages are compact: short settings go two to a row (`.form.pairs`: label, control, label,
+control; labels as wide as their words, 144px at most), one to a row under 987px, and a setting
+that needs the row takes it (`.wide`). A choice between a few named things is always the same
+control, a segment (`.seg`: joined buttons in a `deep` well, the picked one on the amber wash),
+never a select for two or three options or a row of loose buttons. Check boxes that belong
+together stand two to a row (`.checks`, `3px 21px`), each a short name with the rest in its
+tooltip. A page that shows what its settings do keeps that on top: Appearance a small window
+(`AppMock.svelte`: title bar, sidebar, tabs and the start screen's logo at the scale, corners
+and spacing set) over the background's preview, Terminal a few lines in the font, size, line
+height, padding, cursor, scheme and highlight rules set (`TerminalPreview.svelte`, 233px at
+most). In a window at least 610px tall the preview stays pinned while the settings scroll under
+it, covering only the page's padding above itself, never the first row below.
+
+A list that can grow long (tunnels, permissions, shortcuts) has one bar over it: a search field,
+then a segment of quick filters with counts (All, Running; Changed, Unchanged), and reads a page
+at a time with `Pager.svelte` under it (Previous, "Page 2 of 3 · 12" in `weak`, Next; nothing
+while it all fits). The bar stays in view over the list (`.keys-bar`).
+
+This is a desktop app: things shrink, ellipsize and scroll rather than reflow. The three places
+that do reflow do it at a width off the same scale: the start screen's cells stack under 754px
+(two 377px columns, a container query), and Settings' paired rows and check boxes go one to a row
+under 987px. Long names truncate with an ellipsis; Settings page names wrap to two lines instead.
 Layout uses logical properties (`inset-inline`, `margin-inline-start`, `padding-inline-end`) so
 right-to-left languages mirror for free.
 
@@ -698,20 +724,23 @@ Three tokens on `:root` in `ui/app.css`, from lowest to highest:
   over a detached window.
 - **Menu** (`--shadow-menu`: `0 6px 20px rgba(0, 0, 0, 0.36)`): context menus, dropdown lists
   and toasts.
-- **Dialog** (`--shadow-dialog`: `0 8px 28px rgba(0, 0, 0, 0.4)`): modal dialogs and the command
-  palette.
+- **Dialog** (`--shadow-dialog`: `none`): a modal dialog casts no shadow. It is solid, edged by
+  a hairline, and the scrim behind it already sets it off the work; the token stays so a custom
+  stylesheet can give one back. The command palette, which has only the soft scrim, takes the
+  Menu shadow.
 - **Scrim** (`--scrim`: `rgba(5, 5, 6, 0.65)`, the dark ground) behind a dialog; `--scrim-soft`
   (`0.5`) behind the palette.
 
-The light theme redefines all four lighter, each with a 1px ring so the edge holds on white:
+The light theme redefines float and menu lighter, each with a 1px ring so the edge holds on white:
 `0 0 0 1px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.1)` (float),
-`0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14)` (menu),
-`0 0 0 1px rgba(0, 0, 0, 0.06), 0 18px 48px rgba(0, 0, 0, 0.2)` (dialog), and a black scrim at
-0.18 and 0.12.
+`0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14)` (menu); dialog is `none` there
+too, over a black scrim at 0.18 and 0.12.
 
 ### Named Rules
 **The Float-Only Shadow Rule.** A surface casts a shadow only if it floats over the work and goes
-away again, and takes it from one of the three tokens. Panels, tabs, rows and buttons never do.
+away again, and takes it from one of the tokens: menus, the palette, toasts, tooltips and the
+bars over a view. Panels, tabs, rows and buttons never do, and neither does a dialog, which a
+scrim sets off instead.
 
 ## Shapes
 
@@ -795,20 +824,22 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   `--quick`: nobody waits for one, and it doesn't blink into place. They fade out as fast.
 
 ### Navigation
-- **Tab strip:** a 34px panel bar. Tabs are flat, split by hairlines, `weak` when idle. The
-  active tab keeps the strip's ground and has a 2px amber line under
-  it, the accent the focused pane's ring wears, and its name in `fg`, so one look finds where the
-  keyboard is. A 2px
-  connector sits on top of each tab, in its mark (the tab's own, else its session's or folder's)
-  or else its kind hue: drawn dim (30%) on every tab, whether it is connected or idle, at 50% when
-  the tab is visible in a split, and full on the active one. A tab whose connection is gone draws
-  it in `warn`. The tab's icon is in its kind hue, at half strength on a tab no pane shows, and the active tab's name is in
-  `fg`, not heavier (the strip's widths don't change, so it doesn't shift); the title bar's field
+- **Tab strip:** a 34px panel bar. Tabs are rounded tiles standing apart, 3px between them and
+  5px in from the strip's ends: `--control` high plus their 1px edge, corners the window's (8px at
+  most), no fill and `weak` when idle, `raised` under the pointer. The tab in use is the lit
+  one: `hover` ground, a hairline edge and its name in `fg`, with no accent line under it (the
+  focused pane's ring says where the keyboard is; the strip says which tab). A tab some pane
+  shows has its name in `fg`; one no pane shows keeps `weak` and its icon at half strength. A tab
+  whose connection is gone has its name in `warn`. The tab's icon is in its mark (the tab's own,
+  else its session's or folder's) or else its kind hue, and the active tab's name is not heavier
+  (the strip's widths don't change, so it doesn't shift); the title bar's field
   names the focused tab at 500. A drag shows a 2px amber insertion bar. A tab
-  group's header is a `--row`-high pill in the group's colour (13% fill, 55% hairline, its text held to
-  the theme's lightness as a marked name's), its tabs after it over a 2px line of that colour; folded, it
+  group reads as a browser's: its name on a chip in the group's colour (a tile like a tab, 21%
+  fill, 600, its text held to the theme's lightness as a marked name's, 34% under the pointer),
+  then one 2px bar of that colour at the strip's foot under the chip and every tab of the group,
+  across the gaps between them; folded, the bar is under the chip alone and the chip
   shows how many it holds. A tab held over another's middle, or over a header, lights it (21% fill, a
-  2px ring) with a label under it saying what letting go does. Tabs keep their width;
+  2px ring in the group's colour) with a label under it saying what letting go does. Tabs keep their width;
   more than fit scroll sideways (the wheel scrolls it), with no scrollbar. At an end with tabs past
   it, a flat chevron (`fg`, amber when pointed at) lies over the strip: the tabs are hidden under
   its 26px and fade in over the next 21px, and the chevron's button covers both, since what shows
@@ -831,8 +862,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   its leading side. A marked session's or folder's name is in its mark. Over a sidebar picture,
   the `.current` row and a row under the pointer are `raised` at 60%, so the picture shows
   through rather than a solid slab standing on it.
-- **Empty rack:** with nothing saved (no session, no folder) the rack opens with "No saved sessions
-  yet" in semibold, a line in `weak` label size on what goes there, then New session (the gold
+- **Empty rack:** with nothing saved (no session, no folder) the rack opens with one line, "No saved sessions
+  yet" in semibold (what goes there is its tooltip), then New session (the gold
   primary) and Import sessions, full width, in an `8px 13px` block. It goes with the first save.
 - **Activity bar:** as in a code editor, a 26px column on the window down its edge, the panels' gap from the window's edge and from the sidebar (no panel, no
   sidebar picture), its buttons centred under the mark: icon-only rows as tall as the tab strip
@@ -871,7 +902,9 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   Appearance, Terminal, Shortcuts, Defaults, Workspaces, Saved logins, SSH keys, Import and
   export, Account and sync, Security (encryption, recovery passphrase, the lock), MCP
   (sub-sections "AI assistants (MCP)" and "Command line", whose commands and configuration sit in
-  `.snippet` wells: `deep`, `8px 13px`, 3px corners, in the mono), Troubleshoot and About.
+  `.snippet` wells: `deep`, `8px 13px`, 3px corners, in the mono), Permissions, Agent activity,
+  Troubleshoot and About. About is one hairlined panel, centred: the logo at 233px, the version, a
+  row with the update check, the credits and two rows of quiet links (Changelog first).
 - **Status bar:** a 21px panel strip under a tab's view, label size, in `weak`, items
   13px apart.
   It leads with where the keyboard goes: the session's icon (14px) and its address (`user@host:port`
@@ -895,8 +928,12 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   tabs shown lit (`raised`, `fg`). A click shows that tab's files.
 
 ### Dialogs and the Command Palette
-- **Dialog:** a panel at `--float-alpha` with 8px corners, a hairline header (`8px 8px 8px 13px`), and a 13px
-  body with 8px between blocks; Dialog shadow over a 65% scrim. It holds the keyboard: Tab stays
+- **Dialog:** a solid panel (`rgb(var(--panel-rgb))`, whatever the Opacity: nothing behind it
+  shows through its text) with 8px corners and a hairline edge, no shadow, over a 65% scrim. Its
+  title stands on a bar of its own, 47px (`--bar` + 13px) over a hairline: `--t-xl`, 600, starting
+  13px in where the body's content does, a long one ending in …, the close button 8px from the
+  end. A 13px
+  body with 8px between blocks. It holds the keyboard: Tab stays
   inside and Escape closes the top one. Widths: 377 / 610 / 987. A dialog whose body can run
   long puts its buttons in `foot`, a fixed footer under a hairline (`8px 13px`), so Save never
   scrolls out of reach. A dialog whose fields come and go while it's used (the session editor)
@@ -905,7 +942,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   person can see, never one in a closed `<details>` or a shortcut that fills the others in
   (`data-not-first`, as "Copy the server from"), else on the dialog itself. Dialogs and menus
   draw over everything wherever they're opened from (they move to the end of the page while open).
-  A dialog opened over another is solid (98%, whatever the Opacity) and the ones under it step
+  The ones under a dialog opened over them step
   back behind a 3px blur: the last opened has the keyboard.
 - **Sign in:** a 377 dialog. Sync needs an account and nothing else does; the browser opens on
   the sign-in page (Google, GitHub or Discord) and the dialog shows the code to approve there,
@@ -971,7 +1008,8 @@ the editor because it decides every field below it; changing it keeps the host t
 Every terminal that receives broadcast keystrokes gets a 2px inset outline in `--broadcast`
 (the accent on dark, its amber fill on light, drawn as it is) or a chosen colour
 (`--oc`, on light darkened to Oklab 0.7 if pale), drawn inside the pane at 3px corners. Its style is the user's (steady, breathe, fade,
-ring, march, rainbow, off). Over the tiles layout the panes are exactly the ticked tabs:
+ring, march, rainbow, off), and its colour one of six swatches (the accent, then red, green, cyan,
+blue and violet) or any colour from the picker. Over the tiles layout the panes are exactly the ticked tabs:
 unticking a tab's box in the strip hides its pane, ticking shows it. While broadcast is on, the focus ring around the pane you type in
 turns to a 2px dashed ring in the text colour (`fg` on dark, `weak` on light, where black dashes
 looked dated), so it never reads as one band with an outline in the same colour. It stays where
@@ -1028,25 +1066,24 @@ Horizon, the terminal's and the chart table's world): black and white, the negat
 light, seen through a colour when one is picked (Colour: None, Accent, Custom; the accent follows the interface's), always moving, drawn at full resolution and 60 frames a second, and calm enough for text at
 25%. The picker is a row of kinds (Nothing, Built-in shaders, Your own file: joined buttons in a
 well, the picked one `picked`), and only what belongs to the picked kind shows under it. Since the
-Settings window covers the terminals, one is shown above, 207px tall (nine lines): sample text in the colour
-scheme in effect, over the background at its strength, let through as a real
+Settings window covers the terminals, a preview is shown on top of the page, 207px tall: the small window
+(`AppMock.svelte`) over the background at its strength, let through as a real
 terminal lets it. It stays in view while the settings under it scroll, the sound's too, in a window
-at least 610px tall. The schemes are tiles under it (`SchemePicker.svelte`: three lines in the scheme's
-colours on its ground, a 2px `gold-fill` border on the picked one) beside Auto / Pick one; the + tile
-opens the import rows. The built-in ones are small square tiles, all in
-one row where there's room, still but for the one pointed at, which runs and is named above them.
+at least 610px tall. The colour schemes live in Settings › Terminal, under that page's own preview
+(`SchemePicker.svelte`): six tiles at most, three families each dark and light (xtermium, Solarized,
+Catppuccin; three lines in the scheme's colours on its ground, a 2px `gold-fill` border on the picked
+one) beside Auto / Pick one, and a + tile that takes a scheme of your own (terminal.sexy's JSON). Scheme
+tiles and the built-in shaders' tiles are one size, 89 by 55px, in rows that fill the width. The shaders'
+are still but for the one pointed at, which runs and is named above them.
 The strength ("Visibility") is in the preview's corner, across from the text: four small bars to
 click (`Levels.svelte`: 19 by 5px, `gold-fill` up to the one picked, with 21 by 34px around each that
 takes the click; Faint, Low, Mid and High are only their tooltips). Joined
 buttons say whose background it is, every workspace's or this one's. Taking a background away, or picking a tile over a file of your own, has an Undo.
 Shaders can move with what the computer plays (`sound.svelte.ts`, `SoundPicker.svelte`, off by
 default), in every workspace: on a hit (anything sudden, said as it falls) they run faster, come a little nearer and light up, and they
-run faster when it's loud. Each effect is a card across the full width, four in a row or two by
-two: a small picture that does what the effect does (arrows, frames coming nearer, dots lighting up; grey,
-`gold-fill` as far as the music drives it), and under it one word and three of the same bars (Mid is as made). The
-picture is a button that turns the effect off and on again, as strong as it was: it says "Turn off" or
-"Turn on" when pointed at, and one that's off is dimmed under the word "Off". Its tooltip says the rest. With nothing
-playing the pictures rest, and the one pointed at shows its effect to a beat of its own; picking a
+run faster when it's loud. The effects stand in one row, each as wide as its name: a check box that turns it off and on
+again, as strong as it was, then three of the same bars (Low, Mid, High; Mid is as made). A slider
+beside the heading sets how keenly hits are heard. Picking a
 strength shows it on the background itself for three seconds. A line says
 when nothing is heard.
 Each tile turns its own on and off, and of several the brightest shows at each pixel (the
@@ -1108,17 +1145,22 @@ buttons, and never under reduced motion.
 - **Don't** use off-scale spacing (4px, 6px, 10px, 12px, 16px) in padding, margin, gap, inset,
   offsets or radii, or a raw `font-size` in px; the scale test fails on those. Sizes (width,
   height, line-height) aren't tested: keep them on the scale or name the exception.
-- **Don't** put a shadow on a resting panel, tab, row or button or write a new shadow value for a floating layer: use `--shadow-float`, `--shadow-menu` or `--shadow-dialog`.
+- **Don't** put a shadow on a resting panel, tab, row or button or write a new shadow value for a floating layer: use `--shadow-float` or `--shadow-menu` (a dialog has none: `--shadow-dialog` is `none`).
 - **Don't** use amber for headings, icons, illustration or large fills other than the primary
   button.
 - **Don't** use a kind hue to show state, or a status colour to mean a kind of connection.
 - **Don't** let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tab
   lines, and accent presets stay off the kind hues and the error red.
-- **Don't** hard-code the accent's hex (but for the Amber (default) swatch in Settings ›
-  Appearance), or the chrome as an opaque hex.
+- **Don't** hard-code the accent's hex (the places that must show the default take `AMBER`
+  from `api.ts`), or the chrome as an opaque hex.
 - **Don't** animate the interface's own icons, bar a spinner or a pulse that says something is
   waiting. Only session and folder icons move for their own sake, and only on hover.
 - **Don't** add big padding or wide gaps. The densest comfortable layout is the house style.
+- **Don't** stretch a control to fill a grid cell or a row for symmetry: a segment, a button, a
+  swatch row stays as wide as what it holds (`.seg` is `fit-content`), and the room left is left.
+- **Don't** offer the same kind of choice two ways: a few named options are a segment, on every page.
+- **Don't** stand a card inside a panel to hold a few settings or an explanation: a heading, a
+  hairline and the grid are enough, and a sentence that only explains a label is that label's tooltip.
 - **Don't** set a title, button, tag, status line, menu or list in the mono, or bring back a
   token for "short text": the interface is one face.
 - **Don't** use the logo's amber `#FFC20E` or `--mark` outside the logo, or recolour, stretch,
@@ -1182,3 +1224,25 @@ Co-op name tag over its peer's colour), the highlight rules' default colours (th
 340px, the Settings pages 183px, menus 190px, the tasks menu 260px, the rename field 160px, tab
 titles 180px, the chord field 150px, the catalogue 220px, the account menu 280px, the tunnels
 status 320px, previews 144px); a width that a second component needs becomes a token then.
+
+## Token audit (2026-12-19)
+
+After the shader set, the Settings rework, the tab look and the flat pass (app PRs 157 to 162) the
+document had fallen behind the app; it now says what ships. Rewritten: the tab strip (rounded
+tiles standing apart, no accent line; groups as a chip and one bar), dialogs (solid, a title bar
+of their own, no shadow), the start screen (two cells and a hairline), Settings' compact pages
+(paired rows, one segment control for a few choices, check boxes two to a row, previews pinned on
+top, a search, quick filters and a pager on long lists), the accent's five presets, the sound
+effects' row, tiles of one size (89 by 55px), the empty rack's one line, and three new don'ts (no
+stretching for symmetry, one control per kind of choice, no cards inside panels).
+
+Fixed in code: the start screen's cells were 480px wide and stacked under 720px, and Settings'
+paired rows broke at 900px, none on the scale: now 610px, 754px (two 377px columns) and 987px;
+About's links block was 520px, now 610px; the default amber's hex stood in six places and is one
+name, `AMBER` in `api.ts` (backdrop.ts keeps the literal: it imports only types so its tests run
+without the app); `.seg` was declared twice; two style notes still said Settings pads its page by
+8px.
+
+Left on purpose: a tab's and a group chip's corner is `min(var(--r-window), 8px)`, the window's
+curve but never rounder than a tile 28px high can carry; the breathing broadcast outline's 16px
+inner glow; the sound sensitivity slider's 144px.

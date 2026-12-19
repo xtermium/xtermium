@@ -749,12 +749,16 @@
 
   /** Close a tab; one still connected asks first (Settings > General), unless `force`. It runs on
    *  out of sight for a while (Settings › General, `close_grace`), listed under Tasks, so a close
-   *  by mistake can be taken back; `now` ends it at once, as does closing it again from there. */
+   *  by mistake can be taken back; `now` ends it at once, as does closing it again from there.
+   *  A remote desktop ends at once: nothing is lost with its connection (the desktop stays as it
+   *  was on the server), and one kept running would hold a shared screen for those seconds. Its
+   *  note's Reopen connects again. */
   function close(key: number, force = false, now = false) {
     const t = tabs.find((t) => t.key === key);
     const heir = nextTo(key);
     if (!force && t?.alive && app.settings?.confirm_close && !coopTab(t)) return void (closing = t);
-    const grace = (app.settings?.close_grace ?? 0) * 1000;
+    const grace = t && isDesktop(t.session.kind) ? 0 : (app.settings?.close_grace ?? 0) * 1000;
+    if (t && !now && !grace && app.settings?.close_grace && !t.closed && !t.detached && !coopTab(t)) sayClosed(_("Closed {name}.", { name: titleOf(t) }), () => void open(t.session));
     if (t && !now && grace && !t.closed && !t.detached && !coopTab(t)) {
       t.closed = Date.now() + grace;
       // By the tab, not its key: connecting again gives it a new one.
@@ -3898,14 +3902,15 @@
   .cell + .cell {
     border-inline-start: 1px solid var(--line);
   }
-  /* no wider than reads well, towards the line between the two */
+  /* no wider than reads well (a dialog's 610), towards the line between the two */
   .cell > :global(*) {
-    width: min(480px, 100%);
+    width: min(610px, 100%);
   }
   .cell:first-child > :global(*) {
     margin-inline-start: auto;
   }
-  @container (max-width: 720px) {
+  /* under two 377px columns the cells stack */
+  @container (max-width: 754px) {
     .dashboard {
       grid-template-columns: minmax(0, 1fr);
       align-content: center;
