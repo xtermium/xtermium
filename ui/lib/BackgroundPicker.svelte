@@ -250,7 +250,7 @@
       position: sticky;
       top: 0; /* 8px under the bar: it counts from inside the page's padding */
       z-index: 1;
-      box-shadow: 0 0 0 8px rgb(var(--panel-rgb));
+      box-shadow: 0 0 0 var(--page-pad, 8px) rgb(var(--panel-rgb));
     }
   }
   .picture {

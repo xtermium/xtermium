@@ -195,16 +195,18 @@
      the page's end, not the lane's, so the end of the title row and of the page are one line. */
   .listed {
     --lane: 8px;
+    /* the room around a page: more than the list's, so wide pages have less empty middle */
+    --page-pad: 13px;
   }
   :global(:root[data-bars="off"]) .listed {
     --lane: 0px;
   }
   /* the title over the list's icons, which sit a button's padding in from its edge */
   .listed header {
-    padding-inline: calc(8px + 8px) calc(8px + var(--lane));
+    padding-inline: calc(8px + 8px) calc(var(--page-pad) + var(--lane));
   }
   .listed .body {
-    padding: 8px;
+    padding: var(--page-pad);
     overflow-y: scroll;
   }
   /* a page longer than the window scrolls: none of it gives way (a text box shrank to a line) */

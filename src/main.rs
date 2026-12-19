@@ -1532,16 +1532,21 @@ fn open_url(app: AppHandle, url: String) -> Res<()> {
 /// system title bar shows it: the bar is xtermium's (`own_bar`), so TitleBar.svelte asks for it.
 /// Windows only, and on the main thread (a sync command), as the menu's loop must be: it opens at
 /// the pointer with the items the window's state allows, and the pick goes to the window as the
-/// system would send it.
+/// system would send it. `new_window` (its name there, from a window with tabs) adds "New window"
+/// above Close for as long as the menu is open: true when that was the pick, which the page then
+/// does (making a window from this synchronous command would deadlock).
 #[tauri::command]
-fn window_menu(window: tauri::Window) -> Res<()> {
+fn window_menu(window: tauri::Window, new_window: Option<String>) -> Res<bool> {
     #[cfg(windows)]
     unsafe {
+        /// Ours, among the system's own (which are 0xF000 and up).
+        const NEW_WINDOW: u32 = 0x0100;
         use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{
             EnableMenuItem, GetCursorPos, GetSystemMenu, IsIconic, IsZoomed, PostMessageW, SetMenuDefaultItem, TrackPopupMenu, MF_ENABLED,
             MF_GRAYED, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_SYSCOMMAND,
         };
+        use windows::Win32::UI::WindowsAndMessaging::{DeleteMenu, InsertMenuW, MF_BYCOMMAND, MF_STRING, SC_CLOSE};
         let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0 as _);
         let menu = GetSystemMenu(hwnd, false);
         let (max, min) = (IsZoomed(hwnd).as_bool(), IsIconic(hwnd).as_bool());
@@ -1554,16 +1559,25 @@ fn window_menu(window: tauri::Window) -> Res<()> {
         on(SC_MINIMIZE, !min);
         on(SC_MAXIMIZE, !max);
         let _ = SetMenuDefaultItem(menu, if max { SC_RESTORE } else { SC_MAXIMIZE }, 0);
+        // Before Close, in its group. The system keeps this menu for the window, so it's taken out
+        // again once the menu is shut.
+        if let Some(name) = new_window.as_deref().filter(|n| !n.is_empty()) {
+            let _ = InsertMenuW(menu, SC_CLOSE, MF_BYCOMMAND | MF_STRING, NEW_WINDOW as usize, &windows::core::HSTRING::from(name));
+        }
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, Some(0), hwnd, None);
+        let _ = DeleteMenu(menu, NEW_WINDOW, MF_BYCOMMAND);
+        if cmd.0 as u32 == NEW_WINDOW {
+            return Ok(true);
+        }
         if cmd.0 != 0 {
             let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(cmd.0 as usize), LPARAM(0));
         }
     }
     #[cfg(not(windows))]
-    let _ = window;
-    Ok(())
+    let _ = (window, new_window);
+    Ok(false)
 }
 
 /// Opens THIRD-PARTY-NOTICES.txt, which every build carries next to the app (tauri.conf.json

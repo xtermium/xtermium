@@ -471,6 +471,13 @@ button.selected {
   border-radius: var(--r-control);
   background: rgba(var(--deep-rgb), 1);
 }
+/* as wide as its choices, wherever it stands: a grid or a column would stretch it into an empty box */
+.seg {
+  justify-self: start;
+  align-self: center;
+  width: fit-content;
+  max-width: 100%;
+}
 .seg button {
   min-height: calc(var(--control) - 2px);
   border-radius: calc(var(--r-control) - 1px);

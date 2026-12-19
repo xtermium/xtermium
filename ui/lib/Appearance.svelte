@@ -153,7 +153,7 @@
     {/each}
   </div>
   {#if !icon.startsWith("data:")}
-    <div class="row" role="group" aria-label={_("Icon motion")}>
+    <div class="seg" role="group" aria-label={_("Icon motion")}>
       <button class:selected={!still} onclick={() => (still = false)} title={_("The icon moves while the pointer is over it")}>{_("Animated")}</button>
       <button class:selected={still} onclick={() => (still = true)} title={_("The icon never moves")}>{_("Static")}</button>
     </div>
