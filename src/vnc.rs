@@ -6,7 +6,7 @@ use crate::config::{self, Session};
 use crate::prompt::Prompter;
 use crate::rdp::Input;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use vnc::{PixelFormat, Rect, VncConnector, VncEncoding, VncEvent, X11Event};
@@ -15,6 +15,16 @@ use vnc::{PixelFormat, Rect, VncConnector, VncEncoding, VncEvent, X11Event};
 const MSG_SIZE: u8 = 2;
 const MSG_FRAME: u8 = 3;
 const MSG_STATUS: u8 = 4;
+const MSG_POINTER: u8 = 7;
+
+/// The least time between two frames for the window, and between two asks for what changed: a
+/// picture that comes tile by tile goes on as a few frames, not as a thousand.
+const PACE: Duration = Duration::from_millis(8);
+/// The window holds this many frames it hasn't drawn; more wait and go as one (`Ctl::Drawn`).
+const UNDRAWN: u8 = 2;
+/// A window that hasn't said it drew for this long gets the next frame anyway (it may have
+/// been swapped for another, `attach`).
+const STALL: Duration = Duration::from_millis(500);
 
 /// What the UI asked for, handed to the session task.
 enum Ctl {
@@ -25,6 +35,8 @@ enum Ctl {
     Share(Option<UnboundedSender<Vec<u8>>>),
     /// Another window shows it (`attach`): it gets the whole picture.
     Whole,
+    /// The window drew a frame: the next may go.
+    Drawn,
     Close,
 }
 
@@ -76,7 +88,7 @@ impl Screen {
             let src = data.get(row * rw * 4..(row * rw + n) * 4).unwrap_or(&[]);
             let dst = &mut self.px[(y * self.w + x) * 4..][..src.len()];
             dst.copy_from_slice(src);
-            dst.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+            dst.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
         }
         self.dirty.push(r);
     }
@@ -183,6 +195,11 @@ impl VncTab {
         let _ = self.tx.send(Ctl::Input(ev));
     }
 
+    /// The window drew a frame: the next may go (main.rs `rdp_drawn`).
+    pub fn drawn(&self) {
+        let _ = self.tx.send(Ctl::Drawn);
+    }
+
     /// Terminal Co-op: from now on the messages the window gets go to `sink` as well (None stops
     /// it), starting with the desktop's size and the whole picture; a viewer who joins later
     /// gets that again by calling this again.
@@ -250,6 +267,8 @@ async fn run(
         .add_encoding(VncEncoding::Trle)
         .add_encoding(VncEncoding::CopyRect)
         .add_encoding(VncEncoding::Raw)
+        // The pointer's shape comes by itself and becomes this computer's pointer: it moves at once.
+        .add_encoding(VncEncoding::CursorPseudo)
         .add_encoding(VncEncoding::DesktopSizePseudo)
         .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
         .allow_shared(true)
@@ -274,13 +293,23 @@ async fn run(
     let mut screen: Option<Screen> = None;
     let mut share: Option<UnboundedSender<Vec<u8>>> = None;
     let mut held = Held::default();
-    let mut tick = tokio::time::interval(Duration::from_millis(16));
+    // The pointer's shape as it last came, for a window or viewer that starts showing the desktop.
+    let mut pointer: Option<Vec<u8>> = None;
+    // Frames the window has yet to draw, and when the last one went.
+    let (mut undrawn, mut sent) = (0u8, Instant::now());
+    // Whether the server has been asked for what changes next (the library asks for the first
+    // picture), and when: each ask is answered by one update at most.
+    let (mut asked, mut asked_at) = (true, Instant::now());
+    let mut tick = tokio::time::interval(PACE);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            _ = tick.tick() => {
-                // Events are polled: waiting for one would hold the client's lock against input.
-                while let Some(ev) = vnc.poll_event().await? {
+            // Waiting for an event holds the client's lock, which input needs too: any other
+            // branch winning drops the wait, and the lock with it.
+            ev = vnc.recv_event() => {
+                let mut next = Some(ev?);
+                while let Some(ev) = next {
+                    asked = false;
                     let size = match &ev {
                         VncEvent::SetResolution(s) => Some((s.width, s.height)),
                         VncEvent::DesktopUpdate(u) => u.layout.as_ref().map(|l| (l.width, l.height)),
@@ -322,18 +351,23 @@ async fn run(
                                 s.copy(dst, src);
                             }
                         }
+                        VncEvent::SetCursor(r, rgba) => {
+                            let m = pointer_msg(r, &rgba);
+                            if let Some(s) = &share {
+                                let _ = s.send(m.clone());
+                            }
+                            tell(out, m.clone());
+                            pointer = Some(m);
+                        }
                         VncEvent::Error(e) => anyhow::bail!("{e}"),
                         _ => {}
                     }
+                    next = vnc.poll_event().await?;
                 }
-                if let Some(m) = screen.as_mut().and_then(Screen::frame) {
-                    if let Some(s) = &share {
-                        let _ = s.send(m.clone());
-                    }
-                    tell(out, m);
-                }
-                vnc.input(X11Event::Refresh).await?;
             }
+            // Paces what follows, and asks again now and then: an update with nothing in it
+            // for us would otherwise be the last.
+            _ = tick.tick() => asked &= asked_at.elapsed() < STALL,
             ctl = rx.recv() => match ctl {
                 Some(Ctl::Input(Input::Resize { width, height })) => {
                     // The desktop follows the pane if the server can (ExtendedDesktopSize); the
@@ -351,17 +385,41 @@ async fn run(
                 }
                 Some(Ctl::Share(sink)) => {
                     if let (Some(s), Some(scr)) = (&sink, &screen) {
-                        catch_up(scr).into_iter().for_each(|m| _ = s.send(m));
+                        catch_up(scr).into_iter().chain(pointer.clone()).for_each(|m| _ = s.send(m));
                     }
                     share = sink;
                 }
                 Some(Ctl::Whole) => {
+                    // Another window: it owes nothing for what the last one was sent.
+                    undrawn = 0;
                     if let Some(scr) = &screen {
-                        catch_up(scr).into_iter().for_each(|m| tell(out, m));
+                        catch_up(scr).into_iter().chain(pointer.clone()).for_each(|m| tell(out, m));
                     }
                 }
+                Some(Ctl::Drawn) => undrawn = undrawn.saturating_sub(1),
                 Some(Ctl::Close) | None => break,
             },
+        }
+        // The picture is moving: the server may send the next change as soon as it has one,
+        // without waiting for this one to be shown.
+        if !asked && asked_at.elapsed() >= PACE / 2 {
+            vnc.input(X11Event::Refresh).await?;
+            (asked, asked_at) = (true, Instant::now());
+        }
+        // What changed goes to the window, unless it's still busy with earlier frames: then
+        // the changes add up and go as one.
+        let waited = sent.elapsed();
+        if waited >= PACE
+            && (undrawn < UNDRAWN || waited >= STALL)
+            && let Some(m) = screen.as_mut().and_then(Screen::frame)
+        {
+            // Packing a large frame takes milliseconds: other tasks needn't wait for it.
+            let m = tokio::task::block_in_place(|| crate::rdp::frame_msg(&m[1..]));
+            if let Some(s) = &share {
+                let _ = s.send(m.clone());
+            }
+            tell(out, m);
+            (undrawn, sent) = (if waited >= STALL { 1 } else { undrawn + 1 }, Instant::now());
         }
     }
     let _ = vnc.close().await;
@@ -373,7 +431,21 @@ fn catch_up(scr: &Screen) -> [Vec<u8>; 3] {
     let mut size = vec![MSG_SIZE];
     size.extend_from_slice(&(scr.w as u16).to_le_bytes());
     size.extend_from_slice(&(scr.h as u16).to_le_bytes());
-    [size, vec![MSG_STATUS, 0], scr.whole()]
+    [size, vec![MSG_STATUS, 0], crate::rdp::frame_msg(&scr.whole()[1..])]
+}
+
+/// The desktop's pointer for the window (as rdp.rs `pointer_msg`): `[MSG_POINTER][2][w][h][hot x]
+/// [hot y: u16 LE][RGBA]`, or `[MSG_POINTER][1]` for none. `r` holds its size and hot spot.
+fn pointer_msg(r: Rect, rgba: &[u8]) -> Vec<u8> {
+    if rgba.is_empty() {
+        return vec![MSG_POINTER, 1];
+    }
+    let mut m = vec![MSG_POINTER, 2];
+    for n in [r.width, r.height, r.x, r.y] {
+        m.extend_from_slice(&n.to_le_bytes());
+    }
+    m.extend_from_slice(rgba);
+    m
 }
 
 /// What the desktop holds from us: the pointer (position and buttons, which every pointer event
@@ -596,6 +668,135 @@ mod tests {
         // Then the copied pixel at (0, 0).
         assert_eq!(&m[25..37], [0, 0, 0, 0, 1, 0, 1, 0, 255, 0, 0, 255]);
         assert!(s.frame().is_none(), "nothing new");
+    }
+
+    /// How a live server feels: the first whole picture, how soon a typed letter shows, and a
+    /// busy stretch. Against a throwaway server whose screen is one terminal that echoes letters
+    /// and prints 2.7 MB of dense text at Enter (it types into whatever has the keyboard there):
+    /// `XT_VNC=host:port XT_VNC_PASSWORD=… cargo test --release vnc_live -- --ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn vnc_live() {
+        use std::time::Instant;
+        let at = std::env::var("XT_VNC").expect("XT_VNC=host:port");
+        let (host, port) = at.rsplit_once(':').expect("host:port");
+        let password = std::env::var("XT_VNC_PASSWORD").ok();
+        // Every message the window would get: when, what, its bytes on the way, the pixels it paints.
+        type Seen = Vec<(Instant, u8, usize, usize)>;
+        let seen: Arc<Mutex<Seen>> = Default::default();
+        let size: Arc<Mutex<(usize, usize)>> = Default::default();
+        let (tx, mut rx) = unbounded_channel();
+        let channel = {
+            let (seen, size, tx) = (seen.clone(), size.clone(), tx.clone());
+            Channel::new(move |body| {
+                let InvokeResponseBody::Raw(m) = body else { return Ok(()) };
+                let mut painted = 0;
+                if m[0] == MSG_SIZE {
+                    *size.lock().unwrap() = (u16::from_le_bytes([m[1], m[2]]) as usize, u16::from_le_bytes([m[3], m[4]]) as usize);
+                } else if m[0] == MSG_FRAME || m[0] == 8 {
+                    let areas = if m[0] == 8 {
+                        let mut v = vec![];
+                        std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&m[1..]), &mut v).unwrap();
+                        v
+                    } else {
+                        m[1..].to_vec()
+                    };
+                    let mut i = 0;
+                    while i + 8 <= areas.len() {
+                        let n = u16::from_le_bytes([areas[i + 4], areas[i + 5]]) as usize * u16::from_le_bytes([areas[i + 6], areas[i + 7]]) as usize;
+                        painted += n;
+                        i += 8 + n * 4;
+                    }
+                    // The window says when it drew a frame.
+                    let _ = tx.send(Ctl::Drawn);
+                }
+                seen.lock().unwrap().push((Instant::now(), m[0], m.len(), painted));
+                Ok(())
+            })
+        };
+        let out: Out = Arc::new(Mutex::new(channel));
+        let (prompt, _asked) = Prompter::new();
+        let (host, started) = (host.to_string(), Instant::now());
+        let port = port.parse().unwrap();
+        let session = tokio::spawn(async move { run(&host, port, None, password, &prompt, &out, &mut rx).await.map_err(|e| e.to_string()) });
+        let frames = |from: Instant| seen.lock().unwrap().iter().filter(|m| m.0 >= from && (m.1 == MSG_FRAME || m.1 == 8)).cloned().collect::<Vec<_>>();
+        let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
+
+        // The first whole picture: every pixel painted once over.
+        let whole = loop {
+            pause(5).await;
+            let (w, h) = *size.lock().unwrap();
+            let f = frames(started);
+            if w > 0 && f.iter().map(|m| m.3).sum::<usize>() >= w * h {
+                break f;
+            }
+            assert!(!session.is_finished(), "ended early: {:?}", session.await);
+            assert!(started.elapsed() < Duration::from_secs(60), "no whole picture within a minute");
+        };
+        let (w, h) = *size.lock().unwrap();
+        println!("desktop {w} x {h}");
+        println!("first whole picture: {:?} in {} frames, {:.1} MB to the window", whole.last().unwrap().0 - started, whole.len(), whole.iter().map(|m| m.2).sum::<usize>() as f64 / 1e6);
+        pause(1500).await;
+
+        // The desktop follows the pane, if the server can: the picture must keep coming after.
+        tx.send(Ctl::Input(Input::Resize { width: 2218, height: 1276 })).unwrap();
+        pause(1500).await;
+        let (w, h) = *size.lock().unwrap();
+        println!("after asking for 2218 x 1276: {w} x {h}");
+
+        let tap = |code: &str| [true, false].map(|down| tx.send(Ctl::Input(Input::Key { code: code.into(), down })).unwrap());
+        // Until the picture has been still for 300 ms: its frames since `t`.
+        let still = async |t: Instant| loop {
+            pause(20).await;
+            let f = frames(t);
+            if f.last().map_or(t, |m| m.0).elapsed() > Duration::from_millis(300) {
+                break f;
+            }
+        };
+
+        // The keyboard goes where the pointer is.
+        tx.send(Ctl::Input(Input::Move { x: 200, y: 200 })).unwrap();
+        pause(300).await;
+
+        // A busy stretch: 2.7 MB of dense text scrolls by.
+        for _ in 0..3 {
+            let t = Instant::now();
+            tap("Enter");
+            let f = still(t).await;
+            let took = f.last().map_or(Duration::ZERO, |m| m.0 - t);
+            println!(
+                "dense text: {took:?} until still, {} frames ({:.0} a second), {:.1} screens painted, {:.1} MB to the window",
+                f.len(),
+                f.len() as f64 / took.as_secs_f64().max(0.001),
+                f.iter().map(|m| m.3).sum::<usize>() as f64 / (w * h) as f64,
+                f.iter().map(|m| m.2).sum::<usize>() as f64 / 1e6
+            );
+        }
+
+        // A typed letter: how soon the frame showing it comes.
+        let mut waits = vec![];
+        for _ in 0..40 {
+            let t = Instant::now();
+            tap("KeyA");
+            let got = loop {
+                if let Some(m) = frames(t).first() {
+                    break Some(m.0 - t);
+                }
+                if t.elapsed() > Duration::from_millis(500) {
+                    break None;
+                }
+                tokio::time::sleep(Duration::from_micros(200)).await;
+            };
+            waits.extend(got);
+            pause(120).await;
+        }
+        waits.sort();
+        match waits.len() {
+            0 => println!("key to picture: nothing changed on screen"),
+            n => println!("key to picture: median {:?}, worst {:?} ({n} of 40 keys changed the picture)", waits[n / 2], waits[n - 1]),
+        }
+        tx.send(Ctl::Close).unwrap();
+        session.await.unwrap().unwrap();
     }
 
     /// What a confused or hostile server sends can't panic the session.

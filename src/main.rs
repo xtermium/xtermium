@@ -1915,12 +1915,15 @@ async fn rdp_drop(handle: AppHandle, id: u32, x: u16, y: u16, paths: Vec<String>
     .map_err(|e| e.to_string())?
 }
 
-/// The window took a frame of RDP tab `id`: the next may come (rdp_proto.rs `ToHelper::Drawn`).
+/// The window took a frame of RDP or VNC tab `id`: the next may come (rdp_proto.rs
+/// `ToHelper::Drawn`, vnc.rs `Ctl::Drawn`).
 /// Async so the acknowledgement doesn't wait behind the main thread.
 #[tauri::command]
 async fn rdp_drawn(app: State<'_, App>, id: u32) -> Res<()> {
-    if let Some(Tab::Rdp(t)) = app.tabs.lock().unwrap().get(&id) {
-        t.drawn();
+    match app.tabs.lock().unwrap().get(&id) {
+        Some(Tab::Rdp(t)) => t.drawn(),
+        Some(Tab::Vnc(t)) => t.drawn(),
+        _ => {}
     }
     Ok(())
 }
