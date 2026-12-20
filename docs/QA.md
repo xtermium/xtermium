@@ -298,6 +298,10 @@ Fixes from a review of the newest code; what was seen and what wasn't.
   menu, the tab's dot, the log's text with an echoed `Password:` line left out, a session opened
   with logging on by default, a terminal's screenshot, and both written sealed (`.xtm`) with the
   two switches on.
+- Seen in the app (2026-12-20, Windows, a local shell): a log with a GitHub token, `NAME=value`
+  secrets, a bearer token, a password in an address, the rows of a private key's block and two
+  of the person's own patterns left out, a commit id kept; the Settings field with its error
+  line for a broken pattern. Not run: each vendor's real token, a flood's speed with the rules on.
 - Seen in the app (2026-12-20): a log file named `{host}/{session}.log`, added to by a second
   tab and started again with the switch off; an encrypted one growing by a second tab's output;
   Save the screen and scrollback… in the tab menu (not its Save dialog).
