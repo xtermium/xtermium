@@ -351,7 +351,7 @@ function troubled(t: Trouble) {
   } else {
     const now = Date.now();
     retry.since ||= now;
-    if (now - retry.since > RETRY.giveUp) return void (sync.error = _("Syncing issue, try later…"));
+    if (now - retry.since > RETRY.giveUp) return void (sync.error = _("Sync keeps failing: try again later."));
     retry.wait = Math.min(Math.max(retry.wait * 2, RETRY.first, t.after), RETRY.max);
     // Jitter, so every device of an outage doesn't come back in the same second.
     const wait = retry.wait * (0.8 + Math.random() * 0.4);
