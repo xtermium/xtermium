@@ -14,6 +14,7 @@
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
   import { app } from "./state.svelte";
+  import { retype } from "./ime";
   import { surface, type Surface } from "./surface";
 
   let {
@@ -50,6 +51,8 @@
   } = $props();
 
   let box: HTMLDivElement;
+  /** The unseen text field that holds the keyboard. */
+  let sink: HTMLTextAreaElement;
   /** Bound once drawn: the cursors over the picture measure it. */
   let canvas: HTMLCanvasElement = $state()!;
   let id = 0;
@@ -68,9 +71,9 @@
   const asks = $derived(ringTab ? app.coop.wants.filter((w) => w.tab === ringTab) : []);
   /** A guest drives only with control; the owner's own keys and pointer always go. */
   const mayDrive = $derived(!peer || (!!me && controller === me));
-  const ask = (want: boolean) => invoke("coop_ask_control", { ringTab: peer, want }).catch((e) => (app.status = String(e))).finally(() => box.focus());
-  const give = (user: string) => invoke("coop_control", { tab: shared, user }).catch((e) => (app.status = String(e))).finally(() => box.focus());
-  const decline = (user: string) => invoke("coop_decline_control", { tab: shared, user }).catch((e) => (app.status = String(e))).finally(() => box.focus());
+  const ask = (want: boolean) => invoke("coop_ask_control", { ringTab: peer, want }).catch((e) => (app.status = String(e))).finally(() => sink.focus());
+  const give = (user: string) => invoke("coop_control", { tab: shared, user }).catch((e) => (app.status = String(e))).finally(() => sink.focus());
+  const decline = (user: string) => invoke("coop_decline_control", { tab: shared, user }).catch((e) => (app.status = String(e))).finally(() => sink.focus());
   let status = $state(_("starting…"));
   let closed = $state(false);
   let size = $state<[number, number] | null>(null);
@@ -314,8 +317,32 @@
   /** Ctrl+Alt+End is held as the desktop's Delete. */
   let cad = false;
 
+  /** What the input method has written since the caret on the desktop last moved by other means:
+   *  it is kept in the field, since some (ibus-bamboo) reach back into it to put a tone on a
+   *  letter, and `composed` types the difference. */
+  let written = "";
+  /** The caret moved on the desktop (a key of ours, a click): what was written is no longer before it. */
+  function fresh() {
+    if (!sink) return;
+    [sink.value, written] = ["", ""];
+  }
+  /** The field changed: the desktop gets the same change, as Backspaces and text. */
+  function composed() {
+    const { back, text } = retype(written, sink.value);
+    written = sink.value;
+    if (dialogTakesKeys()) return fresh();
+    for (let i = 0; i < back; i++) (send({ t: "key", code: "Backspace", down: true }), send({ t: "key", code: "Backspace", down: false }));
+    if (text) send({ t: "text", text });
+    // Nothing reaches back further than a word or two.
+    if (written.length > 64) fresh();
+  }
+
   function key(e: KeyboardEvent, down: boolean) {
+    // An input method is at work on this key: what it writes comes as text (`composed`).
+    if (e.isComposing || e.keyCode === 229 || e.key === "Process") return;
     e.preventDefault();
+    // Shift or Caps Lock on the way to a letter moves nothing.
+    if (down && !MODIFIERS.has(e.code) && !LOCKS.includes(e.code)) fresh();
     let code = e.code.replace(/^OS(?=Left|Right)/, "Meta");
     // Ctrl+Alt+End is Ctrl+Alt+Del on the desktop, as in mstsc: the real one never gets here
     // on Windows. The End let go is the Delete let go, whatever is still held by then.
@@ -416,7 +443,7 @@
   }
 
   $effect(() => {
-    if (active) box.focus();
+    if (active) sink.focus();
   });
 
   /** The picture is drawn for the pane's own pixels (surface.ts `fit`). */
@@ -467,22 +494,28 @@
   });
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<div
-  class="rdp"
-  bind:this={box}
-  tabindex="0"
-  role="application"
-  aria-label={_("remote desktop")}
-  onkeydown={(e) => key(e, true)}
-  onkeyup={(e) => key(e, false)}
-  onfocus={() => !dialogTakesKeys() && ((focused = true), keys(), clip(), onfocus())}
-  onblur={() => (send({ t: "release" }), win.clear(), (focused = false), keys())}
->
+<!-- A click beside the picture gives the view the keyboard too. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="rdp" bind:this={box} onpointerdown={(e) => e.target === box && sink.focus()} onmousedown={(e) => !(e.target as Element).closest("button") && e.preventDefault()}>
+  <!-- The keyboard goes to a text field nobody sees, as a terminal's does: only there does an input
+       method (Vietnamese, Japanese, a compose key) come up, and what it writes is typed on the desktop. -->
+  <textarea
+    bind:this={sink}
+    class="sink"
+    aria-label={_("remote desktop")}
+    autocomplete="off"
+    spellcheck="false"
+    onkeydown={(e) => key(e, true)}
+    onkeyup={(e) => key(e, false)}
+    oninput={(e) => !(e as unknown as InputEvent).isComposing && composed()}
+    oncompositionend={composed}
+    onfocus={() => !dialogTakesKeys() && ((focused = true), keys(), clip(), onfocus())}
+    onblur={() => (send({ t: "release" }), win.clear(), (focused = false), keys(), fresh())}
+  ></textarea>
   <canvas
     bind:this={canvas}
     class:hidden={!size}
-    onpointerdown={(e) => (box.focus(), canvas.setPointerCapture(e.pointerId), sync(e), clicking(e), e.button === 2 && clip(), send({ t: "button", button: e.button, down: true, ...remote(e) }))}
+    onpointerdown={(e) => (sink.focus(), fresh(), canvas.setPointerCapture(e.pointerId), sync(e), clicking(e), e.button === 2 && clip(), send({ t: "button", button: e.button, down: true, ...remote(e) }))}
     onpointerup={(e) => send({ t: "button", button: e.button, down: false, ...remote(e) })}
     onpointermove={(e) => {
       if (!move) requestAnimationFrame(() => move && (send({ t: "move", ...remote(move) }), (move = null)));
@@ -512,7 +545,7 @@
       <span>
         {_("VNC isn't encrypted: anyone on the way to {host} can watch this screen and read what you type. Connect through an SSH gateway or a tunnel.", { host: session.kind.host })}
       </span>
-      <button class="flat icon-only" title={_("Dismiss")} aria-label={_("Dismiss")} onclick={() => ((insecure = false), box.focus())}><Icon name="x" /></button>
+      <button class="flat icon-only" title={_("Dismiss")} aria-label={_("Dismiss")} onclick={() => ((insecure = false), sink.focus())}><Icon name="x" /></button>
     </div>
   {/if}
   <!-- Who drives a shared desktop. A guest always sees it (with the way to ask); the owner only while a guest drives or asks. -->
@@ -562,6 +595,19 @@
   }
   .hidden {
     visibility: hidden;
+  }
+  /* takes the keyboard, shows nothing (Terminal.svelte's) */
+  .sink {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    resize: none;
+    border: 0;
+    padding: 0;
+    pointer-events: none;
   }
   .status {
     position: absolute;
