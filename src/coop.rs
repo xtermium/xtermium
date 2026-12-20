@@ -75,10 +75,10 @@ const GONE_TAB: &str = "That tab isn't shared with you any more.";
 /// everyone's selection drawn for the ring (`Msg::Selected`), 4 one person at a time driving a
 /// shared desktop (`Msg::Control`, `Msg::Ask`), 5 everyone's clicks drawn for the ring
 /// (`Msg::Click`), 6 the proof two computers of one account give each other and their pairing
-/// (`Msg::Proof`, `Msg::Pair`). An older app reads
+/// (`Msg::Proof`, `Msg::Pair`), 7 an editor tab's text shared to read (`Shape::File`). An older app reads
 /// the Hello and ignores the byte, but drops the connection over a message it doesn't know, so
 /// those go only to an app that said 2 (`needs`).
-const WIRE: u8 = 6;
+const WIRE: u8 = 7;
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const PRO_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How often a ring tells the server its endpoint again (`renew`): the relay lets an endpoint in for
@@ -105,13 +105,18 @@ const UNPAIRED: u32 = 5;
 
 // ---- the wire: postcard messages behind a u32 length ----
 
-/// What a shared tab is: a terminal's cells, or a picture.
+/// What a shared tab is: a terminal's cells, a picture, or a file's text in an editor tab (to
+/// read; `WIRE` 7, and last: an older app never hears of one).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Shape {
     Text,
     Picture,
+    File,
 }
+
+/// An editor tab's text as a shared tab's frame: `[MSG_TEXT][utf-8]`, whole each time it changes.
+pub const MSG_TEXT: u8 = 32;
 
 /// A tab the owner shares, as viewers hear of it. `cols` × `rows` for text, `w` × `h` pixels for a
 /// picture (0 while unknown: the picture's own size message says).
@@ -266,6 +271,7 @@ fn needs(m: &Msg) -> u8 {
         Msg::Control { .. } | Msg::Ask { .. } => 4,
         Msg::Click { .. } => 5,
         Msg::Proof(_) | Msg::Pair { .. } => 6,
+        Msg::Share(i) if i.kind == Shape::File => 7,
         _ => 1,
     }
 }
@@ -754,6 +760,25 @@ enum Feed {
     Tab,
     Site,
     Console,
+    /// An editor tab: its page sends the text as it changes (`TextTab`).
+    Page,
+}
+
+/// An editor tab (ui/lib/TextFile.svelte), as the ring needs it: it has no session behind it here,
+/// so the page says what it holds (`text_tab`, `text_tab_set`).
+#[derive(Default)]
+pub struct TextTab {
+    pub title: String,
+    pub text: String,
+    /// Where its text goes while it is shared.
+    pub sink: Option<UnboundedSender<Vec<u8>>>,
+}
+
+impl TextTab {
+    /// Its text as a frame (`MSG_TEXT`).
+    pub fn frame(&self) -> Vec<u8> {
+        [&[MSG_TEXT], self.text.as_bytes()].concat()
+    }
 }
 
 /// A viewer's connection, seen from the owner.
@@ -1209,7 +1234,10 @@ impl Ring {
             tabs
         };
         for info in &shares {
-            let _ = ctl.send(Msg::Share(info.clone()));
+            let m = Msg::Share(info.clone());
+            if wire >= needs(&m) {
+                let _ = ctl.send(m);
+            }
         }
         // Every viewer starts from the same state as the owner's window: whole frames again,
         // everyone's selections, and who drives each desktop.
@@ -1576,6 +1604,11 @@ impl Ring {
         };
         force.store(true, Relaxed);
         if let Some(sink) = sink {
+            // An editor tab's text goes whole again.
+            if let Some(t) = self.handle.state::<App>().texts.lock().unwrap().get(&tab) {
+                let _ = sink.send(t.frame());
+                return;
+            }
             with_tab(&self.handle, tab, |t| share_tab(t, Some(sink)));
         }
     }
@@ -1589,7 +1622,7 @@ impl Ring {
         let (tx, rx) = unbounded_channel::<Vec<u8>>();
         let force = Arc::new(AtomicBool::new(true));
         let mut tasks = vec![spawn(self.clone().fan_out(tab, rx))];
-        if feed != Feed::Tab {
+        if matches!(feed, Feed::Site | Feed::Console) {
             tasks.push(spawn(self.clone().shoot(tab, tx.clone(), force.clone(), feed)));
             tasks.push(spawn(self.clone().point(tab)));
         }
@@ -1603,7 +1636,9 @@ impl Ring {
             st.hosted.insert(tab, Hosted { info: info.clone(), sink: tx.downgrade(), force, tasks, controller: None });
             let mut ctls = vec![];
             let ring = self.clone();
-            for p in st.peers.values_mut() {
+            let needs = needs(&Msg::Share(info.clone()));
+            // An app too old to know this kind of tab never hears of it.
+            for p in st.peers.values_mut().filter(|p| p.wire >= needs) {
                 ring.add_queue(p, tab);
                 ctls.push(p.ctl.clone());
             }
@@ -1612,7 +1647,14 @@ impl Ring {
         for c in ctls {
             let _ = c.send(Msg::Share(info.clone()));
         }
-        if feed == Feed::Tab {
+        if feed == Feed::Page {
+            // The editor's page feeds it (`text_tab_set`): it holds the sink, and gets the text now.
+            let texts = self.handle.state::<App>();
+            if let Some(t) = texts.texts.lock().unwrap().get_mut(&tab) {
+                let _ = tx.send(t.frame());
+                t.sink = Some(tx);
+            }
+        } else if feed == Feed::Tab {
             with_tab(&self.handle, tab, |t| share_tab(t, Some(tx)));
         }
         self.notify();
@@ -1634,6 +1676,9 @@ impl Ring {
         };
         h.tasks.iter().for_each(JoinHandle::abort);
         with_tab(&self.handle, tab, |t| share_tab(t, None));
+        if let Some(t) = self.handle.state::<App>().texts.lock().unwrap().get_mut(&tab) {
+            t.sink = None;
+        }
         for c in ctls {
             let _ = c.send(Msg::Unshare { tab });
         }
@@ -2064,6 +2109,9 @@ fn describe(handle: &AppHandle, id: u32) -> Res<(ShareInfo, Feed)> {
         h: h as u32,
     };
     let app = handle.state::<App>();
+    if let Some(t) = app.texts.lock().unwrap().get(&id) {
+        return Ok((ShareInfo { tab: id, title: line(&t.title), kind: Shape::File, cols: 0, rows: 0, w: 0, h: 0 }, Feed::Page));
+    }
     let tabs = app.tabs.lock().unwrap();
     match tabs.get(&id) {
         Some(Tab::Term(t)) => {
@@ -3617,6 +3665,10 @@ mod tests {
         }
         assert_eq!(needs(&Msg::Input { tab: 1, input: Hands::Text("x".into()) }), 1);
         assert_eq!(needs(&Msg::Refresh { tab: 1 }), 1);
+        // An editor tab's share is only for an app that knows the kind; a terminal's is for all.
+        let share = |kind| Msg::Share(ShareInfo { tab: 1, title: "t".into(), kind, cols: 0, rows: 0, w: 0, h: 0 });
+        assert_eq!((needs(&share(Shape::Text)), needs(&share(Shape::File)), WIRE >= 7), (1, 7, true));
+        assert!(matches!(decode(&encode(&share(Shape::File)).unwrap()[4..]), Ok(Msg::Share(i)) if i.kind == Shape::File));
         // Everyone's selection is version 3: an app of version 2 never gets one.
         let sel = Msg::Selected { tab: 1, user_id: "u1".into(), sel: Some(((-3, 0), (2, 79), false)) };
         assert_eq!(needs(&sel), 3);

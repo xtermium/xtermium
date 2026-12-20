@@ -17,6 +17,7 @@ colors:
   k-kvm: "#8fa3b8"
   k-agent: "#ec6a6a"
   k-coop: "#c9b48a"
+  k-file: "#d8d2bc"
   ok: "#4fc08d"
   warn: "#e0b04a"
   error: "#ec6a6a"

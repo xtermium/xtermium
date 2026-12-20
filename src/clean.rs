@@ -199,6 +199,14 @@ impl Store {
                     }
                     h.clone()
                 }
+                Kind::File { path, session } => {
+                    *path = text(path).chars().take(1024).collect();
+                    if !(session.len() == 32 && session.chars().all(|c| c.is_ascii_hexdigit())) {
+                        session.clear();
+                    }
+                    // Named after the file, as a tab in an editor is.
+                    std::path::Path::new(path.as_str()).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string()
+                }
                 Kind::Browser { url, .. } => {
                     *url = host(url);
                     if !url.is_empty() && !url.contains("://") {
@@ -207,6 +215,15 @@ impl Store {
                     url.clone()
                 }
             };
+            // An RDP session's "no shared folders" from before `files`: the same thing, said there.
+            if let Kind::Rdp { no_shares, .. } = &mut s.kind
+                && std::mem::take(no_shares)
+            {
+                s.files = "off".into();
+            }
+            if !matches!(s.files.as_str(), "sftp" | "smb" | "off") {
+                s.files.clear();
+            }
             s.name = text(&s.name).chars().take(200).collect();
             if s.name.is_empty() {
                 s.name = if fallback.is_empty() { "session".into() } else { fallback };

@@ -108,6 +108,7 @@ fn address(kind: &Kind) -> String {
         Kind::Browser { url, .. } => site(url).map_or_else(String::new, |(h, p)| format!("{h}:{p}")),
         Kind::Serial { port, .. } => port.clone(),
         Kind::Shell { program, .. } => program.here().to_string(),
+        Kind::File { path, .. } => path.clone(),
         Kind::Agent { .. } => String::new(),
     }
 }
@@ -164,7 +165,7 @@ impl World<'_> {
             Kind::Browser { url, .. } => site(url).map_or_else(Vec::new, |(h, p)| direct(&h, p, self.store.gateway(kind))),
             // A serial port is a place of its own.
             Kind::Serial { port, .. } => vec![(format!("serial {}", port.to_lowercase()), 0)],
-            Kind::Shell { .. } | Kind::Agent { .. } => vec![],
+            Kind::Shell { .. } | Kind::Agent { .. } | Kind::File { .. } => vec![],
         };
         let mut i = 0;
         while let Some((host, port)) = all.get(i).cloned() {

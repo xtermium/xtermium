@@ -1,0 +1,160 @@
+//! A text file of this computer, for a Local file tab (ui/lib/TextFile.svelte): read whole, kept
+//! in the page as text with `\n` line ends, and written back in the encoding and with the line
+//! ends it had.
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+/// Files larger than this aren't opened: the editor is a plain text field, and the whole file
+/// crosses into the page and back on every save.
+/// ponytail: one limit for every computer; a paged view would lift it.
+pub const MAX: u64 = 5 << 20;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Eol {
+    Lf,
+    Crlf,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Encoding {
+    #[serde(rename = "utf-8")]
+    Utf8,
+    #[serde(rename = "utf-8-bom")]
+    Utf8Bom,
+    #[serde(rename = "utf-16le")]
+    Utf16Le,
+    #[serde(rename = "utf-16be")]
+    Utf16Be,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Opened {
+    /// The text, its line ends as `\n`.
+    pub text: String,
+    pub eol: Eol,
+    pub encoding: Encoding,
+    /// When the file last changed (`stamp`), to tell a change made elsewhere.
+    pub stamp: u64,
+}
+
+/// When `path` last changed, in milliseconds since 1970; None when it isn't there.
+pub fn stamp(path: &str) -> Option<u64> {
+    let m = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(m.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+/// The bytes of a file as text: UTF-8, with or without its mark, or UTF-16 with its mark.
+/// ponytail: no legacy code pages (Windows-1252, Shift JIS); `encoding_rs` would add them.
+fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
+    let wide = |b: &[u8], le: bool| {
+        let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) }).collect();
+        String::from_utf16(&units).map_err(|_| "this file isn't text xtermium can edit".to_string())
+    };
+    let (text, encoding) = match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => (String::from_utf8(rest.to_vec()).map_err(|_| "this file isn't text xtermium can edit".to_string())?, Encoding::Utf8Bom),
+        [0xFF, 0xFE, rest @ ..] if rest.len() % 2 == 0 => (wide(rest, true)?, Encoding::Utf16Le),
+        [0xFE, 0xFF, rest @ ..] if rest.len() % 2 == 0 => (wide(rest, false)?, Encoding::Utf16Be),
+        _ => (String::from_utf8(bytes.to_vec()).map_err(|_| "this file isn't UTF-8 or UTF-16 text, so xtermium can't edit it".to_string())?, Encoding::Utf8),
+    };
+    // A program's file, not something to type in.
+    if text.contains('\0') {
+        return Err("this file isn't text xtermium can edit".into());
+    }
+    Ok((text, encoding))
+}
+
+fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
+    match encoding {
+        Encoding::Utf8 => text.as_bytes().to_vec(),
+        Encoding::Utf8Bom => [&[0xEF, 0xBB, 0xBF], text.as_bytes()].concat(),
+        Encoding::Utf16Le => [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect(),
+        Encoding::Utf16Be => [0xFE, 0xFF].into_iter().chain(text.encode_utf16().flat_map(u16::to_be_bytes)).collect(),
+    }
+}
+
+/// The text with `\n` line ends, and the line end the file uses: CRLF when most of its lines end
+/// so (a file with both is saved with the one it has more of).
+fn unix(text: &str) -> (String, Eol) {
+    let crlf = text.matches("\r\n").count();
+    let lf = text.matches('\n').count() - crlf;
+    // A file of one line with no line end takes this system's.
+    let eol = if crlf > lf || (crlf + lf == 0 && cfg!(windows)) { Eol::Crlf } else { Eol::Lf };
+    (text.replace("\r\n", "\n"), eol)
+}
+
+pub fn open(path: &str) -> Result<Opened, String> {
+    let p = Path::new(path);
+    let meta = std::fs::metadata(p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "not found".to_string() } else { e.to_string() })?;
+    if meta.is_dir() {
+        return Err("this is a folder, not a file".into());
+    }
+    if meta.len() > MAX {
+        return Err(format!("this file is {} MB: too large to edit here (the limit is {} MB)", meta.len() >> 20, MAX >> 20));
+    }
+    let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+    read(&bytes, stamp(path).unwrap_or(0))
+}
+
+/// A file's bytes as the editor takes them, wherever they came from (a server's file: `files::Browser::bytes`).
+pub fn read(bytes: &[u8], stamp: u64) -> Result<Opened, String> {
+    let (text, encoding) = decode(bytes)?;
+    let (text, eol) = unix(&text);
+    Ok(Opened { text, eol, encoding, stamp })
+}
+
+/// The editor's text (line ends `\n`) as the bytes of a file with `eol` and `encoding`.
+pub fn bytes(text: &str, eol: Eol, encoding: Encoding) -> Vec<u8> {
+    let text = text.replace("\r\n", "\n");
+    encode(&if eol == Eol::Crlf { text.replace('\n', "\r\n") } else { text }, encoding)
+}
+
+/// Writes `text` (line ends `\n`) to `path` with `eol` and `encoding`; gives the file's new stamp.
+/// ponytail: written in place, not to a temporary file moved over it: a crash mid-write leaves
+/// half a file, but its owner, mode and links stay as they were.
+pub fn save(path: &str, text: &str, eol: Eol, encoding: Encoding) -> Result<u64, String> {
+    if text.len() as u64 > MAX * 2 {
+        return Err("too large to save from here".into());
+    }
+    std::fs::write(path, bytes(text, eol, encoding)).map_err(|e| e.to_string())?;
+    Ok(stamp(path).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file comes back byte for byte when nothing was typed: its encoding, its mark and its
+    /// line ends are kept.
+    #[test]
+    fn round_trips() {
+        let dir = crate::config::temp().expect("a scratch folder");
+        for (i, (encoding, eol)) in [(Encoding::Utf8, Eol::Lf), (Encoding::Utf8Bom, Eol::Crlf), (Encoding::Utf16Le, Eol::Crlf), (Encoding::Utf16Be, Eol::Lf)].into_iter().enumerate() {
+            let path = dir.join(format!("textfile-{i}.txt"));
+            let path = path.to_str().unwrap();
+            let end = if eol == Eol::Crlf { "\r\n" } else { "\n" };
+            let bytes = encode(&format!("Port 22{end}# việt €{end}"), encoding);
+            std::fs::write(path, &bytes).unwrap();
+            let o = open(path).unwrap();
+            assert_eq!((o.encoding, o.eol), (encoding, eol));
+            assert_eq!(o.text, "Port 22\n# việt €\n");
+            save(path, &o.text, o.eol, o.encoding).unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn refuses_what_is_not_text() {
+        assert!(decode(&[0x50, 0x4B, 0x03, 0x04, 0x00, 0x00]).is_err(), "a NUL byte");
+        assert!(decode(&[0xC3, 0x28]).is_err(), "not UTF-8");
+        assert_eq!(open("no/such/file-here").unwrap_err(), "not found");
+    }
+
+    #[test]
+    fn mixed_line_ends_take_the_majority() {
+        assert_eq!(unix("a\r\nb\r\nc\n"), ("a\nb\nc\n".into(), Eol::Crlf));
+        assert_eq!(unix("a\nb\nc\r\n"), ("a\nb\nc\n".into(), Eol::Lf));
+    }
+}

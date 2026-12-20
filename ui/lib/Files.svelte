@@ -54,7 +54,13 @@
 
   /** `rdp.connected`: the desktop is up, so its login is known. `cwd`: the shell's folder as the
    *  terminal reports it (OSC 7; "" when it doesn't), followed as it changes. */
-  let { tab, session, rdp, cwd = "" }: { tab: number; session: Session; rdp: { host: string; user: string; connected: boolean } | null; cwd?: string } = $props();
+  let {
+    tab,
+    session,
+    rdp,
+    cwd = "",
+    onedit,
+  }: { tab: number; session: Session; rdp: { host: string; user: string; connected: boolean } | null; cwd?: string; /** Edit this file of the server in a tab. */ onedit: (path: string) => void } = $props();
 
   /** Raw: each event replaces it whole (ten a second during a transfer), nothing edits it. */
   let snap = $state.raw<Snapshot | null>(null);
@@ -80,15 +86,40 @@
   const problem = (e: unknown) => void (snap = snap && { ...snap, error: String(e) });
   const failed = (e: unknown) => (snap = { tab, connected: false, cwd: "", entries: [], error: String(e), transfers: [], listing: false });
 
+  /** How the files travel (src/main.rs `how`): the session's own way (SFTP for SSH and VNC, the
+   *  shared folders over SMB for RDP; its settings can say another, or none at all), or what the
+   *  switch here chose for this tab. */
+  let how = $state<"sftp" | "smb" | "off">(untrack(() => (session.kind.type === "rdp" ? "smb" : "sftp")));
+  /** SSH and RDP tabs can go either way. */
+  const either = $derived(session.kind.type === "ssh" || session.kind.type === "rdp");
+  const where = $derived("host" in session.kind ? session.kind.host : "");
   $effect(() => {
     snap = null;
-    invoke<boolean>("files_open", { id: tab }).then((ok) => (opened = ok), failed);
+    invoke<typeof how>("files_how", { id: tab })
+      .then((h) => (how = h))
+      .catch(() => {})
+      .then(() => invoke<boolean>("files_open", { id: tab }))
+      .then((ok) => (opened = ok), failed);
   });
+  /** The other way, for this tab from now on: what was open is let go and the panel signs in again. */
+  async function use(method: "sftp" | "smb") {
+    if (method === how) return;
+    try {
+      await invoke("files_use", { id: tab, method });
+      [how, snap, tried, login.error] = [method, null, false, ""];
+      // An SSH tab's shared folders have no login to borrow: the account is asked for.
+      login.who = method === "smb" && rdp ? "rdp" : "other";
+      if (method === "sftp" && rdp && !login.user) login.user = rdp.user.split("\\").pop() ?? "";
+      opened = await invoke<boolean>("files_open", { id: tab });
+    } catch (e) {
+      problem(e);
+    }
+  }
 
-  /** The session turned its shared folders off (its settings › Advanced): the panel says so. */
-  const off = $derived(session.kind.type === "rdp" && !!session.kind.no_shares);
+  /** The session turned its file transfer off (its settings): the panel says so. */
+  const off = $derived(how === "off");
   /** Open the shares with the desktop's login without asking, once (a failure shows the picker). */
-  const auto = $derived(session.kind.type === "rdp" && !off && (session.kind.smb_login ?? app.settings?.smb_auto_login ?? true));
+  const auto = $derived(session.kind.type === "rdp" && how === "smb" && (session.kind.smb_login ?? app.settings?.smb_auto_login ?? true));
   let tried = false;
   $effect(() => {
     if (rdp?.connected && !opened && auto && !tried) {
@@ -99,9 +130,10 @@
   });
 
   async function connect() {
-    const other = login.who === "other";
+    const other = login.who === "other" || !rdp;
     try {
-      await invoke("smb_connect", { id: tab, user: other ? login.user : null, password: other ? login.password : "" });
+      if (how === "sftp") await invoke("sftp_connect", { id: tab, user: login.user });
+      else await invoke("smb_connect", { id: tab, user: other ? login.user : null, password: other ? login.password : "" });
       [opened, snap, login.password, login.error] = [true, null, "", ""];
     } catch (e) {
       login.error = String(e);
@@ -168,7 +200,7 @@
   const names = $derived(entries.map((e) => e.name));
   const here = $derived(snap?.cwd ?? "");
   /** The list of a Windows host's shares: nothing in it can be renamed, moved or deleted. */
-  const shares = $derived(!!rdp && here === "/");
+  const shares = $derived(how === "smb" && here === "/");
 
   // ---- picking rows: by name, until the folder on screen is another ----
   let picked = $state.raw<Picked>(NONE);
@@ -185,6 +217,12 @@
   });
   /** The picked names in the list's order. */
   const chosen = () => names.filter((n) => picked.chosen.has(n));
+  /** The one picked file an editor tab can open: not a folder, and not from the list of shares. */
+  const editable = $derived.by(() => {
+    if (shares || picked.chosen.size !== 1) return "";
+    const e = entry([...picked.chosen][0]);
+    return e && !e.dir ? e.name : "";
+  });
   const paths = (dir: string, of: string[]) => of.map((n) => join(dir, n));
   const entry = (name: string | null) => entries.find((e) => e.name === name);
   const CTRL = OS === "macos" ? "Meta" : "Ctrl";
@@ -272,6 +310,13 @@
   }
 
   /** Starts an upload, a copy or a move, once a question about names taken there is answered. */
+  /** Asks which files (or which folder) of this computer to send to the folder shown. */
+  async function upload(folder: boolean) {
+    const to = here;
+    const paths = folder ? [await invoke<string | null>("pick_path", { dirs: true, start: "" })].filter((p): p is string => !!p) : await invoke<string[]>("pick_files");
+    if (paths.length) arrive({ op: "upload", tab, to, cut: false, paths, clash: [] });
+  }
+
   async function arrive(a: Arrival) {
     const back = a.op === "paste" && a.from === a.tab && a.paths.every((p) => parent(p) === a.to);
     if (back && a.cut) return;
@@ -327,33 +372,51 @@
 {#snippet keys(k: string)}<span class="keys"><kbd>{shown(k)}</kbd></span>{/snippet}
 
 <section class:dropping={over?.tab === tab && over.dir === here} data-panel={tab} data-cwd={snap?.connected ? here : undefined}>
-  <div class="row"><Icon name="folder-open" /><h3>{rdp ? _("Files on {host}", { host: rdp.host }) : session.kind.type === "vnc" ? _("SFTP on {host}", { host: session.kind.host }) : "SFTP"}</h3></div>
-  {#if rdp && off}
-    <p class="weak">{_("Shared folders are off for this session: its settings › Advanced turns them back on.")}</p>
-  {:else if rdp && !opened}
-    <p>{_("Browse the shared folders on {host} (SMB, port 445).", { host: rdp.host })}</p>
-    <div class="col">
-      <label class="check"><input type="radio" bind:group={login.who} value="rdp" />{_("As the remote desktop login")}{rdp.user ? ` (${rdp.user})` : ""}</label>
-      <label class="check"><input type="radio" bind:group={login.who} value="other" />{_("As another account")}</label>
-    </div>
-    {#if login.who === "other"}
+  <div class="row">
+    <Icon name="folder-open" />
+    <h3 class="grow">{_("Files on {host}", { host: where })}</h3>
+    {#if either && !off}
+      <div class="seg" title={_("How the files travel, for this tab. The session's settings choose what it starts with.")}>
+        <button class:selected={how === "sftp"} aria-pressed={how === "sftp"} onclick={() => use("sftp")}>SFTP</button>
+        <button class:selected={how === "smb"} aria-pressed={how === "smb"} onclick={() => use("smb")}>SMB</button>
+      </div>
+    {/if}
+  </div>
+  {#if off}
+    <p class="weak">{_("File transfer is off for this session: its settings turn it back on.")}</p>
+  {:else if how === "sftp" && rdp && !opened}
+    <p>{_("Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.", { host: where })}</p>
+    <input bind:value={login.user} placeholder={_("user")} aria-label={_("User")} {@attach (el) => el.focus()} onkeydown={(e) => e.key === "Enter" && login.user && connect()} />
+    {#if login.error}<div class="error">{login.error}</div>{/if}
+    <div class="row"><button class="primary" disabled={!login.user} onclick={connect}>{_("Connect")}</button></div>
+  {:else if how === "smb" && !opened}
+    <p>{_("Browse the shared folders on {host} (SMB, port 445).", { host: where })}</p>
+    {#if rdp}
+      <div class="col">
+        <label class="check"><input type="radio" bind:group={login.who} value="rdp" />{_("As the remote desktop login")}{rdp.user ? ` (${rdp.user})` : ""}</label>
+        <label class="check"><input type="radio" bind:group={login.who} value="other" />{_("As another account")}</label>
+      </div>
+    {/if}
+    {#if login.who === "other" || !rdp}
       <input bind:value={login.user} placeholder={"DOMAIN\\user"} {@attach (el) => el.focus()} />
       <input type="password" bind:value={login.password} placeholder={_("password")} onkeydown={(e) => e.key === "Enter" && login.user && connect()} />
     {/if}
     {#if login.error}<div class="error">{login.error}</div>{/if}
-    <div class="row"><button class="primary" disabled={login.who === "other" && !login.user} onclick={connect}>{_("Connect")}</button></div>
+    <div class="row"><button class="primary" disabled={(login.who === "other" || !rdp) && !login.user} onclick={connect}>{_("Connect")}</button></div>
   {:else if !snap || !snap.connected}
     {#if snap?.error}
       <div class="error">{snap.error}</div>
-      {#if rdp}<div class="row"><button onclick={() => (opened = false)}>{_("Use another account")}</button></div>{/if}
+      {#if how === "smb" || rdp}<div class="row"><button onclick={() => (opened = false)}>{_("Use another account")}</button></div>{/if}
     {:else}
-      <div class="row"><Icon name="loader-alt" spin /> {rdp ? _("connecting…") : _("opening SFTP…")}</div>
+      <div class="row"><Icon name="loader-alt" spin /> {how === "smb" ? _("connecting…") : _("opening SFTP…")}</div>
     {/if}
   {:else}
     <div class="row">
       <button class="icon-only" class:into={over?.tab === tab && over.dir === parent(here) && here !== "/"} data-dir={parent(here)} title={_("Parent folder")} onclick={() => cmd({ op: "cd", path: parent(snap!.cwd) })}><Icon name="up-arrow-alt" /></button>
       <button class="icon-only" title={_("Refresh")} onclick={() => cmd({ op: "cd", path: snap!.cwd })}><Icon name={snap.listing ? "loader-alt" : "refresh"} spin={snap.listing} /></button>
       <button class="icon-only" title={_("New folder")} onclick={() => (mkdir = "")}><Icon name="folder-plus" /></button>
+      <button class="icon-only" title={_("Upload files here (right-click the list for a folder)")} aria-label={_("Upload files…")} disabled={shares} onclick={() => upload(false)}><Icon name="upload" /></button>
+      <button class="icon-only" title={_("Edit the picked file in a tab")} aria-label={_("Edit the picked file in a tab")} disabled={!editable} onclick={() => editable && onedit(join(here, editable))}><Icon name="edit" /></button>
     </div>
     <input
       bind:value={path}
@@ -455,6 +518,7 @@
   <div class="menu" {@attach menuAt(() => (menu = null), menu.x, menu.y)}>
     {#if of.length}
       {#if only?.dir}<button onclick={() => open(only)}><Icon name="folder-open" />{_("Open")}{@render keys("Enter")}</button>{/if}
+      {#if only && !only.dir && !shares}<button onclick={() => onedit(join(here, only.name))}><Icon name="edit" />{_("Edit")}</button>{/if}
       <button onclick={() => cmd({ op: "download", paths: paths(here, of) })}><Icon name="download" />{_("Download")}</button>
       {#if !shares}
         <button class="sep" onclick={() => take(of, true)}>{_("Cut")}{@render keys(`${CTRL}+X`)}</button>
@@ -468,6 +532,9 @@
     {:else}
       <button disabled={!clip || shares} onclick={() => paste(here)}><Icon name="paste" />{_("Paste")}{@render keys(`${CTRL}+V`)}</button>
       <button disabled={shares} onclick={() => (mkdir = "")}><Icon name="folder-plus" />{_("New folder")}</button>
+      <button disabled={shares} onclick={() => upload(false)}><Icon name="upload" />{_("Upload files…")}</button>
+      <button disabled={shares} onclick={() => upload(true)}>{_("Upload a folder…")}</button>
+      <button class="sep" onclick={() => cmd({ op: "cd", path: snap!.cwd })}><Icon name="refresh" />{_("Refresh")}</button>
     {/if}
   </div>
 {/if}

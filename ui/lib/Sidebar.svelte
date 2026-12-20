@@ -64,6 +64,7 @@
     else if (k.type === "serial") add(_("Port"), _("{port} at {baud} baud", { port: k.port, baud: k.baud }));
     else if (k.type === "shell") add(_("Program"), k.program || _("the default shell"));
     else if (k.type === "browser") add(_("Address"), k.url);
+    else if (k.type === "file") add(_("File"), k.path || _("asked when the tab opens"));
     else if (k.type === "agent") {
       add(_("Runs"), host(k));
       add(_("In"), k.dir || _("the home folder"));

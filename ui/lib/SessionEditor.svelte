@@ -85,7 +85,8 @@
     el.value = "";
   }
 
-  const KINDS: [KindName, string][] = [["ssh", "SSH"], ["shell", N_("Shell")], ["serial", N_("Serial")], ["rdp", "RDP"], ["vnc", "VNC"], ["kvm", N_("BMC console")], ["telnet", "Telnet"], ["winrm", "WinRM"], ["browser", N_("Browser")], ["agent", N_("AI agent")]];
+  // What reaches a machine first, then what doesn't: a row of six, a row of five.
+  const KINDS: [KindName, string][] = [["ssh", "SSH"], ["rdp", "RDP"], ["vnc", "VNC"], ["kvm", "BMC"], ["telnet", "Telnet"], ["winrm", "WinRM"], ["browser", N_("Browser")], ["shell", N_("Shell")], ["serial", N_("Serial")], ["file", N_("File")], ["agent", N_("AI Agent")]];
 
   /** Where a session connects: its host, or a website's host name. */
   const hostOf = (k: Kind) => ("host" in k ? k.host.trim() : k.type === "browser" ? (/^https?:\/\/([^\s/:]+)/.exec(k.url.trim())?.[1] ?? "") : "");
@@ -94,6 +95,7 @@
   const fallback = $derived.by(() => {
     const k = s.kind;
     if (k.type === "serial") return k.port.trim();
+    if (k.type === "file") return k.path.trim().split(/[\\/]/).pop() || _("File");
     if (k.type === "agent") return k.tool === "custom" ? (k.args.trim().split(/\s+/)[0] ?? "") : (AGENTS.find(([id]) => id === k.tool)?.[1] ?? "");
     return hostOf(k);
   });
@@ -109,6 +111,8 @@
     s.kind = next;
   }
 
+  /** The saved sessions a file can be on: the ones with a file browser. */
+  const hosts = $derived(app.store.session.filter((x) => ["ssh", "rdp", "vnc"].includes(x.kind.type) && x.files !== "off"));
   /** The workspace the session is of: another window can switch to another while this is open. */
   const home = untrack(() => app.store.id);
 
@@ -133,6 +137,7 @@
     if (k.type === "serial" && !k.port.trim()) return _("Choose a serial port.");
     if (k.type === "agent" && k.tool === "custom" && !k.args.trim()) return _("Enter the command to run.");
     if (k.type === "browser" && !/^https?:\/\/[^\s/]+/.test(k.url.trim())) return _("Enter a web address starting with https://");
+    if (k.type === "file" && k.session && !k.path.trim()) return _("Enter the file's path on the server.");
     if (!s.name.trim() && !fallback) return _("Give the session a name.");
     return "";
   });
@@ -264,6 +269,24 @@
       {@render hostPort(rdp)}
       <Login bind:value={() => rdp.credential ?? "", (v) => (rdp.credential = v)} />
       {#if !rdp.credential}<span>{_("User")}</span><input bind:value={rdp.user} placeholder={_("DOMAIN\\user; leave empty to be asked")} />{/if}
+    {:else if s.kind.type === "file"}
+      {@const f = s.kind}
+      <span>{_("Where")}</span>
+      <div class="seg">
+        <button class:selected={!f.session} aria-pressed={!f.session} onclick={() => (f.session = "")}>{_("This computer")}</button>
+        <button class:selected={!!f.session} aria-pressed={!!f.session} disabled={!hosts.length} title={hosts.length ? "" : _("Save an SSH, RDP or VNC session first")} onclick={() => (f.session ||= hosts[0]?.id ?? "")}>{_("On a server")}</button>
+      </div>
+      {#if f.session}
+        <span title={_("The file is reached through this session's file browser (SFTP or SMB, as that session goes): opening the file opens it too.")}>{_("Server")}</span>
+        <select bind:value={f.session}>
+          {#each hosts as h (h.id)}<option value={h.id}>{h.folder ? `${h.folder}/` : ""}{h.name}</option>{/each}
+        </select>
+        <span>{_("File")}</span>
+        <input bind:value={f.path} placeholder="/etc/ssh/sshd_config" spellcheck="false" />
+      {:else}
+        <span title={_("Left empty, the tab asks for the file the first time and remembers it.")}>{_("File")}</span>
+        <PathInput bind:value={f.path} single placeholder={_("asked when the tab opens")} />
+      {/if}
     {:else if s.kind.type === "browser"}
       {@const web = s.kind}
       <span>{_("URL")}</span><input bind:value={web.url} />
@@ -344,6 +367,18 @@
     <input list="editor-folders" bind:value={s.folder} placeholder="Prod/DB" />
     <datalist id="editor-folders">{#each folders as f (f)}<option value={f}></option>{/each}</datalist>
     <!-- Assistants and scripts never see AI agents' sessions; and with the server off there are none to rule. -->
+    {#if s.kind.type === "ssh" || s.kind.type === "rdp" || s.kind.type === "vnc"}
+      {@const own = s.kind.type === "rdp" ? "SMB" : "SFTP"}
+      <span title={_("How the file browser reaches this session's files. Its switch can still go the other way for an open tab, unless this says Off.")}>{_("File transfer")}</span>
+      <div class="seg" title={_("How the file browser reaches this session's files. Its switch can still go the other way for an open tab, unless this says Off.")}>
+        <button class:selected={!s.files} aria-pressed={!s.files} onclick={() => (s.files = "")}>{_("Default ({how})", { how: own })}</button>
+        {#if s.kind.type !== "vnc"}
+          <button class:selected={s.files === "sftp"} aria-pressed={s.files === "sftp"} onclick={() => (s.files = "sftp")}>SFTP</button>
+          <button class:selected={s.files === "smb"} aria-pressed={s.files === "smb"} onclick={() => (s.files = "smb")}>SMB</button>
+        {/if}
+        <button class:selected={s.files === "off"} aria-pressed={s.files === "off"} onclick={() => (s.files = "off")}>{_("Off")}</button>
+      </div>
+    {/if}
     {#if s.kind.type !== "agent" && (app.settings?.automation || s.agent_rule)}
       <span>{_("AI assistants")}</span>
       <select bind:value={() => s.agent_rule ?? "", (v) => (s.agent_rule = v)} title={_("What AI assistants and scripts may do with it through xtermium, here and wherever else the same host and port is reached")}>
@@ -422,9 +457,8 @@
           </div>
           <span>{_("Shared folders")}</span>
           <div class="picture">
-            <label class="check"><input type="checkbox" bind:checked={() => !!rdp.no_shares, (v) => (rdp.no_shares = v)} />{_("Turn them off for this session: the file panel doesn't open them")}</label>
             <select
-              disabled={!!rdp.no_shares}
+              disabled={s.files === "off" || s.files === "sftp"}
               value={rdp.smb_login == null ? "" : rdp.smb_login ? "yes" : "no"}
               onchange={(e) => {
                 const v = (e.target as HTMLSelectElement).value;
@@ -504,7 +538,7 @@
   /* two even rows of five, whatever the language: the names end in … rather than reflowing */
   .kinds {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: var(--gap);
   }
   .kinds button {
