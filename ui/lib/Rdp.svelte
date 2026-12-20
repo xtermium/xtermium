@@ -574,6 +574,8 @@
     font-size: var(--t-xxl);
     color: #ccc; /* over the picture's black, which doesn't follow the theme */
     pointer-events: none;
+    /* what the session says (connecting, waiting for a picture, ended) arrives over the desktop */
+    animation: fade-in var(--move) var(--ease-out);
   }
   /* Float over the desktop's top edge, in the app's colours. */
   .insecure,

@@ -642,6 +642,19 @@ input[type="range"]::-webkit-slider-thumb {
   border: 2px solid #fff;
   border-radius: 50%;
   background: var(--gold-fill);
+  transition:
+    scale var(--move) var(--ease-out),
+    box-shadow var(--move) var(--ease-out);
+}
+/* The knob answers the hand: a halo in the accent when pointed at or holding the keyboard, and it
+   grows a step while it's held (not a shadow: a ring around the one thing being moved). */
+input[type="range"]:is(:hover, :focus-visible):not(:disabled)::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--gold-soft);
+}
+input[type="range"]:active:not(:disabled)::-webkit-slider-thumb {
+  scale: 1.15;
+  box-shadow: 0 0 0 5px var(--gold-soft);
+  transition-duration: 0.04s;
 }
 /* on white the rim needs a hairline to show where the knob ends */
 :root[data-theme="light"] input[type="range"]::-webkit-slider-thumb {
@@ -666,6 +679,24 @@ label.check {
   gap: 8px;
   cursor: pointer;
 }
+/* A check box's states, the label being its hit area: lighter when pointed at, giving a little
+   while pressed, and stepped back with its words when it can't be changed. */
+label.check input {
+  transition:
+    scale var(--move) var(--ease-out),
+    filter var(--move) var(--ease-out);
+}
+label.check:hover input:not(:disabled) {
+  filter: brightness(1.15);
+}
+label.check:active input:not(:disabled) {
+  scale: 0.86;
+  transition-duration: 0.04s;
+}
+label.check:has(input:disabled) {
+  color: var(--weak);
+  cursor: default;
+}
 
 .row {
   display: flex;
@@ -686,6 +717,13 @@ label.check {
   color: var(--weak);
 }
 
+/* What an action answers with ("Saved.", what went wrong) arrives, it doesn't pop: these are put
+   on the page when there is something to say. */
+/* (Not where the class is only switched on a thing already there: that would blink it.) */
+:is(p, span, div).ok:not(.avatar, .dot),
+:is(p, span, div).error:not(.avatar, .dot) {
+  animation: fade-in var(--move) var(--ease-out);
+}
 .error {
   color: var(--error);
 }
@@ -913,6 +951,9 @@ details[open]::details-content {
 .swatch:hover:not(:disabled) {
   background: var(--c);
   filter: brightness(1.15);
+}
+.swatch:active:not(:disabled) {
+  filter: brightness(0.86);
 }
 
 /* "default": the colour it would have anyway (a folder's, the kind's), struck through; shared by
