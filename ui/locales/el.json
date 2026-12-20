@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "Δεν ήταν δυνατή η αποθήκευση: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "Το {name} δεν είναι ανοιχτό, οπότε το αρχείο δεν μπορεί να αποθηκευτεί εκεί. Άνοιξέ το ξανά ή χρησιμοποίησε το Αποθήκευση ως… για αντίγραφο εδώ.",
   "{name} changed on disk: reloaded.": "Το {name} άλλαξε στον δίσκο: φορτώθηκε ξανά.",
-  "shared with you: what you type goes to its owner, who saves it": "μοιρασμένο μαζί σου: ό,τι πληκτρολογείς πηγαίνει στον ιδιοκτήτη του, που το αποθηκεύει",
   "Save a copy on this computer, and go on editing that": "Αποθήκευση αντιγράφου σε αυτόν τον υπολογιστή και συνέχεια της επεξεργασίας εκεί",
   "Save under another name": "Αποθήκευση με άλλο όνομα",
   "Save as…": "Αποθήκευση ως…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "Απόρριψη των δικών μου, φόρτωση του αρχείου",
   "Keep mine, overwrite the file": "Διατήρηση των δικών μου, αντικατάσταση του αρχείου",
   "Close {name}": "Κλείσιμο {name}",
-  "Disconnected": "Αποσυνδέθηκε"
+  "Disconnected": "Αποσυνδέθηκε",
+  "You have control of the shared file.": "Έχετε τον έλεγχο του κοινόχρηστου αρχείου.",
+  "{name} has control of the shared file.": "Ο/Η {name} έχει τον έλεγχο του κοινόχρηστου αρχείου.",
+  "You have control of the shared file again.": "Έχετε ξανά τον έλεγχο του κοινόχρηστου αρχείου.",
+  "{name} has control of the shared file again.": "Ο/Η {name} έχει ξανά τον έλεγχο του κοινόχρηστου αρχείου.",
+  "{name} asks for control of the shared file.": "Ο/Η {name} ζητά τον έλεγχο του κοινόχρηστου αρχείου.",
+  "The owner kept control of the file.": "Ο κάτοχος κράτησε τον έλεγχο του αρχείου.",
+  "You have control: what you type goes to its owner, who saves it.": "Έχεις τον έλεγχο: ό,τι πληκτρολογείς πηγαίνει στον ιδιοκτήτη του, που το αποθηκεύει.",
+  "Shared with you to read.": "Μοιρασμένο μαζί σου για ανάγνωση."
 }

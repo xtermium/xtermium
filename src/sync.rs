@@ -530,7 +530,7 @@ impl Api {
 
 impl State {
     pub fn load() -> Self {
-        crate::config::read("sync", &[], |_| Ok(String::new()))
+        crate::config::read("sync")
             .ok()
             .and_then(|t| toml::from_str(&t).ok())
             .unwrap_or_default()

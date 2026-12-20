@@ -75,7 +75,7 @@ const GONE_TAB: &str = "That tab isn't shared with you any more.";
 /// everyone's selection drawn for the ring (`Msg::Selected`), 4 one person at a time driving a
 /// shared desktop (`Msg::Control`, `Msg::Ask`), 5 everyone's clicks drawn for the ring
 /// (`Msg::Click`), 6 the proof two computers of one account give each other and their pairing
-/// (`Msg::Proof`, `Msg::Pair`), 7 an editor tab's text shared to read (`Shape::File`). An older app reads
+/// (`Msg::Proof`, `Msg::Pair`), 7 an editor tab's text shared to read (`Shape::File`; changed by the guest with control, as a desktop is driven). An older app reads
 /// the Hello and ignores the byte, but drops the connection over a message it doesn't know, so
 /// those go only to an app that said 2 (`needs`).
 const WIRE: u8 = 7;
@@ -478,13 +478,14 @@ fn desktop_ok(ev: &rdp::Input) -> bool {
 }
 
 /// Whether viewer `from` may drive a shared tab with `hands`. Someone let in to watch (`watching`)
-/// drives nothing. A terminal takes everyone else's typing; a desktop's keys and pointer only the
-/// one viewer the owner gave control to (`Hosted::controller`), so two people never fight over one
-/// pointer. The owner's own input never comes this way.
+/// drives nothing. A terminal takes everyone else's typing; a desktop's keys and pointer, and an
+/// editor tab's text, only the one viewer the owner gave control to (`Hosted::controller`): two
+/// people never fight over one pointer, and nobody changes a file its owner will save unasked.
+/// The owner's own input never comes this way.
 fn may_drive(controller: Option<&str>, from: &str, hands: &Hands, watching: bool) -> bool {
     !watching
         && match hands {
-            Hands::Desktop(_) => controller == Some(from),
+            Hands::Desktop(_) | Hands::Doc(_) => controller == Some(from),
             _ => true,
         }
 }
@@ -1317,8 +1318,8 @@ impl Ring {
                 return Err("That person is in the ring to watch. Let them type first.".into());
             }
             let h = st.hosted.get_mut(&tab).ok_or("That tab isn't shared.")?;
-            if h.info.kind != Shape::Picture {
-                return Err("Only a shared desktop has control to give.".into());
+            if h.info.kind == Shape::Text {
+                return Err("A shared terminal has no control to give: everyone types.".into());
             }
             h.controller = (!user.is_empty()).then(|| user.to_string());
             st.wants.retain(|(t, u)| !(*t == tab && u == user));
@@ -1349,7 +1350,7 @@ impl Ring {
             if want && st.members.iter().any(|m| m.id == user && m.view_only) {
                 return;
             }
-            let Some(h) = st.hosted.get(&tab).filter(|h| h.info.kind == Shape::Picture) else { return };
+            let Some(h) = st.hosted.get(&tab).filter(|h| h.info.kind != Shape::Text) else { return };
             let holds = h.controller.as_deref() == Some(user);
             if want && !holds {
                 st.wants.insert((tab, user.to_string()));
@@ -2720,11 +2721,17 @@ pub async fn coop_remote_key(ring_tab: u32, key: term::Key) -> Res<()> {
 }
 
 /// A shared editor tab's text as you changed it: the owner's tab takes it whole, and everyone sees
-/// it. Refused while the owner has you watching, and past `MAX_COPY`.
+/// it. Refused until the owner gives you control of the tab (their app checks again, `may_drive`),
+/// and past `MAX_COPY`.
 #[tauri::command]
 pub async fn coop_remote_doc(ring_tab: u32, text: String) -> Res<()> {
-    if viewer()?.watching() {
-        return Err("The owner lets you read this tab, not change it.".into());
+    let ring = viewer()?;
+    let mine = {
+        let st = ring.st();
+        st.remote.get(&ring_tab).is_some_and(|r| r.controller == st.me.id)
+    };
+    if !mine {
+        return Err("The owner lets you read this tab. Ask for control to change it.".into());
     }
     if text.len() > MAX_COPY {
         return Err("This file is too long to edit from here: 512 KB at most.".into());
@@ -2852,7 +2859,7 @@ static OWN: Mutex<()> = Mutex::new(());
 
 impl Own {
     fn load() -> Self {
-        crate::config::read("reach", &[], |_| Ok(String::new())).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+        crate::config::read("reach").ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
     }
 
     /// Reads, changes and stores the file in one go.
@@ -3228,7 +3235,7 @@ impl Ring {
         }
         let free: Vec<u32> = {
             let st = self.st();
-            st.hosted.iter().filter(|(_, h)| h.info.kind == Shape::Picture && h.controller.is_none()).map(|(t, _)| *t).collect()
+            st.hosted.iter().filter(|(_, h)| h.info.kind != Shape::Text && h.controller.is_none()).map(|(t, _)| *t).collect()
         };
         for tab in free {
             let _ = self.control(tab, &first);
@@ -3736,8 +3743,8 @@ mod tests {
         }
     }
 
-    /// A shared terminal takes everyone's typing; a shared desktop only the one viewer the owner
-    /// gave control to, and nobody's until the owner gives it.
+    /// A shared terminal takes everyone's typing; a shared desktop or editor tab only the one
+    /// viewer the owner gave control to, and nobody's until the owner gives it.
     #[test]
     fn only_the_viewer_with_control_drives_a_desktop() {
         let click = || Hands::Desktop(serde_json::to_vec(&rdp::Input::Button { button: 0, down: true, x: 1, y: 1 }).unwrap());
@@ -3748,6 +3755,10 @@ mod tests {
         assert!(may_drive(None, "u1", &typing(), false));
         assert!(may_drive(Some("u2"), "u1", &typing(), false));
         assert!(may_drive(None, "u1", &Hands::Paste("x".into()), false));
+        // An editor tab's text is read until the owner gives control, as a desktop is watched.
+        let doc = || Hands::Doc("mine".into());
+        assert!(!may_drive(None, "u1", &doc(), false) && !may_drive(Some("u2"), "u1", &doc(), false));
+        assert!(may_drive(Some("u1"), "u1", &doc(), false) && !may_drive(Some("u1"), "u1", &doc(), true));
     }
 
     /// Someone let in to watch drives nothing: no typing, no paste, and no desktop even if control

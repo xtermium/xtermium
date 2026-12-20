@@ -15,26 +15,6 @@ fn lines(s: &str) -> String {
     s.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>().trim().to_string()
 }
 
-/// The command line a session of a tool that's no longer built in (`AGENTS_GONE`) used to run: the
-/// program, the flags its mode and model became, then its arguments, so it opens as before as a
-/// custom command.
-fn gone_command(tool: &str, args: &str, mode: &str, model: &str) -> String {
-    let mut v: Vec<&str> = vec![if tool == "cursor" { "agent" } else { tool }];
-    match (tool, mode) {
-        ("copilot", "edit") => v.extend(["--allow-tool", "write"]),
-        ("copilot", "auto") => v.push("--allow-all-tools"),
-        ("cursor", "ask") => v.extend(["--mode", "ask"]),
-        ("cursor", "auto") => v.push("--force"),
-        ("opencode", "auto") => v.push("--auto"),
-        _ => {}
-    }
-    if !model.is_empty() {
-        v.extend(["--model", model]);
-    }
-    v.push(args);
-    v.join(" ").trim().to_string()
-}
-
 /// A host name or address: no spaces anywhere.
 fn host(s: &str) -> String {
     s.chars().filter(|c| !c.is_control() && !c.is_whitespace()).collect()
@@ -157,10 +137,6 @@ impl Store {
                 }
                 Kind::Agent { tool, args, dir, mode, effort, model, mcp_off, skills_off, mcp_known, skills_known, env, resume, .. } => {
                     resume.clear(); // a saved session always starts a new conversation
-                    if crate::config::AGENTS_GONE.contains(&tool.as_str()) {
-                        *args = gone_command(tool, args, mode, model);
-                        *tool = "custom".into();
-                    }
                     if !crate::config::AGENTS.contains(&tool.as_str()) {
                         *tool = "custom".into();
                         mode.clear();

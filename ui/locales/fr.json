@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "Enregistrement impossible : {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} n'est pas ouvert, donc le fichier ne peut pas y être enregistré. Rouvre-le, ou utilise Enregistrer sous… pour une copie ici.",
   "{name} changed on disk: reloaded.": "{name} a changé sur le disque : rechargé.",
-  "shared with you: what you type goes to its owner, who saves it": "partagé avec toi : ce que tu tapes va à son propriétaire, qui l'enregistre",
   "Save a copy on this computer, and go on editing that": "Enregistrer une copie sur cet ordinateur et continuer à modifier celle-ci",
   "Save under another name": "Enregistrer sous un autre nom",
   "Save as…": "Enregistrer sous…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "Abandonner les miennes, charger le fichier",
   "Keep mine, overwrite the file": "Garder les miennes, écraser le fichier",
   "Close {name}": "Fermer {name}",
-  "Disconnected": "Déconnecté"
+  "Disconnected": "Déconnecté",
+  "You have control of the shared file.": "Vous avez la main sur le fichier partagé.",
+  "{name} has control of the shared file.": "{name} a la main sur le fichier partagé.",
+  "You have control of the shared file again.": "Vous avez de nouveau la main sur le fichier partagé.",
+  "{name} has control of the shared file again.": "{name} a de nouveau la main sur le fichier partagé.",
+  "{name} asks for control of the shared file.": "{name} demande la main sur le fichier partagé.",
+  "The owner kept control of the file.": "Le propriétaire a gardé la main sur le fichier.",
+  "You have control: what you type goes to its owner, who saves it.": "Tu as la main : ce que tu tapes va à son propriétaire, qui l'enregistre.",
+  "Shared with you to read.": "Partagé avec toi en lecture."
 }

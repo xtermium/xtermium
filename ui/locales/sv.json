@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "Kunde inte spara: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} är inte öppen, så filen kan inte sparas där. Öppna den igen eller använd Spara som… för en kopia här.",
   "{name} changed on disk: reloaded.": "{name} ändrades på disken: laddades om.",
-  "shared with you: what you type goes to its owner, who saves it": "delad med dig: det du skriver går till ägaren, som sparar det",
   "Save a copy on this computer, and go on editing that": "Spara en kopia på den här datorn och fortsätt redigera den",
   "Save under another name": "Spara under ett annat namn",
   "Save as…": "Spara som…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "Släng mina, läs in filen",
   "Keep mine, overwrite the file": "Behåll mina, skriv över filen",
   "Close {name}": "Stäng {name}",
-  "Disconnected": "Frånkopplad"
+  "Disconnected": "Frånkopplad",
+  "You have control of the shared file.": "Du har kontrollen över den delade filen.",
+  "{name} has control of the shared file.": "{name} har kontrollen över den delade filen.",
+  "You have control of the shared file again.": "Du har kontrollen över den delade filen igen.",
+  "{name} has control of the shared file again.": "{name} har kontrollen över den delade filen igen.",
+  "{name} asks for control of the shared file.": "{name} ber om kontroll över den delade filen.",
+  "The owner kept control of the file.": "Ägaren behöll kontrollen över filen.",
+  "You have control: what you type goes to its owner, who saves it.": "Du har kontrollen: det du skriver går till ägaren, som sparar det.",
+  "Shared with you to read.": "Delad med dig för läsning."
 }

@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "无法保存:{why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} 未打开,因此无法保存到那里。请重新打开,或使用 另存为… 在此保存副本。",
   "{name} changed on disk: reloaded.": "{name} 在磁盘上已更改:已重新加载。",
-  "shared with you: what you type goes to its owner, who saves it": "与你共享:你输入的内容会发给所有者,由其保存",
   "Save a copy on this computer, and go on editing that": "在这台电脑上保存副本,并继续编辑该副本",
   "Save under another name": "另存为其他名称",
   "Save as…": "另存为…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "放弃我的更改，加载文件",
   "Keep mine, overwrite the file": "保留我的更改，覆盖文件",
   "Close {name}": "关闭 {name}",
-  "Disconnected": "已断开连接"
+  "Disconnected": "已断开连接",
+  "You have control of the shared file.": "你拥有共享文件的控制权。",
+  "{name} has control of the shared file.": "{name} 拥有共享文件的控制权。",
+  "You have control of the shared file again.": "你重新拥有了共享文件的控制权。",
+  "{name} has control of the shared file again.": "{name} 重新拥有了共享文件的控制权。",
+  "{name} asks for control of the shared file.": "{name} 请求共享文件的控制权。",
+  "The owner kept control of the file.": "所有者保留了文件的控制权。",
+  "You have control: what you type goes to its owner, who saves it.": "你拥有控制权:你输入的内容会发给所有者,由其保存。",
+  "Shared with you to read.": "已与你共享,供阅读。"
 }

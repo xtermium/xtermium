@@ -10,7 +10,7 @@
   import { _ } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
-  import { app, toast } from "./state.svelte";
+  import { app, failed, fileTabs, toast } from "./state.svelte";
 
   type Eol = "lf" | "crlf";
   type Encoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be";
@@ -41,7 +41,8 @@
     needs?: string;
     /** Open the session the file is on. */
     onhost?: () => void;
-    /** Someone else's editor tab, shared in a Terminal Co-op ring (its number there): its text, to read. */
+    /** Someone else's editor tab, shared in a Terminal Co-op ring (its number there): its text, to
+     *  read, and to change once its owner gives you control. */
     remote?: number;
     /** The number the tab took, as other tabs have one: what a ring shares it by. */
     onid: (id: number) => void;
@@ -242,7 +243,7 @@
       e.preventDefault();
       e.stopPropagation();
       if (!remote) void save();
-    } else if (e.key === "Tab" && !mod && !e.altKey && !e.shiftKey && field) {
+    } else if (e.key === "Tab" && !mod && !e.altKey && !e.shiftKey && field && !field.readOnly) {
       // A tab is typed, not a step to the next control: this is where the keyboard lives.
       e.preventDefault();
       field.setRangeText("\t", field.selectionStart, field.selectionEnd, "end");
@@ -254,6 +255,24 @@
 
   /** The tab's number here (`text_tab`), once it has one. */
   let id = $state(0);
+
+  // A shared editor tab is read by the ring. One guest at a time may change it, once the owner
+  // gives them control (src/coop.rs `may_drive`), as with a shared desktop: the owner is the one
+  // who saves it. A guest asks; the owner gives, declines or takes it back any time.
+  /** The tab's number in the ring, if it is in one. */
+  const ringTab = $derived(remote || (app.coop.shared.includes(id) ? id : 0));
+  /** The guest who may change the text, "" for the owner alone. */
+  const controller = $derived(ringTab ? (app.coop.control.find((c) => c.tab === ringTab)?.user_id ?? "") : "");
+  const me = $derived(app.coop.ring?.members.find((m) => m.you)?.id ?? "");
+  /** The owner let you in to watch: there is no control to ask for. */
+  const watching = $derived(!!app.coop.ring?.members.find((m) => m.you)?.view_only);
+  const nameOf = (user: string) => app.coop.ring?.members.find((m) => m.id === user)?.name ?? _("Someone");
+  /** The asks for this tab: the owner sees every guest's, a guest their own. */
+  const asks = $derived(ringTab ? app.coop.wants.filter((w) => w.tab === ringTab) : []);
+  const mine = $derived(!!remote && !!me && controller === me);
+  const ask = (want: boolean) => invoke("coop_ask_control", { ringTab: remote, want }).catch(failed);
+  const give = (user: string) => invoke("coop_control", { tab: id, user }).catch(failed);
+  const decline = (user: string) => invoke("coop_decline_control", { tab: id, user }).catch(failed);
   // What the tab holds is told to the backend a moment after it stops changing, while a ring it is
   // shared with shows it (and once as sharing starts): else megabytes would cross for nobody.
   let telling: ReturnType<typeof setTimeout>;
@@ -321,12 +340,14 @@
     invoke<number>("text_tab", { title: session.name || path.split(/[\\/]/).pop() || "" }).then((n) => {
       if (gone2) return void invoke("text_tab_close", { id: n });
       id = n;
+      fileTabs.add(n);
       onid(n);
       void invoke("text_tab_set", { id, text });
     });
   });
   onDestroy(() => {
     gone2 = true;
+    fileTabs.delete(id);
     clearInterval(timer);
     clearTimeout(telling);
     clearTimeout(retry);
@@ -341,7 +362,19 @@
   {#if remote}
     <div class="bar">
       <span class="path grow"><span class="where">{where}</span>{session.name}</span>
-      <span class="weak">{_("shared with you: what you type goes to its owner, who saves it")}</span>
+      <span class="weak" role="status">
+        {#if mine}{_("You have control: what you type goes to its owner, who saves it.")}
+        {:else if controller}{_("{name} has control.", { name: nameOf(controller) })}
+        {:else}{_("Shared with you to read.")}{/if}
+      </span>
+      {#if mine}
+        <button class="flat" onclick={() => ask(false)}>{_("Give control back")}</button>
+      {:else if asks.some((a) => a.user_id === me)}
+        <span class="weak">{_("Asked…")}</span>
+        <button class="flat" onclick={() => ask(false)}>{_("Cancel")}</button>
+      {:else if !watching}
+        <button class="flat" onclick={() => ask(true)}>{_("Ask for control")}</button>
+      {/if}
     </div>
   {:else}
   <div class="bar">
@@ -359,6 +392,21 @@
       <span class="weak" title={_("The file's encoding, kept as it is")}>{ENCODINGS[encoding]}</span>
     {/if}
   </div>
+  {/if}
+  <!-- The owner's side: who may change the shared text, and who asks to. -->
+  {#if !remote && ringTab && (controller || asks.length)}
+    <div class="note" role="status">
+      <Icon name="group" />
+      {#if controller}
+        <span>{_("{name} has control.", { name: nameOf(controller) })}</span>
+        <button class="flat" onclick={() => give("")}>{_("Take control")}</button>
+      {/if}
+      {#each asks as a (a.user_id)}
+        <span>{_("{name} asks for control.", { name: nameOf(a.user_id) })}</span>
+        <button class="flat" onclick={() => give(a.user_id)}>{_("Give control")}</button>
+        <button class="flat" onclick={() => decline(a.user_id)}>{_("Not now")}</button>
+      {/each}
+    </div>
   {/if}
   {#if conflict}
     <div class="note" role="alert">
@@ -386,6 +434,7 @@
       bind:value={text}
       tabindex="0"
       aria-label={_("The file's text")}
+      readonly={!!remote && !mine}
       oninput={() => remote && sendDoc()}
       spellcheck="false"
       autocomplete="off"

@@ -15,9 +15,7 @@ pub enum Theme {
 pub enum Effect {
     /// Opaque window.
     None,
-    /// See-through, no blur (works wherever the compositor supports transparency). Older versions'
-    /// blurred backdrops load as this, so a saved one keeps the window see-through.
-    #[serde(alias = "Acrylic", alias = "Mica", alias = "Vibrancy")]
+    /// See-through, no blur (works wherever the compositor supports transparency).
     Transparent,
 }
 
@@ -71,8 +69,7 @@ pub struct Settings {
     pub ui_scale: f32,
     pub effect: Effect,
     /// How solid the window is when the effect is on, the same everywhere: sidebar, bars and
-    /// terminals. Older versions' window opacity loads as this; their terminal opacity is dropped.
-    #[serde(alias = "window_opacity")]
+    /// terminals.
     pub opacity: f32,
     /// Colour scheme name; "Auto" (xtermium's) or "<family> Auto" follows the light/dark theme
     /// (`PAIRS`).
@@ -276,10 +273,8 @@ pub struct Settings {
     /// Hex SHA-256 of the custom.css the user kept; a different one asks again (support.rs `custom_css`).
     pub custom_css: String,
     /// The outline on terminals broadcast types into: a style from `OUTLINES` and its colour,
-    /// `#rrggbb` or "" for the accent (once `multi_outline`, from when broadcast was called multi-exec).
-    #[serde(alias = "multi_outline")]
+    /// `#rrggbb` or "" for the accent.
     pub broadcast_outline: String,
-    #[serde(alias = "multi_outline_color")]
     pub broadcast_outline_color: String,
     /// The focused pane's ring glides to the next pane when the focus moves; false: it jumps.
     pub focus_animated: bool,
@@ -609,7 +604,7 @@ impl Default for Settings {
 impl Settings {
     /// Stored encrypted in `settings.xtm`; unreadable or missing settings fall back to defaults.
     pub fn load() -> Self {
-        let text = crate::config::read("settings", &["settings.toml"], |t| Ok(t.concat()));
+        let text = crate::config::read("settings");
         text.ok().and_then(|s| Self::parse(&s)).unwrap_or_default()
     }
 
@@ -877,17 +872,11 @@ mod tests {
         assert!(!Settings::parse("sidebar_collapsed = false").unwrap().guide);
     }
 
-    /// Files saved by older versions keep their window see-through, at their window opacity, raised
-    /// to the lowest one that's still readable.
+    /// A saved opacity below the lowest readable one is raised to it.
     #[test]
-    fn older_effects_and_opacities_load() {
-        for effect in ["Acrylic", "Mica", "Vibrancy", "Transparent"] {
-            for (saved, loaded) in [(0.9, 0.9), (0.6, 0.8)] {
-                let text = format!("effect = \"{effect}\"\nwindow_opacity = {saved}\nterminal_opacity = 0.4\n");
-                let s = Settings::parse(&text).unwrap();
-                assert_eq!(s.effect, Effect::Transparent);
-                assert_eq!(s.opacity, loaded);
-            }
+    fn a_low_opacity_is_raised() {
+        for (saved, loaded) in [(0.9, 0.9), (0.6, 0.8)] {
+            assert_eq!(Settings::parse(&format!("opacity = {saved}\n")).unwrap().opacity, loaded);
         }
     }
 }

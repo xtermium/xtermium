@@ -259,8 +259,11 @@ Still to see:
 - Closing a window with unsaved editor tabs: seen asking, and Save all and close writing the file
   and closing (the only window, so xtermium quit). Not seen: the tray's Exit, several windows,
   Close without saving, a save that fails, an unsaved tab refused a move to another window.
-- A ring's guest typing into a shared editor tab (the owner's tab takes the text whole, the last
-  to write wins): never run in a ring.
+- A shared editor tab is read by the ring until the owner gives one guest control, as with a
+  shared desktop (`may_drive`; the guest's own app refuses to send before that too). Unit-tested
+  rule; seen in the app with a faked ring event: the owner's bar with the ask, Give control and
+  Not now, then "has control" and Take control. Never run in a ring: the guest's read-only
+  text and its Ask for control button, the text arriving at the owner's tab.
 - Known gaps: a server's file is limited to 1 MB and isn't reopened with the tabs unless it is a
   saved File session; two people typing in a shared editor tab at once overwrite each other; no
   undo across a reload; no line numbers or syntax colours.
@@ -282,11 +285,12 @@ Fixes from a review of the newest code; what was seen and what wasn't.
   a pipe or a device refused by the editor; a download's name keeping `:` and `\`; `~` in a
   log's path; two sessions whose names differ by case on a Mac; Enter committing an input
   method's text in a terminal without running the line.
-- Reported, not changed (the owner's call): a ring's guest can still type into a shared editor
-  tab, and what they typed is saved by the owner's Ctrl+S; settings and open tabs are written
-  on the main thread; a shared editor tab resends its whole text on each change; code that
-  reads data of older builds (plain files, the OS config folder, per-workspace logins, retired
-  agent tools, old setting names) is still there.
+- Reported, not changed (the owner's call): settings and open tabs are written on the main
+  thread; a shared editor tab resends its whole text on each change.
+- Removed after it (the owner's call, 2026-12-20): the code that read data of builds before
+  0.11 (plain files, the OS config folder, passwords in the OS keychain, logins, tunnels,
+  snippets and layouts kept per workspace, retired agent tools, old setting names). Not run
+  against such data: it is no longer read.
 
 ## Logging and screenshots
 

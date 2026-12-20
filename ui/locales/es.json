@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "No se pudo guardar: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} no está abierto, así que el archivo no se puede guardar allí. Ábrelo de nuevo o usa Guardar como… para una copia aquí.",
   "{name} changed on disk: reloaded.": "{name} cambió en el disco: recargado.",
-  "shared with you: what you type goes to its owner, who saves it": "compartido contigo: lo que escribes va a su propietario, que lo guarda",
   "Save a copy on this computer, and go on editing that": "Guardar una copia en este equipo y seguir editando esa",
   "Save under another name": "Guardar con otro nombre",
   "Save as…": "Guardar como…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "Descartar lo mío y cargar el archivo",
   "Keep mine, overwrite the file": "Conservar lo mío y sobrescribir el archivo",
   "Close {name}": "Cerrar {name}",
-  "Disconnected": "Desconectado"
+  "Disconnected": "Desconectado",
+  "You have control of the shared file.": "Tienes el control del archivo compartido.",
+  "{name} has control of the shared file.": "{name} tiene el control del archivo compartido.",
+  "You have control of the shared file again.": "Vuelves a tener el control del archivo compartido.",
+  "{name} has control of the shared file again.": "{name} vuelve a tener el control del archivo compartido.",
+  "{name} asks for control of the shared file.": "{name} pide el control del archivo compartido.",
+  "The owner kept control of the file.": "El propietario mantuvo el control del archivo.",
+  "You have control: what you type goes to its owner, who saves it.": "Tienes el control: lo que escribes va a su propietario, que lo guarda.",
+  "Shared with you to read.": "Compartido contigo para leer."
 }
