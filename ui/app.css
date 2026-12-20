@@ -136,6 +136,8 @@
   --k-kvm: #8fa3b8;
   --k-agent: #ec6a6a;
   --k-coop: #c9b48a;
+  /* a file: paper */
+  --k-file: #d8d2bc;
   --fwd: var(--k-ssh);
   --back: var(--k-shell);
   --broadcast: var(--gold);
@@ -215,6 +217,7 @@
   --k-kvm: #4f6378;
   --k-agent: #b8443a;
   --k-coop: #7a5f52;
+  --k-file: #6f6a55;
   --mark: #141414;
 }
 /* See-through (api.ts `seeThrough` sets the flag), the fills a pointer or a picked item lays on a
@@ -797,6 +800,11 @@ h3 {
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
+}
+
+/* where two scroll bars meet: the engine paints it white */
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {

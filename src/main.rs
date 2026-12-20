@@ -36,6 +36,7 @@ mod sshkeys;
 mod support;
 mod sync;
 mod telnet;
+mod textfile;
 mod term;
 mod tray;
 mod updater;
@@ -73,6 +74,11 @@ pub struct App {
     dark: AtomicBool,
     tabs: Mutex<HashMap<u32, Tab>>,
     pub next_id: AtomicU32,
+    /// Editor tabs (TextFile.svelte), by the number each took: what a Co-op ring shows of one.
+    pub texts: Mutex<HashMap<u32, coop::TextTab>>,
+    /// How a tab's file panel reaches files when that was switched in the panel (`files_use`):
+    /// "sftp" or "smb", for as long as the tab is open.
+    pub files_how: Mutex<HashMap<u32, &'static str>>,
     /// The tabs broadcast types into, by window (wins.rs): the ones ticked in its tab strip, empty
     /// while it's off there.
     broadcast: Mutex<HashMap<String, HashSet<u32>>>,
@@ -1505,6 +1511,93 @@ async fn pick_path(window: tauri::Window, dirs: bool, start: String) -> Option<S
     picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
 }
 
+/// The system's picker for several files at once (an upload); none if cancelled.
+#[tauri::command]
+async fn pick_files(window: tauri::Window) -> Vec<String> {
+    let picked = file_dialog(&window).blocking_pick_files().unwrap_or_default();
+    picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.display().to_string()).collect()
+}
+
+/// The system's Save dialog, starting at `start` (a file's path, or ""); None if cancelled.
+#[tauri::command]
+async fn pick_save(window: tauri::Window, start: String) -> Option<String> {
+    let mut d = file_dialog(&window);
+    let at = std::path::Path::new(&start);
+    if let Some(dir) = at.parent().filter(|p| p.is_dir()) {
+        d = d.set_directory(dir);
+    }
+    if let Some(name) = at.file_name().and_then(|n| n.to_str()) {
+        d = d.set_file_name(name);
+    }
+    d.blocking_save_file().and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
+}
+
+/// An editor tab opened: its number, as other tabs have one, so it can be shared with a ring.
+#[tauri::command]
+fn text_tab(app: State<App>, title: String) -> u32 {
+    let id = app.next_id.fetch_add(1, Relaxed);
+    app.texts.lock().unwrap().insert(id, coop::TextTab { title, ..Default::default() });
+    id
+}
+
+/// What an editor tab holds now: kept for the ring, and sent to it while the tab is shared.
+#[tauri::command]
+fn text_tab_set(app: State<App>, id: u32, text: String) {
+    if let Some(t) = app.texts.lock().unwrap().get_mut(&id) {
+        t.text = text;
+        if let Some(sink) = &t.sink {
+            let _ = sink.send(t.frame());
+        }
+    }
+}
+
+/// An editor tab closed: dropping its sink ends its share.
+#[tauri::command]
+fn text_tab_close(app: State<App>, id: u32) {
+    app.texts.lock().unwrap().remove(&id);
+}
+
+/// The files of the tab an editor tab's file is on (`tab`): its file panel's connection, SFTP or SMB.
+fn text_on(app: &App, handle: AppHandle, tab: u32) -> Res<files::Browser> {
+    files_browser(app, handle, tab).map_err(|_| "The tab this file was opened from is closed. Save as… keeps a copy on this computer.".to_string())?.ok_or_else(|| "Open that tab's file panel and sign in to its files first.".to_string())
+}
+
+/// An editor tab's file, as text (textfile.rs): on this computer, or with `tab` on the server
+/// that tab's file panel is connected to. "not found" when a file here isn't there.
+#[tauri::command]
+async fn text_open(app: State<'_, App>, handle: AppHandle, path: String, tab: Option<u32>) -> Res<textfile::Opened> {
+    match tab {
+        Some(tab) => {
+            let (bytes, secs) = text_on(&app, handle, tab)?.bytes(&path).await?;
+            textfile::read(&bytes, secs * 1000)
+        }
+        None => tauri::async_runtime::spawn_blocking(move || textfile::open(&path)).await.map_err(|e| e.to_string())?,
+    }
+}
+
+/// Writes an editor tab's text back; gives the file's new stamp.
+#[tauri::command]
+async fn text_save(app: State<'_, App>, handle: AppHandle, path: String, text: String, eol: textfile::Eol, encoding: textfile::Encoding, tab: Option<u32>) -> Res<u64> {
+    match tab {
+        Some(tab) => {
+            let files = text_on(&app, handle, tab)?;
+            files.set_bytes(&path, &textfile::bytes(&text, eol, encoding)).await?;
+            Ok(files.changed(&path).await?.unwrap_or(0) * 1000)
+        }
+        None => tauri::async_runtime::spawn_blocking(move || textfile::save(&path, &text, eol, encoding)).await.map_err(|e| e.to_string())?,
+    }
+}
+
+/// When an editor tab's file last changed; None when it's gone. A server that can't be asked
+/// (the tab closed, the connection lost) is an error, not a file gone.
+#[tauri::command]
+async fn text_stamp(app: State<'_, App>, handle: AppHandle, path: String, tab: Option<u32>) -> Res<Option<u64>> {
+    match tab {
+        Some(tab) => Ok(text_on(&app, handle, tab)?.changed(&path).await?.map(|s| s * 1000)),
+        None => Ok(textfile::stamp(&path)),
+    }
+}
+
 /// Where terminal logs go (Settings > Terminal > Logging).
 #[tauri::command]
 fn logs_folder() -> String {
@@ -1940,10 +2033,81 @@ fn files_open(app: State<App>, handle: AppHandle, id: u32) -> Res<bool> {
     Ok(b.is_some())
 }
 
+const FILES_OFF: &str = "File transfer is off for this session: its settings turn it back on.";
+
+/// How tab `id`'s file panel reaches files: "sftp", "smb" or "off". The session says (its
+/// settings, else its kind's own way); the panel's switch goes over that for the open tab, but
+/// never over "off".
+fn how(app: &App, id: u32, session: &Session) -> &'static str {
+    match session.files_how() {
+        "off" => "off",
+        own => app.files_how.lock().unwrap().get(&id).copied().unwrap_or(own),
+    }
+}
+
+/// How a tab's file panel reaches files, for the panel.
+#[tauri::command]
+fn files_how(app: State<App>, id: u32) -> Res<&'static str> {
+    match app.tabs.lock().unwrap().get(&id) {
+        Some(Tab::Term(t)) => Ok(how(&app, id, &t.session)),
+        Some(Tab::Rdp(t)) => Ok(how(&app, id, &t.session)),
+        Some(Tab::Vnc(t)) => Ok(how(&app, id, &t.session)),
+        None => Err("no such tab".into()),
+    }
+}
+
+/// The panel switched how a tab's files travel (SFTP or SMB), for as long as the tab is open: what
+/// was open the other way is let go, and the panel signs in again.
+#[tauri::command]
+fn files_use(app: State<App>, id: u32, method: String) -> Res<()> {
+    let method = match method.as_str() {
+        "sftp" => "sftp",
+        "smb" => "smb",
+        _ => return Err("SFTP or SMB".into()),
+    };
+    let mut tabs = app.tabs.lock().unwrap();
+    let (session, files) = match tabs.get_mut(&id) {
+        Some(Tab::Term(t)) if t.is_ssh() => (&t.session, &mut t.files),
+        Some(Tab::Rdp(t)) => (&t.session, &mut t.files),
+        _ => return Err("Only SSH and RDP tabs can switch.".into()),
+    };
+    if session.files_how() == "off" {
+        return Err(FILES_OFF.into());
+    }
+    app.files_how.lock().unwrap().insert(id, method);
+    *files = None;
+    Ok(())
+}
+
+/// Opens an RDP tab's files over SFTP: an SSH connection of the panel's own to the desktop's host,
+/// as `user` (the usual host key and password questions follow).
+#[tauri::command]
+fn sftp_connect(app: State<App>, handle: AppHandle, id: u32, user: String) -> Res<()> {
+    let mut tabs = app.tabs.lock().unwrap();
+    let Some(Tab::Rdp(t)) = tabs.get_mut(&id) else { return Err("no such RDP tab".into()) };
+    if how(&app, id, &t.session) != "sftp" {
+        return Err(FILES_OFF.into());
+    }
+    let target = config::Endpoint { host: t.host(), port: 22, user: clean::text(&user), ..Default::default() };
+    t.files = Some(files::Browser::sftp_alone(target, t.gateway.clone(), app.prompter.clone(), handle, id));
+    Ok(())
+}
+
 /// A tab's files, opened if they can be without asking (the panel and automation's file tools).
 pub(crate) fn files_browser(app: &App, handle: AppHandle, id: u32) -> Res<Option<files::Browser>> {
     let mut tabs = app.tabs.lock().unwrap();
+    let off = match tabs.get(&id) {
+        Some(Tab::Term(t)) => how(app, id, &t.session) == "off",
+        Some(Tab::Rdp(t)) => how(app, id, &t.session) == "off",
+        Some(Tab::Vnc(t)) => how(app, id, &t.session) == "off",
+        None => false,
+    };
+    if off {
+        return Err(FILES_OFF.into());
+    }
     let b = match tabs.get_mut(&id) {
+        // Over SMB the panel signs in first (`smb_connect`), as an RDP tab's does.
+        Some(Tab::Term(t)) if t.is_ssh() && how(app, id, &t.session) == "smb" => t.files.as_ref(),
         Some(Tab::Term(t)) if t.is_ssh() => {
             if t.files.is_none() || !t.alive() {
                 t.files = Some(files::Browser::sftp(t.tx(), handle, id));
@@ -1965,13 +2129,25 @@ pub(crate) fn files_browser(app: &App, handle: AppHandle, id: u32) -> Res<Option
     Ok(b.cloned())
 }
 
-/// Connects an RDP tab's file panel to the host's shares, as `user` or (None) as the RDP login.
+/// Connects a tab's file panel to its host's shares over SMB: an RDP tab's as `user` or (None) as
+/// the RDP login; an SSH tab's as `user`.
 #[tauri::command]
 fn smb_connect(app: State<App>, handle: AppHandle, id: u32, user: Option<String>, password: String) -> Res<()> {
     let mut tabs = app.tabs.lock().unwrap();
-    let Some(Tab::Rdp(t)) = tabs.get_mut(&id) else { return Err("no such RDP tab".into()) };
-    if matches!(t.session.kind, Kind::Rdp { no_shares: true, .. }) {
-        return Err("Shared folders are off for this session.".into());
+    if let Some(Tab::Term(t)) = tabs.get_mut(&id) {
+        let Kind::Ssh(ssh) = &t.session.kind else { return Err("Files need an SSH, RDP or VNC tab.".into()) };
+        if how(&app, id, &t.session) != "smb" {
+            return Err(FILES_OFF.into());
+        }
+        let (host, user) = (ssh.target.host.clone(), user.ok_or("Enter the account to open the shared folders as.")?);
+        // ponytail: straight to the host's port 445, not through the session's jump host.
+        let smb = async move { files::Smb::connect(&host, &user, &password, None).await.map(|s| files::Fs::Smb(Box::new(s))) };
+        t.files = Some(files::Browser::new(smb, handle, id));
+        return Ok(());
+    }
+    let Some(Tab::Rdp(t)) = tabs.get_mut(&id) else { return Err("no such tab".into()) };
+    if how(&app, id, &t.session) != "smb" {
+        return Err(FILES_OFF.into());
     }
     let (user, password) = match user {
         Some(u) => (u, password),
@@ -2145,6 +2321,8 @@ fn main() {
         dark: AtomicBool::new(true),
         tabs: Mutex::new(HashMap::new()),
         next_id: AtomicU32::new(1),
+        texts: Mutex::new(HashMap::new()),
+        files_how: Mutex::new(HashMap::new()),
         broadcast: Mutex::default(),
         open_tabs: Mutex::default(),
         tunnels: Mutex::new(HashMap::new()),
@@ -2260,6 +2438,14 @@ fn main() {
             open_logs,
             complete_path,
             pick_path,
+            pick_save,
+            pick_files,
+            text_open,
+            text_tab,
+            text_tab_set,
+            text_tab_close,
+            text_save,
+            text_stamp,
             agent_mcp_servers,
             agent_skills,
             agent_unseen,
@@ -2348,6 +2534,9 @@ fn main() {
             automation_opened,
             automation_status,
             files_open,
+            files_how,
+            files_use,
+            sftp_connect,
             smb_connect,
             files,
             files_clash,

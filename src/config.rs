@@ -340,6 +340,10 @@ pub struct Session {
     /// Only the person sets it: no tool takes it or shows it.
     #[serde(default, skip_serializing_if = "AgentRule::is_default")]
     pub agent_rule: AgentRule,
+    /// How its file panel reaches files: "" its kind's own way (SFTP for SSH and VNC, shared
+    /// folders over SMB for RDP), "sftp", "smb", or "off" for no file transfer at all (`files_how`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub files: String,
     /// When it was made or last changed, in milliseconds since 1970 (`Store::stamp`); 0 = unknown,
     /// left out of the file so a store from before stamps reads the same on every computer.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -347,6 +351,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// How its file panel reaches files when nothing was switched in the panel: what `files`
+    /// says, else its kind's own way. An RDP session from before `files` says off with `no_shares`.
+    pub fn files_how(&self) -> &'static str {
+        match (self.files.as_str(), &self.kind) {
+            ("off", _) | (_, Kind::Rdp { no_shares: true, .. }) => "off",
+            ("sftp", _) => "sftp",
+            ("smb", _) => "smb",
+            (_, Kind::Rdp { .. }) => "smb",
+            _ => "sftp",
+        }
+    }
+
     pub fn new(name: impl Into<String>, folder: impl Into<String>, kind: Kind) -> Self {
         Self {
             id: String::new(),
@@ -359,6 +375,7 @@ impl Session {
             still: false,
             notes: String::new(),
             agent_rule: AgentRule::Default,
+            files: String::new(),
             modified: 0,
         }
     }
@@ -545,6 +562,16 @@ pub enum Kind {
         /// (`Store::resolve`); never stored with the session.
         #[serde(skip)]
         prompt: String,
+    },
+    /// A text file of this computer, edited in a tab (textfile.rs, ui/lib/TextFile.svelte). An
+    /// empty path, or one that's gone, asks for the file and keeps the answer.
+    File {
+        #[serde(default)]
+        path: String,
+        /// The id of the saved session whose server holds the file, reached over that session's
+        /// open tab (SFTP or SMB, as its file panel goes); "": a file of this computer.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        session: String,
     },
     Vnc {
         host: String,

@@ -238,6 +238,7 @@ fn line(s: &Session) -> Option<String> {
         | Kind::Winrm { .. }
         | Kind::Vnc { .. }
         | Kind::Kvm { .. }
+        | Kind::File { .. }
         | Kind::Agent { .. } => return None,
     };
     let name = clean(&s.name).replace(['=', '[', ']'], "_");

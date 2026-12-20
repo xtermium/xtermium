@@ -61,14 +61,17 @@ export type Kind =
   | { type: "agent"; tool: string; args: string; dir: Portable; mode: string; effort: string; model: string; mcp_off: string[]; skills_off: string[]; mcp_known?: string[]; skills_known?: string[]; env: string; resume?: string }
   /** A tab someone in your Terminal Co-op ring shares with you (App.svelte `openRemote`): `tab` is its
    *  number at the owner, `picture` a remote desktop rather than a terminal. Never stored or saved. */
-  | { type: "coop"; tab: number; picture: boolean; owner: string };
+  | { type: "coop"; tab: number; picture: boolean; /** An editor tab's text, to read (TextFile.svelte). */ file?: boolean; owner: string }
+  /** A text file edited in a tab (TextFile.svelte): of this computer ("": the tab asks for it), or
+   *  with `on` (a tab's only, never stored) a file on the server that tab's file panel is open on. */
+  | { type: "file"; path: string; on?: number; /** The saved session whose server holds the file, by id; none: this computer. */ session?: string };
 export type KindName = Kind["type"];
 /** Shown as a picture (Rdp.svelte), not a terminal. */
 export const isDesktop = (k: Kind) => k.type === "rdp" || k.type === "vnc";
 /** Terminal sessions: they get the terminal look and settings. */
 export const broadcasts = (k: Kind) => ["ssh", "shell", "serial", "telnet", "winrm", "agent"].includes(k.type);
 /** Sessions broadcast reaches: terminals, remote desktops and BMC consoles (src/broadcast.rs `joins`). */
-export const joinsBroadcast = (k: Kind) => k.type !== "browser" && k.type !== "coop";
+export const joinsBroadcast = (k: Kind) => k.type !== "browser" && k.type !== "coop" && k.type !== "file";
 /** BMC console vendors (src/config.rs `KVM_VENDORS`) and their names. */
 export const KVM_VENDORS: [string, string][] = [
   ["supermicro", "Supermicro"],
@@ -97,7 +100,7 @@ export const MCP_TOOLS = ["claude", "codex"];
 /** The agent tools whose sessions can turn skills off (src/agent_mcp.rs `SKILL_TOOLS`). */
 export const SKILL_TOOLS = ["claude", "codex", "omp"];
 /** `color`: `#rrggbb` or "" (folder's, else the kind's). `icon`: a built-in icon name, a `data:` image, or "". */
-export type Session = { /** Its own id (src/config.rs `Store::ids`): the same through a rename or a move. */ id: string; name: string; folder: string; kind: Kind; style: Style; color: string; icon: string; /** A built-in icon doesn't move on hover. */ still?: boolean; notes: string; /** What assistants and scripts may do with it (AGENT_RULES); none: Settings › MCP says. */ agent_rule?: AgentRule; /** When it was made or last changed, in ms since 1970 (the backend stamps it on save). */ modified?: number };
+export type Session = { /** Its own id (src/config.rs `Store::ids`): the same through a rename or a move. */ id: string; name: string; folder: string; kind: Kind; style: Style; color: string; icon: string; /** A built-in icon doesn't move on hover. */ still?: boolean; notes: string; /** What assistants and scripts may do with it (AGENT_RULES); none: Settings › MCP says. */ agent_rule?: AgentRule; /** How its file panel reaches files: none its kind's own way (SFTP for SSH and VNC, SMB for RDP), or no file transfer at all. */ files?: "" | "sftp" | "smb" | "off"; /** When it was made or last changed, in ms since 1970 (the backend stamps it on save). */ modified?: number };
 /** What AI assistants and scripts may do (src/config.rs `AgentRule`); "" on a session: the default in Settings › MCP. */
 export type AgentRule = "" | "read" | "ask" | "allow";
 export const AGENT_RULES: [AgentRule, string][] = [["allow", N_("Allow")], ["ask", N_("Ask first")], ["read", N_("Read only")]];
@@ -534,6 +537,8 @@ export function host(k: Kind): string {
       return (k.tool === "custom" ? k.args : `${k.tool} ${k.args}`).trim();
     case "coop":
       return `co-op ${k.owner}`;
+    case "file":
+      return k.path;
   }
 }
 
@@ -549,6 +554,7 @@ export const KIND_ICON: Record<KindName, string> = {
   kvm: "tv",
   agent: "bot",
   coop: "group",
+  file: "file",
 };
 
 /** Cable colour per connection type (app.css). */
@@ -564,6 +570,7 @@ export const KIND_COLOR: Record<KindName, string> = {
   kvm: "var(--k-kvm)",
   agent: "var(--k-agent)",
   coop: "var(--k-coop)",
+  file: "var(--k-file)",
 };
 
 export const newEndpoint = (): Endpoint => ({ host: "", port: 22, user: "", key: "" });
@@ -601,6 +608,8 @@ export function newKind(t: KindName): Kind {
       return { type: "agent", tool: "claude", args: "", dir: "", mode: "", effort: "", model: "", mcp_off: [], skills_off: [], env: "" };
     case "coop":
       return { type: "coop", tab: 0, picture: false, owner: "" };
+    case "file":
+      return { type: "file", path: "" };
   }
 }
 
@@ -724,8 +733,10 @@ export type CoopRing = { id: string; passcode: string | null; passcode_until: nu
  *  `ringTab`). "text": a terminal of `cols` × `rows` cells, shown with Terminal.svelte's decoder; "picture":
  *  Rdp.svelte's messages (`w` × `h` pixels; 0 until the picture's own size message arrives), and for a
  *  website the message COOP_MSG_JPEG: `[6]` then a JPEG of the whole page, to draw scaled to fit. */
-export type CoopRemote = { id: number; title: string; kind: "text" | "picture"; cols: number; rows: number; w: number; h: number; owner_name: string };
+export type CoopRemote = { id: number; title: string; kind: "text" | "picture" | "file"; cols: number; rows: number; w: number; h: number; owner_name: string };
 export const COOP_MSG_JPEG = 6;
+/** A shared editor tab's text, whole (src/coop.rs `MSG_TEXT`). */
+export const COOP_MSG_TEXT = 32;
 /** The bytes a person has sent (`up`) and received (`down`) in the ring since their connection opened.
  *  The owner hears of everyone's; a viewer of their own, and of the owner's while nobody else is in. */
 export type CoopTraffic = { id: string; up: number; down: number };

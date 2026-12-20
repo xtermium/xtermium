@@ -1588,6 +1588,7 @@ fn kind_name(k: &crate::Kind) -> &'static str {
         crate::Kind::Vnc { .. } => "vnc",
         crate::Kind::Kvm { .. } => "kvm",
         crate::Kind::Agent { .. } => "agent",
+        crate::Kind::File { .. } => "file",
     }
 }
 

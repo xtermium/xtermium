@@ -17,6 +17,7 @@ colors:
   k-kvm: "#8fa3b8"
   k-agent: "#ec6a6a"
   k-coop: "#c9b48a"
+  k-file: "#d8d2bc"
   ok: "#4fc08d"
   warn: "#e0b04a"
   error: "#ec6a6a"
@@ -608,10 +609,11 @@ menu items), `--bar` 34px (the tab strip). Dialogs are 377, 610 or 987px wide (9
 alone) and keep 21px from the window's edge and from the title bar, so on a short window the
 body scrolls and the buttons stay in view.
 
-The start screen is one panel in two cells, side by side with a hairline between them and 34px
-around each: the welcome in the first, the ways to start (or Getting started) in the second, each
-centred in its cell's height, at most 610px wide and held towards the line between the two, 13px
-between its parts. Under two 377px columns (754px) the cells stack, the hairline across. Once
+The start screen is one panel in two cells, side by side, 34px around each and no line between
+them: the welcome in the first, the ways to start (or Getting started) in the second, each
+centred in its cell's height and at most 610px wide, 13px between its parts. The welcome is one
+column as wide as its widest part, held towards the middle, so the prompt, the logo and the words
+start on one line and the two cells read as one group. Under two 377px columns (754px) the cells stack. Once
 Getting started is put away the second cell lists the ways to start and, under a `weak` Recent
 heading, the five saved sessions of the workspace opened last on this device, each a flat row
 like the ways to start: its icon in its kind hue and its name, its folder in the tooltip. The welcome starts at the website's
@@ -1024,6 +1026,31 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   14px info icon and `weak` text, ending in a quiet underlined "Don't remind me again"
   (`settings.quiet_hints`). Settings › General brings the dismissed tips back.
 
+### Local File Tab
+A text file of this computer in a tab (`TextFile.svelte`), the one kind that connects nowhere: its
+hue is paper (`k-file`, `#d8d2bc`; `#6f6a55` on light) and its glyph a sheet. Under a bar like the
+other views' (`3px 8px`, a hairline under it): Save, Save as… and Open… as flat buttons in words
+(the icon set has no disk, and the words are read faster than a glyph is found), the path in
+the mono at label size in `weak`, "not saved" while it isn't, a segment for the line ends (LF,
+CRLF) and the encoding as a `weak` label. The text is a plain field in the mono at `--t`, `8px
+13px` in, on the pane's ground. A tab with changes that aren't saved carries a 7px `fg` dot after
+its name. A file that changed on disk under changes of your own brings a note under the bar (a
+`warn` glyph, the sentence, Load the file's, Save mine over it); closing with changes asks, with
+the keyboard on Keep editing. A server's file (opened with Edit in the file panel, over SFTP or
+SMB) is the same tab: the tab it came from is named before the path in `fg`, there is no Open…,
+and Save as… keeps a copy on this computer. Shared in a Terminal Co-op ring, the others get the
+text to read: the same tab without its tools, the owner's name before the tab's, "shared with
+you, to read" in `weak`.
+
+The file panel's head names the host and, for an SSH or RDP tab, ends in a segment (SFTP, SMB):
+how the files travel for that tab. Its tools gain Upload (the system's picker; a folder goes from
+the list's menu, which also has Refresh) and Edit (a pencil, dim until one file is picked),
+which opens the file in an editor tab. The tab strip's search opens the editor's own find bar,
+the terminal's in every part (a field, "2 of 7", Aa, previous, next, close), hung under the
+editor's bar. A saved File session says where its file is with a segment (This computer, On a
+server) and, on a server, which saved session's. A session's own choice is a segment in its editor, File
+transfer: Default (SFTP or SMB by kind), SFTP, SMB, Off.
+
 ### Kind Glyph (signature)
 A 21px tile with 3px corners, the kind's hue as the icon colour on 15% of the same hue (`.glyph`
 in `ui/app.css`). It sits beside each way to start on the start screen and makes a connection
@@ -1290,3 +1317,11 @@ lines put on the page: "Saved.", what went wrong) and a remote desktop's status 
 arrive with `fade-in` over `--move` instead of popping. Left as they are on purpose: list rows'
 instant hover, Settings pages and pager pages changing in a cut (nobody should wait to read a
 page), and a segment's pick, which already eases as every button does.
+
+## Token audit (2026-12-20, later)
+
+Remote desktops take the keyboard in an unseen text field now (an input method needs one): nothing
+to see changed. The detector's notes are the exceptions already listed. On the branch
+`feat/local-file-tab` a twelfth kind arrives, Local file, with its hue `k-file` and the editor tab
+described under Components; the session editor's types stand six to a row for it, what reaches
+a machine first (SSH, RDP, VNC, BMC, Telnet, WinRM), then Browser, Shell, Serial, File, AI Agent.

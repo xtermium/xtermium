@@ -515,6 +515,7 @@ fn target(k: &Kind) -> String {
         Kind::Serial { port, baud } => format!("{port} at {baud} baud"),
         Kind::Rdp { host, .. } => host.clone(),
         Kind::Browser { url, .. } => url.clone(),
+        Kind::File { path, .. } => path.clone(),
         Kind::Telnet { host, port } => format!("telnet {host}:{port}"),
         Kind::Winrm { host, port, .. } => format!("winrm {host}:{port}"),
         Kind::Vnc { host, port, .. } => format!("vnc {host}:{port}"),
@@ -884,8 +885,8 @@ impl Tab {
                     done(r)
                 });
             }
-            Kind::Rdp { .. } | Kind::Vnc { .. } | Kind::Browser { .. } | Kind::Kvm { .. } => {
-                unreachable!("remote desktops are rdp::RdpTab, vnc::VncTab; websites and consoles are web.rs views")
+            Kind::Rdp { .. } | Kind::Vnc { .. } | Kind::Browser { .. } | Kind::Kvm { .. } | Kind::File { .. } => {
+                unreachable!("remote desktops are rdp::RdpTab, vnc::VncTab; websites and consoles are web.rs views; a file is the page's own (TextFile.svelte)")
             }
         }
     }

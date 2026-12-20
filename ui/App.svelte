@@ -41,6 +41,7 @@
   import { DIALOG, glide, MENU, still } from "./lib/motion";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
+  import TextFile from "./lib/TextFile.svelte";
   import Web from "./lib/Web.svelte";
 
   /** `connected`: a desktop's picture is showing (status bar). `label`, `color`: what the tab was
@@ -57,6 +58,8 @@
      *  sidebar's marks), and where it shows when the strip keeps to the workspace in use. */
     workspace: string;
     connected?: boolean;
+    /** A Local file tab with changes that aren't saved: closing it asks. */
+    unsaved?: boolean;
     label?: string;
     color?: string;
     /** The tab group it's in, by id. */
@@ -128,6 +131,42 @@
   });
   /** A tab waiting for "close it anyway?". */
   let closing = $state<Tab | null>(null);
+  /** A Local file tab with unsaved changes that was asked to close. */
+  let discarding = $state<Tab | null>(null);
+  /** Local file tabs' editors, by tab key (`save` before a close). */
+  const files: Record<number, TextFile> = $state({});
+  /** A Local file tab's file was chosen or saved under another name: the tab keeps it, and so does
+   *  the saved session it was opened from, so the next click goes straight to the file. */
+  /** The open tab a server's file is read over: the one it was opened from (Edit in a file
+   *  browser), or one of the saved session its settings name. None: a file of this computer, or
+   *  that tab isn't open. */
+  function fileVia(t: Tab): Tab | undefined {
+    const k = t.session.kind;
+    if (k.type !== "file") return;
+    if (k.on) return tabs.find((x) => x.id === k.on);
+    return k.session ? tabs.find((x) => x.id && !x.closed && x.session.id === k.session && x.session.kind.type !== "file") : undefined;
+  }
+  /** The saved session a File session's file is on, when its settings name one. */
+  const fileHost = (t: Tab) => (t.session.kind.type === "file" && t.session.kind.session ? app.store.session.find((s) => s.id === (t.session.kind as { session?: string }).session) : undefined);
+  /** Whose file it is, for the editor's bar; "" for a file of this computer. */
+  function fileOn(t: Tab) {
+    const k = t.session.kind;
+    if (k.type !== "file" || !(k.on || k.session)) return "";
+    const from = fileVia(t);
+    return from ? titleOf(from) : (fileHost(t)?.name ?? _("a closed tab"));
+  }
+  function filePath(t: Tab, path: string) {
+    if (t.session.kind.type !== "file") return;
+    // A server's file saved under another name is a file of this computer from then on.
+    t.session.kind = { type: "file", path };
+    if (!t.session.name) t.title = path.split(/[\\/]/).pop() ?? path;
+    const saved = t.workspace === app.store.id ? app.store.session.find((s) => s.id === t.session.id) : undefined;
+    // (A file on a server saved as a copy here leaves its saved session as it is.)
+    if (saved?.kind.type === "file" && !saved.kind.session && saved.kind.path !== path) {
+      saved.kind.path = path;
+      saveStore();
+    }
+  }
   let editor = $state<{ session: Session; index: number | null } | null>(null);
   let prompts = $state<Prompt[]>([]);
   let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
@@ -239,7 +278,8 @@
   $effect(() => {
     if (!ready) return;
     // A tab's colour goes with its session; the name it was given beside it.
-    const kept = app.settings?.restore_tabs ? tabs.filter((t) => !coopTab(t) && !t.closed) : [];
+    // (Not a server's file open in an editor tab: the connection it came over is another tab's.)
+    const kept = app.settings?.restore_tabs ? tabs.filter((t) => !coopTab(t) && !t.closed && !(t.session.kind.type === "file" && t.session.kind.on && !t.session.kind.session)) : [];
     const list = kept.map((t) => {
       return { ...$state.snapshot(t.session), color: t.color ?? t.session.color };
     });
@@ -356,6 +396,12 @@
   );
   function open(session: Session, from?: Tab): number | undefined {
     siteIcon(session);
+    // A file on a server is read over that session's tab: it opens first when it isn't open.
+    if (session.kind.type === "file" && session.kind.session) {
+      const id = session.kind.session;
+      const host = app.store.session.find((s) => s.id === id);
+      if (host && !tabs.some((t) => !t.closed && t.session.id === id && t.session.kind.type !== "file")) open(host);
+    }
     if (session.kind.type === "browser" && app.settings?.web === "External") {
       openUrl(session.kind.url).catch((e) => (app.status = String(e)));
       return;
@@ -457,7 +503,8 @@
   function openRemote(r: CoopRemote) {
     const key = nextKey++;
     const session = newSession("coop", "", remoteName(r));
-    session.kind = { type: "coop", tab: r.id, picture: String(r.kind).toLowerCase() === "picture", owner: r.owner_name ?? "" };
+    const shape = String(r.kind).toLowerCase();
+    session.kind = { type: "coop", tab: r.id, picture: shape === "picture", file: shape === "file", owner: r.owner_name ?? "" };
     tabs.push({ key, session, id: 0, title: r.title, alive: true, broadcast: false, workspace: app.store.id });
     const free = panes.indexOf(null);
     if (layout !== "tiles" && free >= 0) panes[free] = key;
@@ -770,7 +817,9 @@
   function close(key: number, force = false, now = false) {
     const t = tabs.find((t) => t.key === key);
     const heir = nextTo(key);
-    if (!force && t?.alive && app.settings?.confirm_close && !coopTab(t)) return void (closing = t);
+    // Changes that aren't saved are asked about whatever the setting: closing would lose them.
+    if (!force && t?.unsaved) return void (discarding = t);
+    if (!force && t?.alive && app.settings?.confirm_close && !coopTab(t) && t.session.kind.type !== "file") return void (closing = t);
     const grace = t && isDesktop(t.session.kind) ? 0 : (app.settings?.close_grace ?? 0) * 1000;
     if (t && !now && !grace && app.settings?.close_grace && !t.closed && !t.detached && !coopTab(t)) sayClosed(_("Closed {name}.", { name: titleOf(t) }), () => void open(t.session));
     if (t && !now && grace && !t.closed && !t.detached && !coopTab(t)) {
@@ -1710,7 +1759,7 @@
         guideDone("palette");
         break;
       case "find-text":
-        if (t) views[t.key]?.find();
+        if (t) (views[t.key] ?? files[t.key])?.find();
         break;
       case "new-window":
         invoke("window_new").catch((e) => (app.status = String(e)));
@@ -2269,6 +2318,7 @@
                 >
                   {#if t.alive}<SessionIcon icon={look.icon} size={15} still={look.still} />{:else}<Icon name="error" size={15} />{/if}
                   <span class="title">{titleOf(t)}</span>
+                  {#if t.unsaved}<span class="unsaved" role="img" title={_("Not saved")} aria-label={_("Not saved")}></span>{/if}
                   {#if t.id && agents[t.id]}{@const w = agents[t.id]}{@const what = _("{who}: {does}", { who: w.who, does: agentDoes(w.tool) })}<span class="agent" class:busy={w.busy || w.typing} role="img" title={what} aria-label={what}><Icon name="bot" size={14} /></span>{/if}
                   {#if pin?.key === t.key}<span class="pinned" role="img" title={_("Pinned in its pane")} aria-label={_("Pinned in its pane")}><Icon name="pin" size={13} /></span>{/if}
                   {#if t.id && app.coop.shared.includes(t.id)}{@const how = standingBy() ? _("Open on another computer of yours") : _("Shared with the ring")}<span class="shared" role="img" title={how} aria-label={how}></span>{/if}
@@ -2336,8 +2386,8 @@
           <!-- Find in terminal (Ctrl+Shift+F) leads the tab tools whatever else shows. -->
           <button
             class="flat icon-only"
-            disabled={!activeTab || !views[activeTab.key]}
-            title={tip(activeTab && views[activeTab.key] ? _("Find in terminal: search its text and scrollback") : _("Find in terminal: show a terminal tab first"), "find-text")}
+            disabled={!activeTab || !(views[activeTab.key] || files[activeTab.key])}
+            title={tip(activeTab && files[activeTab.key] ? _("Find in the file") : activeTab && views[activeTab.key] ? _("Find in terminal: search its text and scrollback") : _("Find in terminal: show a terminal tab first"), "find-text")}
             aria-label={_("Find in terminal")}
             onclick={() => run("find-text")}><Icon name="search" /></button
           >
@@ -2388,6 +2438,8 @@
           {@const link = /^https?:\/\//.test(app.settings?.logo_link ?? "") ? app.settings!.logo_link : ""}
           <div class="dashboard" out:fade={{ duration: arriving && !still() ? LEAVE : 0, easing: cubicIn }} onoutroend={() => arriving && (arriving.clear = true)}>
             <div class="cell intro">
+              <!-- one column, its parts starting on one line: the prompt, the logo, the words -->
+              <div class="col">
               <p class="prompt" aria-hidden={draft === null}>~/xtermium <b>$</b> {#if draft}<span class="typed">{draft}</span>{/if}<i class="cursor"></i></p>
               {#if link}
                 <button class="flat logo" title={link} aria-label={_("Open {url}", { url: link })} onclick={() => openUrl(link).catch((e) => (app.status = String(e)))}><Logo /></button>
@@ -2417,7 +2469,8 @@
                 <button class="link" onclick={() => openSettings("shortcuts")}>{_("Settings › Shortcuts")}</button>
               </p>
             </div>
-            <!-- beside it, across a line: the first steps, or once they're put away the ways to start -->
+            </div>
+            <!-- beside it: the first steps, or once they're put away the ways to start -->
             <div class="cell intro">
               {#if app.settings?.guide}
                 <Guide inset onstep={guideStep} onimport={() => (showImport = true)} />
@@ -2483,7 +2536,9 @@
               {#if t.session.kind.type === "coop"}
                 {@const k = t.session.kind}
                 {@const r = app.coop.remote.find((r) => r.id === k.tab)}
-                {#if k.picture}
+                {#if k.file}
+                  <TextFile session={t.session} remote={k.tab} active={pane === focus} where={k.owner} onid={() => {}} onpath={() => {}} onunsaved={() => {}} onfocus={() => (focus = pane)} />
+                {:else if k.picture}
                   <Rdp
                     bind:this={desks[t.key]}
                     session={t.session}
@@ -2524,6 +2579,24 @@
                   onconnected={(connected) => update(t.key, { connected })}
                   onfocus={() => (focus = pane)}
                   onexit={() => close(t.key, true, true)}
+                />
+              {:else if t.session.kind.type === "file"}
+                <TextFile
+                  bind:this={files[t.key]}
+                  session={t.session}
+                  active={pane === focus}
+                  where={fileOn(t)}
+                  via={fileVia(t)?.id ?? null}
+                  needs={(t.session.kind.on || t.session.kind.session) && !fileVia(t) ? fileOn(t) : ""}
+                  onhost={() => {
+                    const host = fileHost(t);
+                    if (host) open(host);
+                    else toast(_("That session isn't saved any more."));
+                  }}
+                  onid={(id) => started(t.key, id)}
+                  onpath={(path) => filePath(t, path)}
+                  onunsaved={(unsaved) => update(t.key, { unsaved })}
+                  onfocus={() => (focus = pane)}
                 />
               {:else if t.session.kind.type === "browser" || t.session.kind.type === "kvm"}
                 <Web
@@ -2617,6 +2690,7 @@
             session={{ ...t.session, name: titleOf(t), color: t.color ?? t.session.color }}
             cwd={t.cwd ?? ""}
             rdp={k.type === "rdp" ? { host: k.host, user: k.user, connected: !!t.connected } : null}
+            onedit={(path) => open({ ...newSession("file", "", path.split("/").pop() || path), kind: { type: "file", path, on: t.id } })}
           />
         {/each}
         {#if withFiles.length > fileTabs.length}
@@ -2913,6 +2987,17 @@
       <div class="row">
         <button class="primary" onclick={() => runSnippet(a.snippet, $state.snapshot(a.values))}><Icon name="play" />{_("Run")}</button>
         <button onclick={() => ((asking = null), refocus())}>{_("Cancel")}</button>
+      </div>
+    </Modal>
+  {/if}
+  {#if discarding}
+    {@const t = discarding}
+    <Modal title={_("Close {name}?", { name: titleOf(t) })} width={377} onclose={() => ((discarding = null), refocus())}>
+      <p>{_("Its changes aren't saved. Closing the tab loses them.")}</p>
+      <div class="row">
+        <button class="primary" onclick={async () => ((await files[t.key]?.save()) && close(t.key, true), (discarding = null))}>{_("Save and close")}</button>
+        <button class="danger" onclick={() => (close(t.key, true), (discarding = null))}>{_("Close without saving")}</button>
+        <button {@attach (el) => el.focus()} onclick={() => ((discarding = null), refocus())}>{_("Keep editing")}</button>
       </div>
     </Modal>
   {/if}
@@ -3579,6 +3664,15 @@
     border: 2px solid var(--ok);
     border-radius: 50%;
   }
+  /* changes not saved: a status dot after the name */
+  .tab .unsaved {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-inline-end: 5px;
+    border-radius: 50%;
+    background: var(--fg);
+  }
   .tab.lifted {
     opacity: var(--dim);
   }
@@ -3938,14 +4032,18 @@
     gap: 13px;
     padding: 34px;
   }
-  .cell + .cell {
-    border-inline-start: 1px solid var(--line);
-  }
-  /* no wider than reads well (a dialog's 610), towards the line between the two */
+  /* no wider than reads well (a dialog's 610) */
   .cell > :global(*) {
     width: min(610px, 100%);
   }
-  .cell:first-child > :global(*) {
+  /* The welcome is as wide as its widest part and stands towards the middle, so the prompt, the
+     logo and the words start on one line and the two cells read as one group. */
+  .cell > .col {
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    width: fit-content;
+    max-width: min(610px, 100%);
     margin-inline-start: auto;
   }
   /* under two 377px columns the cells stack */
@@ -3954,11 +4052,7 @@
       grid-template-columns: minmax(0, 1fr);
       align-content: center;
     }
-    .cell + .cell {
-      border-inline-start: 0;
-      border-top: 1px solid var(--line);
-    }
-    .cell:first-child > :global(*) {
+    .cell > .col {
       margin-inline-start: 0;
     }
   }

@@ -1178,14 +1178,25 @@ impl Browser {
 
     /// The text of a file there, up to `TEXT_MAX`.
     pub async fn text(&self, remote: &str) -> Result<String, String> {
+        String::from_utf8(self.bytes(remote).await?.0).map_err(|_| format!("{remote} isn't text: download it"))
+    }
+
+    /// When a file there last changed, in Unix seconds; None when it isn't there.
+    pub async fn changed(&self, remote: &str) -> Result<Option<u64>, String> {
+        Ok(self.fs().await?.stat(remote, true).await?.map(|e| e.secs))
+    }
+
+    /// A file's bytes there, up to `TEXT_MAX`, and when it last changed (an editor tab's file, and
+    /// what `text` reads).
+    pub async fn bytes(&self, remote: &str) -> Result<(Vec<u8>, u64), String> {
         let fs = self.fs().await?;
         let big = || format!("{remote} is over the 1 MB this reads: download it");
-        match fs.stat(remote, true).await? {
+        let secs = match fs.stat(remote, true).await? {
             None => return Err(format!("{remote}: no such file")),
             Some(e) if e.dir => return Err(format!("{remote} is a folder: list it with files")),
             Some(e) if e.size > TEXT_MAX => return Err(big()),
-            Some(_) => {}
-        }
+            Some(e) => e.secs,
+        };
         let mut buf = Vec::new();
         let (done, total) = (AtomicU64::new(0), AtomicU64::new(0));
         // Some files say they're empty and never end (/dev/zero, a pipe): no more is read than this takes.
@@ -1195,17 +1206,22 @@ impl Browser {
             return Err(big());
         }
         read?;
-        String::from_utf8(buf).map_err(|_| format!("{remote} isn't text: download it"))
+        Ok((buf, secs))
     }
 
     /// Writes `text` to a file there, over what it had; its permissions stay.
     pub async fn set_text(&self, remote: &str, text: &str) -> Result<u64, String> {
+        self.set_bytes(remote, text.as_bytes()).await
+    }
+
+    /// Writes `bytes` to a file there, over what it had; its permissions stay.
+    pub async fn set_bytes(&self, remote: &str, bytes: &[u8]) -> Result<u64, String> {
         let fs = self.fs().await?;
         if matches!(fs.stat(remote, true).await?, Some(e) if e.dir) {
             return Err(format!("{remote} is a folder"));
         }
         let (done, total) = (AtomicU64::new(0), AtomicU64::new(0));
-        let n = fs.write_from(text.as_bytes(), remote, 0, &Meter::new(&done, &total, &|| {})).await?;
+        let n = fs.write_from(bytes, remote, 0, &Meter::new(&done, &total, &|| {})).await?;
         self.refresh(&fs).await;
         Ok(n)
     }

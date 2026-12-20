@@ -228,6 +228,37 @@ key being OpenSSH's software one (`sk-dummy.so`). Still to see:
 - A certificate in Pageant.
 - A tunnel or a tab reconnecting by itself with a security key: one question for each drop.
 
+## Local file tabs
+
+Seen working on Windows 11 over the webview's DevTools: opening a saved Local file session,
+typing, Ctrl+S (CRLF and UTF-8 kept byte for byte), a change on disk reloaded when nothing was
+typed and asked about when something was, and the question on closing with unsaved changes.
+Still to see:
+
+- The file picker for a session with no path or a missing file, and Save as (the system's
+  dialogs can't be driven from the test rig).
+- UTF-16 and UTF-8-with-mark files in the app (unit-tested only), a file over 5 MB, a file that
+  isn't text.
+- A server's file (Edit in the file panel): seen over SFTP against a throwaway SSH server on this
+  computer (open, save, the reload after a change on the server). Not seen: SMB (an RDP tab's
+  shared folders), the conflict note for a server's file, the source tab closed or its
+  connection lost while editing, a real server.
+- A saved File session on a server: seen opening its SSH session first and reading the file over
+  it (throwaway server). Not seen: the session's tab closed while editing (saving is refused),
+  the tabs restored at the next start, a server that is an RDP or VNC session.
+- Find in an editor tab, and the file browser's Refresh and Upload entries: seen in the app; the
+  upload itself wasn't run from the new button (the system's picker can't be driven from the rig).
+- The file browser's SFTP / SMB switch: seen on an SSH tab against the throwaway server (to SMB
+  shows the sign-in, back to SFTP lists again). Not seen: SMB actually connecting from an SSH tab,
+  SFTP from an RDP tab (an SSH connection of the panel's own to the desktop's host), the
+  session's File transfer setting at Off or set the other way, an old RDP session's "no shared
+  folders" carried over to Off.
+- An editor tab shared in a Terminal Co-op ring (the others read its text; protocol 7): only the
+  message's encoding is unit-tested. No ring has carried one, and nobody has seen the viewer's tab.
+- macOS and Linux.
+- Known gaps: a ring's guests can only read a shared editor tab; a server's file is limited to 1 MB and isn't reopened with the tabs; quitting xtermium, or moving the tab to another window, with unsaved changes
+  doesn't ask; no undo across a reload; no line numbers, search or syntax colours.
+
 ## Tabs and workspaces
 
 - "Only this workspace's tabs" with a website or BMC console tab open in the workspace left
