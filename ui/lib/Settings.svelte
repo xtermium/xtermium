@@ -40,6 +40,7 @@
   import { ACCOUNT, boot, confirmIt, copyText, loadLock, lock, shortcut, signOut, syncNow, toast, workspaceOp } from "./state.svelte";
   import { passkeyMake, passkeysWork } from "./passkey";
   import { settle } from "./motion";
+  import Pager from "./Pager.svelte";
   import Permissions from "./Permissions.svelte";
   import { filled } from "./slider";
 
@@ -724,6 +725,11 @@
     }
   }
   const wsName = (w: string) => w || _("Default workspace");
+  /** The Workspaces page's list: the default first, then the others, narrowed by its search, eight to a page. */
+  const WS_PER = 8;
+  let wsQuery = $state("");
+  let wsPage = $state(0);
+  const wsRows = $derived(["", ...app.workspaces].filter((w) => wsName(w).toLowerCase().includes(wsQuery.trim().toLowerCase())));
   // Sync: one workspace's sessions and folders into another.
   let wsSync = $state({ from: "", to: null as string | null });
   const syncTo = $derived(wsSync.to !== null && wsSync.to !== wsSync.from ? wsSync.to : null);
@@ -871,10 +877,8 @@
       .sort((a, b) => b[1] - a[1])
       .map(([r]) => r);
   });
-  const keyPages = $derived(Math.max(1, Math.ceil(keyRows.length / PER_PAGE)));
-  $effect(() => {
-    if (keyPage >= keyPages) keyPage = keyPages - 1; // the last key of the last page was removed
-  });
+  /** Paired computers (Account and sync), a page at a time. */
+  let pairPage = $state(0);
   /** Trusted keys: SSH hosts, RDP servers, BMC certificates. */
   const KEY_LOOK = { ssh: ["lock-alt", "var(--k-ssh)"], rdp: ["desktop", "var(--k-rdp)"], https: ["tv", "var(--k-kvm)"] };
   const short = (k: string) => {
@@ -1167,14 +1171,16 @@ xtermium close 3`}</pre>
         <button class="primary" onclick={() => (app.signIn = true)}><Icon name="log-in" />{_("Sign in")}</button>
       </div>
     {/if}
-    <label class="check" title={s.sync_token ? _("Always shown while signed in") : ""}>
-      <input type="checkbox" checked={s.account_button || !!s.sync_token} disabled={!!s.sync_token} onchange={(e) => (s.account_button = (e.target as HTMLInputElement).checked)} />{_("Show the account button in the sidebar")}
-    </label>
-    {#if s.sync_token}
-      <label class="check" title={s.sync_pro ? _("Always shown with Pro") : ""}>
-        <input type="checkbox" checked={s.coop_button || s.sync_pro} disabled={s.sync_pro} onchange={(e) => (s.coop_button = (e.target as HTMLInputElement).checked)} />{_("Show the Terminal Co-op button in the sidebar")}
+    <div class="checks">
+      <label class="check" title={s.sync_token ? _("Always shown while signed in") : ""}>
+        <input type="checkbox" checked={s.account_button || !!s.sync_token} disabled={!!s.sync_token} onchange={(e) => (s.account_button = (e.target as HTMLInputElement).checked)} />{_("Show the account button in the sidebar")}
       </label>
-    {/if}
+      {#if s.sync_token}
+        <label class="check" title={s.sync_pro ? _("Always shown with Pro") : ""}>
+          <input type="checkbox" checked={s.coop_button || s.sync_pro} disabled={s.sync_pro} onchange={(e) => (s.coop_button = (e.target as HTMLInputElement).checked)} />{_("Show the Terminal Co-op button in the sidebar")}
+        </label>
+      {/if}
+    </div>
     <p class="weak">
       {_("Your data is encrypted on this computer before it leaves it, so the sync server stores data it can't read. Syncing happens when xtermium starts and when you click Sync now; if both sides changed, you choose which copy to keep.")}
     </p>
@@ -1215,11 +1221,14 @@ xtermium close 3`}</pre>
       </div>
     {/if}
     <h3>{_("What syncs")}</h3>
-    <label class="check"><input type="checkbox" bind:checked={s.sync_settings} />{_("Settings (look and defaults)")}</label>
-    <label class="check"><input type="checkbox" bind:checked={s.sync_backgrounds} />{_("Backgrounds")}</label>
-    <label class="check"><input type="checkbox" bind:checked={s.sync_logins} />{_("Saved logins and passwords")}</label>
-    <label class="check"><input type="checkbox" bind:checked={s.sync_ssh_keys} />{_("SSH keys (the key pairs in ~/.ssh)")}</label>
-    <p class="weak">{_("Synced SSH keys are only added on your other devices: a key they already have by that name is kept, and deleting a key here doesn't delete it there.")}</p>
+    <div class="checks">
+      <label class="check"><input type="checkbox" bind:checked={s.sync_settings} />{_("Settings (look and defaults)")}</label>
+      <label class="check"><input type="checkbox" bind:checked={s.sync_backgrounds} />{_("Backgrounds")}</label>
+      <label class="check"><input type="checkbox" bind:checked={s.sync_logins} />{_("Saved logins and passwords")}</label>
+      <label class="check" title={_("Synced SSH keys are only added on your other devices: a key they already have by that name is kept, and deleting a key here doesn't delete it there.")}
+        ><input type="checkbox" bind:checked={s.sync_ssh_keys} />{_("SSH keys (the key pairs in ~/.ssh)")}</label
+      >
+    </div>
     <p class="weak">{_("Sessions, folders, workspaces, shared logins, tunnels, snippets, layouts and trusted host keys always sync.")}</p>
     <h3>{_("Terminal Co-op")}</h3>
     <p>
@@ -1227,17 +1236,15 @@ xtermium close 3`}</pre>
       <button class="link" onclick={() => (app.showCoop = true)}>{_("Open the Co-op dialog")}</button>
       {#if shortcut("coop")}<kbd>{shortcut("coop")}</kbd>{/if}
     </p>
-    <div class="form">
-      <span>{_("Picture quality")}</span>
-      <select bind:value={s.coop_quality}>
-        <option value="low">{_("Low")}</option>
-        <option value="average">{_("Average")}</option>
-        <option value="high">{_("High")}</option>
-      </select>
-      <span></span>
-      <p class="weak">{_("How the websites and BMC consoles you share look to the others: Low sends 2 pictures a second for slow links, Average 4, High 8 in full detail.")}</p>
-      <span>{_("End the ring when away")}</span>
-      <select bind:value={s.coop_idle}>
+    <div class="form pairs">
+      <span title={_("How the websites and BMC consoles you share look to the others: Low sends 2 pictures a second for slow links, Average 4, High 8 in full detail.")}>{_("Picture quality")}</span>
+      <div class="seg" title={_("How the websites and BMC consoles you share look to the others: Low sends 2 pictures a second for slow links, Average 4, High 8 in full detail.")}>
+        {#each [["low", N_("Low")], ["average", N_("Average")], ["high", N_("High")]] as [v, name] (v)}
+          <button class:selected={s.coop_quality === v} aria-pressed={s.coop_quality === v} onclick={() => (s.coop_quality = v as typeof s.coop_quality)}>{_(name)}</button>
+        {/each}
+      </div>
+      <span title={_("A ring you started ends by itself once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.") + " " + _("A ring lasts a week at most.")}>{_("End the ring when away")}</span>
+      <select bind:value={s.coop_idle} title={_("A ring you started ends by itself once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.") + " " + _("A ring lasts a week at most.")}>
         <option value={60}>{_("After 1 hour")}</option>
         <option value={120}>{_("After {n} hours", { n: 2 })}</option>
         <option value={480}>{_("After {n} hours", { n: 8 })}</option>
@@ -1246,8 +1253,6 @@ xtermium close 3`}</pre>
         <option value={10080}>{_("After 1 week")}</option>
         <option value={0}>{_("Never")}</option>
       </select>
-      <span></span>
-      <p class="weak">{_("A ring you started ends by itself once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.")} {_("A ring lasts a week at most.")}</p>
     </div>
     <h3>{_("Your computers")}</h3>
     <label class="check"><input type="checkbox" bind:checked={s.reach} disabled={!s.sync_token} />{_("Let your other computers reach this one")}</label>
@@ -1266,7 +1271,7 @@ xtermium close 3`}</pre>
       {/if}
       <h3>{_("Paired computers")}</h3>
       <p class="weak">{_("Only a computer you paired with this one can open its tabs. Pairing is done once: this computer shows a code, and you type it on the other one, in Terminal Co-op › Your computers.")}</p>
-      {#each reach.paired as p (p.id)}
+      {#each reach.paired.slice(pairPage * PER_PAGE, (pairPage + 1) * PER_PAGE) as p (p.id)}
         <div class="row">
           <Icon name="desktop" />
           <span class="grow">{p.name} <span class="weak">{OS_NAME[p.os] ?? p.os} · {_("paired {date}", { date: new Date(p.at * 1000).toLocaleDateString() })}</span></span>
@@ -1275,6 +1280,7 @@ xtermium close 3`}</pre>
       {:else}
         <p class="weak">{_("No computer is paired with this one yet.")}</p>
       {/each}
+      <Pager bind:page={pairPage} count={reach.paired.length} per={PER_PAGE} />
       {#if reach.code}
         <div class="row">
           <kbd class="pair-code">{reach.code.code}</kbd>
@@ -1469,8 +1475,12 @@ xtermium close 3`}</pre>
     <p class="weak">
       {_("Each workspace keeps its own sessions and folders. Switch between them at the top of the sidebar; open tabs stay open. Everything else is the same in all of them: shared and saved logins, tunnels, snippets, layouts, trusted keys and settings.")}
     </p>
+    {#if app.workspaces.length >= WS_PER}
+      <input type="search" placeholder={_("Search workspaces")} aria-label={_("Search workspaces")} bind:value={wsQuery} oninput={() => (wsPage = 0)} />
+      {#if !wsRows.length}<p class="weak">{_("No workspace matches.")}</p>{/if}
+    {/if}
     <div class="keys">
-      {#each ["", ...app.workspaces] as w (w)}
+      {#each wsRows.slice(wsPage * WS_PER, (wsPage + 1) * WS_PER) as w (w)}
         <div class="row key">
           <Icon name="cluster" color={w === app.workspace ? "var(--gold)" : ""} />
           {#if ws.renaming === w}
@@ -1517,6 +1527,7 @@ xtermium close 3`}</pre>
         </div>
       {/each}
     </div>
+    <Pager bind:page={wsPage} count={wsRows.length} per={WS_PER} />
     <div class="row">
       <input class="grow" bind:value={ws.name} maxlength="24" placeholder={_("New workspace")} aria-label={_("New workspace")} onkeydown={(e) => e.key === "Enter" && ws.name.trim() && wsDo({ op: "add", name: ws.name })} />
       <button disabled={!ws.name.trim()} onclick={() => wsDo({ op: "add", name: ws.name })}><Icon name="plus" />{_("Add")}</button>
@@ -1852,15 +1863,12 @@ xtermium close 3`}</pre>
           ><Icon name={rec.show ? "hide" : "show"} /></button
         >
         <button class="flat icon-only" title={_("Copy")} aria-label={_("Copy passphrase")} disabled={!rec.pass} onclick={copyPass}><Icon name="copy" /></button>
+        <button onclick={generatePass}><Icon name="refresh" />{_("Generate")}</button>
       </div>
       <span>{_("Repeat it")}</span>
       <input type={rec.show ? "text" : "password"} bind:value={rec.again} autocomplete="new-password" onkeydown={(e) => e.key === "Enter" && recOk && setRecovery()} />
-      <span></span>
-      <div class="row">
-        <button onclick={generatePass}><Icon name="refresh" />{_("Generate")}</button>
-        {#if rec.copied}<span class="ok">{_("Copied. Keep it somewhere safe, like a password manager.")}</span>{/if}
-      </div>
     </div>
+    {#if rec.copied}<p class="ok">{_("Copied. Keep it somewhere safe, like a password manager.")}</p>{/if}
     {#if rec.pass && rec.pass.length < 12}<p class="weak">{_("At least 12 characters.")}</p>{:else if rec.again && !recOk}<p class="weak">{_("The passphrases differ.")}</p>{/if}
     {#if rec.error}<p class="error">{rec.error}</p>{/if}
     <div class="row">
@@ -1869,14 +1877,12 @@ xtermium close 3`}</pre>
     </div>
     <h3>{_("Lock")}</h3>
     <p class="weak">
-      {_("For when you step away: the lock hides every xtermium window until you unlock it, and your sessions keep running. It locks when xtermium starts, when you press {keys} or click the lock in the title bar, and after the time below without input.", {
-        keys: shortcut("lock") || _("its shortcut"),
-      })}
+      {_("The lock hides every xtermium window until you unlock it; your sessions keep running. It locks at start, on {keys}, from the title bar, and after the time below without input.", { keys: shortcut("lock") || _("its shortcut") })}
+      <button class="link quiet" onclick={() => (page = "automation")}>{_("The MCP server and the command line lock with it.")}</button>
     </p>
-    <p class="weak"><button class="link quiet" onclick={() => (page = "automation")}>{_("Locking xtermium also locks the MCP server and the command line until you unlock it.")}</button></p>
     {#if lock.info}
       {@const i = lock.info}
-      <div class="form">
+      <div class="form pairs">
         <span>{_("Password")}</span>
         <div class="row">
           <input
@@ -1947,12 +1953,11 @@ xtermium close 3`}</pre>
             <option value={m}>{m === 0 ? _("Never") : m === 1 ? _("1 minute without input") : _("{n} minutes without input", { n: m })}</option>
           {/each}
         </select>
+        <span></span>
+        <div class="row"><button disabled={!lockOn} onclick={() => invoke("lock_now")}><Icon name="lock-alt" />{_("Lock now")}</button></div>
       </div>
       {#if lockOn && !i.confirmed}<p class="weak">{_("Changing these asks you to unlock first.")}</p>{/if}
       {#if lockForm.error}<p class="error">{lockForm.error}</p>{:else if lockForm.done}<p class="ok">{lockForm.done}</p>{/if}
-      <div class="row">
-        <button disabled={!lockOn} onclick={() => invoke("lock_now")}><Icon name="lock-alt" />{_("Lock now")}</button>
-      </div>
     {/if}
     <h3>{_("Trusted server keys")}</h3>
     <p class="weak">{_("Remembered the first time you connect. Remove a key when a server was reinstalled and its key changed on purpose.")}</p>
@@ -1973,13 +1978,7 @@ xtermium close 3`}</pre>
           </div>
         {/each}
       </div>
-      {#if keyPages > 1}
-        <div class="row pager">
-          <button class="flat" disabled={keyPage === 0} onclick={() => keyPage--}>{_("Previous")}</button>
-          <span class="weak">{_("Page {n} of {total} · {keys} keys", { n: keyPage + 1, total: keyPages, keys: keyRows.length })}</span>
-          <button class="flat" disabled={keyPage >= keyPages - 1} onclick={() => keyPage++}>{_("Next")}</button>
-        </div>
-      {/if}
+      <Pager bind:page={keyPage} count={keyRows.length} per={PER_PAGE} />
       <h3>{_("Certificate authorities for SSH servers")}</h3>
       <p class="weak">{_("A server whose certificate is signed by one of these is trusted without a question, if the certificate is valid and names the host you connect to. Add only an authority you run or know: it can vouch for every host you list.")}</p>
       {#if Object.keys(known.ca ?? {}).length}
@@ -1994,14 +1993,16 @@ xtermium close 3`}</pre>
           {/each}
         </div>
       {/if}
-      <div class="form">
+      <div class="form pairs">
         <span>{_("Public key")}</span>
         <input bind:value={newCa.key} placeholder="ssh-ed25519 AAAA…" spellcheck="false" aria-label={_("The authority's public key")} />
         <span>{_("Hosts")}</span>
         <input bind:value={newCa.hosts} placeholder="*.example.com, 192.0.2.*" spellcheck="false" aria-label={_("The hosts it may vouch for")} onkeydown={(e) => e.key === "Enter" && newCa.key.trim() && addCa()} />
       </div>
-      {#if newCa.error}<p class="error">{newCa.error}</p>{/if}
-      <div class="row"><button disabled={!newCa.key.trim()} onclick={addCa}><Icon name="plus" />{_("Trust this authority")}</button></div>
+      <div class="row">
+        <button disabled={!newCa.key.trim()} onclick={addCa}><Icon name="plus" />{_("Trust this authority")}</button>
+        {#if newCa.error}<span class="error">{newCa.error}</span>{/if}
+      </div>
     {:else}
       <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>
     {/if}

@@ -248,6 +248,15 @@ Seen working on Windows 11 over the webview's DevTools. Still to see:
   system: the Windows setup and MSI, the macOS app, the AppImage.
 - The package manager's command in Settings › About on a Scoop, Chocolatey, Homebrew and AUR copy
   (the detection is unit-tested only).
+- The interface as reworked on 2026-12-19 and 20 (tabs and groups, solid dialogs, the two-cell
+  start screen with Recent, Settings' compact pages, previews, search and pages on long lists),
+  seen on the dark theme at 1280 by 800 only. Not seen: the light theme, the start screen
+  stacked (under 754px), Settings' pages one to a row (under 987px), a display scaled above
+  100%, right to left.
+- Shaders moving with sound: the hit detector is unit-tested with made-up drums; real music
+  hasn't been played through it.
+- The interface text translated on 2026-12-20 (435 lines in each of the 12 languages) was
+  machine-translated and checked only for its placeholders: no native speaker has read it.
 
 ## Automation
 

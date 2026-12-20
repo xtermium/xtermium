@@ -611,7 +611,10 @@ body scrolls and the buttons stay in view.
 The start screen is one panel in two cells, side by side with a hairline between them and 34px
 around each: the welcome in the first, the ways to start (or Getting started) in the second, each
 centred in its cell's height, at most 610px wide and held towards the line between the two, 13px
-between its parts. Under two 377px columns (754px) the cells stack, the hairline across. The welcome starts at the website's
+between its parts. Under two 377px columns (754px) the cells stack, the hairline across. Once
+Getting started is put away the second cell lists the ways to start and, under a `weak` Recent
+heading, the five saved sessions of the workspace opened last on this device, each a flat row
+like the ways to start: its icon in its kind hue and its name, its folder in the tooltip. The welcome starts at the website's
 prompt (`~/xtermium $` and a blinking amber block cursor; what you type shows after the sigil in
 `fg`, as the shell will get it), then the brand kit's horizontal logo
 (the mark beside the "XTermium" wordmark, `assets/logo-horizontal.svg` through
@@ -685,7 +688,15 @@ it, covering only the page's padding above itself, never the first row below.
 A list that can grow long (tunnels, permissions, shortcuts) has one bar over it: a search field,
 then a segment of quick filters with counts (All, Running; Changed, Unchanged), and reads a page
 at a time with `Pager.svelte` under it (Previous, "Page 2 of 3 · 12" in `weak`, Next; nothing
-while it all fits). The bar stays in view over the list (`.keys-bar`).
+while it all fits). The bar stays in view over the list (`.keys-bar`). Shorter lists that can
+still outgrow a page (trusted keys, SSH keys, paired computers, workspaces) get the pager alone,
+and a search field once they pass a page.
+
+Security and Account and sync follow the same recipe: the lock's ways in (password, PIN, passkey,
+Windows Hello, the idle time, Lock now) are one paired grid, an action that belongs to a field
+stands in its row (Generate beside the passphrase), and what only explains a control is its
+tooltip. What warns stays on the page in words: no recovery passphrase, a failed sync, what
+deleting a workspace takes with it, what a trusted authority can vouch for.
 
 This is a desktop app: things shrink, ellipsize and scroll rather than reflow. The three places
 that do reflow do it at a width off the same scale: the start screen's cells stack under 754px
@@ -789,6 +800,12 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   hover; on light, ink and always underlined: the one place the light theme draws an element
   differently, since an ink link without it would read as text). A whole sentence that links is `.quiet`: body colour, dotted underline, amber on hover.
 - **Focus:** a 1px amber outline drawn inside the edge (`outline-offset: -1px`); ink on light.
+- **Pressed:** the whole face dims a step (`filter: brightness(0.86)`) and its icon gives a little
+  (`scale: 0.86`), both at once (0.04s) and back softly (`--move`). One rule for every button,
+  whatever it is filled with, so a button of words alone has a pressed state too.
+- **The states, all of them:** rest, pointed at, pressed, keyboard focus, on / picked, disabled,
+  and busy (a spinner in place of the icon, the button disabled). A new control that can't show
+  one of these isn't done.
 
 ### Inputs / Fields
 - **Style:** an inset well (`deep`) with a 1px `field-line` edge, 3px corners, 26px tall, `3px 8px`
@@ -819,6 +836,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
 - **Saved-layouts menu:** one row per layout (icon, name, pane count) with a trash button at its
   end, then "Save the panes as a layout…" (dim with nothing on screen). Deleting is a row's own
   button, so the menu ends with its way to add: an accepted exception to "destructive item last".
+- **A long menu** (All tabs, the saved layouts) opens with a search field over its rows once it
+  lists more than eight: typing narrows them, the arrows step into them.
 - Keyboard-driven, kept on screen, and opening leftwards in right-to-left languages.
 - Menus take the pointer and the keyboard from their first frame, while they fade in over
   `--quick`: nobody waits for one, and it doesn't blink into place. They fade out as fast.
@@ -1246,3 +1265,13 @@ without the app); `.seg` was declared twice; two style notes still said Settings
 Left on purpose: a tab's and a group chip's corner is `min(var(--r-window), 8px)`, the window's
 curve but never rounder than a tile 28px high can carry; the breathing broadcast outline's 16px
 inner glow; the sound sensitivity slider's 144px.
+
+## Token audit (2026-12-20)
+
+A pass over states and the pages the last one left: buttons had no pressed state unless they
+carried an icon, and now dim a step when pressed, one rule in `app.css`. Security and Account and
+sync took the compact recipe (paired grids, a segment for Co-op's three picture qualities,
+explanations in tooltips, warnings kept in words); the trusted keys' own pager became
+`Pager.svelte`, which paired computers and the Workspaces page now use too; All tabs and the
+saved layouts' menu search once they pass eight rows; the start screen lists Recent. The author's
+name in `NOTICE`, the README and the helper's manifest is the handle the app's About shows.
