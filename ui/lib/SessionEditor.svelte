@@ -387,6 +387,10 @@
         <button class:selected={s.log === "on"} aria-pressed={s.log === "on"} onclick={() => (s.log = "on")}>{_("On")}</button>
         <button class:selected={s.log === "off"} aria-pressed={s.log === "off"} onclick={() => (s.log = "off")}>{_("Off")}</button>
       </div>
+      {#if s.log !== "off"}
+        <span title={_("This session's own log file. {date}, {time}, {session}, {host} and {folder} are filled in for you.", { date: "{date}", time: "{time}", session: "{session}", host: "{host}", folder: "{folder}" })}>{_("Log file")}</span>
+        <input class="mono" bind:value={() => s.log_path ?? "", (v) => (s.log_path = v)} maxlength="400" spellcheck="false" placeholder={app.settings?.log_path || _("As Settings › Terminal says")} />
+      {/if}
     {/if}
     {#if s.kind.type !== "agent" && (app.settings?.automation || s.agent_rule)}
       <span>{_("AI assistants")}</span>

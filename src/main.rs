@@ -161,7 +161,11 @@ impl App {
                 "off" => false,
                 _ => st.log_to_file,
             },
-            log_encrypt: st.log_encrypt,
+            log_to: term::LogTo {
+                encrypt: st.log_encrypt,
+                path: if s.log_path.is_empty() { st.log_path.clone() } else { s.log_path.clone() },
+                append: st.log_append,
+            },
             highlights: Arc::new(settings::Highlight::compile(st.highlight, &st.highlights, bg)),
         }
     }
@@ -1680,9 +1684,8 @@ fn open_shots(app: AppHandle) -> Res<()> {
 /// which it is.
 #[tauri::command]
 fn term_log(app: State<App>, id: u32, on: bool) -> Res<()> {
-    let encrypt = app.settings.lock().unwrap().log_encrypt;
     match app.tabs.lock().unwrap().get(&id) {
-        Some(Tab::Term(t)) => t.set_log(on, encrypt),
+        Some(Tab::Term(t)) => t.set_log(on, &app.look(&t.session).log_to),
         _ => Err("no such terminal".into()),
     }
 }

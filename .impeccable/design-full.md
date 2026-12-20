@@ -1343,5 +1343,7 @@ Logging and screenshots (issue 151): the tab menu gains Start / Stop logging (th
 and Take a screenshot (the monitor) as a group of their own; a logged tab's 8px `error` dot is
 the one new mark. The session editor's Logging is a segment like File transfer (Default (On or
 Off), On, Off), and Settings › Terminal gains two check boxes, the screenshots folder's row and
-Decrypt a log or screenshot… (the key glyph). No new tokens.
+Decrypt a log or screenshot… (the key glyph). No new tokens. The log's file name is a field in
+the mono (a path with `{date}`-like parts is read character by character), in Settings and in
+the session editor, and the tab menu's group gains Save the screen and scrollback….
 

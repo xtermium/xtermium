@@ -348,6 +348,9 @@ pub struct Session {
     /// "on" or "off".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub log: String,
+    /// Its log's own file (`Settings::log_path` says how it's written); "" the one Settings names.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log_path: String,
     /// When it was made or last changed, in milliseconds since 1970 (`Store::stamp`); 0 = unknown,
     /// left out of the file so a store from before stamps reads the same on every computer.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -381,6 +384,7 @@ impl Session {
             agent_rule: AgentRule::Default,
             files: String::new(),
             log: String::new(),
+            log_path: String::new(),
             modified: 0,
         }
     }

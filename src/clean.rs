@@ -227,6 +227,7 @@ impl Store {
             if !matches!(s.log.as_str(), "on" | "off") {
                 s.log.clear();
             }
+            s.log_path = text(&s.log_path).chars().take(400).collect();
             s.name = text(&s.name).chars().take(200).collect();
             if s.name.is_empty() {
                 s.name = if fallback.is_empty() { "session".into() } else { fallback };
@@ -413,6 +414,7 @@ impl Settings {
         self.ssh_user = text(&self.ssh_user);
         self.ssh_key = text(&self.ssh_key);
         self.ssh_keys_dir = text(&self.ssh_keys_dir);
+        self.log_path = text(&self.log_path).chars().take(400).collect();
         ciphers(&mut self.ssh_ciphers);
         if self.ssh_ciphers.is_empty() {
             self.ssh_ciphers = d.ssh_ciphers;
