@@ -187,6 +187,8 @@
       N_("Logging"),
       N_("Save what each terminal tab shows to a text file"),
       N_("Encrypt logs"),
+      N_("Log file"),
+      N_("Add to a log file that is already there"),
       N_("Screenshots"),
       N_("Encrypt screenshots"),
     ],
@@ -1467,6 +1469,17 @@ xtermium close 3`}</pre>
     <p class="weak">
       {_("One text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on; a session can say otherwise, and a tab's menu starts and stops it.")}
     </p>
+    <div class="form">
+      <span>{_("Log file")}</span>
+      <input class="mono" bind:value={s.log_path} maxlength="400" spellcheck="false" placeholder={"{date} {time} {session}.log.txt"} />
+    </div>
+    <p class="weak">
+      {_("Empty: a new file per tab. Or name the file yourself, with {date}, {time}, {session}, {host} and {folder} filled in for you; a path that doesn't start at a drive or the root is in the logs folder. A session can name its own.", { date: "{date}", time: "{time}", session: "{session}", host: "{host}", folder: "{folder}" })}
+    </p>
+    {#if s.log_path.trim()}
+      <label class="check"><input type="checkbox" bind:checked={s.log_append} />{_("Add to a log file that is already there")}</label>
+      <p class="weak">{_("Off, a file with the same name is started again each time.")}</p>
+    {/if}
     <label class="check"><input type="checkbox" bind:checked={s.log_encrypt} />{_("Encrypt logs")}</label>
     <p class="weak">
       {_("Off, a log is plain text any program can read. On, only xtermium on this computer opens it. Either way, what is typed after a password prompt is left out, and a hidden password is never shown, so never saved.")}

@@ -111,6 +111,11 @@ pub struct Settings {
     pub log_to_file: bool,
     /// Seal logs with the data key. Off: a log is a text file any program reads.
     pub log_encrypt: bool,
+    /// The log's file, with `{date}`, `{time}`, `{session}`, `{host}` and `{folder}` (term.rs
+    /// `log_path`); "" a new file per tab, named after the time and the session.
+    pub log_path: String,
+    /// With `log_path`: add to a file that's already there, rather than start it again.
+    pub log_append: bool,
     /// Seal screenshots of tabs with the data key. Off: plain PNG files.
     pub shot_encrypt: bool,
     pub web: Web,
@@ -515,6 +520,8 @@ impl Default for Settings {
             strip_paste: true,
             log_to_file: false,
             log_encrypt: false,
+            log_path: String::new(),
+            log_append: true,
             shot_encrypt: false,
             web: Web::External,
             shell: String::new(),

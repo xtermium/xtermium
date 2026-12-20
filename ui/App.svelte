@@ -2764,6 +2764,13 @@
       {/if}
       {#if t && views[k] && !coopTab(t)}
         <button class="sep" disabled={!t.id} onclick={() => invoke("term_log", { id: t.id, on: !t.logging }).catch((e) => (app.status = String(e)))}><Icon name="file" />{t.logging ? _("Stop logging") : _("Start logging")}</button>
+        <button
+          disabled={!t.id}
+          onclick={() =>
+            invoke<string | null>("save_output", { id: t.id })
+              .then((path) => path && toast(_("Saved: {path}", { path })))
+              .catch((e) => (app.status = String(e)))}>{_("Save the screen and scrollback…")}</button
+        >
       {/if}
       {#if t && (views[k] || ((desks[k] || pages[k]) && !coopTab(t)))}
         <button class:sep={!views[k] || !!coopTab(t)} disabled={!t.id} onclick={() => screenshot(t)}><Icon name="monitor" />{_("Take a screenshot")}</button>

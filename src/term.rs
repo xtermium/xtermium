@@ -207,8 +207,8 @@ pub struct Look {
     pub strip_paste: bool,
     /// Save the output to a file (Settings > Terminal); decided when a tab opens.
     pub log: bool,
-    /// Seal the log with the data key (Settings > Terminal > Logging).
-    pub log_encrypt: bool,
+    /// Where and how the log is written.
+    pub log_to: LogTo,
     /// Highlight rules (Settings > Terminal), compiled: pattern and colour, first rule first.
     pub highlights: Arc<Vec<(regex::Regex, u32)>>,
 }
@@ -506,6 +506,73 @@ impl Log {
     }
 }
 
+/// Where and how a log is written (Settings > Terminal > Logging, and the session's own file).
+#[derive(Clone, Default)]
+pub struct LogTo {
+    /// Seal it with the data key.
+    pub encrypt: bool,
+    /// The file, with `{date}`, `{time}`, `{session}`, `{host}` and `{folder}` filled in
+    /// (`log_path`); "" a new file per tab in the logs folder, named after the time and session.
+    pub path: String,
+    /// A file that's already there is added to; else it's started again.
+    pub append: bool,
+}
+
+/// The file a log's `template` names for `session` at `now`: `{date}` (2026-12-20), `{time}`
+/// (17-10-30), `{session}`, `{host}` and `{folder}` (the session's, its levels as folders) are
+/// filled in, every name is made one a file can have, `..` is dropped, and a path that isn't
+/// absolute is in the logs folder.
+fn log_path(template: &str, session: &Session, now: chrono::DateTime<chrono::Local>) -> std::path::PathBuf {
+    use std::path::Component;
+    let host = match &session.kind {
+        Kind::Ssh(s) => s.target.host.clone(),
+        Kind::Rdp { host, .. } | Kind::Telnet { host, .. } | Kind::Winrm { host, .. } | Kind::Vnc { host, .. } | Kind::Kvm { host, .. } => host.clone(),
+        _ => "local".into(),
+    };
+    // A value never adds a level, but the folder's own.
+    let one = |s: &str| crate::clean::file_name(s);
+    let folder = session.folder.split('/').filter(|p| !p.trim().is_empty()).map(one).collect::<Vec<_>>().join("/");
+    let filled = template
+        .replace("{date}", &now.format("%Y-%m-%d").to_string())
+        .replace("{time}", &now.format("%H-%M-%S").to_string())
+        .replace("{session}", &one(&session.name))
+        .replace("{host}", &one(&host))
+        .replace("{folder}", &folder);
+    let mut path = std::path::PathBuf::new();
+    for c in std::path::Path::new(&filled).components() {
+        match c {
+            Component::Normal(n) => path.push(one(&n.to_string_lossy())),
+            Component::ParentDir | Component::CurDir => {}
+            c => path.push(c),
+        }
+    }
+    if path.is_absolute() { path } else { logs_dir().join(path) }
+}
+
+/// An encrypted log that's added to: how many whole pieces it holds, and where they end (a piece
+/// cut short by a crash is written over). None if it isn't an encrypted log.
+fn pieces(file: &mut (impl Read + std::io::Seek)) -> std::io::Result<Option<(u64, u64)>> {
+    use std::io::SeekFrom;
+    let end = file.seek(SeekFrom::End(0))?;
+    file.seek(SeekFrom::Start(0))?;
+    let mut magic = [0u8; 4];
+    if end < 4 || file.read_exact(&mut magic).is_err() || &magic != SEALED_LOG {
+        return Ok(None);
+    }
+    let (mut n, mut at) = (0u64, 4u64);
+    let mut len = [0u8; 4];
+    while at + 4 <= end {
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut len)?;
+        let next = at + 4 + u32::from_le_bytes(len) as u64;
+        if next > end {
+            break;
+        }
+        (n, at) = (n + 1, next);
+    }
+    Ok(Some((n, at)))
+}
+
 /// In the data folder.
 pub fn logs_dir() -> std::path::PathBuf {
     crate::config::dir().join("logs")
@@ -598,14 +665,11 @@ fn without_password(row: &mut String) {
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
 /// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
 /// a piece each quiet moment or 64 KB.
-fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault::Key>) -> std::sync::mpsc::Sender<String> {
+fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault::Key>, mut n: u64) -> std::sync::mpsc::Sender<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         use std::sync::mpsc::RecvTimeoutError;
-        let (mut held, mut n) = (vec![], 0u64);
-        if key.is_some() && file.write_all(SEALED_LOG).is_err() {
-            return;
-        }
+        let mut held = vec![];
         loop {
             match (rx.recv_timeout(std::time::Duration::from_millis(500)), &key) {
                 (Ok(text), None) => {
@@ -640,13 +704,40 @@ fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault:
 }
 
 impl Log {
-    /// A new file `<local date and time> <session>.log.txt` (`.xtm` after it when encrypted, which
-    /// needs the data key); None if it can't be made.
-    fn open(session: &Session, encrypt: bool) -> Option<Self> {
-        let key = if encrypt { Some(crate::config::key().ok()?) } else { None };
-        let (_, file) = new_file(&logs_dir(), &session.name, if encrypt { ".log.txt.xtm" } else { ".log.txt" })?;
-        let when = chrono::Local::now().format("%Y-%m-%d %H:%M:%S (UTC%:z)");
-        let tx = writer(file, key);
+    /// A new file `<local date and time> <session>.log.txt`, or the one `to.path` names, started
+    /// again or added to; `.xtm` after it when encrypted, which needs the data key. None if it
+    /// can't be made (or is to be added to and isn't a log of the same kind).
+    fn open(session: &Session, to: &LogTo) -> Option<Self> {
+        use std::io::Seek;
+        let key = if to.encrypt { Some(crate::config::key().ok()?) } else { None };
+        let now = chrono::Local::now();
+        let mut pieces_before = 0;
+        let mut file = if to.path.trim().is_empty() {
+            new_file(&logs_dir(), &session.name, if to.encrypt { ".log.txt.xtm" } else { ".log.txt" })?.1.into_inner().ok()?
+        } else {
+            let mut path = log_path(to.path.trim(), session, now).into_os_string();
+            if to.encrypt {
+                path.push(".xtm");
+            }
+            let path = std::path::PathBuf::from(path);
+            std::fs::create_dir_all(path.parent()?).ok()?;
+            let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(!to.append).open(&path).ok()?;
+            let end = file.seek(std::io::SeekFrom::End(0)).ok()?;
+            if end > 0 && to.encrypt {
+                let (n, at) = pieces(&mut file).ok()??;
+                file.set_len(at).ok()?;
+                file.seek(std::io::SeekFrom::Start(at)).ok()?;
+                pieces_before = n;
+            } else if end > 0 {
+                file.write_all(b"\n").ok()?;
+            }
+            file
+        };
+        if key.is_some() && file.stream_position().ok()? == 0 {
+            file.write_all(SEALED_LOG).ok()?;
+        }
+        let when = now.format("%Y-%m-%d %H:%M:%S (UTC%:z)");
+        let tx = writer(std::io::BufWriter::with_capacity(1 << 16, file), key, pieces_before);
         tx.send(format!("xtermium log of {} ({}), started {when}\n\n", session.name, target(&session.kind))).ok()?;
         Some(Log::new(tx))
     }
@@ -849,7 +940,7 @@ impl Tab {
     pub fn open(session: Session, look: Look, prompt: Prompter, out: Channel) -> Self {
         let (tx, rx) = unbounded_channel();
         let writer: Writer = Arc::new(Mutex::new(tx.clone()));
-        let log = if look.log { Log::open(&session, look.log_encrypt) } else { None };
+        let log = if look.log { Log::open(&session, &look.log_to) } else { None };
         let inner = Inner::new(look, writer, log);
         let tab = Self {
             session,
@@ -1022,13 +1113,13 @@ impl Tab {
 
     /// Starts or stops saving the output (the tab menu). Starting makes a new file, from the
     /// cursor's line on; stopping finishes the file.
-    pub fn set_log(&self, on: bool, encrypt: bool) -> Result<(), String> {
+    pub fn set_log(&self, on: bool, to: &LogTo) -> Result<(), String> {
         let mut i = self.inner.lock().unwrap();
         if !on {
             i.log_lines(true);
             i.log = None;
         } else if i.log.is_none() {
-            let mut log = Log::open(&self.session, encrypt).ok_or("the log file couldn't be made")?;
+            let mut log = Log::open(&self.session, to).ok_or("the log file couldn't be made")?;
             log.next = i.term.screen().visible_row_to_stable_row(i.term.cursor_pos().y);
             i.log = Some(log);
         }
@@ -2757,7 +2848,7 @@ mod tests {
             right_click_paste: true,
             strip_paste: true,
             log: false,
-            log_encrypt: false,
+            log_to: LogTo::default(),
         };
         let mut i = Inner::new(look, Arc::new(Mutex::new(tx)), log.map(Log::new));
         (i.size, i.cell) = ((cols, rows), (8.0, 16.0));
@@ -3176,5 +3267,22 @@ mod tests {
         let swapped = [SEALED_LOG.as_slice(), &file[first..], &file[4..first]].concat();
         assert!(unsealed(&key, &swapped).is_err());
         assert_eq!(unsealed(&key, &crate::vault::seal(&key, SHOT, b"png")).unwrap(), b"png");
+        // Adding to it: two whole pieces, and a cut third one ends where the second does.
+        let whole = file.len() as u64;
+        assert_eq!(pieces(&mut std::io::Cursor::new(&file)).unwrap(), Some((2, whole)));
+        file.extend([9, 0, 0, 0, 1, 2]);
+        assert_eq!(pieces(&mut std::io::Cursor::new(&file)).unwrap(), Some((2, whole)));
+        assert_eq!(pieces(&mut std::io::Cursor::new(b"plain text")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_logs_path_fills_in_and_stays_put() {
+        let s = Session::new("db/1", "Prod/DB", Kind::Telnet { host: "10.0.0.5".into(), port: 23 });
+        let now = chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 12, 20, 17, 10, 30).unwrap();
+        let at = |t: &str| log_path(t, &s, now);
+        assert_eq!(at("{folder}/{host}/{date} {time} {session}.log"), logs_dir().join("Prod").join("DB").join("10.0.0.5").join("2026-12-20 17-10-30 db_1.log"));
+        assert_eq!(at("../../{session}.txt"), logs_dir().join("db_1.txt"));
+        let abs = std::env::temp_dir().join("x").join("{session}.txt");
+        assert_eq!(at(&abs.display().to_string()), std::env::temp_dir().join("x").join("db_1.txt"));
     }
 }
