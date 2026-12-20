@@ -363,6 +363,7 @@ impl Settings {
             h.pattern = text(&h.pattern).chars().take(300).collect();
         }
         self.highlights.truncate(50);
+        self.log_leave_out = self.log_leave_out.iter().map(|p| text(p).trim().chars().take(300).collect::<String>()).filter(|p| !p.is_empty()).take(50).collect();
         // A workspace's own background is there only while it shows something.
         self.workspace_backgrounds.retain(|id, b| !b.kind.is_empty() && id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()));
         for b in std::iter::once(&mut self.background).chain(self.workspace_backgrounds.values_mut()) {

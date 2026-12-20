@@ -239,6 +239,8 @@ export type Settings = {
   log_path: string;
   /** With `log_path`: add to a file that's already there, rather than start it again. */
   log_append: boolean;
+  /** Your own regular expressions for what logs leave out: a pattern's first group, else its match. */
+  log_leave_out: string[];
   /** Seal screenshots of tabs with the data key; off, plain PNG files. */
   shot_encrypt: boolean;
   web: "External" | "Embedded";

@@ -709,6 +709,15 @@
     const error = await invoke<string>("regex_error", { pattern: s.highlights[i]?.pattern ?? "" });
     ruleErrors[i] = error.split("\n").filter(Boolean).pop() ?? "";
   }
+  // ---- what logs leave out: one pattern per line, checked the same way ----
+  let leaveOutError = $state("");
+  async function checkLeaveOut() {
+    leaveOutError = "";
+    for (const [i, pattern] of s.log_leave_out.entries()) {
+      const error = pattern.trim() && (await invoke<string>("regex_error", { pattern }));
+      if (error) return void (leaveOutError = _("Line {n}: {error}", { n: i + 1, error: error.split("\n").filter(Boolean).pop() ?? "" }));
+    }
+  }
   /** Saving without them brings the defaults back (missing fields take their defaults). */
   async function resetRules() {
     const { highlights, ...keep } = $state.snapshot(s);
@@ -1483,6 +1492,23 @@ xtermium close 3`}</pre>
     <label class="check"><input type="checkbox" bind:checked={s.log_encrypt} />{_("Encrypt logs")}</label>
     <p class="weak">
       {_("Off, a log is plain text any program can read. On, only xtermium on this computer opens it. Either way, what is typed after a password prompt is left out, and a hidden password is never shown, so never saved.")}
+    </p>
+    <div class="form">
+      <span>{_("Also leave out of logs")}</span>
+      <textarea
+        aria-label={_("Also leave out of logs")}
+        class="mono"
+        rows="3"
+        spellcheck="false"
+        placeholder={"(?i)mot de passe[^:]*:\\s*(\\S.*)"}
+        value={s.log_leave_out.join("\n")}
+        oninput={(e) => (s.log_leave_out = e.currentTarget.value.split("\n"))}
+        onchange={checkLeaveOut}
+      ></textarea>
+    </div>
+    {#if leaveOutError}<p class="error">{leaveOutError}</p>{/if}
+    <p class="weak">
+      {_("Logs already leave out private keys, access tokens (AWS, GitHub, GitLab, Slack, Stripe, Google, OpenAI, Anthropic, npm), signed web tokens, password hashes, passwords in addresses, and values such as {example}. Add your own here, one regular expression per line; where a pattern has a group in brackets, only the group is left out.", { example: "API_KEY=…" })}
     </p>
     {#if s.log_to_file}
       <p class="row warn">

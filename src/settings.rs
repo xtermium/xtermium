@@ -113,6 +113,9 @@ pub struct Settings {
     pub log_path: String,
     /// With `log_path`: add to a file that's already there, rather than start it again.
     pub log_append: bool,
+    /// The person's own patterns (regular expressions) for what logs leave out, next to the
+    /// built-in ones (term.rs `SECRETS`): a pattern's first group where it has one, else its match.
+    pub log_leave_out: Vec<String>,
     /// Seal screenshots of tabs with the data key. Off: plain PNG files.
     pub shot_encrypt: bool,
     pub web: Web,
@@ -517,6 +520,7 @@ impl Default for Settings {
             log_encrypt: false,
             log_path: String::new(),
             log_append: true,
+            log_leave_out: vec![],
             shot_encrypt: false,
             web: Web::External,
             shell: String::new(),

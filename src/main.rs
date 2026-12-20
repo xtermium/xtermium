@@ -165,6 +165,7 @@ impl App {
                 encrypt: st.log_encrypt,
                 path: if s.log_path.is_empty() { st.log_path.clone() } else { s.log_path.clone() },
                 append: st.log_append,
+                leave_out: Arc::new(st.log_leave_out.iter().filter_map(|p| regex::RegexBuilder::new(p).size_limit(1 << 20).build().ok()).collect()),
             },
             highlights: Arc::new(settings::Highlight::compile(st.highlight, &st.highlights, bg)),
         }

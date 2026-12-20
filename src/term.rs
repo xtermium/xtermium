@@ -506,11 +506,15 @@ struct Log {
     /// What was written for the rows still on screen: a row the cursor comes back to is written
     /// again only if it changed (a clear, a multi-line progress display), never twice the same.
     written: std::collections::BTreeMap<StableRowIndex, String>,
+    /// The person's own patterns for what to leave out (`LogTo::leave_out`).
+    leave_out: Arc<Vec<regex::Regex>>,
+    /// The last row written was inside a private key's block (`redact`).
+    in_key: bool,
 }
 
 impl Log {
     fn new(tx: std::sync::mpsc::Sender<String>) -> Self {
-        Self { tx, next: 0, written: Default::default() }
+        Self { tx, next: 0, written: Default::default(), leave_out: Default::default(), in_key: false }
     }
 }
 
@@ -524,6 +528,8 @@ pub struct LogTo {
     pub path: String,
     /// A file that's already there is added to; else it's started again.
     pub append: bool,
+    /// The person's own patterns for what a log leaves out, compiled (`Settings::log_leave_out`).
+    pub leave_out: Arc<Vec<regex::Regex>>,
 }
 
 /// The file a log's `template` names for `session` at `now`: `{date}` (2026-12-20), `{time}`
@@ -692,15 +698,78 @@ pub fn unsealed(key: &crate::vault::Key, data: &[u8]) -> Result<Vec<u8>, String>
     Ok(out)
 }
 
-/// What follows a password prompt on its own line is left out of logs. A hidden password never
-/// shows, so it's never written; this is for the prompt that echoes (some switches, a typo'd
-/// `mysql -p`). ponytail: one pattern, by the prompt's English words; a list in Settings if
-/// people need their own.
-fn without_password(row: &mut String) {
-    static PROMPT: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\b(?:password|passphrase|passcode)\b[^:]{0,60}:[ \t]*(\S.*)").unwrap());
-    if let Some(typed) = PROMPT.captures(row).and_then(|c| c.get(1)) {
-        row.replace_range(typed.range(), "[left out]");
+/// What a log leaves out, one pattern per line: where a pattern has a group, only the group is
+/// left out and the words around it stay. A hidden password never shows, so it's never written;
+/// these are for what a terminal does show. The shapes follow gitleaks' rule set.
+/// ponytail: known shapes only; a secret with no shape (a password in a config file's middle)
+/// needs the person's own pattern (Settings > Terminal > Logging).
+const SECRETS: &[&str] = &[
+    // What's typed after a prompt that echoes (some switches, a typo'd `mysql -p`).
+    r"(?i:\b(?:password|passphrase|passcode)\b[^:]{0,60}:[ \t]*)(\S.*)",
+    // `DB_PASSWORD=…`, `--token=…`, `api_key="…"`: what `env` and config files print.
+    r#"(?i:\b[\w-]*(?:password|passwd|secret|token|api_?key|access_?key)\w*=["']?)([^\s"']{6,})"#,
+    // `Authorization: Bearer …`, as a header or in JSON.
+    r#"(?i:\bauthorization\b["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token|digest)\s+)?)([^\s"']+)"#,
+    // The password in `scheme://user:password@host`.
+    r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:([^@\s/]+)@",
+    // Tokens that say what they are: AWS, GitHub, GitLab, Slack, Stripe, Google, OpenAI and
+    // Anthropic, npm.
+    r"\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}\b",
+    r"\bgh[pousr]_[A-Za-z0-9]{36,}",
+    r"\bgithub_pat_[A-Za-z0-9_]{22,}",
+    r"\bglpat-[A-Za-z0-9_-]{20,}",
+    r"\bxox[abeprs]-[A-Za-z0-9-]{10,}",
+    r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}",
+    r"\bAIza[A-Za-z0-9_-]{35}",
+    r"\bsk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})",
+    r"\bnpm_[A-Za-z0-9]{36}",
+    // A signed web token (JWT).
+    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    // A password's hash as `/etc/shadow` and htpasswd keep it (md5, bcrypt, sha, yescrypt, argon2).
+    r"\$(?:1|2[aby]|5|6|7|y|argon2(?:id|i|d))\$[A-Za-z0-9./$=,+-]{20,}",
+];
+
+/// Every match of `re` in `row` becomes `[left out]`: its first group where it has one.
+fn leave_out(row: &mut String, re: &regex::Regex) {
+    let new = re.replace_all(row, |c: &regex::Captures| {
+        let all = c.get(0).unwrap();
+        let part = c.iter().skip(1).flatten().next().unwrap_or(all);
+        if part.is_empty() {
+            return all.as_str().to_string();
+        }
+        format!("{}[left out]{}", &row[all.start()..part.start()], &row[part.end()..all.end()])
+    });
+    if let std::borrow::Cow::Owned(new) = new {
+        *row = new;
+    }
+}
+
+/// Takes the secrets out of a row on its way to a log: the rows of a private key's block
+/// (`in_key` holds whether the last row was inside one), the built-in shapes (`SECRETS`) and the
+/// person's `own` patterns.
+/// ponytail: a block is followed row by row, so a lone BEGIN line (a `grep`) can cost the plain
+/// one-word rows right after it.
+fn redact(row: &mut String, in_key: &mut bool, own: &[regex::Regex]) {
+    static BUILT_IN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(&SECRETS.join("|")).unwrap());
+    let body = row.trim_end();
+    if *in_key {
+        let header = body.split_once(": ").is_some_and(|(k, _)| k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+        if body.starts_with("-----END") || !(header || body.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))) {
+            *in_key = false;
+        } else {
+            if !body.is_empty() {
+                row.replace_range(..body.len(), "[left out]");
+            }
+            return;
+        }
+    }
+    if body.contains("-----BEGIN ") && body.contains("PRIVATE KEY") {
+        *in_key = true;
+        return;
+    }
+    leave_out(row, &BUILT_IN);
+    for re in own {
+        leave_out(row, re);
     }
 }
 
@@ -780,7 +849,7 @@ impl Log {
         let when = now.format("%Y-%m-%d %H:%M:%S (UTC%:z)");
         let tx = writer(std::io::BufWriter::with_capacity(1 << 16, file), key, pieces_before, held);
         tx.send(format!("xtermium log of {} ({}), started {when}\n\n", session.name, target(&session.kind))).ok()?;
-        Some(Log::new(tx))
+        Some(Log { leave_out: to.leave_out.clone(), ..Log::new(tx) })
     }
 }
 
@@ -871,7 +940,7 @@ impl Inner {
         for (row, line) in (log.next..).zip(screen.lines_in_phys_range(from..to)) {
             let s = line.as_str();
             let mut row_text = if line.last_cell_was_wrapped() { s.to_string() } else { format!("{}\n", s.trim_end()) };
-            without_password(&mut row_text);
+            redact(&mut row_text, &mut log.in_key, &log.leave_out);
             if row >= top {
                 // Unchanged, or wiped by a clear: nothing new to write.
                 let before = log.written.insert(row, row_text.clone());
@@ -3293,16 +3362,34 @@ mod tests {
     }
     #[test]
     fn logs_leave_out_an_echoed_password_and_unseal_whole() {
+        // Tokens are put together here so the file holds none (scripts/private.test.mjs).
+        let (gh, aws, jwt) = (format!("gh{}{}", "p_", "a".repeat(36)), format!("AK{}{}", "IA", "A".repeat(16)), format!("ey{0}.ey{0}.sig12345", "Jabcdefgh"));
+        let own = [regex::Regex::new(r"(?i)κωδικός: (\S+)").unwrap(), regex::Regex::new("ACME-[0-9]{4}").unwrap(), regex::Regex::new("Z*").unwrap()];
         for (row, want) in [
-            ("Password: hunter2\n", "Password: [left out]\n"),
-            ("[sudo] password for sotiris: \n", "[sudo] password for sotiris: \n"),
-            ("Enter passphrase for key '/home/sotiris/.ssh/id':   s3cret", "Enter passphrase for key '/home/sotiris/.ssh/id':   [left out]"),
-            ("total 12\n", "total 12\n"),
+            ("Password: hunter2\n".to_string(), "Password: [left out]\n".to_string()),
+            ("[sudo] password for sotiris: \n".into(), "[sudo] password for sotiris: \n".into()),
+            ("Enter passphrase for key '/home/sotiris/.ssh/id':   s3cret".into(), "Enter passphrase for key '/home/sotiris/.ssh/id':   [left out]".into()),
+            ("total 12\n".into(), "total 12\n".into()),
+            ("DB_PASSWORD=hunter22\n".into(), "DB_PASSWORD=[left out]\n".into()),
+            ("curl --token=\"abc123def\" -H 'Authorization: Bearer abc.def'\n".into(), "curl --token=\"[left out]\" -H 'Authorization: Bearer [left out]'\n".into()),
+            ("postgres://sotiris:s3cret@db.example:5432/app\n".into(), "postgres://sotiris:[left out]@db.example:5432/app\n".into()),
+            (format!("git clone https://{gh}@github.com/a/b {aws}\n"), "git clone https://[left out]@github.com/a/b [left out]\n".into()),
+            (format!("id_token {jwt} ok\n"), "id_token [left out] ok\n".into()),
+            ("root:$6$salt$abcdefghijklmnopqrstuvwxyz:19000:0:99999:7:::\n".into(), "root:[left out]:19000:0:99999:7:::\n".into()),
+            // What looks alike and is none: a commit, a checksum, a host named like a key.
+            ("commit 3a4b98e0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 on sk-bratislava-web-01\n".into(), "commit 3a4b98e0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 on sk-bratislava-web-01\n".into()),
+            // The person's own patterns: a group, a whole match, and one that matches nothing.
+            ("Κωδικός: μυστικό ACME-1234\n".into(), "Κωδικός: [left out] [left out]\n".into()),
         ] {
-            let mut r = row.to_string();
-            without_password(&mut r);
+            let mut r = row;
+            redact(&mut r, &mut false, &own);
             assert_eq!(r, want);
         }
+        // A private key's block: its rows are left out, and the row after it is written again.
+        let mut in_key = false;
+        let rows = ["-----BEGIN OPENSSH PRIVATE KEY-----\n", "b3BlbnNzaC1rZXktdjEAAAAA\n", "AAAAB3NzaC1yc2E=\n", "-----END OPENSSH PRIVATE KEY-----\n", "total 12\n"];
+        let out: Vec<String> = rows.iter().map(|r| { let mut r = r.to_string(); redact(&mut r, &mut in_key, &[]); r }).collect();
+        assert_eq!(out, ["-----BEGIN OPENSSH PRIVATE KEY-----\n", "[left out]\n", "[left out]\n", "-----END OPENSSH PRIVATE KEY-----\n", "total 12\n"]);
         // An encrypted log: two pieces come back in order, a cut third one is left out, and a
         // piece in the wrong place is refused.
         let key = [7u8; 32];
