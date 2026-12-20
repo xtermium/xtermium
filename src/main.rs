@@ -1553,7 +1553,7 @@ fn text_tab(app: State<App>, window: tauri::Window, title: String) -> u32 {
 #[tauri::command]
 fn text_tab_unsaved(app: State<App>, id: u32, unsaved: bool) {
     if let Some(t) = app.texts.lock().unwrap().get_mut(&id) {
-        t.unsaved = unsaved;
+        (t.unsaved, t.asked) = (unsaved, false);
     }
 }
 
@@ -1562,7 +1562,7 @@ fn text_tab_unsaved(app: State<App>, id: u32, unsaved: bool) {
 pub(crate) fn unsaved_in(handle: &AppHandle, only: Option<&str>) -> Option<String> {
     let app = handle.state::<App>();
     let texts = app.texts.lock().unwrap();
-    texts.values().filter(|t| t.unsaved && only.is_none_or(|l| l == t.window)).map(|t| t.window.clone()).min()
+    texts.values().filter(|t| t.unsaved && !t.asked && only.is_none_or(|l| l == t.window)).map(|t| t.window.clone()).min()
 }
 
 /// Quits, unless an editor tab has changes that aren't saved: its window comes up and asks
@@ -1586,12 +1586,18 @@ pub(crate) fn quit(handle: &AppHandle) {
 #[tauri::command]
 fn unsaved_go(app: State<App>, handle: AppHandle, window: tauri::Window, exit: bool) {
     let label = window.label().to_string();
-    app.texts.lock().unwrap().values_mut().filter(|t| t.window == label).for_each(|t| t.unsaved = false);
+    app.texts.lock().unwrap().values_mut().filter(|t| t.window == label).for_each(|t| t.asked = true);
     if exit {
         quit(&handle);
     } else {
         let _ = window.close();
     }
+}
+
+/// "Keep editing": the close or quit is off, and what was answered for other windows with it.
+#[tauri::command]
+fn unsaved_keep(app: State<App>) {
+    app.texts.lock().unwrap().values_mut().for_each(|t| t.asked = false);
 }
 
 /// What an editor tab holds now: kept for the ring, and sent to it while the tab is shared.
@@ -1623,7 +1629,8 @@ async fn text_open(app: State<'_, App>, handle: AppHandle, path: String, tab: Op
     match tab {
         Some(tab) => {
             let (bytes, secs) = text_on(&app, handle, tab)?.bytes(&path).await?;
-            textfile::read(&bytes, secs * 1000)
+            // (Never 0, which the editor reads as "no file": a server that tells no time is 1.)
+            textfile::read(&bytes, (secs * 1000).max(1))
         }
         None => tauri::async_runtime::spawn_blocking(move || textfile::open(&path)).await.map_err(|e| e.to_string())?,
     }
@@ -1636,7 +1643,7 @@ async fn text_save(app: State<'_, App>, handle: AppHandle, path: String, text: S
         Some(tab) => {
             let files = text_on(&app, handle, tab)?;
             files.set_bytes(&path, &textfile::bytes(&text, eol, encoding)).await?;
-            Ok(files.changed(&path).await?.unwrap_or(0) * 1000)
+            Ok((files.changed(&path).await?.unwrap_or(0) * 1000).max(1))
         }
         None => tauri::async_runtime::spawn_blocking(move || textfile::save(&path, &text, eol, encoding)).await.map_err(|e| e.to_string())?,
     }
@@ -1647,7 +1654,7 @@ async fn text_save(app: State<'_, App>, handle: AppHandle, path: String, text: S
 #[tauri::command]
 async fn text_stamp(app: State<'_, App>, handle: AppHandle, path: String, tab: Option<u32>) -> Res<Option<u64>> {
     match tab {
-        Some(tab) => Ok(text_on(&app, handle, tab)?.changed(&path).await?.map(|s| s * 1000)),
+        Some(tab) => Ok(text_on(&app, handle, tab)?.changed(&path).await?.map(|s| (s * 1000).max(1))),
         None => Ok(textfile::stamp(&path)),
     }
 }
@@ -1658,10 +1665,12 @@ fn logs_folder() -> String {
     term::logs_dir().display().to_string()
 }
 
+/// Opens the logs folder in the system's file manager, or with `shots` the screenshots one, made
+/// if it isn't there yet.
 #[tauri::command]
-fn open_logs(app: AppHandle) -> Res<()> {
+fn open_logs(app: AppHandle, shots: Option<bool>) -> Res<()> {
     use tauri_plugin_opener::OpenerExt;
-    let dir = term::logs_dir();
+    let dir = if shots == Some(true) { term::shots_dir() } else { term::logs_dir() };
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
@@ -1670,14 +1679,6 @@ fn open_logs(app: AppHandle) -> Res<()> {
 #[tauri::command]
 fn shots_folder() -> String {
     term::shots_dir().display().to_string()
-}
-
-#[tauri::command]
-fn open_shots(app: AppHandle) -> Res<()> {
-    use tauri_plugin_opener::OpenerExt;
-    let dir = term::shots_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Starts or stops saving a terminal tab's output to a file (the tab menu); the tab's frames say
@@ -1697,6 +1698,8 @@ fn term_log(app: State<App>, id: u32, on: bool) -> Res<()> {
 async fn tab_shot(handle: AppHandle, id: u32, name: String, png: Option<String>) -> Res<String> {
     use base64::Engine;
     let png = match png {
+        // (A view that hasn't drawn yet has no picture.)
+        Some(b) if b.is_empty() => return Err("there is no picture of this tab yet".into()),
         Some(b) => base64::engine::general_purpose::STANDARD.decode(b).map_err(|e| e.to_string())?,
         None => {
             let pic = automation::picture(&handle, id).await?;
@@ -2558,6 +2561,7 @@ fn main() {
             text_tab_set,
             text_tab_unsaved,
             unsaved_go,
+            unsaved_keep,
             text_tab_close,
             text_save,
             text_stamp,
@@ -2635,7 +2639,6 @@ fn main() {
             close_tab,
             save_output,
             shots_folder,
-            open_shots,
             term_log,
             tab_shot,
             unseal_file,

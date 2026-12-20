@@ -13,7 +13,7 @@
   import CoopCursors from "./CoopCursors.svelte";
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
-  import { app } from "./state.svelte";
+  import { app, failed } from "./state.svelte";
   import { retype } from "./ime";
   import { surface, type Surface } from "./surface";
 
@@ -71,9 +71,9 @@
   const asks = $derived(ringTab ? app.coop.wants.filter((w) => w.tab === ringTab) : []);
   /** A guest drives only with control; the owner's own keys and pointer always go. */
   const mayDrive = $derived(!peer || (!!me && controller === me));
-  const ask = (want: boolean) => invoke("coop_ask_control", { ringTab: peer, want }).catch((e) => (app.status = String(e))).finally(() => sink.focus());
-  const give = (user: string) => invoke("coop_control", { tab: shared, user }).catch((e) => (app.status = String(e))).finally(() => sink.focus());
-  const decline = (user: string) => invoke("coop_decline_control", { tab: shared, user }).catch((e) => (app.status = String(e))).finally(() => sink.focus());
+  const ask = (want: boolean) => invoke("coop_ask_control", { ringTab: peer, want }).catch(failed).finally(() => sink.focus());
+  const give = (user: string) => invoke("coop_control", { tab: shared, user }).catch(failed).finally(() => sink.focus());
+  const decline = (user: string) => invoke("coop_decline_control", { tab: shared, user }).catch(failed).finally(() => sink.focus());
   let status = $state(_("starting…"));
   let closed = $state(false);
   let size = $state<[number, number] | null>(null);
@@ -239,7 +239,7 @@
     attached = true;
     if (peer) {
       // Someone else's desktop: its frames come on this channel, and nothing here owns the tab.
-      await invoke("coop_open_remote", { ringTab: peer, out }).catch((e) => (app.status = String(e)));
+      await invoke("coop_open_remote", { ringTab: peer, out }).catch(failed);
       id = peer;
     } else if (to && (await invoke<boolean>("tab_attach", { id: to, out }))) id = to;
     else {

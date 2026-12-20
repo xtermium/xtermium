@@ -165,6 +165,10 @@ pub async fn update_download(handle: AppHandle) -> Res<String> {
 /// on Windows the installer takes over from here.
 #[tauri::command]
 pub async fn update_install(handle: AppHandle) -> Res<()> {
+    // The restart would lose them, and nothing after this asks.
+    if crate::unsaved_in(&handle, None).is_some() {
+        return Err("Save the files you have open in editor tabs first.".into());
+    }
     let Some((update, bytes)) = FOUND.lock().unwrap().take() else { return Err("Download it first.".into()) };
     crate::agent_log::flush();
     update.install(&bytes).map_err(|e| e.to_string())?;

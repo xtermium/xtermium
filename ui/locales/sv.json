@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "Radslut, när filen sparas",
   "The file's encoding, kept as it is": "Filens teckenkodning, oförändrad",
   "This file changed on disk, and you have changes here too.": "Den här filen ändrades på disken, och du har också ändringar här.",
-  "Load the file's": "Läs in filens version",
-  "Save mine over it": "Spara min över den",
   "Previous match (Shift+Enter)": "Föregående träff (Shift+Enter)",
   "Next match (Enter)": "Nästa träff (Enter)",
   "The file's text": "Filens text",
   "Nothing is open.": "Inget är öppet.",
   "This session has no file yet.": "Den här sessionen har ingen fil än.",
   "This file is on {name}: it is read over that session's connection.": "Den här filen finns på {name}: den läses över den sessionens anslutning.",
-  "Open {name}": "Öppna {name}"
+  "Open {name}": "Öppna {name}",
+  "Discard mine, load the file": "Släng mina, läs in filen",
+  "Keep mine, overwrite the file": "Behåll mina, skriv över filen",
+  "Close {name}": "Stäng {name}",
+  "Disconnected": "Frånkopplad"
 }

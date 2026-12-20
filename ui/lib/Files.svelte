@@ -376,7 +376,7 @@
     <Icon name="folder-open" />
     <h3 class="grow">{_("Files on {host}", { host: where })}</h3>
     {#if either && !off}
-      <div class="seg" title={_("How the files travel, for this tab. The session's settings choose what it starts with.")}>
+      <div class="seg" role="group" title={_("How the files travel, for this tab. The session's settings choose what it starts with.")} aria-label={_("How the files travel, for this tab. The session's settings choose what it starts with.")}>
         <button class:selected={how === "sftp"} aria-pressed={how === "sftp"} onclick={() => use("sftp")}>SFTP</button>
         <button class:selected={how === "smb"} aria-pressed={how === "smb"} onclick={() => use("smb")}>SMB</button>
       </div>
@@ -387,7 +387,7 @@
   {:else if how === "sftp" && rdp && !opened}
     <p>{_("Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.", { host: where })}</p>
     <input bind:value={login.user} placeholder={_("user")} aria-label={_("User")} {@attach (el) => el.focus()} onkeydown={(e) => e.key === "Enter" && login.user && connect()} />
-    {#if login.error}<div class="error">{login.error}</div>{/if}
+    {#if login.error}<div class="error" role="alert">{login.error}</div>{/if}
     <div class="row"><button class="primary" disabled={!login.user} onclick={connect}>{_("Connect")}</button></div>
   {:else if how === "smb" && !opened}
     <p>{_("Browse the shared folders on {host} (SMB, port 445).", { host: where })}</p>
@@ -398,36 +398,37 @@
       </div>
     {/if}
     {#if login.who === "other" || !rdp}
-      <input bind:value={login.user} placeholder={"DOMAIN\\user"} {@attach (el) => el.focus()} />
-      <input type="password" bind:value={login.password} placeholder={_("password")} onkeydown={(e) => e.key === "Enter" && login.user && connect()} />
+      <input bind:value={login.user} placeholder={"DOMAIN\\user"} aria-label={_("User")} {@attach (el) => el.focus()} />
+      <input type="password" bind:value={login.password} placeholder={_("password")} aria-label={_("Password")} onkeydown={(e) => e.key === "Enter" && login.user && connect()} />
     {/if}
-    {#if login.error}<div class="error">{login.error}</div>{/if}
+    {#if login.error}<div class="error" role="alert">{login.error}</div>{/if}
     <div class="row"><button class="primary" disabled={(login.who === "other" || !rdp) && !login.user} onclick={connect}>{_("Connect")}</button></div>
   {:else if !snap || !snap.connected}
     {#if snap?.error}
-      <div class="error">{snap.error}</div>
+      <div class="error" role="alert">{snap.error}</div>
       {#if how === "smb" || rdp}<div class="row"><button onclick={() => (opened = false)}>{_("Use another account")}</button></div>{/if}
     {:else}
       <div class="row"><Icon name="loader-alt" spin /> {how === "smb" ? _("connecting…") : _("opening SFTP…")}</div>
     {/if}
   {:else}
     <div class="row">
-      <button class="icon-only" class:into={over?.tab === tab && over.dir === parent(here) && here !== "/"} data-dir={parent(here)} title={_("Parent folder")} onclick={() => cmd({ op: "cd", path: parent(snap!.cwd) })}><Icon name="up-arrow-alt" /></button>
-      <button class="icon-only" title={_("Refresh")} onclick={() => cmd({ op: "cd", path: snap!.cwd })}><Icon name={snap.listing ? "loader-alt" : "refresh"} spin={snap.listing} /></button>
-      <button class="icon-only" title={_("New folder")} onclick={() => (mkdir = "")}><Icon name="folder-plus" /></button>
+      <button class="icon-only" class:into={over?.tab === tab && over.dir === parent(here) && here !== "/"} data-dir={parent(here)} title={_("Parent folder")} aria-label={_("Parent folder")} onclick={() => cmd({ op: "cd", path: parent(snap!.cwd) })}><Icon name="up-arrow-alt" /></button>
+      <button class="icon-only" title={_("Refresh")} aria-label={_("Refresh")} onclick={() => cmd({ op: "cd", path: snap!.cwd })}><Icon name={snap.listing ? "loader-alt" : "refresh"} spin={snap.listing} /></button>
+      <button class="icon-only" title={_("New folder")} aria-label={_("New folder")} onclick={() => (mkdir = "")}><Icon name="folder-plus" /></button>
       <button class="icon-only" title={_("Upload files here (right-click the list for a folder)")} aria-label={_("Upload files…")} disabled={shares} onclick={() => upload(false)}><Icon name="upload" /></button>
       <button class="icon-only" title={_("Edit the picked file in a tab")} aria-label={_("Edit the picked file in a tab")} disabled={!editable} onclick={() => editable && onedit(join(here, editable))}><Icon name="edit" /></button>
     </div>
     <input
       bind:value={path}
+      aria-label={_("Folder")}
       onfocus={() => (editingPath = true)}
       onblur={() => ((editingPath = false), (path = snap!.cwd))}
       onkeydown={(e) => e.key === "Enter" && (cmd({ op: "cd", path }), (e.target as HTMLInputElement).blur())}
     />
     {#if snap.error}
-      <div class="row error">
+      <div class="row error" role="alert">
         <span class="grow">{snap.error}</span>
-        <button class="flat icon-only" title={_("Dismiss")} onclick={() => cmd({ op: "dismiss" })}><Icon name="x" /></button>
+        <button class="flat icon-only" title={_("Dismiss")} aria-label={_("Dismiss")} onclick={() => cmd({ op: "dismiss" })}><Icon name="x" /></button>
       </div>
     {/if}
     <!-- The keyboard stays on the list, which names the row it's on: a row scrolled out of view

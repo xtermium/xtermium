@@ -14,7 +14,7 @@
   import { menu } from "./menu";
   import Modal from "./Modal.svelte";
   import { openSettings } from "./Settings.svelte";
-  import { app, CHECKOUT, coopColor, copyText, loadAccount, standingBy, toast } from "./state.svelte";
+  import { app, failed, CHECKOUT, coopColor, copyText, loadAccount, standingBy, toast } from "./state.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -180,7 +180,7 @@
     {:else if needsPro}
       <p>
         {_("Terminal Co-op needs xtermium Pro.")}
-        <button class="link" onclick={() => openUrl(CHECKOUT).catch((e) => (app.status = String(e)))}>{_("Get Pro")}</button>
+        <button class="link" onclick={() => openUrl(CHECKOUT).catch(failed)}>{_("Get Pro")}</button>
       </p>
     {/if}
     <h3>{_("Join a ring")}</h3>

@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "Fines de línea, al guardar el archivo",
   "The file's encoding, kept as it is": "La codificación del archivo, se mantiene como está",
   "This file changed on disk, and you have changes here too.": "Este archivo cambió en el disco, y tú también tienes cambios aquí.",
-  "Load the file's": "Cargar la versión del archivo",
-  "Save mine over it": "Guardar la mía encima",
   "Previous match (Shift+Enter)": "Coincidencia anterior (Shift+Enter)",
   "Next match (Enter)": "Coincidencia siguiente (Enter)",
   "The file's text": "El texto del archivo",
   "Nothing is open.": "No hay nada abierto.",
   "This session has no file yet.": "Esta sesión aún no tiene archivo.",
   "This file is on {name}: it is read over that session's connection.": "Este archivo está en {name}: se lee por la conexión de esa sesión.",
-  "Open {name}": "Abrir {name}"
+  "Open {name}": "Abrir {name}",
+  "Discard mine, load the file": "Descartar lo mío y cargar el archivo",
+  "Keep mine, overwrite the file": "Conservar lo mío y sobrescribir el archivo",
+  "Close {name}": "Cerrar {name}",
+  "Disconnected": "Desconectado"
 }

@@ -1812,8 +1812,12 @@ pub(crate) async fn read_request(r: &mut (impl AsyncBufReadExt + Unpin)) -> Opti
     if len > 1 << 20 {
         return None;
     }
-    let mut body = vec![0; len];
-    r.read_exact(&mut body).await.ok()?;
+    // Memory follows what was really sent: a Content-Length alone, from anyone, commits nothing.
+    let mut body = Vec::with_capacity(len.min(1 << 14));
+    (&mut *r).take(len as u64).read_to_end(&mut body).await.ok()?;
+    if body.len() != len {
+        return None;
+    }
     let close = headers.get("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
     Some(Request { method, path, headers, body, close })
 }

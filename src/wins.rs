@@ -294,6 +294,9 @@ pub fn watch(w: &WebviewWindow) {
             k.used.retain(|l| *l != label);
             k.ready.remove(&label);
             k.tabs.remove(&label);
+            drop(k);
+            // Its editor tabs went with its page, which never got to say so.
+            h.state::<crate::App>().texts.lock().unwrap().retain(|_, t| t.window != label);
         }
         _ => {}
     });

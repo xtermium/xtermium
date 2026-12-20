@@ -43,7 +43,8 @@ pub struct Opened {
 /// When `path` last changed, in milliseconds since 1970; None when it isn't there.
 pub fn stamp(path: &str) -> Option<u64> {
     let m = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(m.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
+    // Never 0, which the editor reads as "no file": a file dated 1970 or before is 1.
+    Some(m.duration_since(UNIX_EPOCH).map_or(1, |d| (d.as_millis() as u64).max(1)))
 }
 
 /// The bytes of a file as text: UTF-8, with or without its mark, or UTF-16 with its mark.
@@ -91,11 +92,21 @@ pub fn open(path: &str) -> Result<Opened, String> {
     if meta.is_dir() {
         return Err("this is a folder, not a file".into());
     }
-    if meta.len() > MAX {
-        return Err(format!("this file is {} MB: too large to edit here (the limit is {} MB)", meta.len() >> 20, MAX >> 20));
+    // A pipe would never answer and a device never end.
+    if !meta.is_file() {
+        return Err("this isn't a file that can be edited".into());
     }
-    let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-    read(&bytes, stamp(path).unwrap_or(0))
+    let large = |len: u64| format!("this file is {} MB: too large to edit here (the limit is {} MB)", len >> 20, MAX >> 20);
+    if meta.len() > MAX {
+        return Err(large(meta.len()));
+    }
+    // Read to the limit whatever length it claims: some files (Linux's /proc) say 0.
+    let mut bytes = vec![];
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(p).map_err(|e| e.to_string())?, MAX + 1), &mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX {
+        return Err(large(bytes.len() as u64));
+    }
+    read(&bytes, stamp(path).unwrap_or(1))
 }
 
 /// A file's bytes as the editor takes them, wherever they came from (a server's file: `files::Browser::bytes`).
@@ -119,7 +130,7 @@ pub fn save(path: &str, text: &str, eol: Eol, encoding: Encoding) -> Result<u64,
         return Err("too large to save from here".into());
     }
     std::fs::write(path, bytes(text, eol, encoding)).map_err(|e| e.to_string())?;
-    Ok(stamp(path).unwrap_or(0))
+    Ok(stamp(path).unwrap_or(1))
 }
 
 #[cfg(test)]

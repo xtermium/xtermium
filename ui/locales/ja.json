@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "保存時の改行コード",
   "The file's encoding, kept as it is": "ファイルのエンコーディング (そのまま保持)",
   "This file changed on disk, and you have changes here too.": "このファイルはディスク上で変更されており、ここにも変更があります。",
-  "Load the file's": "ファイル側を読み込む",
-  "Save mine over it": "自分の変更で上書き保存",
   "Previous match (Shift+Enter)": "前の一致 (Shift+Enter)",
   "Next match (Enter)": "次の一致 (Enter)",
   "The file's text": "ファイルのテキスト",
   "Nothing is open.": "開いているものはありません。",
   "This session has no file yet.": "このセッションにはまだファイルがありません。",
   "This file is on {name}: it is read over that session's connection.": "このファイルは {name} にあります。そのセッションの接続経由で読み込まれます。",
-  "Open {name}": "{name} を開く"
+  "Open {name}": "{name} を開く",
+  "Discard mine, load the file": "自分の変更を破棄してファイルを読み込む",
+  "Keep mine, overwrite the file": "自分の変更を残してファイルを上書きする",
+  "Close {name}": "{name} を閉じる",
+  "Disconnected": "切断されました"
 }

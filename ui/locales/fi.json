@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "Rivinvaihdot tiedostoa tallennettaessa",
   "The file's encoding, kept as it is": "Tiedoston merkistökoodaus, säilytetään sellaisenaan",
   "This file changed on disk, and you have changes here too.": "Tämä tiedosto muuttui levyllä, ja sinulla on täällä myös muutoksia.",
-  "Load the file's": "Lataa tiedoston versio",
-  "Save mine over it": "Tallenna omani sen päälle",
   "Previous match (Shift+Enter)": "Edellinen osuma (Shift+Enter)",
   "Next match (Enter)": "Seuraava osuma (Enter)",
   "The file's text": "Tiedoston teksti",
   "Nothing is open.": "Mitään ei ole auki.",
   "This session has no file yet.": "Tällä istunnolla ei ole vielä tiedostoa.",
   "This file is on {name}: it is read over that session's connection.": "Tämä tiedosto on kohteessa {name}: se luetaan sen istunnon yhteyden kautta.",
-  "Open {name}": "Avaa {name}"
+  "Open {name}": "Avaa {name}",
+  "Discard mine, load the file": "Hylkää omani, lataa tiedosto",
+  "Keep mine, overwrite the file": "Pidä omani, korvaa tiedosto",
+  "Close {name}": "Sulje {name}",
+  "Disconnected": "Yhteys katkaistu"
 }

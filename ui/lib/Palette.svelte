@@ -11,7 +11,7 @@
   import Icon from "./Icon.svelte";
   import { portal } from "./menu";
   import SessionIcon from "./SessionIcon.svelte";
-  import { app, inside, lookOf, workspaceOp } from "./state.svelte";
+  import { app, failed, inside, lookOf, workspaceOp } from "./state.svelte";
 
   let {
     tabs,
@@ -85,7 +85,7 @@
       // every workspace but the one in use, the default one ("") included
       ...app.workspaceList
         .filter((w) => w.id !== app.store.id)
-        .map((w) => ({ label: _("Switch to workspace: {name}", { name: w.name || _("Default") }), hint: _("Workspace"), icon: "cluster", color: w.color || "var(--weak)", in: ["workspaces"] as Filter[], run: () => workspaceOp({ op: "switch", name: w.name }).catch((e) => (app.status = String(e))) })),
+        .map((w) => ({ label: _("Switch to workspace: {name}", { name: w.name || _("Default") }), hint: _("Workspace"), icon: "cluster", color: w.color || "var(--weak)", in: ["workspaces"] as Filter[], run: () => workspaceOp({ op: "switch", name: w.name }).catch(failed) })),
       ...app.store.layout.map((l) => ({ label: _("Open layout: {name}", { name: l.name }), hint: l.pane.map((s) => s.name).join(", "), icon: "grid-alt", color: "var(--weak)", run: () => onlayout(l) })),
       ...app.store.snippet.map((s, i) => ({
         label: _("Run snippet: {name}", { name: s.name }),

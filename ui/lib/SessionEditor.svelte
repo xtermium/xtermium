@@ -184,7 +184,7 @@
           </label>
         {/each}
       </div>
-      <input placeholder={_("Turn off another by name, then Enter")} onkeydown={(e) => offByName(e, off)} />
+      <input placeholder={_("Turn off another by name, then Enter")} aria-label={_("Turn off another by name, then Enter")} onkeydown={(e) => offByName(e, off)} />
       <p class="weak">{note}</p>
     </div>
   </details>
@@ -193,7 +193,7 @@
 <!-- Where it connects is one row for every type, as an SSH session's (Endpoint). -->
 {#snippet hostPort(k: { host: string; port: number }, placeholder = "")}
   <span>{_("Host / port")}</span>
-  <div class="row"><input class="grow" bind:value={k.host} {placeholder} /><input type="number" min="1" max="65535" bind:value={k.port} /></div>
+  <div class="row"><input class="grow" bind:value={k.host} {placeholder} /><input type="number" min="1" max="65535" bind:value={k.port} aria-label={_("Port")} /></div>
 {/snippet}
 
 <!-- Hung from the top: switching types or opening a section grows it downwards, so the type picker stays under the pointer. -->
