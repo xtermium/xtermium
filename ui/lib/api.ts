@@ -100,7 +100,7 @@ export const MCP_TOOLS = ["claude", "codex"];
 /** The agent tools whose sessions can turn skills off (src/agent_mcp.rs `SKILL_TOOLS`). */
 export const SKILL_TOOLS = ["claude", "codex", "omp"];
 /** `color`: `#rrggbb` or "" (folder's, else the kind's). `icon`: a built-in icon name, a `data:` image, or "". */
-export type Session = { /** Its own id (src/config.rs `Store::ids`): the same through a rename or a move. */ id: string; name: string; folder: string; kind: Kind; style: Style; color: string; icon: string; /** A built-in icon doesn't move on hover. */ still?: boolean; notes: string; /** What assistants and scripts may do with it (AGENT_RULES); none: Settings › MCP says. */ agent_rule?: AgentRule; /** How its file panel reaches files: none its kind's own way (SFTP for SSH and VNC, SMB for RDP), or no file transfer at all. */ files?: "" | "sftp" | "smb" | "off"; /** When it was made or last changed, in ms since 1970 (the backend stamps it on save). */ modified?: number };
+export type Session = { /** Its own id (src/config.rs `Store::ids`): the same through a rename or a move. */ id: string; name: string; folder: string; kind: Kind; style: Style; color: string; icon: string; /** A built-in icon doesn't move on hover. */ still?: boolean; notes: string; /** What assistants and scripts may do with it (AGENT_RULES); none: Settings › MCP says. */ agent_rule?: AgentRule; /** How its file panel reaches files: none its kind's own way (SFTP for SSH and VNC, SMB for RDP), or no file transfer at all. */ files?: "" | "sftp" | "smb" | "off"; /** Whether its terminal's output is saved to a file: none as Settings › Terminal says. */ log?: "" | "on" | "off"; /** When it was made or last changed, in ms since 1970 (the backend stamps it on save). */ modified?: number };
 /** What AI assistants and scripts may do (src/config.rs `AgentRule`); "" on a session: the default in Settings › MCP. */
 export type AgentRule = "" | "read" | "ask" | "allow";
 export const AGENT_RULES: [AgentRule, string][] = [["allow", N_("Allow")], ["ask", N_("Ask first")], ["read", N_("Read only")]];
@@ -233,6 +233,10 @@ export type Settings = {
   strip_paste: boolean;
   /** Save each terminal tab's output to a text file in the logs folder. */
   log_to_file: boolean;
+  /** Seal logs with the data key; off, a log is a plain text file. */
+  log_encrypt: boolean;
+  /** Seal screenshots of tabs with the data key; off, plain PNG files. */
+  shot_encrypt: boolean;
   web: "External" | "Embedded";
   shell: string;
   ssh_user: string;
@@ -435,6 +439,8 @@ export type Meta = {
   refused?: boolean;
   /** The shell's folder as it reports it (OSC 7), "" until it does (terminals). */
   cwd?: string;
+  /** The output is being saved to a file (terminals). */
+  log?: boolean;
   /** Ctrl is over a link. */
   link: boolean;
   scrolled: boolean;

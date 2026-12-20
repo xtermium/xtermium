@@ -535,7 +535,6 @@
   "Making a pane bigger or smaller with the keyboard changes it by": "Agrandar o achicar un panel con el teclado lo cambia en",
   "None picked: xtermium offers its defaults.": "Ninguno elegido: xtermium ofrece sus valores predeterminados.",
   "Not set. If your system's keychain loses the key, your sessions can't be opened.": "Sin configurar. Si el llavero de tu sistema pierde la clave, tus sesiones no se podrán abrir.",
-  "One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.": "Un archivo de texto por pestaña, con el nombre de la sesión y la hora en que se abrió. Los colores se omiten y los programas a pantalla completa (editores, top) no se guardan. Se aplica a las pestañas que abras desde ahora.",
   "Pixels a pane grows or shrinks by": "Píxeles que crece o se reduce un panel",
   "Reopened tabs start new connections; what ran in them before is gone.": "Las pestañas reabiertas inician conexiones nuevas; lo que corría antes en ellas se pierde.",
   "Replaces everything here with the backup. This device's account sign-in and automation token stay.": "Reemplaza todo aquí por la copia de seguridad. El inicio de sesión de la cuenta y el token de automatización de este dispositivo se mantienen.",

@@ -645,9 +645,29 @@ fn typed(text: &str) -> Vec<crate::term::Typed> {
         .collect()
 }
 
+/// What a remote desktop, website or BMC console tab shows now.
+pub(crate) async fn picture(handle: &AppHandle, id: u32) -> Result<Picture, String> {
+    if crate::web::console(id) == Some(true) {
+        return crate::web::console_screenshot(handle, id).await;
+    } else if crate::web::console(id) == Some(false) {
+        return crate::web::page_screenshot(handle, id).await;
+    }
+    let shot = match handle.state::<App>().tabs.lock().unwrap().get(&id) {
+        Some(Tab::Rdp(t)) => Ok(t.screenshot()),
+        Some(Tab::Vnc(t)) => Err(t.screenshot()),
+        Some(Tab::Term(_)) => return Err("that's a terminal tab: use read for its text".into()),
+        None => return Err(format!("no tab {id}")),
+    };
+    match shot {
+        Ok(p) => p,
+        Err(waiting) => waiting.await,
+    }
+    .ok_or_else(|| "the desktop isn't showing yet (still connecting?)".into())
+}
+
 /// A picture as PNG: cropped to `region`, then scaled down to at most `max_width`. Returns the
 /// PNG and what an agent needs to map the picture back to the desktop.
-fn png(p: Picture, region: Option<[u32; 4]>, max_width: u32) -> Result<(Vec<u8>, Value), String> {
+pub(crate) fn png(p: Picture, region: Option<[u32; 4]>, max_width: u32) -> Result<(Vec<u8>, Value), String> {
     use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
     let (w, h) = (p.w as u32, p.h as u32);
     let mut img = RgbaImage::from_raw(w, h, p.px).ok_or("damaged picture")?;
@@ -1242,23 +1262,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         }
         "screenshot" => {
             let id = tab()?;
-            let pic = if crate::web::console(id) == Some(true) {
-                crate::web::console_screenshot(handle, id).await?
-            } else if crate::web::console(id) == Some(false) {
-                crate::web::page_screenshot(handle, id).await?
-            } else {
-                let shot = match app.tabs.lock().unwrap().get(&id) {
-                    Some(Tab::Rdp(t)) => Ok(t.screenshot()),
-                    Some(Tab::Vnc(t)) => Err(t.screenshot()),
-                    Some(Tab::Term(_)) => return Err("that's a terminal tab: use read for its text".into()),
-                    None => return Err(format!("no tab {id}")),
-                };
-                match shot {
-                    Ok(p) => p,
-                    Err(waiting) => waiting.await,
-                }
-                .ok_or("the desktop isn't showing yet (still connecting?)")?
-            };
+            let pic = picture(handle, id).await?;
             let region = args.get("region").map(|r| {
                 ["x", "y", "width", "height"].map(|k| r.get(k).and_then(Value::as_u64).unwrap_or(0) as u32)
             });

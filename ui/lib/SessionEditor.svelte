@@ -379,6 +379,15 @@
         <button class:selected={s.files === "off"} aria-pressed={s.files === "off"} onclick={() => (s.files = "off")}>{_("Off")}</button>
       </div>
     {/if}
+    {#if broadcasts(s.kind)}
+      {@const usual = app.settings?.log_to_file ? _("On") : _("Off")}
+      <span title={_("Whether what its terminal shows is saved to a text file in the logs folder. A tab's menu starts and stops it too.")}>{_("Logging")}</span>
+      <div class="seg" title={_("Whether what its terminal shows is saved to a text file in the logs folder. A tab's menu starts and stops it too.")}>
+        <button class:selected={!s.log} aria-pressed={!s.log} onclick={() => (s.log = "")}>{_("Default ({how})", { how: usual })}</button>
+        <button class:selected={s.log === "on"} aria-pressed={s.log === "on"} onclick={() => (s.log = "on")}>{_("On")}</button>
+        <button class:selected={s.log === "off"} aria-pressed={s.log === "off"} onclick={() => (s.log = "off")}>{_("Off")}</button>
+      </div>
+    {/if}
     {#if s.kind.type !== "agent" && (app.settings?.automation || s.agent_rule)}
       <span>{_("AI assistants")}</span>
       <select bind:value={() => s.agent_rule ?? "", (v) => (s.agent_rule = v)} title={_("What AI assistants and scripts may do with it through xtermium, here and wherever else the same host and port is reached")}>

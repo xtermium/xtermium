@@ -265,6 +265,17 @@ Still to see:
   saved File session; two people typing in a shared editor tab at once overwrite each other; no
   undo across a reload; no line numbers or syntax colours.
 
+## Logging and screenshots
+
+- Seen in the app (2026-12-20, Windows, a local shell): Start and Stop logging from the tab
+  menu, the tab's dot, the log's text with an echoed `Password:` line left out, a session opened
+  with logging on by default, a terminal's screenshot, and both written sealed (`.xtm`) with the
+  two switches on.
+- Not run: Decrypt a log or screenshot… (system pickers; the unsealing is unit-tested), a saved
+  session's Logging set to On or Off, a screenshot of a remote desktop, a website or a BMC
+  console from the tab menu (the same picture the `screenshot` tool takes), a GPU terminal's
+  screenshot on macOS and Linux, a log sealed while xtermium is locked.
+
 ## Tabs and workspaces
 
 - "Only this workspace's tabs" with a website or BMC console tab open in the workspace left

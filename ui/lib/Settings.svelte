@@ -186,6 +186,9 @@
       N_("Colour words and addresses in terminal output"),
       N_("Logging"),
       N_("Save what each terminal tab shows to a text file"),
+      N_("Encrypt logs"),
+      N_("Screenshots"),
+      N_("Encrypt screenshots"),
     ],
     shortcuts: [N_("Reset all shortcuts"), ...ACTIONS.map((a) => a.label)],
     defaults: [
@@ -453,6 +456,8 @@
 
   let logsFolder = $state("");
   invoke<string>("logs_folder").then((d) => (logsFolder = d));
+  let shotsFolder = $state("");
+  invoke<string>("shots_folder").then((d) => (shotsFolder = d));
 
   // ---- sync ----
   let join = $state({ pass: "", error: "", busy: false });
@@ -1460,7 +1465,11 @@ xtermium close 3`}</pre>
     <h3>{_("Logging")}</h3>
     <label class="check"><input type="checkbox" bind:checked={s.log_to_file} />{_("Save what each terminal tab shows to a text file")}</label>
     <p class="weak">
-      {_("One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.")}
+      {_("One text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on; a session can say otherwise, and a tab's menu starts and stops it.")}
+    </p>
+    <label class="check"><input type="checkbox" bind:checked={s.log_encrypt} />{_("Encrypt logs")}</label>
+    <p class="weak">
+      {_("Off, a log is plain text any program can read. On, only xtermium on this computer opens it. Either way, what is typed after a password prompt is left out, and a hidden password is never shown, so never saved.")}
     </p>
     {#if s.log_to_file}
       <p class="row warn">
@@ -1470,6 +1479,21 @@ xtermium close 3`}</pre>
     <div class="row">
       <code class="weak grow" title={logsFolder}>{logsFolder}</code>
       <button onclick={() => invoke("open_logs").catch((e) => (app.status = String(e)))}><Icon name="folder-open" />{_("Open folder")}</button>
+    </div>
+    <h3>{_("Screenshots")}</h3>
+    <p class="weak">{_("A tab's menu takes a picture of what it shows (a terminal, a remote desktop, a website) and saves it here as a PNG.")}</p>
+    <label class="check"><input type="checkbox" bind:checked={s.shot_encrypt} />{_("Encrypt screenshots")}</label>
+    <div class="row">
+      <code class="weak grow" title={shotsFolder}>{shotsFolder}</code>
+      <button onclick={() => invoke("open_shots").catch((e) => (app.status = String(e)))}><Icon name="folder-open" />{_("Open folder")}</button>
+    </div>
+    <div class="row">
+      <button
+        onclick={() =>
+          invoke<string | null>("unseal_file")
+            .then((path) => path && toast(_("Saved: {path}", { path })))
+            .catch((e) => (app.status = String(e)))}><Icon name="key" />{_("Decrypt a log or screenshot…")}</button
+      >
     </div>
   {:else if page === "workspaces"}
     <p class="weak">

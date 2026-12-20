@@ -658,6 +658,21 @@
   let findInput = $state<HTMLInputElement>();
   let findTimer = 0;
 
+  /** The terminal as it shows now: a PNG in base64. Drawn and read in one go, since a GPU canvas
+   *  keeps its picture only until the frame is shown; over its own background colour, which the
+   *  canvas leaves see-through for the window's. */
+  export function shot(): string {
+    full = true;
+    draw();
+    const out = document.createElement("canvas");
+    [out.width, out.height] = [canvas.width, canvas.height];
+    const c = out.getContext("2d")!;
+    c.fillStyle = css(look?.bg ?? 0);
+    c.fillRect(0, 0, out.width, out.height);
+    c.drawImage(canvas, 0, 0);
+    return out.toDataURL("image/png").split(",")[1] ?? "";
+  }
+
   /** Opens the find bar (App calls this for the focused tab), with its text selected. */
   export function find() {
     if (remote) return; // the owner's scrollback isn't searched from here

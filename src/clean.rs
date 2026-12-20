@@ -224,6 +224,9 @@ impl Store {
             if !matches!(s.files.as_str(), "sftp" | "smb" | "off") {
                 s.files.clear();
             }
+            if !matches!(s.log.as_str(), "on" | "off") {
+                s.log.clear();
+            }
             s.name = text(&s.name).chars().take(200).collect();
             if s.name.is_empty() {
                 s.name = if fallback.is_empty() { "session".into() } else { fallback };

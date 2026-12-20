@@ -207,6 +207,8 @@ pub struct Look {
     pub strip_paste: bool,
     /// Save the output to a file (Settings > Terminal); decided when a tab opens.
     pub log: bool,
+    /// Seal the log with the data key (Settings > Terminal > Logging).
+    pub log_encrypt: bool,
     /// Highlight rules (Settings > Terminal), compiled: pattern and colour, first rule first.
     pub highlights: Arc<Vec<(regex::Regex, u32)>>,
 }
@@ -357,6 +359,9 @@ struct Meta {
     refused: bool,
     /// The shell's folder, as it reports it (OSC 7); "" until it does. The file panel follows it.
     cwd: String,
+    /// The output is being saved to a file: the tab shows a mark.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    log: bool,
     /// Ctrl is over a link: the pointer becomes a hand.
     link: bool,
     scrolled: bool,
@@ -524,12 +529,16 @@ fn target(k: &Kind) -> String {
     }
 }
 
-/// A new file in the logs folder, `<local date and time> <session><ext>`, not overwriting one.
-fn new_file(session: &Session, ext: &str) -> Option<(std::path::PathBuf, std::io::BufWriter<std::fs::File>)> {
-    let dir = logs_dir();
-    std::fs::create_dir_all(&dir).ok()?;
+/// In the data folder: pictures of tabs (the tab menu's "Take a screenshot").
+pub fn shots_dir() -> std::path::PathBuf {
+    crate::config::dir().join("screenshots")
+}
+
+/// A new file in `dir`, `<local date and time> <name><ext>`, not overwriting one.
+pub fn new_file(dir: &std::path::Path, name: &str, ext: &str) -> Option<(std::path::PathBuf, std::io::BufWriter<std::fs::File>)> {
+    std::fs::create_dir_all(dir).ok()?;
     let now = chrono::Local::now();
-    let name = crate::clean::file_name(&format!("{} {}", now.format("%Y-%m-%d %H-%M-%S"), session.name));
+    let name = crate::clean::file_name(&format!("{} {}", now.format("%Y-%m-%d %H-%M-%S"), name));
     let path = (1..100)
         .map(|n| dir.join(if n == 1 { format!("{name}{ext}") } else { format!("{name} ({n}){ext}") }))
         .find(|p| !p.exists())?;
@@ -537,25 +546,91 @@ fn new_file(session: &Session, ext: &str) -> Option<(std::path::PathBuf, std::io
     Some((path, file))
 }
 
+/// An encrypted log starts with this; then pieces, each its length (u32, little-endian) and
+/// `vault::seal` of the text under the name `log <n>`, n counting from 0 (pieces can't be reordered).
+const SEALED_LOG: &[u8; 4] = b"XTML";
+/// What an encrypted screenshot is sealed as.
+pub const SHOT: &str = "screenshot";
+
+/// One more piece of an encrypted log: what's held so far, sealed.
+fn seal_piece(file: &mut impl Write, key: &crate::vault::Key, held: &mut Vec<u8>, n: &mut u64) -> std::io::Result<()> {
+    if !held.is_empty() {
+        let sealed = crate::vault::seal(key, &format!("log {n}"), held);
+        file.write_all(&(sealed.len() as u32).to_le_bytes())?;
+        file.write_all(&sealed)?;
+        held.clear();
+        *n += 1;
+    }
+    file.flush()
+}
+
+/// An encrypted log or screenshot (`.xtm` in the logs and screenshots folders) as it was before
+/// sealing. A log cut short (a crash) gives the pieces that are whole.
+pub fn unsealed(key: &crate::vault::Key, data: &[u8]) -> Result<Vec<u8>, String> {
+    let Some(mut rest) = data.strip_prefix(SEALED_LOG) else {
+        return crate::vault::open(key, SHOT, data).map_err(|e| e.to_string());
+    };
+    let mut out = vec![];
+    for n in 0u64.. {
+        let Some((len, after)) = rest.split_first_chunk::<4>() else { break };
+        let len = u32::from_le_bytes(*len) as usize;
+        if after.len() < len {
+            break;
+        }
+        out.extend(crate::vault::open(key, &format!("log {n}"), &after[..len]).map_err(|e| e.to_string())?);
+        rest = &after[len..];
+    }
+    Ok(out)
+}
+
+/// What follows a password prompt on its own line is left out of logs. A hidden password never
+/// shows, so it's never written; this is for the prompt that echoes (some switches, a typo'd
+/// `mysql -p`). ponytail: one pattern, by the prompt's English words; a list in Settings if
+/// people need their own.
+fn without_password(row: &mut String) {
+    static PROMPT: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\b(?:password|passphrase|passcode)\b[^:]{0,60}:[ \t]*(\S.*)").unwrap());
+    if let Some(typed) = PROMPT.captures(row).and_then(|c| c.get(1)) {
+        row.replace_range(typed.range(), "[left out]");
+    }
+}
+
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
-/// quiet, and finishes the file once every sender is gone.
-fn writer(mut file: std::io::BufWriter<std::fs::File>) -> std::sync::mpsc::Sender<String> {
+/// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
+/// a piece each quiet moment or 64 KB.
+fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault::Key>) -> std::sync::mpsc::Sender<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         use std::sync::mpsc::RecvTimeoutError;
+        let (mut held, mut n) = (vec![], 0u64);
+        if key.is_some() && file.write_all(SEALED_LOG).is_err() {
+            return;
+        }
         loop {
-            match rx.recv_timeout(std::time::Duration::from_millis(500)) {
-                Ok(text) => {
+            match (rx.recv_timeout(std::time::Duration::from_millis(500)), &key) {
+                (Ok(text), None) => {
                     if file.write_all(text.as_bytes()).is_err() {
                         return;
                     }
                 }
+                (Ok(text), Some(key)) => {
+                    held.extend_from_slice(text.as_bytes());
+                    if held.len() >= 1 << 16 && seal_piece(&mut file, key, &mut held, &mut n).is_err() {
+                        return;
+                    }
+                }
                 // Quiet for a moment: what's written so far reaches the disk.
-                Err(RecvTimeoutError::Timeout) => {
+                (Err(RecvTimeoutError::Timeout), None) => {
                     let _ = file.flush();
                 }
-                Err(RecvTimeoutError::Disconnected) => {
-                    let _ = file.flush();
+                (Err(RecvTimeoutError::Timeout), Some(key)) => {
+                    let _ = seal_piece(&mut file, key, &mut held, &mut n);
+                }
+                (Err(RecvTimeoutError::Disconnected), key) => {
+                    let _ = match key {
+                        Some(key) => seal_piece(&mut file, key, &mut held, &mut n),
+                        None => file.flush(),
+                    };
                     return;
                 }
             }
@@ -565,12 +640,15 @@ fn writer(mut file: std::io::BufWriter<std::fs::File>) -> std::sync::mpsc::Sende
 }
 
 impl Log {
-    /// A new file `<local date and time> <session>.log.txt`; None if it can't be made.
-    fn open(session: &Session) -> Option<Self> {
-        let (_, mut file) = new_file(session, ".log.txt")?;
+    /// A new file `<local date and time> <session>.log.txt` (`.xtm` after it when encrypted, which
+    /// needs the data key); None if it can't be made.
+    fn open(session: &Session, encrypt: bool) -> Option<Self> {
+        let key = if encrypt { Some(crate::config::key().ok()?) } else { None };
+        let (_, file) = new_file(&logs_dir(), &session.name, if encrypt { ".log.txt.xtm" } else { ".log.txt" })?;
         let when = chrono::Local::now().format("%Y-%m-%d %H:%M:%S (UTC%:z)");
-        writeln!(file, "xtermium log of {} ({}), started {when}\n", session.name, target(&session.kind)).ok()?;
-        Some(Log::new(writer(file)))
+        let tx = writer(file, key);
+        tx.send(format!("xtermium log of {} ({}), started {when}\n\n", session.name, target(&session.kind))).ok()?;
+        Some(Log::new(tx))
     }
 }
 
@@ -660,7 +738,8 @@ impl Inner {
         let to = (from + (end - log.next) as usize).min(total);
         for (row, line) in (log.next..).zip(screen.lines_in_phys_range(from..to)) {
             let s = line.as_str();
-            let row_text = if line.last_cell_was_wrapped() { s.to_string() } else { format!("{}\n", s.trim_end()) };
+            let mut row_text = if line.last_cell_was_wrapped() { s.to_string() } else { format!("{}\n", s.trim_end()) };
+            without_password(&mut row_text);
             if row >= top {
                 // Unchanged, or wiped by a clear: nothing new to write.
                 let before = log.written.insert(row, row_text.clone());
@@ -770,7 +849,7 @@ impl Tab {
     pub fn open(session: Session, look: Look, prompt: Prompter, out: Channel) -> Self {
         let (tx, rx) = unbounded_channel();
         let writer: Writer = Arc::new(Mutex::new(tx.clone()));
-        let log = if look.log { Log::open(&session) } else { None };
+        let log = if look.log { Log::open(&session, look.log_encrypt) } else { None };
         let inner = Inner::new(look, writer, log);
         let tab = Self {
             session,
@@ -939,6 +1018,23 @@ impl Tab {
         if on {
             self.notify.notify_one();
         }
+    }
+
+    /// Starts or stops saving the output (the tab menu). Starting makes a new file, from the
+    /// cursor's line on; stopping finishes the file.
+    pub fn set_log(&self, on: bool, encrypt: bool) -> Result<(), String> {
+        let mut i = self.inner.lock().unwrap();
+        if !on {
+            i.log_lines(true);
+            i.log = None;
+        } else if i.log.is_none() {
+            let mut log = Log::open(&self.session, encrypt).ok_or("the log file couldn't be made")?;
+            log.next = i.term.screen().visible_row_to_stable_row(i.term.cursor_pos().y);
+            i.log = Some(log);
+        }
+        drop(i);
+        self.notify.notify_one();
+        Ok(())
     }
 
     /// Settings changed: new colours, font and scrollback apply immediately.
@@ -1582,6 +1678,7 @@ impl Inner {
             lost: self.lost,
             refused: self.refused,
             cwd: self.term.get_current_dir().map(|u| percent_decode(u.path())).unwrap_or_default(),
+            log: self.log.is_some(),
             link: self.hover.is_some(),
             scrolled: self.scroll > 0,
             scrollback: (self.scroll, total.saturating_sub(rows)),
@@ -2660,6 +2757,7 @@ mod tests {
             right_click_paste: true,
             strip_paste: true,
             log: false,
+            log_encrypt: false,
         };
         let mut i = Inner::new(look, Arc::new(Mutex::new(tx)), log.map(Log::new));
         (i.size, i.cell) = ((cols, rows), (8.0, 16.0));
@@ -3053,5 +3151,30 @@ mod tests {
             build / frames,
             (bytes / frames as usize) >> 10
         );
+    }
+    #[test]
+    fn logs_leave_out_an_echoed_password_and_unseal_whole() {
+        for (row, want) in [
+            ("Password: hunter2\n", "Password: [left out]\n"),
+            ("[sudo] password for sotiris: \n", "[sudo] password for sotiris: \n"),
+            ("Enter passphrase for key '/home/sotiris/.ssh/id':   s3cret", "Enter passphrase for key '/home/sotiris/.ssh/id':   [left out]"),
+            ("total 12\n", "total 12\n"),
+        ] {
+            let mut r = row.to_string();
+            without_password(&mut r);
+            assert_eq!(r, want);
+        }
+        // An encrypted log: two pieces come back in order, a cut third one is left out, and a
+        // piece in the wrong place is refused.
+        let key = [7u8; 32];
+        let (mut file, mut n) = (SEALED_LOG.to_vec(), 0);
+        seal_piece(&mut file, &key, &mut b"one\n".to_vec(), &mut n).unwrap();
+        let first = file.len();
+        seal_piece(&mut file, &key, &mut b"two\n".to_vec(), &mut n).unwrap();
+        assert_eq!(unsealed(&key, &file).unwrap(), b"one\ntwo\n");
+        assert_eq!(unsealed(&key, &file[..file.len() - 3]).unwrap(), b"one\n");
+        let swapped = [SEALED_LOG.as_slice(), &file[first..], &file[4..first]].concat();
+        assert!(unsealed(&key, &swapped).is_err());
+        assert_eq!(unsealed(&key, &crate::vault::seal(&key, SHOT, b"png")).unwrap(), b"png");
     }
 }

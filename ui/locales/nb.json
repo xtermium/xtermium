@@ -688,7 +688,6 @@
   "Making a pane bigger or smaller with the keyboard changes it by": "Å gjøre en rute større eller mindre med tastaturet endrer den med",
   "None picked: xtermium offers its defaults.": "Ingen valgt: xtermium tilbyr sine standarder.",
   "Not set. If your system's keychain loses the key, your sessions can't be opened.": "Ikke angitt. Hvis systemets nøkkelring mister nøkkelen, kan ikke øktene dine åpnes.",
-  "One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.": "Én tekstfil per fane, oppkalt etter økten og tidspunktet den ble åpnet. Farger utelates, og fullskjermprogrammer (redigeringsprogrammer, top) lagres ikke. Gjelder faner du åpner fra nå av.",
   "Pixels a pane grows or shrinks by": "Piksler en rute vokser eller krymper med",
   "Reopened tabs start new connections; what ran in them before is gone.": "Gjenåpnede faner starter nye forbindelser; det som kjørte i dem før, er borte.",
   "Replaces everything here with the backup. This device's account sign-in and automation token stay.": "Erstatter alt her med sikkerhetskopien. Denne enhetens kontopålogging og automatiseringstoken beholdes.",

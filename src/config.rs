@@ -344,6 +344,10 @@ pub struct Session {
     /// folders over SMB for RDP), "sftp", "smb", or "off" for no file transfer at all (`files_how`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub files: String,
+    /// Whether its terminal's output is saved to a file: "" as Settings > Terminal > Logging says,
+    /// "on" or "off".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log: String,
     /// When it was made or last changed, in milliseconds since 1970 (`Store::stamp`); 0 = unknown,
     /// left out of the file so a store from before stamps reads the same on every computer.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -376,6 +380,7 @@ impl Session {
             notes: String::new(),
             agent_rule: AgentRule::Default,
             files: String::new(),
+            log: String::new(),
             modified: 0,
         }
     }
