@@ -143,11 +143,11 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   several runs, a beep wasn't heard here and the next two were heard here while the setting
   was Leave on the remote computer: not seen again with a meter on the output. Still to see: a
   Windows host, music over minutes (drift, gaps), and macOS and Linux.
-- RDP's microphone (since 2026-12-20). Seen against GNOME 50: with the option on, GNOME made a
-  "Remoteaudio Source" and its default microphone, and recording from it there opened this
-  computer's microphone (44.1 kHz, A-law) and brought samples. They were silence: the only
-  microphone here gave none at the time (its level in Windows read 0). Still to hear: a voice
-  arriving, a Windows host, and macOS and Linux.
+- RDP's microphone (since 2026-12-20). Seen from Windows against GNOME 50: with the option on,
+  GNOME made a "Remoteaudio Source" and its default microphone; recording from it there opened
+  this computer's default microphone (44.1 kHz, A-law) and a voice spoken here came out of the
+  recording, its level following the microphone's second by second. Still to see: a Windows
+  host, a call that lasts (drift, gaps), and macOS and Linux.
 - RDP with Kerberos (a session's Advanced › Kerberos). Never run against a domain: with a
   domain controller named that didn't answer, the helper offered Kerberos first, GNOME chose
   NTLM, and the sign-in went on with NTLM. Still to see: everything real, a domain that turned
