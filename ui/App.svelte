@@ -133,6 +133,23 @@
   let closing = $state<Tab | null>(null);
   /** A Local file tab with unsaved changes that was asked to close. */
   let discarding = $state<Tab | null>(null);
+  /** This window was asked to close, or xtermium to quit (`exit`), with unsaved editor tabs in it
+   *  (src/wins.rs, `quit`): asked about before they'd be lost. `error`: a save that failed. */
+  let leaving = $state<{ exit: boolean; error: string } | null>(null);
+  mine<{ exit: boolean }>("unsaved-close", ({ payload }) => (leaving = { exit: payload.exit, error: "" }));
+  const unsavedTabs = $derived(tabs.filter((t) => t.unsaved));
+  /** Saves every unsaved editor tab, then goes on with the close; a save that fails stops it. */
+  async function leave(saving: boolean) {
+    const l = leaving;
+    if (!l) return;
+    if (saving) {
+      for (const t of unsavedTabs) {
+        if (!(await files[t.key]?.save())) return void (l.error = _("{name} couldn't be saved.", { name: titleOf(t) }));
+      }
+    }
+    leaving = null;
+    invoke("unsaved_go", { exit: l.exit });
+  }
   /** Local file tabs' editors, by tab key (`save` before a close). */
   const files: Record<number, TextFile> = $state({});
   /** A Local file tab's file was chosen or saved under another name: the tab keeps it, and so does
@@ -1046,6 +1063,12 @@
     for (let i = 0; i < 40 && list.some((t) => !t.id && t.alive && !coopTab(t)); i++) await new Promise((r) => setTimeout(r, 50));
     // All there are by now: one may have opened, or closed, meanwhile.
     list = closing ? [...tabs] : list.filter((t) => tabs.includes(t));
+    // An editor tab's unsaved changes wouldn't make the move: it stays until they're saved.
+    if (!closing && list.some((t) => t.unsaved)) {
+      toast(_("Save {name} first: its changes wouldn't move with it.", { name: titleOf(list.find((t) => t.unsaved)!) }));
+      list = list.filter((t) => !t.unsaved);
+      if (!list.length) return;
+    }
     const held = list.map((t) => views[t.key] ?? desks[t.key] ?? pages[t.key]);
     const web = list.filter((t) => t.id && ["browser", "kvm"].includes(t.session.kind.type)).map((t) => t.id);
     const given: Given = {
@@ -2987,6 +3010,18 @@
       <div class="row">
         <button class="primary" onclick={() => runSnippet(a.snippet, $state.snapshot(a.values))}><Icon name="play" />{_("Run")}</button>
         <button onclick={() => ((asking = null), refocus())}>{_("Cancel")}</button>
+      </div>
+    </Modal>
+  {/if}
+  {#if leaving}
+    {@const l = leaving}
+    <Modal title={l.exit ? _("Quit xtermium?") : _("Close this window?")} width={377} onclose={() => ((leaving = null), refocus())}>
+      <p>{_("These files have changes that aren't saved: {names}", { names: unsavedTabs.map(titleOf).join(", ") })}</p>
+      {#if l.error}<p class="error">{l.error}</p>{/if}
+      <div class="row wrap">
+        <button class="primary" onclick={() => leave(true)}>{l.exit ? _("Save all and quit") : _("Save all and close")}</button>
+        <button class="danger" onclick={() => leave(false)}>{l.exit ? _("Quit without saving") : _("Close without saving")}</button>
+        <button {@attach (el) => el.focus()} onclick={() => ((leaving = null), refocus())}>{_("Keep editing")}</button>
       </div>
     </Modal>
   {/if}

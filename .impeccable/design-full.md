@@ -1039,8 +1039,11 @@ its name. A file that changed on disk under changes of your own brings a note un
 the keyboard on Keep editing. A server's file (opened with Edit in the file panel, over SFTP or
 SMB) is the same tab: the tab it came from is named before the path in `fg`, there is no Open…,
 and Save as… keeps a copy on this computer. Shared in a Terminal Co-op ring, the others get the
-text to read: the same tab without its tools, the owner's name before the tab's, "shared with
-you, to read" in `weak`.
+text and may change it (what they type goes to the owner's tab, who saves it; the last to write
+wins): the same tab without its tools, the owner's name before the tab's, and a `weak` line
+saying so. Changes that aren't saved are asked about wherever they would be lost: closing the
+tab, closing its window, quitting. The question names the files and offers Save all, without
+saving (the danger button) and Keep editing, which has the keyboard.
 
 The file panel's head names the host and, for an SSH or RDP tab, ends in a segment (SFTP, SMB):
 how the files travel for that tab. Its tools gain Upload (the system's picker; a folder goes from
@@ -1325,3 +1328,13 @@ to see changed. The detector's notes are the exceptions already listed. On the b
 `feat/local-file-tab` a twelfth kind arrives, Local file, with its hue `k-file` and the editor tab
 described under Components; the session editor's types stand six to a row for it, what reaches
 a machine first (SSH, RDP, VNC, BMC, Telnet, WinRM), then Browser, Shell, Serial, File, AI Agent.
+
+## Token audit (2026-12-20, evening)
+
+The File work merged (app PR 173): the Local File Tab section says what ships, with the file
+browser's Upload, Refresh, Edit and SFTP / SMB segment, the session editor's File transfer and
+Where segments, and the editor's find bar, which is the terminal's. The detector's notes are
+still only the listed exceptions (the rainbow outline's hues, the white rims, the highlight
+rules' default). Added since: the question before unsaved changes are lost with a window or at
+quit, and a ring's guests typing into a shared editor tab.
+

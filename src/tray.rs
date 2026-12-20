@@ -217,7 +217,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                 let h = h.clone();
                 tauri::async_runtime::spawn(async move { crate::wins::open(&h).await });
             }
-            "exit" => h.exit(0),
+            "exit" => crate::quit(h),
             id => {
                 if let Some((window, key)) = id.strip_prefix("task:").and_then(|k| k.rsplit_once(':'))
                     && let Ok(key) = key.parse::<u32>()

@@ -258,6 +258,14 @@ pub fn watch(w: &WebviewWindow) {
                     _ => {}
                 }
                 let does = closing(&label, &windows, &k.used, &k.lead, keep, k.ready.contains(&label));
+                // Its editor tabs with unsaved changes wouldn't outlive this (a hidden window keeps
+                // them): the window asks first, and closes again once that is answered.
+                if matches!(does, Closing::HandOver(_) | Closing::Quit) && crate::unsaved_in(&h, Some(&label)).is_some() {
+                    drop(k);
+                    api.prevent_close();
+                    let _ = h.emit_to(&label, "unsaved-close", json!({ "exit": false }));
+                    return;
+                }
                 if matches!(does, Closing::HandOver(_)) {
                     k.leaving = Some((label.clone(), Instant::now()));
                 }

@@ -256,8 +256,14 @@ Still to see:
 - An editor tab shared in a Terminal Co-op ring (the others read its text; protocol 7): only the
   message's encoding is unit-tested. No ring has carried one, and nobody has seen the viewer's tab.
 - macOS and Linux.
-- Known gaps: a ring's guests can only read a shared editor tab; a server's file is limited to 1 MB and isn't reopened with the tabs; quitting xtermium, or moving the tab to another window, with unsaved changes
-  doesn't ask; no undo across a reload; no line numbers, search or syntax colours.
+- Closing a window with unsaved editor tabs: seen asking, and Save all and close writing the file
+  and closing (the only window, so xtermium quit). Not seen: the tray's Exit, several windows,
+  Close without saving, a save that fails, an unsaved tab refused a move to another window.
+- A ring's guest typing into a shared editor tab (the owner's tab takes the text whole, the last
+  to write wins): never run in a ring.
+- Known gaps: a server's file is limited to 1 MB and isn't reopened with the tabs unless it is a
+  saved File session; two people typing in a shared editor tab at once overwrite each other; no
+  undo across a reload; no line numbers or syntax colours.
 
 ## Tabs and workspaces
 
