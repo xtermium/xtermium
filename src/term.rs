@@ -549,6 +549,40 @@ fn log_path(template: &str, session: &Session, now: chrono::DateTime<chrono::Loc
     if path.is_absolute() { path } else { logs_dir().join(path) }
 }
 
+/// A named log file while a tab writes it: no second tab gets the same one (their lines would
+/// mix, and an encrypted log wouldn't open past the mix). Let go when the writer finishes.
+struct Held(std::path::PathBuf);
+
+static HELD: Mutex<Option<HashSet<std::path::PathBuf>>> = Mutex::new(None);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(set) = HELD.lock().unwrap().as_mut() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+/// `path` for one tab alone, `.xtm` after it when `sealed`: the file itself, or while another tab
+/// writes it `name (2).ext`, `name (3).ext`… None in xtermium's own data folder outside the logs
+/// folder (a log started again there would wipe what xtermium keeps).
+fn hold(path: &std::path::Path, sealed: bool) -> Option<(std::path::PathBuf, Held)> {
+    // Windows names files whatever their case.
+    let key = |p: &std::path::Path| std::path::PathBuf::from(if cfg!(windows) { p.to_string_lossy().to_lowercase() } else { p.to_string_lossy().into_owned() });
+    if key(path).starts_with(key(&crate::config::dir())) && !key(path).starts_with(key(&logs_dir())) {
+        return None;
+    }
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut held = HELD.lock().unwrap();
+    let set = held.get_or_insert_default();
+    (1..100).find_map(|n| {
+        let name = if n == 1 { format!("{stem}{ext}") } else { format!("{stem} ({n}){ext}") };
+        let p = path.with_file_name(name + if sealed { ".xtm" } else { "" });
+        set.insert(key(&p)).then(|| (p.clone(), Held(key(&p))))
+    })
+}
+
 /// An encrypted log that's added to: how many whole pieces it holds, and where they end (a piece
 /// cut short by a crash is written over). None if it isn't an encrypted log.
 fn pieces(file: &mut (impl Read + std::io::Seek)) -> std::io::Result<Option<(u64, u64)>> {
@@ -665,9 +699,11 @@ fn without_password(row: &mut String) {
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
 /// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
 /// a piece each quiet moment or 64 KB.
-fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault::Key>, mut n: u64) -> std::sync::mpsc::Sender<String> {
+fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault::Key>, mut n: u64, held: Option<Held>) -> std::sync::mpsc::Sender<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
+        // The file is this thread's until its last piece is written.
+        let _held = held;
         use std::sync::mpsc::RecvTimeoutError;
         let mut held = vec![];
         loop {
@@ -711,15 +747,12 @@ impl Log {
         use std::io::Seek;
         let key = if to.encrypt { Some(crate::config::key().ok()?) } else { None };
         let now = chrono::Local::now();
-        let mut pieces_before = 0;
+        let (mut pieces_before, mut held) = (0, None);
         let mut file = if to.path.trim().is_empty() {
             new_file(&logs_dir(), &session.name, if to.encrypt { ".log.txt.xtm" } else { ".log.txt" })?.1.into_inner().ok()?
         } else {
-            let mut path = log_path(to.path.trim(), session, now).into_os_string();
-            if to.encrypt {
-                path.push(".xtm");
-            }
-            let path = std::path::PathBuf::from(path);
+            let (path, mine) = hold(&log_path(to.path.trim(), session, now), to.encrypt)?;
+            held = Some(mine);
             std::fs::create_dir_all(path.parent()?).ok()?;
             let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(!to.append).open(&path).ok()?;
             let end = file.seek(std::io::SeekFrom::End(0)).ok()?;
@@ -737,7 +770,7 @@ impl Log {
             file.write_all(SEALED_LOG).ok()?;
         }
         let when = now.format("%Y-%m-%d %H:%M:%S (UTC%:z)");
-        let tx = writer(std::io::BufWriter::with_capacity(1 << 16, file), key, pieces_before);
+        let tx = writer(std::io::BufWriter::with_capacity(1 << 16, file), key, pieces_before, held);
         tx.send(format!("xtermium log of {} ({}), started {when}\n\n", session.name, target(&session.kind))).ok()?;
         Some(Log::new(tx))
     }
@@ -941,7 +974,12 @@ impl Tab {
         let (tx, rx) = unbounded_channel();
         let writer: Writer = Arc::new(Mutex::new(tx.clone()));
         let log = if look.log { Log::open(&session, &look.log_to) } else { None };
-        let inner = Inner::new(look, writer, log);
+        let unlogged = look.log && log.is_none();
+        let mut inner = Inner::new(look, writer, log);
+        if unlogged {
+            // Said where it's seen: nothing else tells that this tab isn't being saved.
+            inner.term.advance_bytes("\x1b[2m── logging is on, but the log file couldn't be made: see Settings › Terminal › Logging ──\x1b[0m\r\n");
+        }
         let tab = Self {
             session,
             inner: Arc::new(Mutex::new(inner)),
@@ -3282,6 +3320,15 @@ mod tests {
         let at = |t: &str| log_path(t, &s, now);
         assert_eq!(at("{folder}/{host}/{date} {time} {session}.log"), logs_dir().join("Prod").join("DB").join("10.0.0.5").join("2026-12-20 17-10-30 db_1.log"));
         assert_eq!(at("../../{session}.txt"), logs_dir().join("db_1.txt"));
+        // One tab a file: a second one gets a numbered name until the first lets go; and nothing
+        // of xtermium's own is a log.
+        let log = logs_dir().join("held test.log");
+        let (first, mine) = hold(&log, true).unwrap();
+        assert_eq!(first, logs_dir().join("held test.log.xtm"));
+        assert_eq!(hold(&log, true).unwrap().0, logs_dir().join("held test (2).log.xtm"));
+        drop(mine);
+        assert_eq!(hold(&log, true).unwrap().0, first);
+        assert!(hold(&crate::config::dir().join("sessions.xtm"), false).is_none());
         let abs = std::env::temp_dir().join("x").join("{session}.txt");
         assert_eq!(at(&abs.display().to_string()), std::env::temp_dir().join("x").join("db_1.txt"));
     }
