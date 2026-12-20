@@ -1534,10 +1534,55 @@ async fn pick_save(window: tauri::Window, start: String) -> Option<String> {
 
 /// An editor tab opened: its number, as other tabs have one, so it can be shared with a ring.
 #[tauri::command]
-fn text_tab(app: State<App>, title: String) -> u32 {
+fn text_tab(app: State<App>, window: tauri::Window, title: String) -> u32 {
     let id = app.next_id.fetch_add(1, Relaxed);
-    app.texts.lock().unwrap().insert(id, coop::TextTab { title, ..Default::default() });
+    app.texts.lock().unwrap().insert(id, coop::TextTab { title, window: window.label().to_string(), ..Default::default() });
     id
+}
+
+/// An editor tab has changes that aren't saved, or has none any more.
+#[tauri::command]
+fn text_tab_unsaved(app: State<App>, id: u32, unsaved: bool) {
+    if let Some(t) = app.texts.lock().unwrap().get_mut(&id) {
+        t.unsaved = unsaved;
+    }
+}
+
+/// A window with unsaved editor tabs (`only`: that one, if it has any), for the question before
+/// they'd be lost.
+pub(crate) fn unsaved_in(handle: &AppHandle, only: Option<&str>) -> Option<String> {
+    let app = handle.state::<App>();
+    let texts = app.texts.lock().unwrap();
+    texts.values().filter(|t| t.unsaved && only.is_none_or(|l| l == t.window)).map(|t| t.window.clone()).min()
+}
+
+/// Quits, unless an editor tab has changes that aren't saved: its window comes up and asks
+/// (App.svelte `unsaved-close`), and `unsaved_go` comes back here.
+pub(crate) fn quit(handle: &AppHandle) {
+    match unsaved_in(handle, None) {
+        Some(window) => {
+            if let Some(w) = handle.get_window(&window) {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            let _ = handle.emit_to(&window, "unsaved-close", serde_json::json!({ "exit": true }));
+        }
+        None => handle.exit(0),
+    }
+}
+
+/// The person answered the question about a window's unsaved editor tabs (saved them, or let
+/// them go): the close or the quit that asked goes on.
+#[tauri::command]
+fn unsaved_go(app: State<App>, handle: AppHandle, window: tauri::Window, exit: bool) {
+    let label = window.label().to_string();
+    app.texts.lock().unwrap().values_mut().filter(|t| t.window == label).for_each(|t| t.unsaved = false);
+    if exit {
+        quit(&handle);
+    } else {
+        let _ = window.close();
+    }
 }
 
 /// What an editor tab holds now: kept for the ring, and sent to it while the tab is shared.
@@ -2443,6 +2488,8 @@ fn main() {
             text_open,
             text_tab,
             text_tab_set,
+            text_tab_unsaved,
+            unsaved_go,
             text_tab_close,
             text_save,
             text_stamp,
@@ -2572,6 +2619,7 @@ fn main() {
             coop::coop_close_remote,
             coop::coop_remote_key,
             coop::coop_remote_text,
+            coop::coop_remote_doc,
             coop::coop_remote_mouse,
             coop::coop_remote_input,
             coop::coop_remote_select,

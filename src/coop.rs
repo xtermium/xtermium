@@ -153,6 +153,8 @@ pub enum Hands {
     Desktop(Vec<u8>),
     /// The viewer's own clipboard text, pasted (`WIRE` 2).
     Paste(String),
+    /// A shared editor tab's text as the viewer changed it, whole (`WIRE` 7; last, as new ones go).
+    Doc(String),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,6 +274,7 @@ fn needs(m: &Msg) -> u8 {
         Msg::Click { .. } => 5,
         Msg::Proof(_) | Msg::Pair { .. } => 6,
         Msg::Share(i) if i.kind == Shape::File => 7,
+        Msg::Input { input: Hands::Doc(_), .. } => 7,
         _ => 1,
     }
 }
@@ -770,6 +773,10 @@ enum Feed {
 pub struct TextTab {
     pub title: String,
     pub text: String,
+    /// The window it is in, and whether it holds changes that aren't saved: closing that window
+    /// or quitting asks first (wins.rs).
+    pub window: String,
+    pub unsaved: bool,
     /// Where its text goes while it is shared.
     pub sink: Option<UnboundedSender<Vec<u8>>>,
 }
@@ -1543,6 +1550,13 @@ impl Ring {
             }
         };
         if !may_drive(controller.as_deref(), from, &hands, watching) {
+            return;
+        }
+        // An editor tab: its page takes the text (TextFile.svelte), and tells the ring what it holds then.
+        if let Hands::Doc(text) = hands {
+            if text.len() <= MAX_COPY && self.handle.state::<App>().texts.lock().unwrap().contains_key(&tab) {
+                let _ = self.handle.emit("text-tab-edit", serde_json::json!({ "id": tab, "text": text }));
+            }
             return;
         }
         // A website or BMC console tab: its view takes the input (web.rs), not a tab of `tabs`.
@@ -2687,6 +2701,19 @@ pub async fn coop_remote_paste(ring_tab: u32, text: String) -> Res<()> {
 #[tauri::command]
 pub async fn coop_remote_key(ring_tab: u32, key: term::Key) -> Res<()> {
     hands(ring_tab, Hands::Key(key))
+}
+
+/// A shared editor tab's text as you changed it: the owner's tab takes it whole, and everyone sees
+/// it. Refused while the owner has you watching, and past `MAX_COPY`.
+#[tauri::command]
+pub async fn coop_remote_doc(ring_tab: u32, text: String) -> Res<()> {
+    if viewer()?.watching() {
+        return Err("The owner lets you read this tab, not change it.".into());
+    }
+    if text.len() > MAX_COPY {
+        return Err("This file is too long to edit from here: 512 KB at most.".into());
+    }
+    to_tab(ring_tab, Msg::Input { tab: ring_tab, input: Hands::Doc(text) })
 }
 
 /// Text typed into a remote text tab (what `term_text` is for a local one).

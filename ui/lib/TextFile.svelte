@@ -4,6 +4,7 @@
   // no path, or whose file is gone, asks for the file and keeps the answer (`onpath`). A change
   // made elsewhere is taken up when nothing was typed here, and asked about when something was.
   import { Channel, invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { bytes, COOP_MSG_TEXT, type Session } from "./api";
   import { _ } from "./i18n.svelte";
@@ -73,6 +74,11 @@
   let gone = $state(false);
   const unsaved = $derived(stamp !== 0 && (text !== kept || eol !== keptEol || gone));
   $effect(() => onunsaved(unsaved));
+  // The backend hears at once (not with the text, a moment later): closing the window asks by it.
+  $effect(() => {
+    const now = unsaved;
+    if (id && !remote) invoke("text_tab_unsaved", { id, unsaved: now }).catch(() => {});
+  });
   $effect(() => {
     if (active) field?.focus();
   });
@@ -225,7 +231,7 @@
     if (mod && !e.altKey && !e.shiftKey && e.code === "KeyS") {
       e.preventDefault();
       e.stopPropagation();
-      void save();
+      if (!remote) void save();
     } else if (e.key === "Tab" && !mod && !e.altKey && !e.shiftKey && field) {
       // A tab is typed, not a step to the next control: this is where the keyboard lives.
       e.preventDefault();
@@ -235,7 +241,7 @@
   }
 
   /** The tab's number here (`text_tab`), once it has one. */
-  let id = 0;
+  let id = $state(0);
   // What the tab holds is told to the backend a moment after it stops changing: a ring it is
   // shared with shows it.
   let telling: ReturnType<typeof setTimeout>;
@@ -246,17 +252,45 @@
     telling = setTimeout(() => invoke("text_tab_set", { id, text: now }).catch(() => {}), 200);
   });
 
-  /** Someone else's tab: its text arrives whole each time it changes. */
+  /** Puts `now` in the field with the caret where it was, as nearly as the new text allows. */
+  function take(now: string) {
+    if (now === text) return;
+    const [a, b] = [field?.selectionStart ?? 0, field?.selectionEnd ?? 0];
+    text = now;
+    tick().then(() => field?.setSelectionRange(Math.min(a, now.length), Math.min(b, now.length)));
+  }
+  // The owner's side: someone in the ring changed the text of this tab.
+  const edits = listen<{ id: number; text: string }>("text-tab-edit", ({ payload: p }) => void (p.id === id && stamp && take(p.text)));
+
+  /** Someone else's tab: its text arrives whole each time it changes, and what is typed here goes
+   *  back whole a moment after the typing stops (the last to write wins: there is no merging). */
   let channel = 0;
+  let sending: ReturnType<typeof setTimeout> | undefined;
   function watch() {
     const out = new Channel<unknown>((m) => {
       const b = bytes(m);
       if (b[0] !== COOP_MSG_TEXT) return;
-      text = kept = new TextDecoder().decode(b.subarray(1));
+      const now = new TextDecoder().decode(b.subarray(1));
+      kept = now;
       stamp = 1;
+      // Mid-typing, what is here goes to the owner next and comes back: it isn't overwritten first.
+      if (sending === undefined) take(now);
     });
     channel = out.id;
     invoke("coop_open_remote", { ringTab: remote, out }).catch((e) => (error = String(e)));
+  }
+
+  /** Typed in someone else's tab: the owner's takes it. A refusal (the owner has you reading only,
+   *  the file is too long) says so and puts their text back. */
+  function sendDoc() {
+    clearTimeout(sending);
+    sending = setTimeout(() => {
+      sending = undefined;
+      invoke("coop_remote_doc", { ringTab: remote, text }).then(
+        () => (error = ""),
+        (e) => ((error = String(e)), take(kept)),
+      );
+    }, 200);
   }
 
   let timer: ReturnType<typeof setInterval>;
@@ -278,6 +312,8 @@
     clearInterval(timer);
     clearTimeout(telling);
     clearTimeout(retry);
+    clearTimeout(sending);
+    edits.then((f) => f());
     if (id) invoke("text_tab_close", { id });
     if (remote && channel) invoke("coop_close_remote", { ringTab: remote, channel }).catch(() => {});
   });
@@ -287,7 +323,7 @@
   {#if remote}
     <div class="bar">
       <span class="path grow"><span class="where">{where}</span>{session.name}</span>
-      <span class="weak">{_("shared with you, to read")}</span>
+      <span class="weak">{_("shared with you: what you type goes to its owner, who saves it")}</span>
     </div>
   {:else}
   <div class="bar">
@@ -332,7 +368,7 @@
       bind:value={text}
       tabindex="0"
       aria-label={_("The file's text")}
-      readonly={!!remote}
+      oninput={() => remote && sendDoc()}
       spellcheck="false"
       autocomplete="off"
       autocapitalize="off"
