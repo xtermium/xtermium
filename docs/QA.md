@@ -143,14 +143,31 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   several runs, a beep wasn't heard here and the next two were heard here while the setting
   was Leave on the remote computer: not seen again with a meter on the output. Still to see: a
   Windows host, music over minutes (drift, gaps), and macOS and Linux.
+- RDP's microphone (since 2026-12-20). Seen from Windows against GNOME 50: with the option on,
+  GNOME made a "Remoteaudio Source" and its default microphone; recording from it there opened
+  this computer's default microphone (44.1 kHz, A-law) and a voice spoken here came out of the
+  recording, its level following the microphone's second by second. Still to see: a Windows
+  host, a call that lasts (drift, gaps), and macOS and Linux.
+- RDP with Kerberos (a session's Advanced › Kerberos). Never run against a domain: with a
+  domain controller named that didn't answer, the helper offered Kerberos first, GNOME chose
+  NTLM, and the sign-in went on with NTLM. Still to see: everything real, a domain that turned
+  NTLM off, a domain account as user@domain and as DOMAIN\user, and a clock out of step.
+- RDP through an RD Gateway (a session's Advanced › RD Gateway). Never run against one: a wrong
+  address fails in 3 seconds and says why. Still to see: a real gateway, its certificate being
+  one this computer doesn't trust, a gateway account other than the desktop's (not offered
+  yet), and a connection kept for hours.
 - RDP on the IronRDP of 2026-12-20 (connector 0.14, pdu 0.12, graphics 0.12). Seen from Windows
   against xrdp 0.9 (sign-in, picture, keys) and GNOME 50 on Fedora 44 with H.264 (picture, keys,
   the pointer). Still to see: a Windows host, RemoteFX progressive tiles through IronRDP's own
   tile executor (GNOME sent H.264 here), sound and the clipboard again, and macOS and Linux.
-- RDP's frame rate against GNOME 50 with H.264 (AVC444, VAAPI): 2 to 4 frames a second while
-  the overview opens, 10 while text scrolls, in a 940 × 589 pane over Wi-Fi (ping 7 to 14 ms),
-  the same with the helper from before the IronRDP upgrade. A key showed in 50 ms at the median.
-  The cause isn't found; an earlier look the same day had counted about 30 a second.
+- RDP's frame rate against GNOME 50 mirroring a 2560 × 1600 screen into a 940 × 589 pane
+  (2026-12-20, ping 7 to 14 ms): with glxgears at 60 frames a second on the shared screen, 26 a
+  second came with H.264 (AVC444, VAAPI) and 27 with RemoteFX (`XTERMIUM_RDP_NO_H264=1`), a
+  frame every 31 ms. The helper sent each one with nothing waiting (its trace, `frame to the
+  window`), and the window drew it 13 ms later at the median: GNOME sends about 30 a second,
+  and nothing here holds one back. (A first count of 2 to 4 a second was of a screen where
+  hardly anything moved.) A key showed in 50 ms at the median. Still to see: a Windows host,
+  which sends up to 60, and a pane as large as the screen.
 - Ctrl+Alt+End as Ctrl+Alt+Del: seen against xrdp (XFCE's log-out dialog came up). Still to see:
   a Windows host's security screen, and the tab menu's item on a VNC desktop.
 - The keyboard layout told to an RDP server (Windows only): xrdp logged the one in use here

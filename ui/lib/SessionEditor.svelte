@@ -442,6 +442,22 @@
             placeholder={_("a folder on this computer; empty shares none")}
             title={_("The desktop gets this folder as a drive named xtermium, to read and write, while the session is connected")}
           />
+          <span>{_("Microphone")}</span>
+          <label class="check" title={_("Programs on the desktop can record from this computer's default microphone while the session is connected")}>
+            <input type="checkbox" checked={!!rdp.microphone} onchange={(e) => (rdp.microphone = e.currentTarget.checked)} />{_("The desktop hears this computer's microphone")}
+          </label>
+          <span>{_("Kerberos")}</span>
+          <input
+            bind:value={() => rdp.kdc ?? "", (v) => (rdp.kdc = v)}
+            placeholder={_("domain controller, like dc.corp.example; empty signs in with NTLM")}
+            title={_("Signs in with Kerberos through this domain controller (port 88), for domains that turned NTLM off. The user is a domain account: DOMAIN\\user or user@domain.")}
+          />
+          <span>{_("RD Gateway")}</span>
+          <input
+            bind:value={() => rdp.rd_gateway ?? "", (v) => (rdp.rd_gateway = v)}
+            placeholder={_("gateway address, like rdgw.example.com; empty connects directly")}
+            title={_("Reaches the host through this Remote Desktop Gateway over HTTPS, signed in to with the desktop's user and password. Its certificate must be one this computer trusts.")}
+          />
         {/if}
         {#if broadcasts(s.kind)}
           <span>{_("Font")}</span>

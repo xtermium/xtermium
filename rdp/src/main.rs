@@ -7,6 +7,7 @@
 mod proto;
 mod clip;
 mod drive;
+mod reach;
 mod h264;
 mod sound;
 #[cfg(target_os = "macos")]
@@ -127,14 +128,18 @@ fn send(m: &FromHelper) -> std::io::Result<()> {
     m.write(&mut std::io::stdout().lock())
 }
 
-struct NoKerberos;
-impl ironrdp_tokio::NetworkClient for NoKerberos {
-    async fn send(
-        &mut self,
-        _: &ironrdp_connector::sspi::generator::NetworkRequest,
-    ) -> connector::ConnectorResult<Vec<u8>> {
-        Err(connector::general_err!("Kerberos KDC access is not supported; use NTLM"))
+/// An error with what is behind it: IronRDP names the step alone ("custom error"), which says nothing.
+fn with_causes(e: &dyn std::error::Error) -> String {
+    let mut text = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        // A cause that only repeats its wrapper adds nothing.
+        if !text.ends_with(&c.to_string()) {
+            text += &format!(": {c}");
+        }
+        cause = c.source();
     }
+    text
 }
 
 /// What to sign in with, from `ToHelper::Connect`.
@@ -150,13 +155,19 @@ struct Login {
     sound: u8,
     /// The folder the desktop gets as a drive, "" for none.
     folder: String,
+    /// The desktop hears this computer's microphone.
+    microphone: bool,
+    /// The domain controller Kerberos signs in through, "" for NTLM.
+    kdc: String,
+    /// The RD Gateway the server is reached through, "" for none.
+    gateway: String,
 }
 
 async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
-    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound, scale, folder }) = rx.recv().await else {
+    let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound, scale, folder, microphone, kdc, gateway }) = rx.recv().await else {
         bail!("expected Connect");
     };
-    let login = Login { host, port, user, domain, password, quality, sound, folder };
+    let login = Login { host, port, user, domain, password, quality, sound, folder, microphone, kdc, gateway };
     // The desktop size and scaling the pane last asked for: a reconnection asks for them again.
     let mut size = (width, height, scale);
     // The server's key once the user trusted it: a reconnection must find the same one.
@@ -335,20 +346,51 @@ async fn connect(
     up: &mut bool,
     kit: &mut clip::Kit,
 ) -> Result<Next> {
-    let Login { host, port, user, domain, password, quality, sound, folder } = hop.map_or(login, |h| &h.login);
-    let tcp = within(TcpStream::connect((host.as_str(), *port)))
-        .await
-        .and_then(|r| Ok(r?))
-        .with_context(|| format!("connecting to {host}:{port}"))?;
+    let Login { host, port, user, domain, password, quality, sound, folder, microphone, kdc, gateway } = hop.map_or(login, |h| &h.login);
+    // Through an RD Gateway the bytes travel in its tunnel (HTTPS, signed in to as the desktop
+    // is); the gateway opens the connection to the server on its side.
+    let tunnel = if gateway.trim().is_empty() {
+        None
+    } else {
+        let target = ironrdp_mstsgu::GwConnectTarget {
+            gw_endpoint: gateway.trim().to_string(),
+            gw_user: if domain.is_empty() { user.clone() } else { format!("{domain}\\{user}") },
+            gw_pass: password.clone(),
+            smart_card: None,
+            server: host.clone(),
+        };
+        let (tunnel, from) = within(ironrdp_mstsgu::GwClient::connect_with_port(&target, "xtermium", *port))
+            .await?
+            .map_err(|e| anyhow::anyhow!("the RD Gateway {gateway}: {}", with_causes(&e)))?;
+        Some((tunnel, from))
+    };
+    let tcp = match &tunnel {
+        Some(_) => None,
+        None => Some(
+            within(TcpStream::connect((host.as_str(), *port)))
+                .await
+                .and_then(|r| Ok(r?))
+                .with_context(|| format!("connecting to {host}:{port}"))?,
+        ),
+    };
     // A connection that died without a word (the laptop slept, a router restarted) is noticed
     // in about a minute instead of hanging forever.
     let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(15)).with_interval(Duration::from_secs(5));
-    let _ = socket2::SockRef::from(&tcp).set_tcp_keepalive(&keepalive);
-    // A key or a pointer move is a few bytes: it goes now, not once the packet before it was
-    // acknowledged (tens of milliseconds, on Wi-Fi more).
-    let _ = tcp.set_nodelay(true);
-    let client_addr = tcp.local_addr()?;
-    let mut framed = TokioFramed::new(tcp);
+    if let Some(tcp) = &tcp {
+        let _ = socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive);
+        // A key or a pointer move is a few bytes: it goes now, not once the packet before it was
+        // acknowledged (tens of milliseconds, on Wi-Fi more).
+        let _ = tcp.set_nodelay(true);
+    }
+    let (wire, client_addr) = match (tcp, tunnel) {
+        (Some(tcp), _) => {
+            let from = tcp.local_addr()?;
+            (reach::Wire::Tcp(tcp), from)
+        }
+        (None, Some((tunnel, from))) => (reach::Wire::Gateway(Box::new(tunnel)), from),
+        (None, None) => unreachable!("one of the two ways was opened"),
+    };
+    let mut framed = TokioFramed::new(wire);
     // Dynamic channels: Display Control resizes the remote desktop with the pane; the graphics
     // pipeline (MS-RDPEGFX) carries the picture as Windows' own clients get it, 32-bit and well
     // compressed whatever colour depth the server allows old bitmap updates. The session
@@ -363,6 +405,13 @@ async fn connect(
     let playback = (*sound == 0).then(sound::Playback::new);
     if let Some(p) = &playback {
         dynamic = p.dynamic(dynamic);
+    }
+    // This computer's microphone for the desktop: what it records comes from another thread,
+    // and goes out with the session's other messages (`heard`, below).
+    let (hears, mut heard) = mpsc::unbounded_channel();
+    cfg.enable_audio_capture = *microphone;
+    if *microphone {
+        dynamic = dynamic.with_dynamic_channel(sound::microphone(hears));
     }
     let mut connector = ClientConnector::new(cfg, client_addr).with_static_channel(dynamic).with_static_channel(kit.channel());
     if let Some(p) = &playback {
@@ -424,16 +473,24 @@ async fn connect(
         }
     }
 
+    let kerberos = match kdc.trim() {
+        "" => None,
+        kdc => Some(
+            connector::credssp::KerberosConfig::new_with_kdc_url(Some(reach::kdc_url(kdc)), "xtermium".into())
+                .map_err(|e| anyhow::anyhow!("the domain controller's address {kdc}: {e}"))?,
+        ),
+    };
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let mut framed = TokioFramed::new(tls);
     let res = within(ironrdp_tokio::connect_finalize(
         upgraded,
         connector,
         &mut framed,
-        &mut NoKerberos,
+        &mut reach::Kdc,
         ServerName::new(host),
         server_key,
-        None,
+        // A domain controller named in the session: Kerberos, through it. None: NTLM, as before.
+        kerberos,
     ))
     .await?
     .map_err(|e| {
@@ -441,14 +498,7 @@ async fn connect(
         if format!("{e:?}").contains("CredSSP") {
             anyhow::anyhow!("login failed: wrong username or password")
         } else {
-            // With what is behind it: the step alone ("custom error") says nothing.
-            let mut text = format!("RDP login: {e}");
-            let mut cause = std::error::Error::source(&e);
-            while let Some(c) = cause {
-                text += &format!(": {c}");
-                cause = c.source();
-            }
-            anyhow::anyhow!(text)
+            anyhow::anyhow!("RDP login: {}", with_causes(&e))
         }
     })?;
     let res = match res {
@@ -514,6 +564,7 @@ async fn connect(
                 continue;
             }
             _ = sleep_until(if credits > 0 { due } else { due.max(sent + STALL) }), if !dirty.is_empty() => {
+                tracing::debug!(credits, waited_ms = sent.elapsed().as_millis() as u64, areas = dirty.len(), "frame to the window");
                 send_frame(&image, &mut dirty)?;
                 credits = credits.saturating_sub(1);
                 sent = Instant::now();
@@ -560,6 +611,11 @@ async fn connect(
                 }
                 continue;
             }
+            Some(messages) = heard.recv(), if *microphone => {
+                let frame = stage.process_svc_processor_messages(ironrdp_svc::SvcProcessorMessages::<DrdynvcClient>::new(messages))?;
+                framed.write_all(&frame).await?;
+                continue;
+            }
             _ = tick.tick() => {
                 for f in clip::tick(&mut stage).into_iter().chain(drive::tick(&mut stage)) {
                     framed.write_all(&f).await?;
@@ -591,6 +647,7 @@ async fn connect(
                 }
                 Some(ToHelper::Connect { .. } | ToHelper::Trust(_)) => continue,
                 Some(ToHelper::Drawn) => {
+                    tracing::debug!(credits, since_frame_ms = sent.elapsed().as_millis() as u64, "the window drew a frame");
                     credits = (credits + 1).min(IN_FLIGHT);
                     continue;
                 }
@@ -1040,7 +1097,7 @@ mod tests {
     fn follows_a_gnome_redirection() {
         use super::{Hop, Login};
         use ironrdp_pdu::rdp::server_redirection::{ServerRedirectionFlags as F, ServerRedirectionPdu, TargetCertificateContainer};
-        let from = Login { host: "box".into(), port: 3389, user: "me".into(), domain: String::new(), password: "pw".into(), quality: 0, sound: 0, folder: String::new() };
+        let from = Login { host: "box".into(), port: 3389, user: "me".into(), domain: String::new(), password: "pw".into(), quality: 0, sound: 0, folder: String::new(), microphone: false, kdc: String::new(), gateway: String::new() };
         let mut pdu = ServerRedirectionPdu {
             session_id: 7,
             flags: F::PASSWORD_IS_PK_ENCRYPTED,
