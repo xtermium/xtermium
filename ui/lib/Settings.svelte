@@ -764,7 +764,7 @@
   type SshKey = { name: string; kind: string; comment: string; fingerprint: string; public: string; encrypted: boolean; strength: string; cert: SshCert | null };
   /** Why a certificate isn't offered: its badge and tooltip. */
   const CERT_PROBLEM: Record<string, [string, string]> = {
-    expired: [N_("Expired"), N_("Servers refuse it: ask for a new one. The key is tried by itself until then.")],
+    expired: [N_("Expired"), N_("Servers refuse it: ask for a new one. Until then, the key is tried without the certificate.")],
     early: [N_("Not valid yet"), N_("It starts later. Check this computer's clock if that's a surprise.")],
     host: [N_("Server certificate"), N_("It names a server, not a person, so it can't log you in.")],
     other: [N_("Another key's"), N_("It was made for another key than the one beside it.")],

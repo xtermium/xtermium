@@ -13,9 +13,9 @@
 
 <p align="center"><a href="https://xtermium.com">Homepage</a> · <a href="https://github.com/xtermium/xtermium/wiki">Docs</a> · <a href="https://xtermium.com/screens">Screens</a> · <a href="https://github.com/xtermium/xtermium/releases/latest">Download</a> · <a href="https://github.com/xtermium/xtermium">Source</a></p>
 
-- **One window, not ten programs.** SSH here, RDP there, a VNC viewer, telnet for the switch, a browser for the console page: xtermium opens them all as tabs and split panes, and types into many at once.
-- **Your logins stay locked.** Everything on disk is encrypted with a key in your OS keychain. A recovery passphrase brings it back on a new computer.
-- **An agent can use it too.** AI assistants and scripts open sessions, run commands and read the output through the same tools you use, without ever seeing a password.
+- SSH, RDP, VNC, telnet and console web pages open as tabs and split panes in one window instead of separate programs, and you can type into many of them at once.
+- Everything on disk is encrypted with a key in your OS keychain. A recovery passphrase brings it back on a new computer.
+- AI assistants and scripts can open sessions, run commands and read the output through the same tools you use, without ever seeing a password.
 
 ![xtermium with four panes in one window: htop on web-01 over SSH, a Grafana dashboard in a web tab, core-switch over telnet, and desktop-01 over VNC with a terminal open; six tabs above them](https://xtermium.com/assets/shots/main.webp)
 
@@ -87,5 +87,3 @@ xtermium is licensed under the Apache License 2.0 (`LICENSE`). Copyright © 2026
 The cloud sync server is not part of this repository. It is proprietary, and so is the hosted sync service. The client in this repository talks to it through the open API in [docs/sync.md](docs/sync.md). "xtermium" and its logo are trademarks of the author, and forks must use another name.
 
 Third-party parts keep their own licenses, quoted in full in `THIRD-PARTY-NOTICES.txt`; the installers carry it next to `LICENSE` and `NOTICE`, and Settings › About opens it. `npm run notices` rewrites it (it needs `cargo install --locked cargo-about --features cli`), and every release build does. Icons: [Boxicons](https://boxicons.com) (MIT, `assets/icons/LICENSE-boxicons`). Type: [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font License, bundled from `@fontsource-variable/jetbrains-mono`). Built on Tauri, Svelte, wezterm-term, russh, russh-sftp, IronRDP, portable-pty and serialport. Logo, logo animations, colours and the design system by [dehawk](https://github.com/dehawk202).
-
-<p align="center"><b>Star it if it saves you a window.</b></p>

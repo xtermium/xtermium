@@ -61,7 +61,7 @@
 </div>
 <p class="weak">
   {#if s.agent_rule === "read"}
-    {_("They can list and read, and change nothing: not your hosts, not this computer, not xtermium.")}
+    {_("They can list and read, but can't change anything on your hosts, this computer or xtermium.")}
   {:else if s.agent_rule === "ask"}
     {_("They can list and read. Anything that acts waits until you allow it here; no answer in 2 minutes is a no.")}
   {:else}
