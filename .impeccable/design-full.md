@@ -806,6 +806,14 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
 - **The states, all of them:** rest, pointed at, pressed, keyboard focus, on / picked, disabled,
   and busy (a spinner in place of the icon, the button disabled). A new control that can't show
   one of these isn't done.
+- **Sliders and check boxes** answer the same way. A slider's knob takes a 3px halo in the
+  amber wash when pointed at or holding the keyboard, and while held it grows a step (1.15) in a
+  5px halo: a ring round the one thing being moved, not a shadow. A check box is a shade lighter
+  when its label is pointed at, gives a little while pressed (0.86), and steps back to `weak`
+  with its words when it can't be changed. A swatch is lighter under the pointer and darker
+  pressed.
+- **Rows in lists** (the rack, the palette, the file panel, menus' items aside) take their
+  hover at once, with no transition: a pointer swept down a long list would leave a smear.
 
 ### Inputs / Fields
 - **Style:** an inset well (`deep`) with a 1px `field-line` edge, 3px corners, 26px tall, `3px 8px`
@@ -1275,3 +1283,10 @@ explanations in tooltips, warnings kept in words); the trusted keys' own pager b
 `Pager.svelte`, which paired computers and the Workspaces page now use too; All tabs and the
 saved layouts' menu search once they pass eight rows; the start screen lists Recent. The author's
 name in `NOTICE`, the README and the helper's manifest is the handle the app's About shows.
+
+The motion pass that followed added no new movement of its own, only answers that were missing:
+the slider knob's and the check box's states above; what an action answers with (`.ok`, `.error`
+lines put on the page: "Saved.", what went wrong) and a remote desktop's status over its picture
+arrive with `fade-in` over `--move` instead of popping. Left as they are on purpose: list rows'
+instant hover, Settings pages and pager pages changing in a cut (nobody should wait to read a
+page), and a segment's pick, which already eases as every button does.
