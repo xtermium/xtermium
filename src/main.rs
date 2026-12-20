@@ -674,7 +674,7 @@ fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings
 #[tauri::command]
 fn background_get(workspace: String) -> Res<String> {
     let (_, file) = Settings::default().background_of(&workspace).ok_or("No such workspace.")?;
-    config::read(&file, &[], |_| Ok(String::new())).map_err(fail)
+    config::read(&file).map_err(fail)
 }
 
 /// Sets what's behind the window, for `workspace` (as in `background_get`): `kind` "image" with

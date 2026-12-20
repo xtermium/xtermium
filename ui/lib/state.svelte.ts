@@ -103,6 +103,8 @@ invoke<{ lead: string; shown: number }>("windows_state").then(takeWins).catch(()
 /** Everyone in the ring hears who drives a shared desktop, as it changes: a toast on each window, so
  *  nobody wonders why their clicks do nothing, or whose pointer that is. The desktop's own banner
  *  (Rdp.svelte) says the standing state. */
+/** This window's own editor tabs, by number (TextFile.svelte): what `sayControl` calls a file. */
+export const fileTabs = new Set<number>();
 function sayControl(before: CoopControl[], wanted: CoopControl[]) {
   const ring = app.coop.ring;
   // Between your own computers nobody asks or is told: the desktops are yours on both.
@@ -111,22 +113,30 @@ function sayControl(before: CoopControl[], wanted: CoopControl[]) {
   const owner = ring.members.find((m) => m.owner);
   const nameOf = (id: string) => ring.members.find((m) => m.id === id)?.name ?? _("Someone");
   const held = (list: CoopControl[], tab: number) => list.find((c) => c.tab === tab)?.user_id ?? "";
+  const file = (tab: number) => fileTabs.has(tab) || app.coop.remote.some((r) => r.id === tab && r.kind === "file");
   const tabs = new Set([...before, ...app.coop.control].map((c) => c.tab));
   for (const tab of tabs) {
     const [was, now] = [held(before, tab), held(app.coop.control, tab)];
     if (was === now) continue;
-    if (now === me) toast(_("You have control of the shared desktop."));
-    else if (now) toast(_("{name} has control of the shared desktop.", { name: nameOf(now) }));
-    else if (ring.owner) toast(_("You have control of the shared desktop again."));
-    else toast(_("{name} has control of the shared desktop again.", { name: owner?.name ?? _("The owner") }));
+    const f = file(tab);
+    if (now === me) toast(f ? _("You have control of the shared file.") : _("You have control of the shared desktop."));
+    else if (now) toast(f ? _("{name} has control of the shared file.", { name: nameOf(now) }) : _("{name} has control of the shared desktop.", { name: nameOf(now) }));
+    else if (ring.owner) toast(f ? _("You have control of the shared file again.") : _("You have control of the shared desktop again."));
+    else {
+      const name = owner?.name ?? _("The owner");
+      toast(f ? _("{name} has control of the shared file again.", { name }) : _("{name} has control of the shared desktop again.", { name }));
+    }
   }
   // The owner hears each new ask; a guest hears when theirs was turned down (it went without control following).
   for (const w of app.coop.wants) {
-    if (ring.owner && !wanted.some((b) => b.tab === w.tab && b.user_id === w.user_id)) toast(_("{name} asks for control of the shared desktop.", { name: nameOf(w.user_id) }));
+    if (ring.owner && !wanted.some((b) => b.tab === w.tab && b.user_id === w.user_id)) {
+      const name = nameOf(w.user_id);
+      toast(file(w.tab) ? _("{name} asks for control of the shared file.", { name }) : _("{name} asks for control of the shared desktop.", { name }));
+    }
   }
   for (const w of wanted) {
     const kept = app.coop.wants.some((n) => n.tab === w.tab && n.user_id === w.user_id);
-    if (!ring.owner && !kept && held(app.coop.control, w.tab) !== me && app.coop.remote.some((r) => r.id === w.tab)) toast(_("The owner kept control of the desktop."));
+    if (!ring.owner && !kept && held(app.coop.control, w.tab) !== me && app.coop.remote.some((r) => r.id === w.tab)) toast(file(w.tab) ? _("The owner kept control of the file.") : _("The owner kept control of the desktop."));
   }
 }
 let heard = false;

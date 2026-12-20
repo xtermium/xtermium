@@ -64,23 +64,6 @@ fn upsert<T: Clone>(to: &mut Vec<T>, from: &[T], same: impl Fn(&T, &T) -> bool) 
     }
 }
 
-/// Moves each of `from` into `to` (`Store::hoist`): left out when the same is there, kept as
-/// "<name> (<ws>)" when one of its name differs.
-fn hoist_named<T: Serialize>(to: &mut Vec<T>, from: Vec<T>, ws: &str, name: fn(&mut T) -> &mut String) {
-    for mut x in from {
-        let n = name(&mut x).clone();
-        let there = to.iter_mut().position(|e| *name(e) == n).map(|i| serde_json::to_value(&to[i]).ok());
-        match there {
-            Some(v) if v == serde_json::to_value(&x).ok() => {}
-            Some(_) => {
-                *name(&mut x) = format!("{n} ({ws})");
-                to.push(x);
-            }
-            None => to.push(x),
-        }
-    }
-}
-
 /// A saved layout: its pane arrangement (ui/App.svelte `Layout`: single, columns, rows, grid,
 /// tiles), the sessions on screen in tab-strip order with the pane each was in and the name its
 /// tab was given, and the panes' sizes. Opening one takes the saved session of the same folder
@@ -627,9 +610,6 @@ fn supermicro() -> String {
 /// The agent tools (ui/lib/api.ts `AGENTS`), each started as the command of its name: Claude
 /// Code, Codex and omp (Oh My Pi, omp.sh). Any other agent is a "custom" command.
 pub const AGENTS: &[&str] = &["claude", "codex", "omp"];
-/// Tools whose sessions were once built in (OpenCode, GitHub Copilot, Cursor's CLI); a saved one
-/// becomes a custom command with the same flags (clean.rs), so it still opens.
-pub const AGENTS_GONE: &[&str] = &["opencode", "copilot", "cursor"];
 /// How much an agent asks: before edits and commands, before commands only, or never.
 pub const AGENT_MODES: &[&str] = &["ask", "edit", "auto"];
 /// Reasoning effort levels, as Claude Code, Codex and omp spell them.
@@ -838,7 +818,7 @@ fn localhost() -> String {
 }
 
 /// The data folder, which holds everything xtermium keeps: `XTERMIUM_HOME` (portable installs),
-/// or `~/.xtermium`. What older versions kept in the OS config folder moves there on first use.
+/// or `~/.xtermium`.
 pub fn dir() -> PathBuf {
     if cfg!(test) {
         // Tests never touch the real data folder, not even where XTERMIUM_HOME names it (the Scoop
@@ -848,40 +828,7 @@ pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("XTERMIUM_HOME") {
         return d.into();
     }
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let home = directories::BaseDirs::new().map_or_else(|| PathBuf::from(".xtermium"), |d| d.home_dir().join(".xtermium"));
-        match directories::ProjectDirs::from("", "", "xtermium") {
-            Some(old) => moved(old.config_dir(), home),
-            None => home,
-        }
-    })
-    .clone()
-}
-
-/// `new`, with the data in `old` moved there (and its key's keychain entry, named after the
-/// folder) when only `old` has any. `old` while it can't move, to try again at the next start:
-/// while an older xtermium runs on it (it holds instance.rs's lock) or a browser holds its files.
-/// ponytail: a move to another drive (a roaming AppData on a server) fails every time and the
-/// data stays where it was; copy and delete if that comes up.
-fn moved(old: &Path, new: PathBuf) -> PathBuf {
-    if new.exists() || !old.exists() {
-        return new;
-    }
-    let running = File::options().write(true).open(old.join("instance.lock")).is_ok_and(|f| f.try_lock().is_err());
-    let key = keychain_of(old).and_then(|e| e.get_password().ok());
-    if running || std::fs::rename(old, &new).is_err() {
-        return old.to_path_buf();
-    }
-    if let (Some(k), Some(e)) = (key, keychain_of(&new))
-        && e.set_password(&k).is_ok()
-    {
-        let _ = keychain_of(old).map(|e| e.delete_credential());
-    }
-    // `%APPDATA%\xtermium`, left empty (elsewhere the parent is a shared folder like ~/.config).
-    #[cfg(windows)]
-    let _ = old.parent().map(std::fs::remove_dir);
-    new
+    directories::BaseDirs::new().map_or_else(|| PathBuf::from(".xtermium"), |d| d.home_dir().join(".xtermium"))
 }
 
 /// Makes the data folder, for this user alone (Unix mode 700): besides the encrypted files it
@@ -1124,38 +1071,23 @@ pub fn write(name: &str, text: &str) -> Result<()> {
     write_plain(&path(name), &vault::seal(&key()?, name, text.as_bytes()))
 }
 
-/// The decrypted contents of `<name>.xtm`. On first run after an upgrade, the old plain-text
-/// files are read instead, encrypted, checked, and removed.
-pub fn read(name: &str, plain: &[&str], convert: impl FnOnce(Vec<String>) -> Result<String>) -> Result<String> {
-    if path(name).exists() {
-        let data = std::fs::read(path(name))?;
-        return Ok(String::from_utf8(vault::open(&key()?, name, &data)?)?);
-    }
-    let old: Vec<PathBuf> = plain.iter().map(|p| dir().join(p)).collect();
-    if !old.iter().any(|p| p.exists()) {
+/// The decrypted contents of `<name>.xtm`; empty when there is no such file.
+pub fn read(name: &str) -> Result<String> {
+    if !path(name).exists() {
         return Ok(String::new());
     }
-    let text = convert(old.iter().map(|p| std::fs::read_to_string(p).unwrap_or_default()).collect())?;
-    write(name, &text)?;
-    let back = vault::open(&key()?, name, &std::fs::read(path(name))?)?;
-    if back != text.as_bytes() {
-        anyhow::bail!("could not verify the encrypted {name} file; plain-text copy kept");
-    }
-    for p in old.iter().filter(|p| p.exists()) {
-        std::fs::remove_file(p)?;
-    }
-    Ok(text)
+    Ok(String::from_utf8(vault::open(&key()?, name, &std::fs::read(path(name))?)?)?)
 }
 
 /// The decrypted contents of `<name>.xtm`, or None when there is no such file (sync sends only
 /// the files that exist).
 pub fn read_if(name: &str) -> Option<String> {
-    path(name).exists().then(|| read(name, &[], |_| Ok(String::new())).ok()).flatten()
+    path(name).exists().then(|| read(name).ok()).flatten()
 }
 
 impl Store {
     pub fn load() -> Result<Self> {
-        Ok(toml::from_str(&read("sessions", &["sessions.toml"], |t| Ok(t.concat()))?)?)
+        Ok(toml::from_str(&read("sessions")?)?)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -1314,7 +1246,6 @@ impl Store {
     /// folders with what every workspace has (shared logins, tunnels, snippets, layouts), and the
     /// rest with an empty place where it was. `join` puts them back together.
     pub fn split(mut self, name: &str) -> (Store, Store) {
-        self.hoist();
         let workspaces = std::mem::take(&mut self.workspaces);
         if name.is_empty() {
             return (self, Store { workspaces, ..Default::default() });
@@ -1346,59 +1277,6 @@ impl Store {
             None => all.workspaces.push(Workspace { name: name.into(), data }),
         }
         all
-    }
-
-    /// Workspaces keep only their sessions and folders apart. Shared logins, tunnels, snippets and
-    /// layouts a workspace kept of its own (as each one did before) move to the top, for all: the
-    /// same ones merge, and one differing from another of its name (a login: of its id) is kept
-    /// beside it as "<name> (<workspace>)".
-    fn hoist(&mut self) {
-        for w in &mut self.workspaces {
-            let d = &mut w.data;
-            for mut c in std::mem::take(&mut d.credentials) {
-                match self.credentials.iter().find(|e| e.id == c.id) {
-                    Some(e) if *e == c => continue,
-                    Some(_) => {
-                        let id = (2..).map(|n| format!("{}{n}", c.id)).find(|id| !self.credentials.iter().any(|e| e.id == *id)).unwrap();
-                        d.relogin(&c.id, &id);
-                        (c.id, c.name) = (id, format!("{} ({})", c.name, w.name));
-                    }
-                    None => {}
-                }
-                self.credentials.push(c);
-            }
-            hoist_named(&mut self.tunnels, std::mem::take(&mut d.tunnels), &w.name, |t| &mut t.name);
-            hoist_named(&mut self.snippets, std::mem::take(&mut d.snippets), &w.name, |s| &mut s.name);
-            hoist_named(&mut self.layouts, std::mem::take(&mut d.layouts), &w.name, |l| &mut l.name);
-        }
-    }
-
-    /// Sessions, tunnels and layouts using shared login `from` use `to` instead.
-    fn relogin(&mut self, from: &str, to: &str) {
-        let swap = |id: &mut String| {
-            if id == from {
-                *id = to.into();
-            }
-        };
-        for s in self.sessions.iter_mut().chain(self.layouts.iter_mut().flat_map(|l| &mut l.panes)) {
-            match &mut s.kind {
-                Kind::Ssh(ssh) => {
-                    swap(&mut ssh.target.credential);
-                    if let Some(j) = &mut ssh.jump {
-                        swap(&mut j.credential);
-                    }
-                }
-                Kind::Rdp { credential, .. }
-                | Kind::Vnc { credential, .. }
-                | Kind::Browser { credential, .. }
-                | Kind::Kvm { credential, .. }
-                | Kind::Winrm { credential, .. } => swap(credential),
-                _ => {}
-            }
-        }
-        for t in &mut self.tunnels {
-            swap(&mut t.ssh.credential);
-        }
     }
 
     /// Takes sessions (by index) and folders (with everything in them) out, for another workspace.
@@ -1579,7 +1457,7 @@ impl Tabs {
     }
 
     pub fn load() -> Tabs {
-        read("tabs", &[], |_| Ok(String::new())).ok().and_then(|t| toml::from_str::<Tabs>(&t).ok()).unwrap_or_default()
+        read("tabs").ok().and_then(|t| toml::from_str::<Tabs>(&t).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) -> Result<()> {
@@ -1610,31 +1488,7 @@ static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 
 impl Known {
     fn load() -> Result<Self> {
-        let text = read("known", &["known_hosts", "known_rdp"], |old| {
-            Ok(toml::to_string(&Known::from_plain(&old[0], &old[1]))?)
-        })?;
-        Ok(toml::from_str(&text)?)
-    }
-
-    /// Old plain files: OpenSSH `known_hosts` lines (unhashed ones; hashed hosts are asked again)
-    /// and `host:port sha256` lines.
-    fn from_plain(known_hosts: &str, known_rdp: &str) -> Self {
-        let mut k = Known::default();
-        for line in known_hosts.lines() {
-            let mut f = line.split_whitespace();
-            let (Some(hosts), Some(algo), Some(b64)) = (f.next(), f.next(), f.next()) else { continue };
-            for h in hosts.split(',').filter(|h| !h.starts_with('|')) {
-                let id = match h.strip_prefix('[').and_then(|h| h.split_once("]:")) {
-                    Some((host, port)) => format!("{host}:{port}"),
-                    None => format!("{h}:22"),
-                };
-                k.ssh.insert(id, format!("{algo} {b64}"));
-            }
-        }
-        for (id, fp) in known_rdp.lines().filter_map(|l| l.split_once(' ')) {
-            k.rdp.insert(id.into(), fp.trim().into());
-        }
-        k
+        Ok(toml::from_str(&read("known")?)?)
     }
 
     /// Runs `f` on the trusted keys (loaded on first use); saves if `f` changed them.
@@ -1671,22 +1525,9 @@ pub fn set_workspace(name: &str) {
 /// workspace.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 pub struct Login {
-    /// The workspace it was saved in, when each kept its own; read only to merge them (`one_each`).
-    #[serde(default, skip_serializing)]
-    pub workspace: String,
     /// What it opens: `user@host:port` (SSH), `rdp:user@host:port`, `vnc:host:port`.
     pub id: String,
     pub password: String,
-}
-
-/// Saved logins as one list for every workspace: of the ones each workspace kept (before), the
-/// default workspace's wins, then the first.
-fn one_each(mut list: Vec<Login>) -> Vec<Login> {
-    list.sort_by_key(|x| !x.workspace.is_empty());
-    let mut seen = std::collections::HashSet::new();
-    list.retain(|x| seen.insert(x.id.clone()));
-    list.iter_mut().for_each(|x| x.workspace.clear());
-    list
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1710,14 +1551,14 @@ pub fn restore_logins(text: &str) -> Result<()> {
         login: Option<Vec<Login>>,
     }
     if let Some(list) = toml::from_str::<Carried>(text)?.login {
-        logins(|l| *l = one_each(list))?;
+        logins(|l| *l = list)?;
     }
     Ok(())
 }
 
 /// Replaces the saved logins with another device's `logins.xtm` text (sync), deletions included.
 pub fn replace_logins(text: &str) -> Result<()> {
-    let list = one_each(toml::from_str::<Logins>(text)?.list);
+    let list = toml::from_str::<Logins>(text)?.list;
     logins(|l| *l = list)
 }
 
@@ -1726,7 +1567,7 @@ pub fn logins<R>(f: impl FnOnce(&mut Vec<Login>) -> R) -> Result<R> {
     let mut guard = LOGINS.lock().unwrap();
     let list = match guard.as_mut() {
         Some(l) => l,
-        None => guard.insert(one_each(toml::from_str::<Logins>(&read("logins", &[], |_| Ok(String::new()))?)?.list)),
+        None => guard.insert(toml::from_str::<Logins>(&read("logins")?)?.list),
     };
     let before = list.clone();
     let r = f(list);
@@ -1736,39 +1577,21 @@ pub fn logins<R>(f: impl FnOnce(&mut Vec<Login>) -> R) -> Result<R> {
     Ok(r)
 }
 
-/// The OS keychain entry a password was remembered in before `logins.xtm`.
-fn keychain_login(id: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new("xtermium", id).ok()
-}
-
-/// The password saved for `id`. Ones still in the OS keychain (where they were kept before) move
-/// over the first time they're used.
+/// The password saved for `id`.
 pub fn login(id: &str) -> Option<String> {
-    let saved = logins(|l| l.iter().find(|x| x.id == id).map(|x| x.password.clone()));
-    if let Ok(Some(p)) = saved {
-        return Some(p);
-    }
-    let old = keychain_login(id)?;
-    let p = old.get_password().ok()?;
-    if remember(id, &p).is_ok() {
-        let _ = old.delete_credential();
-    }
-    Some(p)
+    logins(|l| l.iter().find(|x| x.id == id).map(|x| x.password.clone())).ok().flatten()
 }
 
 /// Saves a password, for every workspace.
 pub fn remember(id: &str, password: &str) -> Result<()> {
     logins(|l| match l.iter_mut().find(|x| x.id == id) {
         Some(x) => x.password = password.into(),
-        None => l.push(Login { id: id.into(), password: password.into(), ..Default::default() }),
+        None => l.push(Login { id: id.into(), password: password.into() }),
     })
 }
 
 pub fn forget(id: &str) {
     let _ = logins(|l| l.retain(|x| x.id != id));
-    if let Some(e) = keychain_login(id) {
-        let _ = e.delete_credential();
-    }
 }
 
 
@@ -1831,26 +1654,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The data moves from the old folder once, and never over data already in the new one, nor
-    /// while an older xtermium runs on it.
-    #[test]
-    fn data_moves_to_the_new_folder() {
-        let base = std::env::temp_dir().join(format!("xtermium-move-test-{}", std::process::id()));
-        let (old, new) = (base.join("old"), base.join("new"));
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("sessions.xtm"), "x").unwrap();
-        let held = File::create(old.join("instance.lock")).unwrap();
-        held.try_lock().unwrap();
-        assert_eq!(moved(&old, new.clone()), old, "an older xtermium runs on it: it stays");
-        drop(held);
-        assert_eq!(moved(&old, new.clone()), new);
-        assert!(new.join("sessions.xtm").exists() && !old.exists());
-        std::fs::create_dir_all(&old).unwrap();
-        assert_eq!(moved(&old, new.clone()), new, "the new folder has data: nothing moves");
-        assert!(old.exists());
-        let _ = std::fs::remove_dir_all(base);
-    }
-
     #[test]
     fn sweep_keeps_running_runs_only() {
         let base = std::env::temp_dir().join(format!("xtermium-temp-test-{}", std::process::id()));
@@ -1879,19 +1682,6 @@ mod tests {
         let json = r#"{"session":[{"name":"old","folder":"","kind":{"type":"replay","path":"a"}},{"name":"web","folder":"","kind":{"type":"shell"}}]}"#;
         let s: Store = serde_json::from_str(json).unwrap();
         assert_eq!(s.sessions.len(), 1);
-    }
-
-    #[test]
-    fn plain_known_hosts_convert() {
-        let k = Known::from_plain(
-            "[127.0.0.1]:2222 ssh-ed25519 AAAA1\nexample.com,192.0.2.11 ssh-rsa BBBB comment\n|1|hashed|= ssh-ed25519 CCCC\n",
-            "win:3389 abcd\n",
-        );
-        assert_eq!(k.ssh["127.0.0.1:2222"], "ssh-ed25519 AAAA1");
-        assert_eq!(k.ssh["example.com:22"], "ssh-rsa BBBB");
-        assert_eq!(k.ssh["192.0.2.11:22"], "ssh-rsa BBBB");
-        assert_eq!(k.ssh.len(), 3);
-        assert_eq!(k.rdp["win:3389"], "abcd");
     }
 
     #[test]
@@ -2071,47 +1861,26 @@ mod tests {
     }
 
     /// Shared logins, tunnels, snippets and layouts are every workspace's: each workspace comes
-    /// out with them and its changes to them go to the top. A workspace's own copies (from when
-    /// each kept its own) move up: the same merge, a differing one is kept beside, renamed, and
-    /// the workspace's sessions follow its new id.
+    /// out with them and its changes to them go to the top.
     #[test]
     fn workspaces_keep_only_sessions_apart() {
-        let s = |name: &str, credential: &str| Session::new(name, "", Kind::Vnc { host: "h".into(), port: 5900, credential: credential.into(), view_only: false, tls: false, jpeg: false });
-        let login = |id: &str, user: &str| Credential { id: id.into(), name: id.into(), user: user.into(), ..Default::default() };
-        let snippet = |name: &str, text: &str| Snippet { name: name.into(), text: text.into(), run: true };
-        let mut all = Store { sessions: vec![s("home", "c1")], credentials: vec![login("c1", "root")], snippets: vec![snippet("ls", "ls")], ..Default::default() };
-        let old = Store {
-            sessions: vec![s("job", "c1"), s("db", "c2")],
-            credentials: vec![login("c1", "admin"), login("c2", "dba")],
-            snippets: vec![snippet("ls", "ls"), snippet("df", "df -h"), snippet("ls", "ls -la")],
+        let s = |name: &str| Session::new(name, "", Kind::Shell { program: Default::default(), dir: Default::default() });
+        let mut all = Store {
+            sessions: vec![s("home")],
+            credentials: vec![Credential { id: "c1".into(), name: "c1".into(), ..Default::default() }],
+            snippets: vec![Snippet { name: "ls".into(), text: "ls".into(), run: true }],
             ..Default::default()
         };
-        all.workspaces.push(Workspace { name: "Work".into(), data: old });
+        all.workspaces.push(Workspace { name: "Work".into(), data: Store { sessions: vec![s("job")], ..Default::default() } });
 
         let (mut work, rest) = all.split("Work");
-        let ids: Vec<_> = work.credentials.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
-        assert_eq!(ids, [("c1", "c1"), ("c12", "c1 (Work)"), ("c2", "c2")]);
-        let cred = |s: &Session| match &s.kind {
-            Kind::Vnc { credential, .. } => credential.clone(),
-            _ => unreachable!(),
-        };
-        assert_eq!((cred(&work.sessions[0]), cred(&work.sessions[1])), ("c12".into(), "c2".into()), "its sessions keep their own login");
-        let snippets: Vec<_> = work.snippets.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(snippets, ["ls", "df", "ls (Work)"]);
-        assert!(rest.workspaces[0].data.credentials.is_empty() && rest.workspaces[0].data.snippets.is_empty());
-
+        assert_eq!((work.sessions[0].name.as_str(), work.credentials.len(), work.snippets.len()), ("job", 1, 1));
         work.snippets.clear();
         let back = rest.join("Work", &work);
         assert!(back.snippets.is_empty() && back.workspaces[0].data.snippets.is_empty(), "a change in any workspace is everyone's");
         let (home, _) = back.split("");
-        assert_eq!(home.credentials.len(), 3, "the default workspace has them too");
-        assert_eq!(one_each(vec![
-            Login { workspace: "Work".into(), id: "a".into(), password: "w".into() },
-            Login { workspace: String::new(), id: "a".into(), password: "d".into() },
-            Login { workspace: "Work".into(), id: "b".into(), password: "b".into() },
-        ]), [Login { id: "a".into(), password: "d".into(), ..Default::default() }, Login { id: "b".into(), password: "b".into(), ..Default::default() }]);
+        assert_eq!((home.sessions[0].name.as_str(), home.credentials.len()), ("home", 1), "the default workspace has them too");
     }
-
 
     /// Moving to another workspace takes the picked sessions and whole folders; what's there
     /// already stays, and shared logins (every workspace's) stay where they are.

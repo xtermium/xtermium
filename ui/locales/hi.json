@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "सहेजा नहीं जा सका: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} खुला नहीं है, इसलिए फ़ाइल वहाँ सहेजी नहीं जा सकती। इसे फिर खोलें, या यहाँ कॉपी के लिए ऐसे सहेजें… इस्तेमाल करें।",
   "{name} changed on disk: reloaded.": "{name} डिस्क पर बदल गई: फिर से लोड की गई।",
-  "shared with you: what you type goes to its owner, who saves it": "आपके साथ साझा: आप जो टाइप करते हैं वह इसके मालिक को जाता है, जो उसे सहेजता है",
   "Save a copy on this computer, and go on editing that": "इस कंप्यूटर पर एक कॉपी सहेजें, और उसी को संपादित करते रहें",
   "Save under another name": "दूसरे नाम से सहेजें",
   "Save as…": "ऐसे सहेजें…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "मेरे बदलाव छोड़ें, फ़ाइल लोड करें",
   "Keep mine, overwrite the file": "मेरे बदलाव रखें, फ़ाइल पर लिखें",
   "Close {name}": "{name} बंद करें",
-  "Disconnected": "डिस्कनेक्ट हो गया"
+  "Disconnected": "डिस्कनेक्ट हो गया",
+  "You have control of the shared file.": "साझा फ़ाइल का कंट्रोल आपके पास है।",
+  "{name} has control of the shared file.": "साझा फ़ाइल का कंट्रोल {name} के पास है।",
+  "You have control of the shared file again.": "साझा फ़ाइल का कंट्रोल फिर से आपके पास है।",
+  "{name} has control of the shared file again.": "साझा फ़ाइल का कंट्रोल फिर से {name} के पास है।",
+  "{name} asks for control of the shared file.": "{name} साझा फ़ाइल का कंट्रोल माँग रहा है।",
+  "The owner kept control of the file.": "मालिक ने फ़ाइल का कंट्रोल अपने पास रखा।",
+  "You have control: what you type goes to its owner, who saves it.": "कंट्रोल आपके पास है: आप जो टाइप करते हैं वह इसके मालिक को जाता है, जो उसे सहेजता है।",
+  "Shared with you to read.": "पढ़ने के लिए आपके साथ साझा।"
 }

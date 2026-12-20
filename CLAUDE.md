@@ -65,7 +65,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   WebView2 DevTools, Windows only),
   **Terminal Co-op** (`src/coop.rs`: Pro people share tabs with up to eight more over iroh, QUIC
   with our own relay; the sync server only introduces them, see `docs/sync.md`. The owner lets
-  someone in to type or only to watch (`view_only`, enforced by the owner's app in `may_drive`),
+  someone in to type or only to watch (`view_only`, enforced by the owner's app in `may_drive`; a shared desktop or editor tab is
+  driven by the one guest the owner gave control to),
   and the same star carries **reaching your own computer**: a computer with Settings › Account
   and sync › "Let your other computers reach this one" stands by as the owner of a ring of its
   own (`reach_keeper`, never while locked), and another computer of the account opens every tab
@@ -118,8 +119,7 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
 
 - Everything on disk is encrypted with a data key kept in the OS keychain (`src/vault.rs`,
   `src/config.rs`: `<name>.xtm`, list in `FILES`; a recovery passphrase can restore the key).
-- **One data folder holds everything** (`config::dir`): `~/.xtermium`, or `XTERMIUM_HOME`; older
-  versions' OS config folder moves there once (`config::moved`, with the key's keychain entry).
+- **One data folder holds everything** (`config::dir`): `~/.xtermium`, or `XTERMIUM_HOME`.
   Never write to the OS temp or app-data folders: `logs/`, `custom.css`, `webview/` (the windows'
   browser data: the main window is built in `setup` with `create: false` in tauri.conf.json, and
   detached windows and profile-less website views pass `config::webview_dir()` too, else Tauri
@@ -145,13 +145,11 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   folders without a record have no id.
 - Workspaces keep only sessions and folders apart. Shared logins, tunnels, snippets and layouts
   live at the top of the store for all of them: `split` hands the workspace in use those along
-  with its sessions, `join` puts them back at the top, and `Store::hoist` (in `split`) moves up
-  the copies older versions kept per workspace. Clone and sync are `WorkspaceOp::Clone/Sync`
+  with its sessions, `join` puts them back at the top. Clone and sync are `WorkspaceOp::Clone/Sync`
   (sessions and folders only; `Store::sync_sessions` updates and adds, never removes); copies'
   website sessions get fresh profiles (`Store::own_profiles`).
 - `logins.xtm`: passwords remembered at a prompt, for every workspace, device-only unless
-  `sync_logins` is ticked (`config::login / remember / forget`; old OS-keychain entries migrate on
-  first use). Shared logins (Credentials) are in the Store and sync.
+  `sync_logins` is ticked (`config::login / remember / forget`). Shared logins (Credentials) are in the Store and sync.
 - `settings.xtm` = `Settings` (`src/settings.rs`, `#[serde(default)]`, device-only unless
   `sync_settings` is ticked: then `Settings::for_cloud` goes to the sync server and `applied_over`
   applies a pulled copy over this device's own fields; every workspace's background file travels

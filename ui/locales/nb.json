@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "Kunne ikke lagre: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} er ikke åpen, så filen kan ikke lagres der. Åpne den igjen, eller bruk Lagre som… for en kopi her.",
   "{name} changed on disk: reloaded.": "{name} ble endret på disken: lastet inn på nytt.",
-  "shared with you: what you type goes to its owner, who saves it": "delt med deg: det du skriver går til eieren, som lagrer det",
   "Save a copy on this computer, and go on editing that": "Lagre en kopi på denne datamaskinen og fortsett å redigere den",
   "Save under another name": "Lagre under et annet navn",
   "Save as…": "Lagre som…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "Forkast mine, last inn filen",
   "Keep mine, overwrite the file": "Behold mine, overskriv filen",
   "Close {name}": "Lukk {name}",
-  "Disconnected": "Frakoblet"
+  "Disconnected": "Frakoblet",
+  "You have control of the shared file.": "Du har kontrollen over den delte filen.",
+  "{name} has control of the shared file.": "{name} har kontrollen over den delte filen.",
+  "You have control of the shared file again.": "Du har kontrollen over den delte filen igjen.",
+  "{name} has control of the shared file again.": "{name} har kontrollen over den delte filen igjen.",
+  "{name} asks for control of the shared file.": "{name} ber om kontroll over den delte filen.",
+  "The owner kept control of the file.": "Eieren beholdt kontrollen over filen.",
+  "You have control: what you type goes to its owner, who saves it.": "Du har kontrollen: det du skriver går til eieren, som lagrer det.",
+  "Shared with you to read.": "Delt med deg for lesing."
 }

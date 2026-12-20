@@ -1337,7 +1337,8 @@ browser's Upload, Refresh, Edit and SFTP / SMB segment, the session editor's Fil
 Where segments, and the editor's find bar, which is the terminal's. The detector's notes are
 still only the listed exceptions (the rainbow outline's hues, the white rims, the highlight
 rules' default). Added since: the question before unsaved changes are lost with a window or at
-quit, and a ring's guests typing into a shared editor tab.
+quit, and control of a shared editor tab: its guests read it until the owner gives one of them
+control, asked for and given in the tab's own bar with the shared desktop's words.
 
 Logging and screenshots (issue 151): the tab menu gains Start / Stop logging (the sheet glyph)
 and Take a screenshot (the monitor) as a group of their own; a logged tab's 8px `error` dot is

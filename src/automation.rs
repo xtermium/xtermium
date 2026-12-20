@@ -1010,8 +1010,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                     })
                 })
                 .collect();
-            let ws = crate::config::workspace();
-            let saved = crate::config::logins(|l| l.iter().filter(|x| x.workspace == ws).map(|x| x.id.clone()).collect::<Vec<_>>())
+            let saved = crate::config::logins(|l| l.iter().map(|x| x.id.clone()).collect::<Vec<_>>())
                 .map_err(|e| format!("{e:#}"))?;
             Ok(json!({ "logins": list, "saved": saved }))
         }
@@ -1740,7 +1739,7 @@ pub fn certificate() -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
     static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = MAKING.lock().unwrap();
     let b64 = base64::engine::general_purpose::STANDARD;
-    let text = crate::config::read("automation-cert", &[], |_| Ok(String::new()))?;
+    let text = crate::config::read("automation-cert")?;
     if let Ok(k) = toml::from_str::<Kept>(&text) {
         return Ok((b64.decode(k.cert)?, b64.decode(k.key)?));
     }

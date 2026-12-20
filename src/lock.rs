@@ -86,7 +86,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// The stored data can be read (xtermium started, or the recovery passphrase opened it): the
 /// lock's settings load, and it locks if there is a way to unlock.
 pub fn start() {
-    let config: Config = crate::config::read("lock", &[], |_| Ok(String::new())).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
+    let config: Config = crate::config::read("lock").ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
     *STATE.lock().unwrap() = Some(State { locked: config.any(), config, active: Some(Instant::now()), ..Default::default() });
 }
 

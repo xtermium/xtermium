@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "Tallennus epäonnistui: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} ei ole auki, joten tiedostoa ei voi tallentaa sinne. Avaa se uudelleen tai käytä Tallenna nimellä… saadaksesi kopion tänne.",
   "{name} changed on disk: reloaded.": "{name} muuttui levyllä: ladattu uudelleen.",
-  "shared with you: what you type goes to its owner, who saves it": "jaettu sinulle: kirjoittamasi menee omistajalle, joka tallentaa sen",
   "Save a copy on this computer, and go on editing that": "Tallenna kopio tälle tietokoneelle ja jatka sen muokkaamista",
   "Save under another name": "Tallenna toisella nimellä",
   "Save as…": "Tallenna nimellä…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "Hylkää omani, lataa tiedosto",
   "Keep mine, overwrite the file": "Pidä omani, korvaa tiedosto",
   "Close {name}": "Sulje {name}",
-  "Disconnected": "Yhteys katkaistu"
+  "Disconnected": "Yhteys katkaistu",
+  "You have control of the shared file.": "Sinulla on jaetun tiedoston hallinta.",
+  "{name} has control of the shared file.": "Käyttäjällä {name} on jaetun tiedoston hallinta.",
+  "You have control of the shared file again.": "Sinulla on taas jaetun tiedoston hallinta.",
+  "{name} has control of the shared file again.": "Käyttäjällä {name} on taas jaetun tiedoston hallinta.",
+  "{name} asks for control of the shared file.": "{name} pyytää jaetun tiedoston hallintaa.",
+  "The owner kept control of the file.": "Omistaja piti tiedoston hallinnan.",
+  "You have control: what you type goes to its owner, who saves it.": "Sinulla on hallinta: kirjoittamasi menee omistajalle, joka tallentaa sen.",
+  "Shared with you to read.": "Jaettu sinulle luettavaksi."
 }

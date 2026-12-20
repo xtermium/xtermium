@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "Speichern nicht möglich: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} ist nicht geöffnet, die Datei kann dort nicht gespeichert werden. Öffne sie neu oder nutze Speichern unter… für eine Kopie hier.",
   "{name} changed on disk: reloaded.": "{name} hat sich auf dem Datenträger geändert: neu geladen.",
-  "shared with you: what you type goes to its owner, who saves it": "mit dir geteilt: Was du tippst, geht an den Besitzer, der es speichert",
   "Save a copy on this computer, and go on editing that": "Eine Kopie auf diesem Computer speichern und dort weiterbearbeiten",
   "Save under another name": "Unter anderem Namen speichern",
   "Save as…": "Speichern unter…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "Meine verwerfen, Datei laden",
   "Keep mine, overwrite the file": "Meine behalten, Datei überschreiben",
   "Close {name}": "{name} schließen",
-  "Disconnected": "Getrennt"
+  "Disconnected": "Getrennt",
+  "You have control of the shared file.": "Sie haben die Kontrolle über die geteilte Datei.",
+  "{name} has control of the shared file.": "{name} hat die Kontrolle über die geteilte Datei.",
+  "You have control of the shared file again.": "Sie haben wieder die Kontrolle über die geteilte Datei.",
+  "{name} has control of the shared file again.": "{name} hat wieder die Kontrolle über die geteilte Datei.",
+  "{name} asks for control of the shared file.": "{name} fragt nach der Kontrolle über die geteilte Datei.",
+  "The owner kept control of the file.": "Der Besitzer hat die Kontrolle über die Datei behalten.",
+  "You have control: what you type goes to its owner, who saves it.": "Du hast die Kontrolle: Was du tippst, geht an den Besitzer, der es speichert.",
+  "Shared with you to read.": "Zum Lesen mit dir geteilt."
 }

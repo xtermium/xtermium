@@ -1624,7 +1624,6 @@
   "Couldn't save: {why}": "تعذّر الحفظ: {why}",
   "{name} isn't open, so the file can't be saved there. Open it again, or use Save as… for a copy here.": "{name} غير مفتوح، لذا لا يمكن حفظ الملف هناك. افتحه من جديد، أو استخدم حفظ باسم… لنسخة هنا.",
   "{name} changed on disk: reloaded.": "تغيّر {name} على القرص: أُعيد تحميله.",
-  "shared with you: what you type goes to its owner, who saves it": "مشارك معك: ما تكتبه يذهب إلى مالكه، وهو من يحفظه",
   "Save a copy on this computer, and go on editing that": "حفظ نسخة على هذا الحاسوب ومتابعة التحرير فيها",
   "Save under another name": "حفظ باسم آخر",
   "Save as…": "حفظ باسم…",
@@ -1647,5 +1646,13 @@
   "Discard mine, load the file": "تجاهل تغييراتي وحمّل الملف",
   "Keep mine, overwrite the file": "احتفظ بتغييراتي واكتب فوق الملف",
   "Close {name}": "إغلاق {name}",
-  "Disconnected": "غير متصل"
+  "Disconnected": "غير متصل",
+  "You have control of the shared file.": "لديك التحكم في الملف المشترك.",
+  "{name} has control of the shared file.": "{name} لديه التحكم في الملف المشترك.",
+  "You have control of the shared file again.": "لديك التحكم في الملف المشترك مرة أخرى.",
+  "{name} has control of the shared file again.": "{name} لديه التحكم في الملف المشترك مرة أخرى.",
+  "{name} asks for control of the shared file.": "{name} يطلب التحكم في الملف المشترك.",
+  "The owner kept control of the file.": "احتفظ المالك بالتحكم في الملف.",
+  "You have control: what you type goes to its owner, who saves it.": "لديك التحكم: ما تكتبه يذهب إلى مالكه، وهو من يحفظه.",
+  "Shared with you to read.": "مشارك معك للقراءة."
 }
