@@ -853,8 +853,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   `--quick`: nobody waits for one, and it doesn't blink into place. They fade out as fast.
 
 ### Navigation
-- **Tab strip:** a 34px panel bar. Tabs are rounded tiles standing apart, 3px between them and
-  5px in from the strip's ends: `--control` high plus their 1px edge, corners the window's (8px at
+- **Tab strip:** a 34px panel bar. Tabs are rounded tiles with no room round them (the owner's
+  call, 2026-12-20): each fills the strip's height, the first starts at its edge and two touch; corners the window's (8px at
   most), no fill and `weak` when idle, `raised` under the pointer. The tab in use is the lit
   one: `hover` ground, a hairline edge and its name in `fg`, with no accent line under it (the
   focused pane's ring says where the keyboard is; the strip says which tab). A tab some pane

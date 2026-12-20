@@ -3575,9 +3575,8 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: center;
-    gap: 3px;
-    padding-inline: 5px;
+    /* no room round a tab: each fills the strip's height, the first starts at its edge, and two touch */
+    align-items: stretch;
     overflow-x: auto;
     scrollbar-width: none;
     --hide-start: 0px;
@@ -3647,7 +3646,6 @@
     position: relative;
     display: flex;
     align-items: center;
-    height: calc(var(--control) + 2px);
     padding: 0 3px;
     border: 1px solid transparent;
     border-radius: min(var(--r-window), 8px);
@@ -3752,7 +3750,7 @@
     position: relative;
     flex: none;
     gap: 5px;
-    height: calc(var(--control) + 2px);
+    height: auto;
     padding: 0 8px;
     border: 0;
     border-radius: min(var(--r-window), 8px);
@@ -3789,9 +3787,9 @@
   .tab.grouped::before {
     content: "";
     position: absolute;
-    inset-inline: -1px calc(-3px - 1px);
-    /* at the strip's foot, under the chip's own edge */
-    bottom: calc((var(--bar) + 2px - var(--control) - 2px) / -2);
+    inset-inline: -1px;
+    /* at the strip's foot, on the tab's own edge */
+    bottom: -1px;
     height: 2px;
     background: var(--g);
   }
