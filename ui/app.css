@@ -434,14 +434,21 @@ button {
     background-color var(--move) var(--ease-out),
     border-color var(--move) var(--ease-out),
     color var(--move) var(--ease-out),
-    opacity var(--move) var(--ease-out);
+    opacity var(--move) var(--ease-out),
+    filter var(--move) var(--ease-out);
 }
 
 button:hover:not(:disabled) {
   background: var(--hover);
   transition-duration: 0.04s;
 }
-/* pressed: its icon gives a little, and comes back */
+/* pressed: the whole face dims a step, at once, whatever it is filled with (a button with only
+   words had no pressed state), and comes back softly */
+button:active:not(:disabled) {
+  filter: brightness(0.86);
+  transition-duration: 0.04s;
+}
+/* and its icon gives a little */
 button > .icon {
   transition: scale var(--move) var(--ease-out);
 }

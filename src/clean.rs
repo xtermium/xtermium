@@ -474,6 +474,10 @@ impl Settings {
         let mut seen = std::collections::HashSet::new();
         self.guide_done.retain(|id| id.len() <= 32 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && seen.insert(id.clone()));
         self.guide_done.truncate(16);
+        // The sessions opened last: ids as `Store::ids` gives them, each once.
+        let mut seen = std::collections::HashSet::new();
+        self.recent.retain(|id| id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()) && seen.insert(id.clone()));
+        self.recent.truncate(20);
         // The app icon is a PNG the UI drew at 256px, base64 and nothing else (the UI writes it
         // into the logo's markup): anything else, or far bigger, is dropped.
         let png = self.app_icon.strip_prefix("data:image/png;base64,");
@@ -616,6 +620,10 @@ mod tests {
         let mut st = Settings { guide_done: vec!["shell".into(), "shell".into(), "<b>".into()], ..Settings::default() };
         st.sanitize();
         assert_eq!(st.guide_done, ["shell"]);
+        let id = "0123456789abcdef".repeat(2);
+        let mut st = Settings { recent: vec![id.clone(), id.clone(), "not-an-id".into()], ..Settings::default() };
+        st.sanitize();
+        assert_eq!(st.recent, [id]);
     }
 
     /// A background's colour is nothing, the accent, or a `#rrggbb`: it ends up in a canvas's fill.

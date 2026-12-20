@@ -343,6 +343,17 @@
   /** Opens a tab and returns its key; undefined if the session opened outside xtermium. A tab that
    *  a website tab the ring shares opened (`from`: a pop-up, a link for a new tab, whoever clicked
    *  it, the owner or a guest driving the page) is shared with the ring as well. */
+  /** A menu that lists more rows than this (All tabs, the saved layouts) opens with a search field. */
+  const MENU_SEARCH = 8;
+  let menuQuery = $state("");
+  const menuHas = (name: string) => name.toLowerCase().includes(menuQuery.trim().toLowerCase());
+  /** The saved sessions of the workspace in use that were opened last on this device, five at most. */
+  const recent = $derived(
+    (app.settings?.recent ?? [])
+      .map((id) => app.store.session.find((s) => s.id === id))
+      .filter((s): s is Session => !!s)
+      .slice(0, 5),
+  );
   function open(session: Session, from?: Tab): number | undefined {
     siteIcon(session);
     if (session.kind.type === "browser" && app.settings?.web === "External") {
@@ -353,6 +364,9 @@
     const share = !!from?.id && !!app.coop.ring?.owner && !standingBy() && app.coop.shared.includes(from.id);
     tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share });
     toPane(key);
+    // A saved session opened: it leads the start screen's Recent list.
+    const s = app.settings;
+    if (s && session.id && s.recent[0] !== session.id && app.store.session.some((x) => x.id === session.id)) s.recent = [session.id, ...s.recent.filter((id) => id !== session.id)].slice(0, 20);
     if (session.kind.type === "agent") sayUnseen(session);
     return key;
   }
@@ -2422,6 +2436,17 @@
                     <span class="glyph"><Icon name="transfer-alt" size={16} /></span>{_("Tunnels")}
                   </button>
                 </div>
+                {#if recent.length}
+                  <h3 class="weak">{_("Recent")}</h3>
+                  <div class="starts">
+                    {#each recent as r (r.id)}
+                      {@const look = lookOf(r)}
+                      <button class="flat" onclick={() => open(r)} style:--kind={look.color} title={r.folder || undefined}>
+                        <span class="glyph"><SessionIcon icon={look.icon} size={16} still={look.still} /></span><span class="grow title">{r.name}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
             </div>
           </div>
@@ -2697,8 +2722,11 @@
     <WorkspacePicker x={workspaceMenu.x} y={workspaceMenu.y} width={workspaceMenu.w} onclose={() => ((workspaceMenu = null), refocus())} />
   {/if}
   {#if layoutsMenu}
-    <div class="menu tasks-list under" {@attach menu(() => (layoutsMenu = null), layoutsMenu.x, layoutsMenu.y)}>
-      {#each app.store.layout as l (l.name)}
+    <div class="menu tasks-list under" {@attach menu(() => ((layoutsMenu = null), (menuQuery = "")), layoutsMenu.x, layoutsMenu.y)}>
+      {#if app.store.layout.length > MENU_SEARCH}
+        <input type="search" placeholder={_("Search layouts")} aria-label={_("Search layouts")} bind:value={menuQuery} {@attach (el) => el.focus()} />
+      {/if}
+      {#each app.store.layout.filter((l) => menuHas(l.name)) as l (l.name)}
         <div class="row task">
           <button class="grow" title={l.pane.map((s) => s.name).join(", ")} onclick={() => openLayout(l)}>
             <Icon name="grid-alt" /><span class="grow title">{l.name}</span><span class="weak">{l.pane.length}</span>
@@ -2736,17 +2764,20 @@
     <div
       class="menu tasks-list all-tabs"
       aria-label={_("All tabs")}
-      {@attach menu(() => (allTabs = null), allTabs.x, allTabs.y)}
+      {@attach menu(() => ((allTabs = null), (menuQuery = "")), allTabs.x, allTabs.y)}
       {@attach (el) => el.querySelector<HTMLElement>(".current")?.focus()}
     >
-      {#each strip as t (t.key)}
+      {#if strip.length > MENU_SEARCH}
+        <input type="search" placeholder={_("Search tabs")} aria-label={_("Search tabs")} bind:value={menuQuery} />
+      {/if}
+      {#each strip.filter((t) => menuHas(titleOf(t))) as t (t.key)}
         {@const look = lookOf(t.session)}
         <button
           class:current={t.key === panes[focus]}
           aria-current={t.key === panes[focus] ? "true" : undefined}
           style:--kind={t.alive ? look.color : "var(--warn)"}
           title={tipOf(t)}
-          onclick={() => ((allTabs = null), show(t.key))}
+          onclick={() => ((allTabs = null), (menuQuery = ""), show(t.key))}
         >
           {#if t.alive}<SessionIcon icon={look.icon} size={15} still={look.still} />{:else}<Icon name="error" size={15} />{/if}
           <span class="grow title">{titleOf(t)}</span>
@@ -4007,6 +4038,12 @@
   .starts button + button {
     border-top: 1px solid var(--line);
   }
+  /* a recent session's name starts beside its icon, as the ways to start do */
+  .starts .title {
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+  }
   .tools .tasks {
     gap: var(--gap);
     padding: 2px 5px;
@@ -4016,6 +4053,10 @@
   .tasks-list {
     min-width: 260px;
     translate: -100% 0;
+  }
+  /* a long menu's search, over its rows */
+  .tasks-list input[type="search"] {
+    margin-bottom: 3px;
   }
   /* the saved layouts' menu hangs under its title bar button (`under`): from its start edge,
      leftwards right to left as any menu at a point does (app.css) */

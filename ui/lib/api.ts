@@ -352,6 +352,8 @@ export type Settings = {
    *  and `pill-seen` once the tab bar's progress pill has pulsed. */
   guide: boolean;
   guide_done: string[];
+  /** The ids of the saved sessions opened last on this device, newest first (the start screen's Recent). */
+  recent: string[];
   /** The app's own icon, a 256px square `data:image/png` URL (images.ts `appIcon`); "" = the mark. */
   app_icon: string;
   /** An http(s) address the start screen's logo opens; "" = none. */

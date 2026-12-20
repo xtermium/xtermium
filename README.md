@@ -81,7 +81,7 @@ You need Rust and Node.js; then `npm install` and `npm run tauri build`. [Develo
 
 ## License and credits
 
-xtermium is licensed under the Apache License 2.0 (`LICENSE`). Copyright © 2026 Sotirios Roussis. You may use, change, rename and share it, commercially or not. Every copy and fork must keep `LICENSE` and the credit in `NOTICE`, and a fork that shows credits must show that one among them.
+xtermium is licensed under the Apache License 2.0 (`LICENSE`). Copyright © 2026 xtonousou. You may use, change, rename and share it, commercially or not. Every copy and fork must keep `LICENSE` and the credit in `NOTICE`, and a fork that shows credits must show that one among them.
 
 The cloud sync server is not part of this repository. It is proprietary, and so is the hosted sync service. The client in this repository talks to it through the open API in [docs/sync.md](docs/sync.md). "xtermium" and its logo are trademarks of the author, and forks must use another name.
 

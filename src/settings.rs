@@ -246,6 +246,9 @@ pub struct Settings {
     /// The list's steps done so far (ui/lib/Guide.svelte ids), and `pill-seen` once the tab bar's
     /// progress pill has had its one pulse (App.svelte).
     pub guide_done: Vec<String>,
+    /// The ids of the saved sessions opened last on this device, newest first, for the start
+    /// screen's Recent list (App.svelte `open`).
+    pub recent: Vec<String>,
     /// Keyboard shortcuts changed from the defaults: action → key chord ("" = none).
     /// The actions and their defaults are in the UI (ui/lib/actions.ts).
     pub shortcuts: BTreeMap<String, String>,
@@ -568,6 +571,7 @@ impl Default for Settings {
             sidebar_collapsed: false,
             guide: true,
             guide_done: vec![],
+            recent: vec![],
             shortcuts: BTreeMap::new(),
             pane_step: 21,
             keep_running: true,
@@ -664,6 +668,7 @@ impl Settings {
         self.sidebar_width = from.sidebar_width;
         (self.sidebars, self.sidebar_collapsed) = (from.sidebars, from.sidebar_collapsed);
         (self.guide, self.guide_done) = (from.guide, from.guide_done.clone());
+        self.recent = from.recent.clone();
         let (b, f) = (&mut self.background, &from.background);
         (b.kind, b.name, b.stamp) = (f.kind.clone(), f.name.clone(), f.stamp);
         self.workspace_backgrounds = from.workspace_backgrounds.clone();
