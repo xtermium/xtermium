@@ -101,6 +101,11 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 
 ## Remote desktops
 
+- Typing through an input method of this computer (Vietnamese Telex, Japanese, a compose key)
+  into an RDP or VNC desktop: seen with a simulated input method over the webview's DevTools on
+  Windows (a composed letter goes once; a letter corrected after the fact goes as a Backspace and
+  the new letter). Not typed with a real one: ibus-bamboo on Ubuntu in each of its modes, fcitx,
+  the Windows and macOS input methods.
 - RDP to xrdp: resizing the tab (the resize that keeps the session), on a real xrdp host. The
   picture and the saved-password login were seen right against the
   `scottyhardy/docker-remote-desktop` container on 2026-11-14 (helper on the individual IronRDP
