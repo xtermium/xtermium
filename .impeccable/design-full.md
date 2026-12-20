@@ -1034,7 +1034,8 @@ other views' (`3px 8px`, a hairline under it): Save, Save as… and Open… as f
 the mono at label size in `weak`, "not saved" while it isn't, a segment for the line ends (LF,
 CRLF) and the encoding as a `weak` label. The text is a plain field in the mono at `--t`, `8px
 13px` in, on the pane's ground. A tab with changes that aren't saved carries a 7px `fg` dot after
-its name. A file that changed on disk under changes of your own brings a note under the bar (a
+its name (a terminal tab whose output is being saved to a file carries an 8px `error` one: the
+recording light). A file that changed on disk under changes of your own brings a note under the bar (a
 `warn` glyph, the sentence, Load the file's, Save mine over it); closing with changes asks, with
 the keyboard on Keep editing. A server's file (opened with Edit in the file panel, over SFTP or
 SMB) is the same tab: the tab it came from is named before the path in `fg`, there is no Open…,
@@ -1337,4 +1338,10 @@ Where segments, and the editor's find bar, which is the terminal's. The detector
 still only the listed exceptions (the rainbow outline's hues, the white rims, the highlight
 rules' default). Added since: the question before unsaved changes are lost with a window or at
 quit, and a ring's guests typing into a shared editor tab.
+
+Logging and screenshots (issue 151): the tab menu gains Start / Stop logging (the sheet glyph)
+and Take a screenshot (the monitor) as a group of their own; a logged tab's 8px `error` dot is
+the one new mark. The session editor's Logging is a segment like File transfer (Default (On or
+Off), On, Off), and Settings › Terminal gains two check boxes, the screenshots folder's row and
+Decrypt a log or screenshot… (the key glyph). No new tokens.
 

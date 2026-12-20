@@ -535,7 +535,6 @@
   "Making a pane bigger or smaller with the keyboard changes it by": "تكبير اللوحة أو تصغيرها بلوحة المفاتيح يغيّرها بمقدار",
   "None picked: xtermium offers its defaults.": "لم يُختر شيء: يعرض xtermium قيمه الافتراضية.",
   "Not set. If your system's keychain loses the key, your sessions can't be opened.": "غير مضبوطة. إن فقدت سلسلة مفاتيح نظامك المفتاح، فلن يمكن فتح جلساتك.",
-  "One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.": "ملف نصي واحد لكل تبويب، باسم الجلسة ووقت فتحها. تُحذف الألوان، ولا تُحفظ البرامج بملء الشاشة (المحررات، top). ينطبق على التبويبات التي تفتحها من الآن.",
   "Pixels a pane grows or shrinks by": "عدد البكسلات التي تكبر بها اللوحة أو تصغر",
   "Reopened tabs start new connections; what ran in them before is gone.": "التبويبات المعاد فتحها تبدأ اتصالات جديدة؛ ما كان يعمل فيها قبلًا لم يعد موجودًا.",
   "Replaces everything here with the backup. This device's account sign-in and automation token stay.": "يستبدل كل شيء هنا بالنسخة الاحتياطية. يبقى تسجيل دخول الحساب ورمز الأتمتة لهذا الجهاز.",

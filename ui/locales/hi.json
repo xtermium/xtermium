@@ -535,7 +535,6 @@
   "Making a pane bigger or smaller with the keyboard changes it by": "कीबोर्ड से पेन बड़ा या छोटा करने पर वह इतना बदलता है",
   "None picked: xtermium offers its defaults.": "कुछ नहीं चुना: xtermium अपने डिफ़ॉल्ट देता है।",
   "Not set. If your system's keychain loses the key, your sessions can't be opened.": "सेट नहीं है। अगर आपके सिस्टम का कीचेन कुंजी खो दे, तो आपके सत्र खुल नहीं पाएँगे।",
-  "One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.": "हर टैब के लिए एक सादा टेक्स्ट फ़ाइल, सत्र और उसके खुलने के समय के नाम पर। रंग छोड़ दिए जाते हैं, और फ़ुल-स्क्रीन प्रोग्राम (एडिटर, top) सहेजे नहीं जाते। अब से खोले गए टैब पर लागू।",
   "Pixels a pane grows or shrinks by": "पेन जितने पिक्सेल बढ़ता या घटता है",
   "Reopened tabs start new connections; what ran in them before is gone.": "दोबारा खुले टैब नए कनेक्शन शुरू करते हैं; उनमें पहले जो चल रहा था, वह नहीं रहता।",
   "Replaces everything here with the backup. This device's account sign-in and automation token stay.": "यहाँ सब कुछ बैकअप से बदल देता है। इस डिवाइस का खाता साइन-इन और ऑटोमेशन टोकन बने रहते हैं।",

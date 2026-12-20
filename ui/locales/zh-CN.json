@@ -535,7 +535,6 @@
   "Making a pane bigger or smaller with the keyboard changes it by": "用键盘放大或缩小窗格时，每次改变",
   "None picked: xtermium offers its defaults.": "未选择：xtermium 使用其默认值。",
   "Not set. If your system's keychain loses the key, your sessions can't be opened.": "未设置。如果系统钥匙串丢失了密钥，你的会话将无法打开。",
-  "One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.": "每个标签页一个纯文本文件，以会话名和打开时间命名。不包含颜色，也不保存全屏程序（编辑器、top）。适用于从现在起打开的标签页。",
   "Pixels a pane grows or shrinks by": "窗格放大或缩小的像素数",
   "Reopened tabs start new connections; what ran in them before is gone.": "重新打开的标签页会建立新连接；之前在其中运行的内容已不存在。",
   "Replaces everything here with the backup. This device's account sign-in and automation token stay.": "用备份替换这里的所有内容。此设备的账户登录和自动化令牌保持不变。",

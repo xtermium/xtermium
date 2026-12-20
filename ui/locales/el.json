@@ -535,7 +535,6 @@
   "Making a pane bigger or smaller with the keyboard changes it by": "Το μεγάλωμα ή μίκρυνση πλαισίου με το πληκτρολόγιο το αλλάζει κατά",
   "None picked: xtermium offers its defaults.": "Δεν επιλέχθηκε κανένα: το xtermium προσφέρει τις προεπιλογές του.",
   "Not set. If your system's keychain loses the key, your sessions can't be opened.": "Δεν έχει οριστεί. Αν η μπρελόκ κλειδιών του συστήματος χάσει το κλειδί, οι συνεδρίες σου δεν θα ανοίγουν.",
-  "One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.": "Ένα αρχείο απλού κειμένου ανά καρτέλα, με όνομα τη συνεδρία και την ώρα που άνοιξε. Τα χρώματα παραλείπονται και τα προγράμματα πλήρους οθόνης (επεξεργαστές, top) δεν αποθηκεύονται. Ισχύει για καρτέλες που ανοίγεις από εδώ και πέρα.",
   "Pixels a pane grows or shrinks by": "Εικονοστοιχεία που μεγαλώνει ή μικραίνει ένα πλαίσιο",
   "Reopened tabs start new connections; what ran in them before is gone.": "Οι καρτέλες που ξανανοίγουν ξεκινούν νέες συνδέσεις· ό,τι έτρεχε πριν σε αυτές έχει χαθεί.",
   "Replaces everything here with the backup. This device's account sign-in and automation token stay.": "Αντικαθιστά τα πάντα εδώ με το αντίγραφο ασφαλείας. Η σύνδεση λογαριασμού και το διακριτικό αυτοματισμού αυτής της συσκευής μένουν.",

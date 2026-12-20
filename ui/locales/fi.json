@@ -688,7 +688,6 @@
   "Making a pane bigger or smaller with the keyboard changes it by": "Ruudun suurentaminen tai pienentäminen näppäimistöllä muuttaa sitä",
   "None picked: xtermium offers its defaults.": "Mitään ei valittu: xtermium tarjoaa oletuksensa.",
   "Not set. If your system's keychain loses the key, your sessions can't be opened.": "Ei asetettu. Jos järjestelmäsi avainnippu menettää avaimen, istuntojasi ei voi avata.",
-  "One plain-text file per tab, named after the session and the time it opened. Colours are left out, and full-screen programs (editors, top) aren't saved. Applies to tabs you open from now on.": "Yksi tekstitiedosto välilehteä kohden, nimetty istunnon ja avausajan mukaan. Värit jätetään pois, eikä koko näytön ohjelmia (editorit, top) tallenneta. Koskee tästä eteenpäin avattavia välilehtiä.",
   "Pixels a pane grows or shrinks by": "Pikselit, joilla ruutu kasvaa tai kutistuu",
   "Reopened tabs start new connections; what ran in them before is gone.": "Uudelleen avatut välilehdet aloittavat uudet yhteydet; niissä aiemmin ajettu on poissa.",
   "Replaces everything here with the backup. This device's account sign-in and automation token stay.": "Korvaa kaiken täällä varmuuskopiolla. Tämän laitteen tilikirjautuminen ja automaatiotunnus säilyvät.",

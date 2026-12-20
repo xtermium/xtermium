@@ -156,7 +156,12 @@ impl App {
             copy_on_select: st.copy_on_select,
             right_click_paste: st.right_click_paste,
             strip_paste: st.strip_paste,
-            log: st.log_to_file,
+            log: match s.log.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => st.log_to_file,
+            },
+            log_encrypt: st.log_encrypt,
             highlights: Arc::new(settings::Highlight::compile(st.highlight, &st.highlights, bg)),
         }
     }
@@ -1657,6 +1662,66 @@ fn open_logs(app: AppHandle) -> Res<()> {
     app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Where screenshots of tabs go (Settings > Terminal > Logging).
+#[tauri::command]
+fn shots_folder() -> String {
+    term::shots_dir().display().to_string()
+}
+
+#[tauri::command]
+fn open_shots(app: AppHandle) -> Res<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = term::shots_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Starts or stops saving a terminal tab's output to a file (the tab menu); the tab's frames say
+/// which it is.
+#[tauri::command]
+fn term_log(app: State<App>, id: u32, on: bool) -> Res<()> {
+    let encrypt = app.settings.lock().unwrap().log_encrypt;
+    match app.tabs.lock().unwrap().get(&id) {
+        Some(Tab::Term(t)) => t.set_log(on, encrypt),
+        _ => Err("no such terminal".into()),
+    }
+}
+
+/// Saves a picture of a tab, named `name`, in the screenshots folder: a PNG, sealed with the data
+/// key if Settings says so. A terminal's picture comes from its view (`png`, base64); a desktop's,
+/// website's or console's is taken here. Answers the file's path.
+#[tauri::command]
+async fn tab_shot(handle: AppHandle, id: u32, name: String, png: Option<String>) -> Res<String> {
+    use base64::Engine;
+    let png = match png {
+        Some(b) => base64::engine::general_purpose::STANDARD.decode(b).map_err(|e| e.to_string())?,
+        None => {
+            let pic = automation::picture(&handle, id).await?;
+            tauri::async_runtime::spawn_blocking(move || automation::png(pic, None, u32::MAX)).await.map_err(|e| e.to_string())??.0
+        }
+    };
+    let encrypt = handle.state::<App>().settings.lock().unwrap().shot_encrypt;
+    let (ext, data) = if encrypt { (".png.xtm", vault::seal(&config::key().map_err(fail)?, term::SHOT, &png)) } else { (".png", png) };
+    let (path, mut file) = term::new_file(&term::shots_dir(), &name, ext).ok_or("the screenshot's file couldn't be made")?;
+    use std::io::Write;
+    file.write_all(&data).and_then(|_| file.flush()).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+/// Picks an encrypted log or screenshot and saves it as it was before sealing, where the person
+/// says; the new file's path, or None if cancelled.
+#[tauri::command]
+async fn unseal_file(window: tauri::Window) -> Res<Option<String>> {
+    let pick = file_dialog(&window).set_directory(term::logs_dir()).add_filter("xtm", &["xtm"]);
+    let Some(from) = pick.blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let data = std::fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let plain = term::unsealed(&config::key().map_err(fail)?, &data)?;
+    let name = from.file_stem().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+    let Some(to) = file_dialog(&window).set_file_name(name).blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    std::fs::write(&to, plain).map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(Some(to.display().to_string()))
+}
+
 #[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Res<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -2566,6 +2631,11 @@ fn main() {
             open_rdp,
             close_tab,
             save_output,
+            shots_folder,
+            open_shots,
+            term_log,
+            tab_shot,
+            unseal_file,
             term_find,
             tab_info,
             term_key,

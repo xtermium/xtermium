@@ -78,6 +78,8 @@
     closeTimer?: number;
     /** Terminals: the shell's folder (Meta). */
     cwd?: string;
+    /** Terminals: the output is being saved to a file (Meta). */
+    logging?: boolean;
     /** A website's pop-up or new-tab link, from a tab the ring shares: shared too, once it has started. */
     share?: boolean;
   };
@@ -634,7 +636,16 @@
    *  (Settings › General). */
   function metaOf(t: Tab, m: Meta) {
     if (m.lost && t.alive && !coopTab(t)) notify(_("Connection lost"), titleOf(t));
-    update(t.key, { alive: m.alive, title: m.title, cwd: m.cwd });
+    update(t.key, { alive: m.alive, title: m.title, cwd: m.cwd, logging: !!m.log });
+  }
+
+  /** Saves a picture of a tab in the screenshots folder and says where. A terminal's comes from
+   *  its own canvas; a desktop's, website's or console's is taken by the backend. */
+  function screenshot(t: Tab) {
+    const png = views[t.key]?.shot();
+    invoke<string>("tab_shot", { id: t.id, name: titleOf(t), png: png ?? null })
+      .then((path) => toast(_("Screenshot saved: {path}", { path })))
+      .catch((e) => (app.status = String(e)));
   }
 
   // custom.css in the data folder (README › Configuration) restyles the interface. It's applied
@@ -2342,6 +2353,7 @@
                   {#if t.alive}<SessionIcon icon={look.icon} size={15} still={look.still} />{:else}<Icon name="error" size={15} />{/if}
                   <span class="title">{titleOf(t)}</span>
                   {#if t.unsaved}<span class="unsaved" role="img" title={_("Not saved")} aria-label={_("Not saved")}></span>{/if}
+                  {#if t.logging}<span class="logging" role="img" title={_("Its output is being saved to a file")} aria-label={_("Its output is being saved to a file")}></span>{/if}
                   {#if t.id && agents[t.id]}{@const w = agents[t.id]}{@const what = _("{who}: {does}", { who: w.who, does: agentDoes(w.tool) })}<span class="agent" class:busy={w.busy || w.typing} role="img" title={what} aria-label={what}><Icon name="bot" size={14} /></span>{/if}
                   {#if pin?.key === t.key}<span class="pinned" role="img" title={_("Pinned in its pane")} aria-label={_("Pinned in its pane")}><Icon name="pin" size={13} /></span>{/if}
                   {#if t.id && app.coop.shared.includes(t.id)}{@const how = standingBy() ? _("Open on another computer of yours") : _("Shared with the ring")}<span class="shared" role="img" title={how} aria-label={how}></span>{/if}
@@ -2749,6 +2761,12 @@
       {#if t && wins.shown > 1 && !coopTab(t)}<button onclick={() => give([t], "")}><Icon name="log-out" />{_("Move to the other window")}</button>{/if}
       {#if t && isDesktop(t.session.kind)}
         <button disabled={!t.id || !!coopTab(t)} title={_("Also Ctrl+Alt+End while the desktop has the keyboard")} onclick={() => ctrlAltDel(t.id)}><Icon name="lock-alt" />{_("Send Ctrl+Alt+Del")}</button>
+      {/if}
+      {#if t && views[k] && !coopTab(t)}
+        <button class="sep" disabled={!t.id} onclick={() => invoke("term_log", { id: t.id, on: !t.logging }).catch((e) => (app.status = String(e)))}><Icon name="file" />{t.logging ? _("Stop logging") : _("Start logging")}</button>
+      {/if}
+      {#if t && (views[k] || ((desks[k] || pages[k]) && !coopTab(t)))}
+        <button class:sep={!views[k] || !!coopTab(t)} disabled={!t.id} onclick={() => screenshot(t)}><Icon name="monitor" />{_("Take a screenshot")}</button>
       {/if}
       <!-- Only the ring's owner shares: your own tabs, and not the kinds that can't be (the tooltip says why). -->
       {#if t && app.coop.ring?.owner && !standingBy() && !coopTab(t)}
@@ -3700,6 +3718,15 @@
     border-radius: 50%;
   }
   /* changes not saved: a status dot after the name */
+  /* a tab whose output is being saved wears a recording dot */
+  .tab .logging {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-inline-end: 5px;
+    border-radius: 50%;
+    background: var(--error);
+  }
   .tab .unsaved {
     flex: none;
     width: 7px;

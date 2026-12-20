@@ -109,6 +109,10 @@ pub struct Settings {
     pub strip_paste: bool,
     /// Save each terminal tab's output to a text file in the logs folder. Off: big outputs cost.
     pub log_to_file: bool,
+    /// Seal logs with the data key. Off: a log is a text file any program reads.
+    pub log_encrypt: bool,
+    /// Seal screenshots of tabs with the data key. Off: plain PNG files.
+    pub shot_encrypt: bool,
     pub web: Web,
     /// Program for "Local shell"; empty = the system default.
     pub shell: String,
@@ -510,6 +514,8 @@ impl Default for Settings {
             right_click_paste: true,
             strip_paste: true,
             log_to_file: false,
+            log_encrypt: false,
+            shot_encrypt: false,
             web: Web::External,
             shell: String::new(),
             ssh_user: String::new(),
