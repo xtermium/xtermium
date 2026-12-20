@@ -316,8 +316,12 @@ async fn read_msg<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> Res<Option<Msg
     if n > max {
         return Err("A message was bigger than allowed.".into());
     }
-    let mut body = vec![0; n];
-    r.read_exact(&mut body).await.map_err(|e| e.to_string())?;
+    // Memory follows what was really sent: a length alone commits nothing.
+    let mut body = Vec::with_capacity(n.min(1 << 16));
+    r.take(n as u64).read_to_end(&mut body).await.map_err(|e| e.to_string())?;
+    if body.len() != n {
+        return Err("A message was cut short.".into());
+    }
     decode(&body).map(Some)
 }
 
@@ -777,6 +781,9 @@ pub struct TextTab {
     /// or quitting asks first (wins.rs).
     pub window: String,
     pub unsaved: bool,
+    /// The person was asked about its unsaved changes in the quit under way and let them go: the
+    /// quit doesn't ask again, and a quit called off (`unsaved_keep`) forgets the answer.
+    pub asked: bool,
     /// Where its text goes while it is shared.
     pub sink: Option<UnboundedSender<Vec<u8>>>,
 }
@@ -1266,8 +1273,17 @@ impl Ring {
         self.notify();
 
         let stable = conn.stable_id();
+        // No guest keeps the owner's app busy: past 400 messages in a second (typing and a moving
+        // pointer are a few dozen) the rest of that second are dropped.
+        let (mut since, mut count) = (std::time::Instant::now(), 0u32);
         while let Ok(Some(m)) = read_msg(&mut recv, MAX_CTL).await {
-            self.on_peer(&person, m);
+            if since.elapsed() >= Duration::from_secs(1) {
+                (since, count) = (std::time::Instant::now(), 0);
+            }
+            count += 1;
+            if count <= 400 {
+                self.on_peer(&person, m);
+            }
         }
         let mut st = self.st();
         if st.peers.get(&person.id).is_some_and(|p| p.conn.stable_id() == stable) {

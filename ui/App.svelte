@@ -33,7 +33,7 @@
   import Credentials from "./lib/Credentials.svelte";
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
-  import { app, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
+  import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
@@ -138,8 +138,12 @@
   /** This window was asked to close, or xtermium to quit (`exit`), with unsaved editor tabs in it
    *  (src/wins.rs, `quit`): asked about before they'd be lost. `error`: a save that failed. */
   let leaving = $state<{ exit: boolean; error: string } | null>(null);
-  mine<{ exit: boolean }>("unsaved-close", ({ payload }) => (leaving = { exit: payload.exit, error: "" }));
-  const unsavedTabs = $derived(tabs.filter((t) => t.unsaved));
+  // (A tab closed without saving, still in its seconds of grace, isn't asked about again.)
+  const unsavedTabs = $derived(tabs.filter((t) => t.unsaved && !t.closed));
+  mine<{ exit: boolean }>("unsaved-close", ({ payload }) => {
+    if (unsavedTabs.length) leaving = { exit: payload.exit, error: "" };
+    else invoke("unsaved_go", { exit: payload.exit });
+  });
   /** Saves every unsaved editor tab, then goes on with the close; a save that fails stops it. */
   async function leave(saving: boolean) {
     const l = leaving;
@@ -233,7 +237,7 @@
   const dropAsk = (id: number) => (asks = asks.filter((a) => a.id !== id));
   listen<number>("agent-ask-gone", ({ payload: id }) => dropAsk(id));
   function answerAsk(id: number, answer: AgentAnswer) {
-    invoke("agent_answer", { id, answer }).catch((e) => (app.status = String(e)));
+    invoke("agent_answer", { id, answer }).catch(failed);
     dropAsk(id);
   }
   // boot() loads the language before the first draw; this follows changes in Settings.
@@ -251,7 +255,7 @@
   });
   // Apart, so dragging the opacity slider or the accent picker doesn't call the backend each step.
   $effect(() => void (app.settings && getCurrentWebview().setZoom(app.settings.ui_scale).catch(() => {})));
-  $effect(() => void (app.settings && invoke("set_dark", { dark }).catch((e) => (app.status = String(e)))));
+  $effect(() => void (app.settings && invoke("set_dark", { dark }).catch(failed)));
   /** A custom accent replaces the gold everywhere on dark. On the light theme it does what the
    *  amber does there: text and lines stay in ink, and the colour itself is the fill, the wash and
    *  the marks (`light-dark()` follows the theme's color-scheme, app.css). Text on it is black or
@@ -289,7 +293,7 @@
     if (now === taken) return;
     saveTimer = setTimeout(() => {
       taken = now;
-      invoke("save_settings", { settings }).catch((e) => (app.status = String(e)));
+      invoke("save_settings", { settings }).catch(failed);
     }, 150);
   });
   // Open tabs are remembered (Settings > General > Reopen tabs).
@@ -307,7 +311,7 @@
     const grouped = kept.map((t) => t.group ?? "");
     const groupsNow = $state.snapshot(groups);
     clearTimeout(tabsTimer);
-    tabsTimer = setTimeout(() => invoke("save_tabs", { tabs: list, labels, workspaces, grouped, groups: groupsNow }).catch((e) => (app.status = String(e))), 300);
+    tabsTimer = setTimeout(() => invoke("save_tabs", { tabs: list, labels, workspaces, grouped, groups: groupsNow }).catch(failed), 300);
   });
 
   // Broadcast outlines animate as one: every outline animation starts at the same moment, so
@@ -422,7 +426,7 @@
       if (host && !tabs.some((t) => !t.closed && t.session.id === id && t.session.kind.type !== "file")) open(host);
     }
     if (session.kind.type === "browser" && app.settings?.web === "External") {
-      openUrl(session.kind.url).catch((e) => (app.status = String(e)));
+      openUrl(session.kind.url).catch(failed);
       return;
     }
     const key = nextKey++;
@@ -543,7 +547,7 @@
 
   /** The ring's owner puts a tab of theirs in front of everyone in it, or takes it back. */
   function share(t: Tab, on: boolean) {
-    invoke("coop_share", { tab: t.id, on }).catch((e) => (app.status = String(e)));
+    invoke("coop_share", { tab: t.id, on }).catch(failed);
   }
   /** Why a tab can't be shared, for the menu's tooltip; "" when it can. */
   function unshareable(t: Tab) {
@@ -645,7 +649,7 @@
     const png = views[t.key]?.shot();
     invoke<string>("tab_shot", { id: t.id, name: titleOf(t), png: png ?? null })
       .then((path) => toast(_("Screenshot saved: {path}", { path })))
-      .catch((e) => (app.status = String(e)));
+      .catch(failed);
   }
 
   // custom.css in the data folder (README › Configuration) restyles the interface. It's applied
@@ -1407,7 +1411,7 @@
     trayTimer = setTimeout(async () => {
       // the icon in its kind's colour, as in the tab strip
       const tasks = await Promise.all(list.map(async ({ look, ...t }) => ({ ...t, icon: await trayIcon(look.icon, look.color) })));
-      invoke("tray_tasks", { tasks, labels }).catch((e) => (app.status = String(e)));
+      invoke("tray_tasks", { tasks, labels }).catch(failed);
     }, 400);
   });
 
@@ -1436,7 +1440,7 @@
   function openInCode(t: Tab) {
     invoke("open_in_code", { id: t.id, cwd: t.cwd ?? "" })
       .then(() => toast(_("Opening in VS Code…")))
-      .catch((e) => (app.status = String(e)));
+      .catch(failed);
   }
 
   /** Show the next (or previous) tab after the focused one. */
@@ -1796,7 +1800,7 @@
         if (t) (views[t.key] ?? files[t.key])?.find();
         break;
       case "new-window":
-        invoke("window_new").catch((e) => (app.status = String(e)));
+        invoke("window_new").catch(failed);
         break;
       case "new-session":
         createSession();
@@ -1812,7 +1816,7 @@
         break;
       case "prev-workspace":
       case "next-workspace":
-        stepWorkspace(id === "next-workspace" ? 1 : -1).catch((e) => (app.status = String(e)));
+        stepWorkspace(id === "next-workspace" ? 1 : -1).catch(failed);
         break;
       case "reconnect":
         if (t && !coopTab(t)) reconnect(t.key);
@@ -1857,7 +1861,7 @@
         showTunnels = !showTunnels;
         break;
       case "last-workspace":
-        lastWorkspace().catch((e) => (app.status = String(e)));
+        lastWorkspace().catch(failed);
         break;
       case "snippets":
         showSnippets = !showSnippets;
@@ -2315,6 +2319,7 @@
                 <input
                   type="checkbox"
                   title={_("Include in broadcast")}
+                  aria-label={`${_("Include in broadcast")}: ${titleOf(t)}`}
                   checked={t.broadcast}
                   onchange={(e) => {
                     t.broadcast = (e.target as HTMLInputElement).checked;
@@ -2323,7 +2328,7 @@
                 />
               {:else if layout === "tiles" && !broadcasting}
                 {@const shown = panes.includes(t.key)}
-                <input type="checkbox" title={_("Show in the tiles")} checked={shown} disabled={shown && panes.length === 1} onchange={() => toggleTile(t.key)} />
+                <input type="checkbox" title={_("Show in the tiles")} aria-label={`${_("Show in the tiles")}: ${titleOf(t)}`} checked={shown} disabled={shown && panes.length === 1} onchange={() => toggleTile(t.key)} />
               {/if}
               {#if renaming === t.key}
                 <input
@@ -2350,16 +2355,16 @@
                   }}
                   title={tipOf(t)}
                 >
-                  {#if t.alive}<SessionIcon icon={look.icon} size={15} still={look.still} />{:else}<Icon name="error" size={15} />{/if}
+                  {#if t.alive}<SessionIcon icon={look.icon} size={15} still={look.still} />{:else}<span class="ended" role="img" title={_("Disconnected")} aria-label={_("Disconnected")}><Icon name="error" size={15} /></span>{/if}
                   <span class="title">{titleOf(t)}</span>
                   {#if t.unsaved}<span class="unsaved" role="img" title={_("Not saved")} aria-label={_("Not saved")}></span>{/if}
-                  {#if t.logging}<span class="logging" role="img" title={_("Its output is being saved to a file")} aria-label={_("Its output is being saved to a file")}></span>{/if}
+                  {#if t.logging}<span class="logging" role="img" title={_("Its output is being saved to a file")} aria-label={_("Its output is being saved to a file")}><Icon name="file" size={13} /></span>{/if}
                   {#if t.id && agents[t.id]}{@const w = agents[t.id]}{@const what = _("{who}: {does}", { who: w.who, does: agentDoes(w.tool) })}<span class="agent" class:busy={w.busy || w.typing} role="img" title={what} aria-label={what}><Icon name="bot" size={14} /></span>{/if}
                   {#if pin?.key === t.key}<span class="pinned" role="img" title={_("Pinned in its pane")} aria-label={_("Pinned in its pane")}><Icon name="pin" size={13} /></span>{/if}
                   {#if t.id && app.coop.shared.includes(t.id)}{@const how = standingBy() ? _("Open on another computer of yours") : _("Shared with the ring")}<span class="shared" role="img" title={how} aria-label={how}></span>{/if}
                 </button>
               {/if}
-              <button class="flat icon-only close" title={tip(_("Close"), "close-tab")} onclick={() => close(t.key)}><Icon name="x" size={15} /></button>
+              <button class="flat icon-only close" title={tip(_("Close"), "close-tab")} aria-label={_("Close {name}", { name: titleOf(t) })} onclick={() => close(t.key)}><Icon name="x" size={15} /></button>
             </div>
             {/if}
           {/each}
@@ -2477,7 +2482,7 @@
               <div class="col">
               <p class="prompt" aria-hidden={draft === null}>~/xtermium <b>$</b> {#if draft}<span class="typed">{draft}</span>{/if}<i class="cursor"></i></p>
               {#if link}
-                <button class="flat logo" title={link} aria-label={_("Open {url}", { url: link })} onclick={() => openUrl(link).catch((e) => (app.status = String(e)))}><Logo /></button>
+                <button class="flat logo" title={link} aria-label={_("Open {url}", { url: link })} onclick={() => openUrl(link).catch(failed)}><Logo /></button>
               {:else}
                 <div class="logo"><Logo /></div>
               {/if}
@@ -2750,9 +2755,9 @@
     <div class="menu" {@attach menu(() => (tabMenu = null), tabMenu.x, tabMenu.y)}>
       <button onclick={() => (renaming = k)}><Icon name="edit" />{_("Rename tab")}</button>
       <div class="row tint" role="group" aria-label={_("Tab colour")}>
-        <button class="swatch" class:selected={!t?.color} title={_("Default")} aria-label={_("Default colour")} style:--c={t && (lookOf(t.session).tint || lookOf(t.session).color)} onclick={() => t && (t.color = undefined)}></button>
+        <button class="swatch" role="menuitemradio" aria-checked={!t?.color} class:selected={!t?.color} title={_("Default")} aria-label={_("Default colour")} style:--c={t && (lookOf(t.session).tint || lookOf(t.session).color)} onclick={() => t && (t.color = undefined)}></button>
         {#each COLORS as c (c)}
-          <button class="swatch" class:selected={t?.color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => t && (t.color = c)}></button>
+          <button class="swatch" role="menuitemradio" aria-checked={t?.color === c} class:selected={t?.color === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => t && (t.color = c)}></button>
         {/each}
       </div>
       <button disabled={!t || !!coopTab(t)} onclick={() => reconnect(k)}><Icon name="refresh" />{_("Reconnect tab")}{@render keys("reconnect")}</button>
@@ -2763,13 +2768,13 @@
         <button disabled={!t.id || !!coopTab(t)} title={_("Also Ctrl+Alt+End while the desktop has the keyboard")} onclick={() => ctrlAltDel(t.id)}><Icon name="lock-alt" />{_("Send Ctrl+Alt+Del")}</button>
       {/if}
       {#if t && views[k] && !coopTab(t)}
-        <button class="sep" disabled={!t.id} onclick={() => invoke("term_log", { id: t.id, on: !t.logging }).catch((e) => (app.status = String(e)))}><Icon name="file" />{t.logging ? _("Stop logging") : _("Start logging")}</button>
+        <button class="sep" disabled={!t.id} onclick={() => invoke("term_log", { id: t.id, on: !t.logging }).catch(failed)}><Icon name="file" />{t.logging ? _("Stop logging") : _("Start logging")}</button>
         <button
           disabled={!t.id}
           onclick={() =>
             invoke<string | null>("save_output", { id: t.id })
               .then((path) => path && toast(_("Saved: {path}", { path })))
-              .catch((e) => (app.status = String(e)))}>{_("Save the screen and scrollback…")}</button
+              .catch(failed)}>{_("Save the screen and scrollback…")}</button
         >
       {/if}
       {#if t && (views[k] || ((desks[k] || pages[k]) && !coopTab(t)))}
@@ -3042,11 +3047,11 @@
     {@const l = leaving}
     <Modal title={l.exit ? _("Quit xtermium?") : _("Close this window?")} width={377} onclose={() => ((leaving = null), refocus())}>
       <p>{_("These files have changes that aren't saved: {names}", { names: unsavedTabs.map(titleOf).join(", ") })}</p>
-      {#if l.error}<p class="error">{l.error}</p>{/if}
+      {#if l.error}<p class="error" role="alert">{l.error}</p>{/if}
       <div class="row wrap">
         <button class="primary" onclick={() => leave(true)}>{l.exit ? _("Save all and quit") : _("Save all and close")}</button>
         <button class="danger" onclick={() => leave(false)}>{l.exit ? _("Quit without saving") : _("Close without saving")}</button>
-        <button {@attach (el) => el.focus()} onclick={() => ((leaving = null), refocus())}>{_("Keep editing")}</button>
+        <button {@attach (el) => el.focus()} onclick={() => ((leaving = null), invoke("unsaved_keep"), refocus())}>{_("Keep editing")}</button>
       </div>
     </Modal>
   {/if}
@@ -3124,7 +3129,7 @@
 {/if}
 
 <!-- The bar's centre says where the keyboard goes, the focused tab, and opens the palette, which goes anywhere else. Locked, it says nothing. -->
-<TitleBar newWindow={lock.locked ? undefined : () => void invoke("window_new").catch((e) => (app.status = String(e)))}>
+<TitleBar newWindow={lock.locked ? undefined : () => void invoke("window_new").catch(failed)}>
   <!-- The centre: what has the keyboard (a way into the palette), and the workspace's picker. Locked, nothing. -->
   {#if ready && app.locked === null && !lock.locked}
     {@const ws = _("Workspace: {name}", { name: app.workspace || _("Default") })}
@@ -3723,14 +3728,15 @@
     border-radius: 50%;
   }
   /* changes not saved: a status dot after the name */
-  /* a tab whose output is being saved wears a recording dot */
-  .tab .logging {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    margin-inline-end: 5px;
-    border-radius: 50%;
-    background: var(--error);
+  /* a tab whose output is being saved wears a sheet in the error hue: a shape of its own, the
+     unsaved dot beside it being a dot */
+  .tab .logging,
+  .tab .ended {
+    display: inline-flex;
+  }
+  .tab .logging :global(.icon) {
+    color: var(--error);
+    opacity: 1;
   }
   .tab .unsaved {
     flex: none;

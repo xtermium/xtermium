@@ -6,7 +6,7 @@
   import { menu as menuKeys } from "./menu";
   import Quota, { level } from "./Quota.svelte";
   import { openUrl } from "./api";
-  import { ACCOUNT, app, CHECKOUT, loadAccount, openPortal, signOut, syncNow, tell } from "./state.svelte";
+  import { ACCOUNT, app, failed, CHECKOUT, loadAccount, openPortal, signOut, syncNow, tell } from "./state.svelte";
 
   let { onsettings }: { onsettings: () => void } = $props();
 
@@ -20,7 +20,7 @@
   let menu = $state<{ x: number; bottom: number } | null>(null);
   /** The account's picture, so the avatar is there from the start; its first letter when it has none or it doesn't load. */
   $effect(() => void (signedIn && loadAccount()));
-  let failed = $state("");
+  let broken = $state("");
   const image = $derived(app.sync.account?.image || "");
 
   function toggle(e: MouseEvent) {
@@ -44,8 +44,8 @@
   <button class="flat icon-only account" class:on={!!menu} title={signedIn ? _("Signed in as {who}", { who }) : _("Account: not signed in")} aria-label={_("Account")} onclick={toggle}>
     {#if signedIn}
       <span class="avatar" class:error={!!app.sync.error || room === "full"} class:warn={room === "nearly"}>
-        {#if image && image !== failed}
-          <img src={image} alt="" onerror={() => (failed = image)} />
+        {#if image && image !== broken}
+          <img src={image} alt="" onerror={() => (broken = image)} />
         {:else}
           {(who || "?")[0].toUpperCase()}
         {/if}
@@ -72,11 +72,11 @@
         <Quota />
       </div>
       <button disabled={app.sync.busy} onclick={() => syncNow()}><Icon name="refresh" />{_("Sync now")}</button>
-      <button onclick={() => openUrl(ACCOUNT).catch((e) => (app.status = String(e)))}><Icon name="user-circle" />{_("Manage account")}</button>
+      <button onclick={() => openUrl(ACCOUNT).catch(failed)}><Icon name="user-circle" />{_("Manage account")}</button>
       {#if getPro}
-        <button onclick={() => openUrl(CHECKOUT).catch((e) => (app.status = String(e)))}><Icon name="world" />{_("Get Pro")}</button>
+        <button onclick={() => openUrl(CHECKOUT).catch(failed)}><Icon name="world" />{_("Get Pro")}</button>
       {:else if app.sync.account?.pro.active}
-        <button onclick={() => openPortal().catch((e) => (app.status = String(e)))}><Icon name="world" />{_("Manage subscription")}</button>
+        <button onclick={() => openPortal().catch(failed)}><Icon name="world" />{_("Manage subscription")}</button>
       {/if}
       <button onclick={onsettings}><Icon name="cog" />{_("Account and sync settings")}</button>
       <button onclick={() => signOut()}><Icon name="log-out" />{_("Sign out")}</button>

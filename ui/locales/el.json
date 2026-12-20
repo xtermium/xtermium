@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "Τέλη γραμμών, όπως αποθηκεύεται το αρχείο",
   "The file's encoding, kept as it is": "Η κωδικοποίηση του αρχείου, όπως είναι",
   "This file changed on disk, and you have changes here too.": "Αυτό το αρχείο άλλαξε στον δίσκο και έχεις κι εσύ αλλαγές εδώ.",
-  "Load the file's": "Φόρτωση του αρχείου",
-  "Save mine over it": "Αποθήκευση των δικών μου από πάνω",
   "Previous match (Shift+Enter)": "Προηγούμενο αποτέλεσμα (Shift+Enter)",
   "Next match (Enter)": "Επόμενο αποτέλεσμα (Enter)",
   "The file's text": "Το κείμενο του αρχείου",
   "Nothing is open.": "Τίποτα δεν είναι ανοιχτό.",
   "This session has no file yet.": "Αυτή η συνεδρία δεν έχει ακόμα αρχείο.",
   "This file is on {name}: it is read over that session's connection.": "Αυτό το αρχείο βρίσκεται στο {name}: διαβάζεται μέσω της σύνδεσης αυτής της συνεδρίας.",
-  "Open {name}": "Άνοιγμα του {name}"
+  "Open {name}": "Άνοιγμα του {name}",
+  "Discard mine, load the file": "Απόρριψη των δικών μου, φόρτωση του αρχείου",
+  "Keep mine, overwrite the file": "Διατήρηση των δικών μου, αντικατάσταση του αρχείου",
+  "Close {name}": "Κλείσιμο {name}",
+  "Disconnected": "Αποσυνδέθηκε"
 }

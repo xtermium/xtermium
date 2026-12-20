@@ -55,7 +55,9 @@ const ON_TAB: &[&str] = &[
 /// picture; over a file there is, or under another name than .png, saving it acts.
 pub fn acts(tool: &str, args: &Value) -> bool {
     if tool == "screenshot" {
-        let new_picture = |p: &str| p.to_ascii_lowercase().ends_with(".png") && !std::path::Path::new(p).exists();
+        // (A network path is never just a new picture: saving there signs this computer in to
+        // whoever the path names.)
+        let new_picture = |p: &str| p.to_ascii_lowercase().ends_with(".png") && !p.starts_with(r"\\") && !p.starts_with("//") && !std::path::Path::new(p).exists();
         return args.get("save").is_some_and(|p| !p.as_str().is_some_and(new_picture));
     }
     !crate::automation::READ_ONLY.contains(&tool)
@@ -722,6 +724,7 @@ mod tests {
         let save = |p: &str| acts("screenshot", &json!({ "save": p }));
         assert!(!save("C:/nowhere/new.png") && save("C:/nowhere/.bashrc") && save(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/logo.png")));
         assert!(acts("screenshot", &json!({ "save": 5 })));
+        assert!(save(r"\\\\host\\share\\new.png") && save("//host/share/new.png"));
     }
 
     /// "Always" holds for that tool, there, and for exactly that when that was the answer; never over

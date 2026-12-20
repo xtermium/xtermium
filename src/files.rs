@@ -468,7 +468,12 @@ impl Fs {
 
     async fn upload(&self, local: &Path, remote: &str, m: &Meter<'_>) -> Result<u64, String> {
         let src = tokio::fs::File::open(local).await.map_err(|e| e.to_string())?;
-        self.write_from(src, remote, 0, m).await
+        // A private file (a key, 0600) arrives as private as it is here.
+        #[cfg(unix)]
+        let mode = std::os::unix::fs::PermissionsExt::mode(&src.metadata().await.map_err(|e| e.to_string())?.permissions()) & 0o777;
+        #[cfg(not(unix))]
+        let mode = 0;
+        self.write_from(src, remote, mode, m).await
     }
 
     /// Reads the file `remote` into `dst`: how many bytes it was.
@@ -638,7 +643,8 @@ impl Side {
         match self {
             // Never outside `dir`, and never over another file: two names may become one here.
             Side::Local => Ok(unique(Path::new(dir).join(local_name(name))).to_string_lossy().into_owned()),
-            Side::Remote(_) if self.smb() && name.contains('\\') => Err("a Windows share can't hold a name with a \\ in it".into()),
+            // (A colon would name a stream of another file there, not a file.)
+            Side::Remote(_) if self.smb() && name.contains(['\\', ':']) => Err("a Windows share can't hold a name with a \\ or a : in it".into()),
             Side::Remote(_) => Ok(join(dir, name)),
         }
     }
@@ -857,7 +863,15 @@ async fn same_file(from: &Side, to: &Side, n: &Node, dst: &str, there: &Entry) -
 /// Copies one file: how many bytes it was. A copy on a server is checked to be whole.
 async fn copy_file(from: &Side, to: &Side, n: &Node, dst: &str, m: &Meter<'_>) -> Result<u64, String> {
     let (a, b) = match (from, to) {
-        (Side::Remote(a), Side::Local) => return a.download(&n.path, Path::new(dst), m).await,
+        (Side::Remote(a), Side::Local) => {
+            let size = a.download(&n.path, Path::new(dst), m).await?;
+            // As private, or as runnable, as it is on the server (SFTP; SMB tells no mode).
+            #[cfg(unix)]
+            if n.e.mode & 0o777 != 0 {
+                let _ = std::fs::set_permissions(dst, std::os::unix::fs::PermissionsExt::from_mode(n.e.mode & 0o777));
+            }
+            return Ok(size);
+        }
         (Side::Local, Side::Remote(b)) => return b.upload(Path::new(&n.path), dst, m).await,
         (Side::Remote(a), Side::Remote(b)) => (a, b),
         (Side::Local, Side::Local) => return Err("both ends are this computer".into()),
@@ -1505,8 +1519,9 @@ fn join(dir: &str, name: &str) -> String {
 /// characters Windows refuses, and not a device name (`CON`, `NUL`…). A hostile server listing
 /// `..\..\Startup\x.bat` or `C:\Windows\…` still only writes into the downloads folder.
 fn local_name(name: &str) -> String {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let clean: String = last.chars().map(|c| if c.is_control() || r#"<>:"|?*"#.contains(c) { '_' } else { c }).collect();
+    // What only Windows refuses stays as it is elsewhere: `10:30.log` is a file's name on Linux.
+    let last = if cfg!(windows) { name.rsplit(['/', '\\']).next() } else { name.rsplit('/').next() }.unwrap_or_default();
+    let clean: String = last.chars().map(|c| if c.is_control() || (cfg!(windows) && r#"<>:"|?*"#.contains(c)) { '_' } else { c }).collect();
     // Windows drops trailing dots and spaces, which would make ".." the folder above.
     let clean = clean.trim_end_matches(['.', ' ']);
     let stem = clean.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();

@@ -1,14 +1,13 @@
 # Accessibility
 
 xtermium should work for everyone who manages servers, whatever keyboard, screen or eyesight
-they have. This page says what the app does today, what it doesn't do yet, and how to tell us
-when something gets in your way.
+they have.
 
 ## What works today
 
 ### Keyboard
 
-- Every action has a shortcut, and you can change any of them in Settings › Shortcuts.
+- Every action can have a shortcut, and you can change any of them in Settings › Shortcuts.
 - The command palette (Ctrl+Shift+P, ⇧⌘P on macOS) finds any action, session, open tab, snippet
   or workspace by name.
 - Menus work with the arrow keys, Enter and Escape, and always stay on screen.
@@ -21,7 +20,7 @@ when something gets in your way.
 - Light, dark, or following your system (Settings › Appearance), plus terminal colour schemes
   and an accent colour of your choice.
 - The whole interface scales from 80 % to 160 %. Terminal text has its own size and line
-  height; Ctrl+wheel zooms one tab and Ctrl+Shift+wheel all of them.
+  height; Ctrl+wheel zooms one tab, and a wheel chord you bind in Settings › Shortcuts zooms all of them.
 - The terminal cursor can be a block, a bar or an underline, and can stop blinking.
 - `custom.css` in the data folder restyles the interface any way you need.
 

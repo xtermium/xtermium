@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "نهايات الأسطر، كما يُحفظ الملف",
   "The file's encoding, kept as it is": "ترميز الملف، كما هو",
   "This file changed on disk, and you have changes here too.": "تغيّر هذا الملف على القرص، ولديك تغييرات هنا أيضًا.",
-  "Load the file's": "تحميل نسخة الملف",
-  "Save mine over it": "حفظ نسختي فوقها",
   "Previous match (Shift+Enter)": "النتيجة السابقة (Shift+Enter)",
   "Next match (Enter)": "النتيجة التالية (Enter)",
   "The file's text": "نص الملف",
   "Nothing is open.": "لا شيء مفتوح.",
   "This session has no file yet.": "هذه الجلسة ليس لها ملف بعد.",
   "This file is on {name}: it is read over that session's connection.": "هذا الملف على {name}: يُقرأ عبر اتصال تلك الجلسة.",
-  "Open {name}": "فتح {name}"
+  "Open {name}": "فتح {name}",
+  "Discard mine, load the file": "تجاهل تغييراتي وحمّل الملف",
+  "Keep mine, overwrite the file": "احتفظ بتغييراتي واكتب فوق الملف",
+  "Close {name}": "إغلاق {name}",
+  "Disconnected": "غير متصل"
 }

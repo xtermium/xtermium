@@ -7,7 +7,7 @@
   import { AGENT_DOES, AGENT_RULES, type AgentGrant, type AgentRule, type Session } from "./api";
   import Icon from "./Icon.svelte";
   import SessionIcon from "./SessionIcon.svelte";
-  import { app, lookOf, saveStore, toast } from "./state.svelte";
+  import { app, failed, lookOf, saveStore, toast } from "./state.svelte";
 
   let { ongoto }: { ongoto: (page: string) => void } = $props();
   const s = $derived(app.settings!);
@@ -44,7 +44,7 @@
   const take = (list: AgentGrant[]) =>
     invoke("agent_grants_remove", { ids: list.map((g) => g.id) })
       .then(() => toast(_("It asks again from now on.")))
-      .catch((e) => (app.status = String(e)));
+      .catch(failed);
   const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" });
 </script>
 

@@ -24,7 +24,7 @@
   import { contexts } from "./surface";
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
-  import { app, coopColor } from "./state.svelte";
+  import { app, failed, coopColor } from "./state.svelte";
   /** `blink`: the cursor blinks while focused; `line`: line height as a multiple of the font's. */
   type Look = { font: string; size: number; cursor: "Block" | "Bar" | "Underline"; blink: boolean; line: number; fg: number; bg: number; cc: number };
   type Frame = { rows: number; scroll?: number; lines: [number, Run[]][]; meta?: Meta; style?: Look };
@@ -461,7 +461,8 @@
     // A dialog is open over the window: what's typed is its, never the server's.
     if (dialogTakesKeys()) return void e.preventDefault();
     if (e.key === LINK_KEY && !e.repeat) hoverLinks(true);
-    if (e.isComposing || IGNORED.has(e.key) || !id) return;
+    // (229: an input method's own key. WebKit sends the one that commits after the composition ended.)
+    if (e.isComposing || e.keyCode === 229 || IGNORED.has(e.key) || !id) return;
     blink();
     if (remote && clipboardChord(e)) return;
     // Ctrl+Alt is AltGr on Windows layouts: its characters arrive as text.
@@ -730,7 +731,7 @@
     if (remote) return toOwner("coop_remote_mouse", { ev: { ...p, x: p.x * dpr, y: p.y * dpr }, cw: cell.w, ch: cell.h });
     // Ctrl+click on a link: the backend hands back its address.
     invoke<string | null>("term_mouse", { id, ev: { ...p, x: p.x * dpr, y: p.y * dpr } }).then(
-      (url) => url && openUrl(url).catch((e) => (app.status = String(e))),
+      (url) => url && openUrl(url).catch(failed),
     );
   }
 
@@ -895,7 +896,7 @@
     observer.observe(box);
     if (remote) {
       // Someone else's tab: its frames come on this channel, and nothing here owns the tab.
-      await invoke("coop_open_remote", { ringTab: remote, out }).catch((e) => (app.status = String(e)));
+      await invoke("coop_open_remote", { ringTab: remote, out }).catch(failed);
       id = remote;
     }
     // One moving here is attached to; if it ended meanwhile, the session starts again.

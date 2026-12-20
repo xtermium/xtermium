@@ -151,8 +151,7 @@ fn search(term: &Terminal, query: &str, case: bool) -> Vec<(Cell, Cell)> {
     if query.is_empty() {
         return vec![];
     }
-    let fold = |s: &str| if case { s.to_string() } else { s.to_lowercase() };
-    let query = fold(query);
+    let query = if case { query.to_string() } else { query.to_lowercase() };
     let screen = term.screen();
     let total = screen.scrollback_rows();
     let mut hits = vec![];
@@ -176,7 +175,16 @@ fn search(term: &Terminal, query: &str, case: bool) -> Vec<(Cell, Cell)> {
             let row = screen.phys_to_stable_row_index(chunk + p);
             for cell in line.visible_cells() {
                 cells.push((text.len(), row, cell.cell_index(), cell.width()));
-                text.push_str(&fold(cell.str()));
+                // No allocation per cell: the scrollback has millions of them.
+                let (s, from) = (cell.str(), text.len());
+                if case || s.is_ascii() {
+                    text.push_str(s);
+                    if !case {
+                        text[from..].make_ascii_lowercase();
+                    }
+                } else {
+                    text.push_str(&s.to_lowercase());
+                }
             }
             if !line.last_cell_was_wrapped() {
                 flush(&mut text, &mut cells, &mut hits);
@@ -539,7 +547,7 @@ fn log_path(template: &str, session: &Session, now: chrono::DateTime<chrono::Loc
         .replace("{host}", &one(&host))
         .replace("{folder}", &folder);
     let mut path = std::path::PathBuf::new();
-    for c in std::path::Path::new(&filled).components() {
+    for c in crate::paths::expand(&filled).components() {
         match c {
             Component::Normal(n) => path.push(one(&n.to_string_lossy())),
             Component::ParentDir | Component::CurDir => {}
@@ -567,8 +575,8 @@ impl Drop for Held {
 /// writes it `name (2).ext`, `name (3).ext`… None in xtermium's own data folder outside the logs
 /// folder (a log started again there would wipe what xtermium keeps).
 fn hold(path: &std::path::Path, sealed: bool) -> Option<(std::path::PathBuf, Held)> {
-    // Windows names files whatever their case.
-    let key = |p: &std::path::Path| std::path::PathBuf::from(if cfg!(windows) { p.to_string_lossy().to_lowercase() } else { p.to_string_lossy().into_owned() });
+    // Windows and macOS name files whatever their case.
+    let key = |p: &std::path::Path| std::path::PathBuf::from(if cfg!(any(windows, target_os = "macos")) { p.to_string_lossy().to_lowercase() } else { p.to_string_lossy().into_owned() });
     if key(path).starts_with(key(&crate::config::dir())) && !key(path).starts_with(key(&logs_dir())) {
         return None;
     }
@@ -1432,7 +1440,9 @@ impl Inner {
         }
         match m.kind {
             MouseKind::Wheel => {
-                for _ in 0..m.lines.unsigned_abs() {
+                // (At most a screenful a turn: a ring's guest names the number, and each line is
+                // a key or an event for the program, written under the tab's lock.)
+                for _ in 0..m.lines.unsigned_abs().min(64) {
                     if grabbed {
                         let b = if m.lines > 0 { MouseButton::WheelUp(1) } else { MouseButton::WheelDown(1) };
                         let _ = i.term.mouse_event(ev(MouseEventKind::Press, b));

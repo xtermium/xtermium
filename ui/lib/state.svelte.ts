@@ -562,6 +562,9 @@ export async function copyText(text: string) {
   }
 }
 
+/** What a command's refusal says goes in the status bar: `.catch(failed)`. */
+export const failed = (e: unknown) => void (app.status = String(e));
+
 /** A status message that names a Settings page, with a link to it. */
 export function tell(text: string, page: string) {
   app.status = text;

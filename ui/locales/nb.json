@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "Linjeskift når filen lagres",
   "The file's encoding, kept as it is": "Filens koding, beholdt som den er",
   "This file changed on disk, and you have changes here too.": "Denne filen er endret på disken, og du har endringer her også.",
-  "Load the file's": "Last inn filens",
-  "Save mine over it": "Lagre min over den",
   "Previous match (Shift+Enter)": "Forrige treff (Shift+Enter)",
   "Next match (Enter)": "Neste treff (Enter)",
   "The file's text": "Filens tekst",
   "Nothing is open.": "Ingenting er åpent.",
   "This session has no file yet.": "Denne økten har ingen fil ennå.",
   "This file is on {name}: it is read over that session's connection.": "Denne filen ligger på {name}: den leses over øktens tilkobling.",
-  "Open {name}": "Åpne {name}"
+  "Open {name}": "Åpne {name}",
+  "Discard mine, load the file": "Forkast mine, last inn filen",
+  "Keep mine, overwrite the file": "Behold mine, overskriv filen",
+  "Close {name}": "Lukk {name}",
+  "Disconnected": "Frakoblet"
 }

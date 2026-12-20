@@ -1034,9 +1034,9 @@ other views' (`3px 8px`, a hairline under it): Save, Save as… and Open… as f
 the mono at label size in `weak`, "not saved" while it isn't, a segment for the line ends (LF,
 CRLF) and the encoding as a `weak` label. The text is a plain field in the mono at `--t`, `8px
 13px` in, on the pane's ground. A tab with changes that aren't saved carries a 7px `fg` dot after
-its name (a terminal tab whose output is being saved to a file carries an 8px `error` one: the
-recording light). A file that changed on disk under changes of your own brings a note under the bar (a
-`warn` glyph, the sentence, Load the file's, Save mine over it); closing with changes asks, with
+its name (a terminal tab whose output is being saved to a file carries the sheet glyph in
+`error` instead: a shape of its own). A file that changed on disk under changes of your own brings a note under the bar (a
+`warn` glyph, the sentence, Discard mine, load the file, and Keep mine, overwrite the file); closing with changes asks, with
 the keyboard on Keep editing. A server's file (opened with Edit in the file panel, over SFTP or
 SMB) is the same tab: the tab it came from is named before the path in `fg`, there is no Open…,
 and Save as… keeps a copy on this computer. Shared in a Terminal Co-op ring, the others get the
@@ -1357,3 +1357,18 @@ Settings' file name as its placeholder, which read as a value typed in; it now r
 (the name), as the segments beside it do. A tab whose log can't be made says so in a `dim`
 terminal line, as a reconnect does: no new surface.
 
+## Audit (2026-12-20, late)
+
+A review of the newest screens for what a keyboard or a screen reader meets. Fixed: every
+icon-only button in the editor's find bar and the file panel's tools has a name as well as a
+tooltip; the file panel's path and SMB sign-in fields have names; its errors, the editor's find
+count and a failed save in the close question are announced (`role="alert"`, `role="status"`);
+segments outside a dialog are named groups; the tab menu's colour swatches say which is on
+(`menuitemradio`); each tab's close button and tick box names its tab; a tab that has ended
+says Disconnected, not only by its amber. Two marks changed shape: a logged tab now wears the
+sheet glyph in `error` at 13px, where its dot differed from the unsaved dot by hue alone. In
+the editor Tab types a tab, and Esc then Tab leaves the text. The conflict note's buttons say
+what each one loses.
+
+Left as they are: a disabled menu item's reason is still tooltip-only, and the swatches are
+named by their hex value.

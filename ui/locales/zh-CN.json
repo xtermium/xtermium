@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "保存文件时的行尾",
   "The file's encoding, kept as it is": "文件的编码,保持不变",
   "This file changed on disk, and you have changes here too.": "此文件在磁盘上已更改,你在这里也有更改。",
-  "Load the file's": "载入文件的版本",
-  "Save mine over it": "用我的覆盖保存",
   "Previous match (Shift+Enter)": "上一个匹配项(Shift+Enter)",
   "Next match (Enter)": "下一个匹配项(Enter)",
   "The file's text": "文件的文本",
   "Nothing is open.": "没有打开的内容。",
   "This session has no file yet.": "此会话还没有文件。",
   "This file is on {name}: it is read over that session's connection.": "此文件在 {name} 上:通过该会话的连接读取。",
-  "Open {name}": "打开 {name}"
+  "Open {name}": "打开 {name}",
+  "Discard mine, load the file": "放弃我的更改，加载文件",
+  "Keep mine, overwrite the file": "保留我的更改，覆盖文件",
+  "Close {name}": "关闭 {name}",
+  "Disconnected": "已断开连接"
 }

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import { app, saveStore } from "./state.svelte";
+  import { app, failed, saveStore } from "./state.svelte";
   // The page you were on, kept while the app runs.
   let last = "general";
   /** Turns the open Settings window to a page. */
@@ -830,7 +830,7 @@
     if (page === "logins") loadLogins();
   });
   async function setLogin(r: Row, password: string | null) {
-    await invoke("set_login", { id: r.id, password }).catch((e) => (app.status = String(e)));
+    await invoke("set_login", { id: r.id, password }).catch(failed);
     loadLogins();
   }
   /** What a login opens, by its id: `rdp:…`, `vnc:…`, `winrm:…`, else SSH. */
@@ -1168,7 +1168,7 @@ xtermium close 3`}</pre>
     {#if s.sync_token}
       <p class="row">
         <Icon name="check-circle" color="var(--ok)" /><span class="grow">{_("Signed in as {who}. Sync is on.", { who: s.sync_email || _("your account") })}</span>
-        <button onclick={() => openUrl(ACCOUNT).catch((e) => (app.status = String(e)))}><Icon name="user-circle" />{_("Manage account")}</button>
+        <button onclick={() => openUrl(ACCOUNT).catch(failed)}><Icon name="user-circle" />{_("Manage account")}</button>
         <button onclick={() => signOut()}><Icon name="log-out" />{_("Sign out")}</button>
       </p>
       <p class="weak">{_("Signing out turns sync off. This device keeps its sessions.")}</p>
@@ -1302,7 +1302,7 @@ xtermium close 3`}</pre>
       {#if reachError}<p class="error">{reachError}</p>{/if}
       <p class="weak">
         {_("Removing a pairing stops that computer opening this one's tabs at once. You can remove one from anywhere on your account page too.")}
-        <button class="link" onclick={() => openUrl(ACCOUNT).catch((e) => (app.status = String(e)))}>{_("Manage account")}</button>
+        <button class="link" onclick={() => openUrl(ACCOUNT).catch(failed)}>{_("Manage account")}</button>
       </p>
     {/if}
   {:else if page === "appearance"}
@@ -1491,21 +1491,21 @@ xtermium close 3`}</pre>
     {/if}
     <div class="row">
       <code class="weak grow" title={logsFolder}>{logsFolder}</code>
-      <button onclick={() => invoke("open_logs").catch((e) => (app.status = String(e)))}><Icon name="folder-open" />{_("Open folder")}</button>
+      <button onclick={() => invoke("open_logs").catch(failed)}><Icon name="folder-open" />{_("Open folder")}</button>
     </div>
     <h3>{_("Screenshots")}</h3>
     <p class="weak">{_("A tab's menu takes a picture of what it shows (a terminal, a remote desktop, a website) and saves it here as a PNG.")}</p>
     <label class="check"><input type="checkbox" bind:checked={s.shot_encrypt} />{_("Encrypt screenshots")}</label>
     <div class="row">
       <code class="weak grow" title={shotsFolder}>{shotsFolder}</code>
-      <button onclick={() => invoke("open_shots").catch((e) => (app.status = String(e)))}><Icon name="folder-open" />{_("Open folder")}</button>
+      <button onclick={() => invoke("open_logs", { shots: true }).catch(failed)}><Icon name="folder-open" />{_("Open folder")}</button>
     </div>
     <div class="row">
       <button
         onclick={() =>
           invoke<string | null>("unseal_file")
             .then((path) => path && toast(_("Saved: {path}", { path })))
-            .catch((e) => (app.status = String(e)))}><Icon name="key" />{_("Decrypt a log or screenshot…")}</button
+            .catch(failed)}><Icon name="key" />{_("Decrypt a log or screenshot…")}</button
       >
     </div>
   {:else if page === "workspaces"}

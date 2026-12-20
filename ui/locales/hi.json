@@ -1637,13 +1637,15 @@
   "Line ends, as the file is saved": "फ़ाइल सहेजते समय पंक्ति-अंत",
   "The file's encoding, kept as it is": "फ़ाइल की एन्कोडिंग, जैसी है वैसी रखी गई",
   "This file changed on disk, and you have changes here too.": "यह फ़ाइल डिस्क पर बदल गई है, और यहाँ भी आपके बदलाव हैं।",
-  "Load the file's": "फ़ाइल वाला लोड करें",
-  "Save mine over it": "मेरा उसके ऊपर सहेजें",
   "Previous match (Shift+Enter)": "पिछला मिलान (Shift+Enter)",
   "Next match (Enter)": "अगला मिलान (Enter)",
   "The file's text": "फ़ाइल का टेक्स्ट",
   "Nothing is open.": "कुछ भी खुला नहीं है।",
   "This session has no file yet.": "इस सत्र में अभी कोई फ़ाइल नहीं है।",
   "This file is on {name}: it is read over that session's connection.": "यह फ़ाइल {name} पर है: इसे उस सत्र के कनेक्शन से पढ़ा जाता है।",
-  "Open {name}": "{name} खोलें"
+  "Open {name}": "{name} खोलें",
+  "Discard mine, load the file": "मेरे बदलाव छोड़ें, फ़ाइल लोड करें",
+  "Keep mine, overwrite the file": "मेरे बदलाव रखें, फ़ाइल पर लिखें",
+  "Close {name}": "{name} बंद करें",
+  "Disconnected": "डिस्कनेक्ट हो गया"
 }

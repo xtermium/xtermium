@@ -10,7 +10,7 @@
   import { _ } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
-  import { toast } from "./state.svelte";
+  import { app, toast } from "./state.svelte";
 
   type Eol = "lf" | "crlf";
   type Encoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be";
@@ -126,8 +126,10 @@
   async function write(to: string, tab = on) {
     busy = true;
     try {
-      stamp = await invoke<number>("text_save", { path: to, text, eol, encoding, tab });
-      [kept, keptEol, error, conflict, gone] = [text, eol, "", false, false];
+      // What was sent is what is saved: text typed while the save is on its way stays unsaved.
+      const [sent, sentEol] = [text, eol];
+      stamp = await invoke<number>("text_save", { path: to, text: sent, eol: sentEol, encoding, tab });
+      [kept, keptEol, error, conflict, gone] = [sent, sentEol, "", false, false];
       return true;
     } catch (e) {
       error = _("Couldn't save: {why}", { why: String(e) });
@@ -203,7 +205,9 @@
     if (!field || !hits.length) return;
     at = ((to % hits.length) + hits.length) % hits.length;
     field.setSelectionRange(hits[at], hits[at] + query.length);
-    const line = text.slice(0, hits[at]).split("\n").length - 1;
+    // (Counted in place: a slice and a split would copy megabytes for one number.)
+    let line = 0;
+    for (let i = text.indexOf("\n"); i >= 0 && i < hits[at]; i = text.indexOf("\n", i + 1)) line++;
     const tall = parseFloat(getComputedStyle(field).lineHeight) || 18;
     field.scrollTop = Math.max(0, line * tall - field.clientHeight / 2);
   }
@@ -224,9 +228,15 @@
     e.preventDefault();
   }
 
+  /** Escape was the last key in the text: the next Tab moves on to the next control, as anywhere
+   *  else, where it otherwise types a tab (there'd be no way out of the text by keyboard). */
+  let leaving = false;
   function key(e: KeyboardEvent) {
     if (dialogTakesKeys()) return;
     const mod = e.ctrlKey || e.metaKey;
+    const out = leaving;
+    leaving = e.key === "Escape" && e.target === field;
+    if (out && e.key === "Tab") return;
     // (Save as… has no key: Ctrl+Shift+S is Snippets.)
     if (mod && !e.altKey && !e.shiftKey && e.code === "KeyS") {
       e.preventDefault();
@@ -237,17 +247,19 @@
       e.preventDefault();
       field.setRangeText("\t", field.selectionStart, field.selectionEnd, "end");
       text = field.value;
+      // (setRangeText is no input: a ring's owner gets it from here.)
+      if (remote) sendDoc();
     }
   }
 
   /** The tab's number here (`text_tab`), once it has one. */
   let id = $state(0);
-  // What the tab holds is told to the backend a moment after it stops changing: a ring it is
-  // shared with shows it.
+  // What the tab holds is told to the backend a moment after it stops changing, while a ring it is
+  // shared with shows it (and once as sharing starts): else megabytes would cross for nobody.
   let telling: ReturnType<typeof setTimeout>;
   $effect(() => {
     const now = text;
-    if (!id || remote) return;
+    if (!id || remote || !app.coop.shared.includes(id)) return;
     clearTimeout(telling);
     telling = setTimeout(() => invoke("text_tab_set", { id, text: now }).catch(() => {}), 200);
   });
@@ -266,6 +278,9 @@
    *  back whole a moment after the typing stops (the last to write wins: there is no merging). */
   let channel = 0;
   let sending: ReturnType<typeof setTimeout> | undefined;
+  /** What was last sent to the owner, until it comes back (or two seconds pass): frames from
+   *  before it arrived there would put older text over newer typing. */
+  let awaited: { text: string; at: number } | null = null;
   function watch() {
     const out = new Channel<unknown>((m) => {
       const b = bytes(m);
@@ -274,6 +289,8 @@
       kept = now;
       stamp = 1;
       // Mid-typing, what is here goes to the owner next and comes back: it isn't overwritten first.
+      if (awaited && (now === awaited.text || performance.now() - awaited.at > 2000)) awaited = null;
+      else if (awaited) return;
       if (sending === undefined) take(now);
     });
     channel = out.id;
@@ -286,9 +303,10 @@
     clearTimeout(sending);
     sending = setTimeout(() => {
       sending = undefined;
+      awaited = { text, at: performance.now() };
       invoke("coop_remote_doc", { ringTab: remote, text }).then(
         () => (error = ""),
-        (e) => ((error = String(e)), take(kept)),
+        (e) => ((error = String(e)), (awaited = null), take(kept)),
       );
     }, 200);
   }
@@ -334,7 +352,7 @@
     <span class="path grow" title={path}>{#if far}<span class="where">{where || needs}</span>{/if}{path || _("No file chosen")}</span>
     {#if unsaved}<span class="weak">{gone ? _("deleted on disk, not saved") : _("not saved")}</span>{/if}
     {#if stamp}
-      <div class="seg" title={_("Line ends, as the file is saved")}>
+      <div class="seg" role="group" title={_("Line ends, as the file is saved")} aria-label={_("Line ends, as the file is saved")}>
         <button class:selected={eol === "lf"} aria-pressed={eol === "lf"} onclick={() => (eol = "lf")}>LF</button>
         <button class:selected={eol === "crlf"} aria-pressed={eol === "crlf"} onclick={() => (eol = "crlf")}>CRLF</button>
       </div>
@@ -346,19 +364,19 @@
     <div class="note" role="alert">
       <Icon name="error" color="var(--warn)" />
       <span class="grow">{_("This file changed on disk, and you have changes here too.")}</span>
-      <button onclick={() => load(path, false)}>{_("Load the file's")}</button>
-      <button onclick={() => save(true)}>{_("Save mine over it")}</button>
+      <button onclick={() => load(path, false)}>{_("Discard mine, load the file")}</button>
+      <button onclick={() => save(true)}>{_("Keep mine, overwrite the file")}</button>
     </div>
   {/if}
   {#if error}<div class="note error" role="alert"><Icon name="x-circle" /><span class="grow">{error}</span></div>{/if}
   {#if finding && stamp}
     <div class="find" role="search">
       <input bind:this={findInput} bind:value={query} placeholder={_("Find")} aria-label={_("Find in the file")} spellcheck="false" oninput={() => tick().then(search)} onkeydown={findKey} />
-      <span class="count weak">{query ? (hits.length ? _("{n} of {total}", { n: at + 1, total: `${hits.length}${hits.length >= 10000 ? "+" : ""}` }) : _("No results")) : ""}</span>
-      <button class="flat icon-only aa" class:on={matchCase} aria-pressed={matchCase} title={_("Match case")} onclick={() => ((matchCase = !matchCase), tick().then(search))}>Aa</button>
-      <button class="flat icon-only" title={_("Previous match (Shift+Enter)")} disabled={!hits.length} onclick={() => show(at - 1)}><Icon name="up-arrow-alt" size={16} /></button>
-      <button class="flat icon-only down" title={_("Next match (Enter)")} disabled={!hits.length} onclick={() => show(at + 1)}><Icon name="up-arrow-alt" size={16} /></button>
-      <button class="flat icon-only" title={_("Close (Esc)")} onclick={closeFind}><Icon name="x" size={16} /></button>
+      <span class="count weak" role="status">{query ? (hits.length ? _("{n} of {total}", { n: at + 1, total: `${hits.length}${hits.length >= 10000 ? "+" : ""}` }) : _("No results")) : ""}</span>
+      <button class="flat icon-only aa" class:on={matchCase} aria-pressed={matchCase} title={_("Match case")} aria-label={_("Match case")} onclick={() => ((matchCase = !matchCase), tick().then(search))}>Aa</button>
+      <button class="flat icon-only" title={_("Previous match (Shift+Enter)")} aria-label={_("Previous match (Shift+Enter)")} disabled={!hits.length} onclick={() => show(at - 1)}><Icon name="up-arrow-alt" size={16} /></button>
+      <button class="flat icon-only down" title={_("Next match (Enter)")} aria-label={_("Next match (Enter)")} disabled={!hits.length} onclick={() => show(at + 1)}><Icon name="up-arrow-alt" size={16} /></button>
+      <button class="flat icon-only" title={_("Close (Esc)")} aria-label={_("Close (Esc)")} onclick={closeFind}><Icon name="x" size={16} /></button>
     </div>
   {/if}
   {#if stamp}

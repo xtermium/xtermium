@@ -265,6 +265,29 @@ Still to see:
   saved File session; two people typing in a shared editor tab at once overwrite each other; no
   undo across a reload; no line numbers or syntax colours.
 
+## Audit of 2026-12-20
+
+Fixes from a review of the newest code; what was seen and what wasn't.
+
+- Seen in the app (Windows): in an editor tab Tab types a tab and Esc then Tab leaves the text,
+  Ctrl+S clears the unsaved mark and writes the file, the tab's close button is named after its
+  tab; a terminal's find counts matches whatever their case; a logged tab wears the sheet mark;
+  the tab menu's colour swatches say which is on.
+- Not run: text typed while a slow save is on its way staying unsaved; a quit answered in one
+  window and called off in another; Install update refused with unsaved files; a second window's
+  editor tabs forgotten when it closes; a ring guest's typing not being put back by a late echo;
+  the limit of 400 messages a second per guest and of 64 lines per wheel turn; a ring message
+  or an MCP request whose length says more than is sent.
+- Not run, and needing Linux or macOS: a file's mode kept on upload and download over SFTP;
+  a pipe or a device refused by the editor; a download's name keeping `:` and `\`; `~` in a
+  log's path; two sessions whose names differ by case on a Mac; Enter committing an input
+  method's text in a terminal without running the line.
+- Reported, not changed (the owner's call): a ring's guest can still type into a shared editor
+  tab, and what they typed is saved by the owner's Ctrl+S; settings and open tabs are written
+  on the main thread; a shared editor tab resends its whole text on each change; code that
+  reads data of older builds (plain files, the OS config folder, per-workspace logins, retired
+  agent tools, old setting names) is still there.
+
 ## Logging and screenshots
 
 - Seen in the app (2026-12-20, Windows, a local shell): Start and Stop logging from the tab
