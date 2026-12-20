@@ -1347,3 +1347,13 @@ Decrypt a log or screenshot… (the key glyph). No new tokens. The log's file na
 the mono (a path with `{date}`-like parts is read character by character), in Settings and in
 the session editor, and the tab menu's group gains Save the screen and scrollback….
 
+## Token audit (2026-12-20, night)
+
+The detector's notes are the listed exceptions plus one new file that is no drift: the colour
+fixtures of `ui/lib/schemes.test.ts` (scheme import tests; never drawn). Looked at in the app:
+Settings › Terminal › Logging with the Log file field and the session editor's Logging rows;
+both sit on the form grid at control height. One fix: the session's Log file field showed
+Settings' file name as its placeholder, which read as a value typed in; it now reads Default
+(the name), as the segments beside it do. A tab whose log can't be made says so in a `dim`
+terminal line, as a reconnect does: no new surface.
+

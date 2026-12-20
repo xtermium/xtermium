@@ -274,8 +274,11 @@ Still to see:
 - Seen in the app (2026-12-20): a log file named `{host}/{session}.log`, added to by a second
   tab and started again with the switch off; an encrypted one growing by a second tab's output;
   Save the screen and scrollback… in the tab menu (not its Save dialog).
-- Not run: a session's own log file, an absolute path, two open tabs writing one file at once
-  (their lines would interleave; an encrypted one would not decrypt past the mix).
+- Seen in the app (2026-12-20): two tabs of one session with the log file `{host}/{session}.log`
+  wrote `local.log` and `local (2).log`.
+- Not run: a session's own log file, an absolute path, the line a tab shows when its log file
+  can't be made, two xtermiums with different data folders writing one absolute path (nothing
+  guards that).
 - Not run: Decrypt a log or screenshot… (system pickers; the unsealing is unit-tested), a saved
   session's Logging set to On or Off, a screenshot of a remote desktop, a website or a BMC
   console from the tab menu (the same picture the `screenshot` tool takes), a GPU terminal's
