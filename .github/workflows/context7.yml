@@ -1,23 +1,23 @@
 # Tells Context7 to read the repository and the wiki again, so the docs chat on xtermium.com and
-# AI assistants answer from today's docs: after a push to main and after a wiki edit. One request,
-# seconds, and it builds nothing. Without the CONTEXT7_API_KEY secret (a fork) it does nothing.
+# AI assistants answer from the released version's docs: after a release, or by hand
+# (`gh workflow run context7.yml`). Nightlies don't start it. One request, seconds, and it builds
+# nothing. Without the CONTEXT7_API_KEY secret (a fork) it does nothing.
+# release.yml publishes with GITHUB_TOKEN, which starts no `release` event, so this follows that
+# workflow's run. ponytail: a Cargo.toml merge that raises no version also ends green there and
+# refreshes once; harmless.
 name: context7
 
 on:
-  push:
-    branches: [main]
-  gollum:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
 
-# A merge and its wiki push land minutes apart: the later one is enough.
-concurrency:
-  group: context7
-  cancel-in-progress: true
-
 jobs:
   refresh:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Ask Context7 to refresh
