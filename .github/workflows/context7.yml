@@ -1,0 +1,35 @@
+# Tells Context7 to read the repository and the wiki again, so the docs chat on xtermium.com and
+# AI assistants answer from today's docs: after a push to main and after a wiki edit. One request,
+# seconds, and it builds nothing. Without the CONTEXT7_API_KEY secret (a fork) it does nothing.
+name: context7
+
+on:
+  push:
+    branches: [main]
+  gollum:
+  workflow_dispatch:
+
+permissions: {}
+
+# A merge and its wiki push land minutes apart: the later one is enough.
+concurrency:
+  group: context7
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask Context7 to refresh
+        env:
+          CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
+          LIBRARY: /${{ github.repository }}
+        run: |
+          if [ -z "$CONTEXT7_API_KEY" ]; then
+            echo "No CONTEXT7_API_KEY secret: nothing to do."
+            exit 0
+          fi
+          curl -sS --fail-with-body -X POST https://context7.com/api/v1/refresh \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $CONTEXT7_API_KEY" \
+            -d "{\"libraryName\": \"$LIBRARY\"}"
