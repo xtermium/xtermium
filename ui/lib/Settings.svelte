@@ -2089,7 +2089,7 @@ xtermium close 3`}</pre>
   {/if}
 </Modal>
 {#if showImport}<Import onclose={() => (showImport = false)} />{/if}
-{#if showExport}<Export folder="" onclose={() => (showExport = false)} />{/if}
+{#if showExport}<Export onclose={() => (showExport = false)} />{/if}
 
 <style>
   /* a pairing code, big enough to read across to the other computer, as a ring's passcode is */

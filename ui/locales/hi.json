@@ -154,6 +154,7 @@
   "Host / port": "होस्ट / पोर्ट",
   "Exported to {path}.": "{path} में निर्यात किया गया।",
   "Export {what}": "{what} निर्यात करें",
+  "Export {n} sessions": "{n} सत्र निर्यात करें",
   "{n} sessions in this folder and its subfolders.": "इस फ़ोल्डर और उसके सबफ़ोल्डरों में {n} सत्र।",
   "{n} sessions, with folders, tags and tunnels.": "{n} सत्र, फ़ोल्डरों, टैग और टनल के साथ।",
   "Passwords are never included.": "पासवर्ड कभी शामिल नहीं किए जाते।",

@@ -154,6 +154,7 @@
   "Host / port": "主机 / 端口",
   "Exported to {path}.": "已导出到 {path}。",
   "Export {what}": "导出 {what}",
+  "Export {n} sessions": "导出 {n} 个会话",
   "{n} sessions in this folder and its subfolders.": "此文件夹及其子文件夹中的 {n} 个会话。",
   "{n} sessions, with folders, tags and tunnels.": "{n} 个会话，含文件夹、标签和隧道。",
   "Passwords are never included.": "从不包含密码。",

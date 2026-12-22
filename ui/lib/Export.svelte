@@ -1,13 +1,14 @@
 <script lang="ts">
-  // Export a folder (or everything, for folder "") in one of the supported formats.
+  // Export picked sessions and folders (nothing picked: everything) in one of the supported formats.
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { FORMATS, type Format } from "./api";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
-  import { app, inside } from "./state.svelte";
+  import { app, inside, sessionId } from "./state.svelte";
 
-  let { folder, onclose }: { folder: string; onclose: () => void } = $props();
+  /** Session ids and folder paths; both empty for all the workspace's sessions. */
+  let { sessions = [], folders = [], onclose }: { sessions?: string[]; folders?: string[]; onclose: () => void } = $props();
 
   let format = $state<Format>("xtermium");
   let pass = $state("");
@@ -15,15 +16,26 @@
   let busy = $state(false);
   let error = $state("");
 
-  const count = $derived(folder ? app.store.session.filter((s) => inside(s.folder, folder)).length : app.store.session.length);
+  const all = $derived(!sessions.length && !folders.length);
+  const picked = $derived(app.store.session.filter((s) => all || sessions.includes(sessionId(s)) || folders.some((f) => inside(s.folder, f))));
+  const count = $derived(picked.length);
+  const folder = $derived(!sessions.length && folders.length === 1 ? folders[0] : "");
   const ok = $derived(format !== "xtermium" || (pass.length >= 8 && pass === again));
   // A whole sentence for all sessions: languages that put the verb last would start the title lowercase.
-  const title = $derived(folder ? _("Export {what}", { what: folder.split("/").pop()! }) : _("Export all sessions"));
+  const title = $derived(
+    all
+      ? _("Export all sessions")
+      : folder
+        ? _("Export {what}", { what: folder.split("/").pop()! })
+        : sessions.length === 1 && !folders.length && picked[0]
+          ? _("Export {what}", { what: picked[0].name })
+          : _("Export {n} sessions", { n: count }),
+  );
 
   async function save() {
     [busy, error] = [true, ""];
     try {
-      const r = await invoke<[string, number] | null>("export_sessions", { format, folder, passphrase: pass });
+      const r = await invoke<[string, number] | null>("export_sessions", { format, sessions, folders, passphrase: pass });
       if (r) {
         const [where, skipped] = r;
         const done = _("Exported to {path}.", { path: where });
@@ -39,7 +51,7 @@
 
 <Modal {title} width={610} {onclose}>
   <p>
-    {folder ? _("{n} sessions in this folder and its subfolders.", { n: count }) : _("{n} sessions, with folders, tags and tunnels.", { n: count })}
+    {#if all}{_("{n} sessions, with folders, tags and tunnels.", { n: count })}{:else if folder}{_("{n} sessions in this folder and its subfolders.", { n: count })}{/if}
     {_("Passwords are never included.")}
   </p>
   <div class="formats">

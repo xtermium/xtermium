@@ -166,6 +166,7 @@
   "Export all sessions": "Vie kaikki istunnot",
   "Export sessions…": "Vie istunnot…",
   "Export {what}": "Vie {what}",
+  "Export {n} sessions": "Vie {n} istuntoa",
   "Exported to {path}.": "Viety: {path}.",
   "Export…": "Vie…",
   "External: in your default web browser": "Ulkoinen: oletusselaimessasi",

@@ -154,6 +154,7 @@
   "Host / port": "Värd / port",
   "Exported to {path}.": "Exporterad till {path}.",
   "Export {what}": "Exportera {what}",
+  "Export {n} sessions": "Exportera {n} sessioner",
   "{n} sessions in this folder and its subfolders.": "{n} sessioner i den här mappen och dess undermappar.",
   "{n} sessions, with folders, tags and tunnels.": "{n} sessioner, med mappar, taggar och tunnlar.",
   "Passwords are never included.": "Lösenord tas aldrig med.",

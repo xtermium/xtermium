@@ -154,6 +154,7 @@
   "Host / port": "المضيف / المنفذ",
   "Exported to {path}.": "صُدّر إلى {path}.",
   "Export {what}": "تصدير {what}",
+  "Export {n} sessions": "تصدير {n} جلسة",
   "{n} sessions in this folder and its subfolders.": "{n} جلسة في هذا المجلد ومجلداته الفرعية.",
   "{n} sessions, with folders, tags and tunnels.": "{n} جلسة، مع المجلدات والوسوم والأنفاق.",
   "Passwords are never included.": "لا تُضمَّن كلمات المرور أبدًا.",

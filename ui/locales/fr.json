@@ -154,6 +154,7 @@
   "Host / port": "Hôte / port",
   "Exported to {path}.": "Exporté vers {path}.",
   "Export {what}": "Exporter {what}",
+  "Export {n} sessions": "Exporter {n} sessions",
   "{n} sessions in this folder and its subfolders.": "{n} sessions dans ce dossier et ses sous-dossiers.",
   "{n} sessions, with folders, tags and tunnels.": "{n} sessions, avec dossiers, étiquettes et tunnels.",
   "Passwords are never included.": "Les mots de passe ne sont jamais inclus.",

@@ -1409,13 +1409,15 @@ impl Store {
         self.merge(moved);
     }
 
-    pub fn subtree(&self, folder: &str) -> Store {
-        if folder.is_empty() {
+    /// The sessions with these ids and the folders at these paths, with everything below them; all
+    /// of it, tunnels too, when nothing is picked.
+    pub fn pick(&self, ids: &[String], folders: &[String]) -> Store {
+        if ids.is_empty() && folders.is_empty() {
             return self.clone();
         }
-        let inside = |p: &str| p == folder || p.starts_with(&format!("{folder}/"));
+        let inside = |p: &str| folders.iter().any(|f| p == f || p.starts_with(&format!("{f}/")));
         Store {
-            sessions: self.sessions.iter().filter(|s| inside(&s.folder)).cloned().collect(),
+            sessions: self.sessions.iter().filter(|s| ids.contains(&s.id) || inside(&s.folder)).cloned().collect(),
             folders: self.folders.iter().filter(|f| inside(&f.path)).cloned().collect(),
             ..Default::default()
         }
@@ -1742,7 +1744,9 @@ mod tests {
             folders: vec![Folder { path: "Prod".into(), tags: vec!["eu".into()], ..Default::default() }],
             ..Default::default()
         };
-        let sub = store.subtree("Prod");
+        let sub = store.pick(&[], &["Prod".into()]);
+        store.sessions[2].id = "c1".into();
+        assert_eq!(store.pick(&["c1".into()], &["Prod/DB".into()]).sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["b", "c"]);
         assert_eq!(sub.sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         let mut incoming = sub.clone();
         incoming.sessions.push(s("d", "Prod"));
@@ -1917,7 +1921,7 @@ mod tests {
         ));
         src.folders.push(Folder { path: "Prod".into(), tags: vec!["eu".into()], ..Default::default() });
         let file =
-            crate::vault::export_seal("pw", toml::to_string_pretty(&src.subtree("Prod")).unwrap().as_bytes()).unwrap();
+            crate::vault::export_seal("pw", toml::to_string_pretty(&src.pick(&[], &["Prod".into()])).unwrap().as_bytes()).unwrap();
         let back: Store =
             toml::from_str(std::str::from_utf8(&crate::vault::export_open("pw", &file).unwrap()).unwrap()).unwrap();
         let mut dst = Store::default();

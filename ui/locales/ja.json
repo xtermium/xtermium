@@ -154,6 +154,7 @@
   "Host / port": "ホスト / ポート",
   "Exported to {path}.": "{path} にエクスポートしました。",
   "Export {what}": "{what} をエクスポート",
+  "Export {n} sessions": "{n} 件のセッションをエクスポート",
   "{n} sessions in this folder and its subfolders.": "このフォルダーとサブフォルダーのセッション {n} 件。",
   "{n} sessions, with folders, tags and tunnels.": "セッション {n} 件 (フォルダー、タグ、トンネルを含む)。",
   "Passwords are never included.": "パスワードは含まれません。",
