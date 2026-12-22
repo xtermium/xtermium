@@ -846,7 +846,7 @@ async fn import_sources() -> Vec<formats::Source> {
 #[tauri::command]
 async fn import_file(handle: AppHandle, window: tauri::Window, name: String, data: Vec<u8>, passphrase: String) -> Res<(Store, String)> {
     let format = formats::Format::detect(&name, &data).ok_or(
-        "Not a file xtermium can import: use a .xtermium export, a MobaXterm .mxtsessions/.ini, or an OpenSSH config.",
+        "Not a file xtermium can import: use a .xtermium export, a MobaXterm .mxtsessions/.ini, an mRemoteNG .xml, or an OpenSSH config.",
     )?;
     let (incoming, skipped) = if format == formats::Format::Xtermium {
         let plain = tauri::async_runtime::spawn_blocking(move || vault::export_open(&passphrase, &data))

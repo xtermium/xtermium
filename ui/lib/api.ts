@@ -649,10 +649,11 @@ export const newSession = (kind: KindName = "ssh", folder = "", name = ""): Sess
 });
 
 /** File formats for import and export (src/formats). */
-export type Format = "xtermium" | "mobaxterm" | "openssh";
+export type Format = "xtermium" | "mobaxterm" | "mremoteng" | "openssh";
 export const FORMATS: { id: Format; name: string; note: string }[] = [
   { id: "xtermium", name: N_("xtermium (encrypted)"), note: N_("Everything, protected by a passphrase. Import it on any xtermium.") },
   { id: "mobaxterm", name: "MobaXterm (.mxtsessions)", note: N_("SSH, RDP and website sessions, folders, terminal colours and tunnels.") },
+  { id: "mremoteng", name: "mRemoteNG (.xml)", note: N_("SSH, RDP, VNC, telnet, PowerShell and website sessions with their folders. Passwords are left out.") },
   { id: "openssh", name: N_("OpenSSH config"), note: N_("SSH sessions as Host entries, with jump hosts and port forwards. Paste into ~/.ssh/config.") },
 ];
 
