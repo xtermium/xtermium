@@ -154,6 +154,7 @@
   "Host / port": "Κεντρικός υπολογιστής / θύρα",
   "Exported to {path}.": "Εξήχθη στο {path}.",
   "Export {what}": "Εξαγωγή: {what}",
+  "Export {n} sessions": "Εξαγωγή {n} συνεδριών",
   "{n} sessions in this folder and its subfolders.": "{n} συνεδρίες σε αυτόν τον φάκελο και τους υποφακέλους του.",
   "{n} sessions, with folders, tags and tunnels.": "{n} συνεδρίες, με φακέλους, ετικέτες και σήραγγες.",
   "Passwords are never included.": "Οι κωδικοί δεν περιλαμβάνονται ποτέ.",

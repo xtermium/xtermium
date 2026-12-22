@@ -1842,11 +1842,13 @@
         break;
       case "toggle-sidebar":
         app.settings!.sidebars = !app.settings!.sidebars;
+        keysToSidebar(app.settings!.sidebars && !app.settings!.sidebar_collapsed);
         break;
       case "collapse-sidebar":
         // A hidden sidebar comes back open.
         app.settings!.sidebar_collapsed = showSidebar && !app.settings!.sidebar_collapsed;
         app.settings!.sidebars = true;
+        keysToSidebar(!app.settings!.sidebar_collapsed);
         break;
       case "toggle-files":
         showFiles = !showFiles;
@@ -1943,6 +1945,14 @@
   function expandSidebar() {
     app.settings!.sidebars = true;
     app.settings!.sidebar_collapsed = false;
+    keysToSidebar(true);
+  }
+
+  /** The sessions just showed (`shown`): the keyboard goes to their search field, to type a name and
+   *  press Enter; or they just went: it goes back to the pane it was in. */
+  function keysToSidebar(shown: boolean) {
+    if (!shown) return refocus();
+    tick().then(() => document.querySelector<HTMLElement>('.rack input[type="search"], .rack button')?.focus());
   }
 
   /** New sessions saved while the sidebar was hidden, not yet seen: a count on the activity bar's
@@ -2943,7 +2953,7 @@
     </Modal>
   {/if}
   {#if showImport}<Import onclose={() => (showImport = false)} />{/if}
-  {#if showExport}<Export folder="" onclose={() => (showExport = false)} />{/if}
+  {#if showExport}<Export onclose={() => (showExport = false)} />{/if}
   {#if broadcastAlone}
     <Modal title={_("Broadcast")} width={377} onclose={() => ((broadcastAlone = false), refocus())}>
       <p class="note">

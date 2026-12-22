@@ -361,7 +361,8 @@
   // ---- folder actions ----
   /** `fresh`: a new folder, made in `parent`. */
   let editing = $state<{ path: string; parent: string; fresh: boolean; name: string; tags: string; color: string; icon: string; still: boolean } | null>(null);
-  let exporting = $state<string | null>(null);
+  /** What the Export dialog is for: session ids and folder paths, both empty for all. */
+  let exporting = $state<{ sessions?: string[]; folders?: string[] } | null>(null);
   let deleting = $state<string | null>(null);
   /** A folder whose many sessions wait for "open them all anyway?". */
   let openingAll = $state<string | null>(null);
@@ -755,6 +756,7 @@
         {/each}
       </div>
     </div>
+    <button onclick={() => (exporting = { sessions: p.sessions.map((i) => sessionId(app.store.session[i])), folders: p.folders })}><Icon name="download" />{_("Export")}</button>
     <button onclick={() => (chosen = new Set())}>{_("Clear selection")}</button>
     <button class="danger" onclick={() => (deletingMany = hold(p))}><Icon name="trash" />{_("Delete…")}</button>
   </div>
@@ -770,6 +772,7 @@
     <button onclick={() => onedit(s, i)}><Icon name="edit" />{_("Edit")}</button>
     <button onclick={() => onedit({ ...$state.snapshot(s), id: newId(), name: _("{name} (copy)", { name: s.name }) }, null)}><Icon name="copy" />{_("Duplicate")}</button>
     {#if elsewhere.length}<button onclick={() => (moving = hold({ sessions: [i], folders: [] }))}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
+    <button onclick={() => (exporting = { sessions: [sessionId(s)] })}><Icon name="download" />{_("Export")}</button>
     <button class="danger" onclick={() => remove(i)}><Icon name="trash" />{_("Delete")}</button>
   </div>
 {:else if menu?.folder !== undefined}
@@ -781,13 +784,14 @@
     <button onclick={() => newFolder(p)}><Icon name="folder-plus" />{_("New folder here")}</button>
     <button onclick={() => duplicateFolder(p)}><Icon name="copy" />{_("Duplicate folder")}</button>
     {#if elsewhere.length}<button onclick={() => (moving = hold({ sessions: [], folders: [p] }))}><Icon name="cluster" />{_("Move to workspace…")}</button>{/if}
-    <button onclick={() => (exporting = p)}><Icon name="download" />{_("Export")}</button>
+    <button onclick={() => (exporting = { folders: [p] })}><Icon name="download" />{_("Export")}</button>
     <button class="danger" onclick={() => (deleting = p)}><Icon name="trash" />{_("Delete folder")}</button>
   </div>
 {:else if menu?.root}
   <div class="menu" {@attach menuAt(() => (menu = null), menu.x, menu.y)}>
     <button onclick={() => newHere("")}><Icon name="plus" />{_("New session")}</button>
     <button onclick={() => newFolder("")}><Icon name="folder-plus" />{_("New folder")}</button>
+    <button onclick={() => (exporting = {})} disabled={!app.store.session.length}><Icon name="download" />{_("Export all sessions")}</button>
   </div>
 {/if}
 
@@ -812,7 +816,7 @@
   </Modal>
 {/if}
 
-{#if exporting !== null}<Export folder={exporting} onclose={() => (exporting = null)} />{/if}
+{#if exporting}<Export {...exporting} onclose={() => (exporting = null)} />{/if}
 
 {#if openingAll !== null}
   {@const p = openingAll}

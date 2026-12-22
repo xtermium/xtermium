@@ -877,11 +877,17 @@ async fn export_sessions(
     handle: AppHandle,
     window: tauri::Window,
     format: formats::Format,
-    folder: String,
+    sessions: Vec<String>,
+    folders: Vec<String>,
     passphrase: String,
 ) -> Res<Option<(String, usize)>> {
-    let part = handle.state::<App>().store.lock().unwrap().subtree(&folder);
-    let base = if folder.is_empty() { "sessions" } else { folder.rsplit('/').next().unwrap_or("sessions") };
+    let part = handle.state::<App>().store.lock().unwrap().pick(&sessions, &folders);
+    // The file is named after the one folder or session picked.
+    let base = match (&part.sessions[..], &folders[..]) {
+        ([s], []) => s.name.clone(),
+        (_, [f]) if sessions.is_empty() => f.rsplit('/').next().unwrap_or(f).to_string(),
+        _ => "sessions".into(),
+    };
     let (data, skipped, ext) = if format == formats::Format::Xtermium {
         if passphrase.chars().count() < 8 {
             return Err("Use a passphrase of at least 8 characters.".into());
@@ -898,7 +904,7 @@ async fn export_sessions(
         let ext = name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_string());
         (data, out.skipped, ext)
     };
-    let base = clean::file_name(base);
+    let base = clean::file_name(&base);
     let file = if ext.is_empty() { base } else { format!("{base}.{ext}") };
     let mut dialog = file_dialog(&window).set_file_name(file);
     if !ext.is_empty() {

@@ -166,6 +166,7 @@
   "Export all sessions": "Eksporter alle økter",
   "Export sessions…": "Eksporter økter …",
   "Export {what}": "Eksporter {what}",
+  "Export {n} sessions": "Eksporter {n} økter",
   "Exported to {path}.": "Eksportert til {path}.",
   "Export…": "Eksporter …",
   "External: in your default web browser": "Ekstern: i standardnettleseren din",
