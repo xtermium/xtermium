@@ -216,7 +216,7 @@
     workspaces: [N_("Default workspace"), N_("New workspace"), N_("Sync")],
     logins: [N_("Shared logins")],
     keys: [N_("New key"), N_("Create key"), N_("Public key")],
-    backup: [N_("Import sessions…"), N_("Export sessions…"), N_("MobaXterm"), N_("Restore points"), N_("Take a restore point"), N_("Back up everything"), N_("Restore everything")],
+    backup: [N_("Import sessions…"), N_("Export sessions…"), N_("MobaXterm"), "mRemoteNG", N_("Restore points"), N_("Take a restore point"), N_("Back up everything"), N_("Restore everything")],
     sync: [
       N_("Account"),
       N_("Sign in"),
@@ -1835,7 +1835,7 @@ xtermium close 3`}</pre>
     </div>
   {:else if page === "backup"}
     <h3>{_("Sessions")}</h3>
-    <p class="weak">{_("Bring sessions in from MobaXterm, an OpenSSH config or another xtermium, or send them out in those formats. Sessions you already have are kept as they are.")}</p>
+    <p class="weak">{_("Bring sessions in from MobaXterm, mRemoteNG, an OpenSSH config or another xtermium, or send them out in those formats. Sessions you already have are kept as they are.")}</p>
     <div class="row">
       <button onclick={() => (showImport = true)}><Icon name="import" />{_("Import sessions…")}</button>
       <button onclick={() => (showExport = true)}><Icon name="upload" />{_("Export sessions…")}</button>

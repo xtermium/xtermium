@@ -62,7 +62,7 @@
   {#if sources === null}
     <p class="row weak"><Icon name="loader-alt" spin />{_("Looking…")}</p>
   {:else if !sources.length}
-    <p class="weak">{_("No ~/.ssh/config or MobaXterm settings in their usual places.")}</p>
+    <p class="weak">{_("No ~/.ssh/config, MobaXterm or mRemoteNG settings in their usual places.")}</p>
   {:else}
     <div class="sources">
       {#each sources as s (s.path)}
@@ -76,7 +76,7 @@
   {/if}
 
   <h3>{_("From a file")}</h3>
-  <p class="weak">{_("An xtermium export (.xtermium), a MobaXterm session export (.mxtsessions) or MobaXterm.ini, or an OpenSSH config file.")}</p>
+  <p class="weak">{_("An xtermium export (.xtermium), a MobaXterm session export (.mxtsessions) or MobaXterm.ini, an mRemoteNG confCons.xml or XML export, or an OpenSSH config file.")}</p>
   <input type="file" multiple disabled={busy} onchange={(e) => files((e.target as HTMLInputElement).files)} />
 
   {#if locked}

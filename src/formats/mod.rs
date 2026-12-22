@@ -1,8 +1,9 @@
-//! Sessions and tunnels to and from other apps' files: MobaXterm and OpenSSH's
+//! Sessions and tunnels to and from other apps' files: MobaXterm, mRemoteNG and OpenSSH's
 //! `~/.ssh/config`. Passwords never cross: the other apps keep them encrypted, and exports
 //! leave them out.
 
 mod mobaxterm;
+mod mremoteng;
 mod openssh;
 
 use crate::config::{Endpoint, Kind, Session, Ssh, Store, TunnelKind};
@@ -16,6 +17,7 @@ pub enum Format {
     /// Passphrase-protected `.xtermium` export (see vault.rs); the caller handles it.
     Xtermium,
     Mobaxterm,
+    Mremoteng,
     Openssh,
 }
 
@@ -44,6 +46,8 @@ impl Format {
         let name = name.to_lowercase();
         Some(if name.ends_with(".mxtsessions") || text.contains("[Bookmarks") {
             Format::Mobaxterm
+        } else if text.contains("http://mremoteng.org") {
+            Format::Mremoteng
         } else if text.lines().any(|l| l.trim_start().to_lowercase().starts_with("host ")) {
             Format::Openssh
         } else {
@@ -56,6 +60,7 @@ impl Format {
         Ok(match self {
             Format::Xtermium => bail!("encrypted exports need their passphrase"),
             Format::Mobaxterm => mobaxterm::parse(&text),
+            Format::Mremoteng => mremoteng::parse(&text)?,
             Format::Openssh => openssh::parse(&text),
         })
     }
@@ -64,6 +69,7 @@ impl Format {
         Ok(match self {
             Format::Xtermium => bail!("encrypted exports need a passphrase"),
             Format::Mobaxterm => mobaxterm::export(store),
+            Format::Mremoteng => mremoteng::export(store),
             Format::Openssh => openssh::export(store),
         })
     }
@@ -100,10 +106,11 @@ pub fn sources() -> Vec<Source> {
     let home = directories::UserDirs::new().map(|d| d.home_dir().to_path_buf()).unwrap_or_default();
     let config = directories::BaseDirs::new().map(|d| d.config_dir().to_path_buf()).unwrap_or_default();
     let docs = directories::UserDirs::new().and_then(|d| d.document_dir().map(Path::to_path_buf)).unwrap_or_default();
-    let candidates: [(Format, PathBuf); 3] = [
+    let candidates: [(Format, PathBuf); 4] = [
         (Format::Openssh, home.join(".ssh").join("config")),
         (Format::Mobaxterm, config.join("MobaXterm").join("MobaXterm.ini")),
         (Format::Mobaxterm, docs.join("MobaXterm").join("MobaXterm.ini")),
+        (Format::Mremoteng, config.join("mRemoteNG").join("confCons.xml")),
     ];
     candidates
         .into_iter()
@@ -204,6 +211,7 @@ pub(crate) mod tests {
         assert_eq!(d("MobaXterm.ini", "[Bookmarks]\nSubRep=\n"), Some(Format::Mobaxterm));
         assert_eq!(d("config", "Host db\n  HostName 192.0.2.15\n"), Some(Format::Openssh));
         assert_eq!(d("x.xtermium", "XTMX..."), Some(Format::Xtermium));
+        assert_eq!(d("confCons.xml", "<mrng:Connections xmlns:mrng=\"http://mremoteng.org\">"), Some(Format::Mremoteng));
         assert_eq!(d("notes.txt", "hello"), None);
         let utf16: Vec<u8> =
             [0xFF, 0xFE].into_iter().chain("[Bookmarks]".encode_utf16().flat_map(u16::to_le_bytes)).collect();

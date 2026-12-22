@@ -39,6 +39,8 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 rand = { version = "0.10", features = ["thread_rng"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] } # the self-signed certificate of automation over the network
 regex = "1"
+# mRemoteNG connection files (formats/mremoteng.rs); already in the build.
+roxmltree = "0.21"
 # Checks a passkey's signature (lock.rs); already in the build through rustls and russh.
 ring = "0.17"
 # HTTPS for icons fetched by URL (and, later, sync). Rustls with ring, which russh already uses.
