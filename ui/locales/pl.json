@@ -152,7 +152,6 @@
   "No shared logins yet.": "Nie ma jeszcze wspólnych danych logowania.",
   "New login": "Nowe dane logowania",
   "Host / port": "Host / port",
-  "all sessions": "wszystkie sesje",
   "Exported to {path}.": "Wyeksportowano do {path}.",
   "Export {what}": "Eksportuj: {what}",
   "{n} sessions in this folder and its subfolders.": "Sesje w tym folderze i jego podfolderach: {n}.",

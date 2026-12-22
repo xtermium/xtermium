@@ -152,7 +152,6 @@
   "No shared logins yet.": "Δεν υπάρχουν ακόμη κοινόχρηστα στοιχεία σύνδεσης.",
   "New login": "Νέα στοιχεία σύνδεσης",
   "Host / port": "Κεντρικός υπολογιστής / θύρα",
-  "all sessions": "όλες τις συνεδρίες",
   "Exported to {path}.": "Εξήχθη στο {path}.",
   "Export {what}": "Εξαγωγή: {what}",
   "{n} sessions in this folder and its subfolders.": "{n} συνεδρίες σε αυτόν τον φάκελο και τους υποφακέλους του.",

@@ -152,7 +152,6 @@
   "No shared logins yet.": "Aucun identifiant partagé pour l'instant.",
   "New login": "Nouvel identifiant",
   "Host / port": "Hôte / port",
-  "all sessions": "toutes les sessions",
   "Exported to {path}.": "Exporté vers {path}.",
   "Export {what}": "Exporter {what}",
   "{n} sessions in this folder and its subfolders.": "{n} sessions dans ce dossier et ses sous-dossiers.",

@@ -152,7 +152,6 @@
   "No shared logins yet.": "还没有共享登录凭据。",
   "New login": "新建登录凭据",
   "Host / port": "主机 / 端口",
-  "all sessions": "全部会话",
   "Exported to {path}.": "已导出到 {path}。",
   "Export {what}": "导出 {what}",
   "{n} sessions in this folder and its subfolders.": "此文件夹及其子文件夹中的 {n} 个会话。",
