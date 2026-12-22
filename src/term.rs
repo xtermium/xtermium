@@ -279,6 +279,18 @@ impl Look {
     }
 }
 
+/// A keystroke as this tab should get it. Ctrl+Backspace deletes a word: the VT engine sends ^H
+/// for it, which Windows' own console (a local tab there, `console`) reads as Ctrl+Backspace, but
+/// Unix shells read as a plain backspace; everywhere else it is ^W, as VS Code's terminal sends.
+/// ponytail: a WSL shell started locally on Windows still gets ^H; tell it apart if someone asks.
+/// None: as it is.
+fn for_tab(console: bool, ev: &Typed) -> Option<Typed> {
+    match ev {
+        Typed::Key(KeyCode::Backspace, m) if *m == KeyModifiers::CTRL && !console => Some(Typed::Key(KeyCode::Char('w'), *m)),
+        _ => None,
+    }
+}
+
 fn apply(term: &mut Terminal, ev: &Typed) {
     let _ = match ev {
         Typed::Key(k, m) => term.key_down(*k, *m),
@@ -1341,8 +1353,9 @@ impl Tab {
             return;
         }
         i.scroll = 0;
+        let console = cfg!(windows) && matches!(self.session.kind, Kind::Shell { .. } | Kind::Agent { .. });
         for e in evs {
-            apply(&mut i.term, e);
+            apply(&mut i.term, for_tab(console, e).as_ref().unwrap_or(e));
         }
         drop(i);
         self.notify.notify_one();
@@ -2802,6 +2815,40 @@ mod tests {
         });
         let out = String::from_utf8_lossy(&out).replace(['\r', '\n'], "");
         assert!(out.contains("xtermium-agent-test"), "{out}");
+    }
+
+    /// Ctrl+Backspace deletes a word: ^W for Unix shells, ^H (what Windows' console reads as
+    /// Ctrl+Backspace) only for a local tab on Windows. Other Backspaces are left alone.
+    #[test]
+    fn ctrl_backspace_deletes_a_word() {
+        let bytes = |ev: Typed| {
+            let (tx, mut rx) = unbounded_channel();
+            let mut term = Terminal::new(
+                TerminalSize::default(),
+                Arc::new(TermConfig(ColorPalette::default(), 1000)),
+                "xtermium",
+                "test",
+                Box::new(ChanWriter(Arc::new(Mutex::new(tx)))),
+            );
+            apply(&mut term, &ev);
+            let mut sent = vec![];
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while sent.is_empty() && std::time::Instant::now() < deadline {
+                match rx.try_recv() {
+                    Ok(Ctl::Input(b)) => sent.extend(b),
+                    _ => std::thread::sleep(std::time::Duration::from_millis(5)),
+                }
+            }
+            sent
+        };
+        let key = |console, m| {
+            let ev = Typed::Key(KeyCode::Backspace, m);
+            for_tab(console, &ev).unwrap_or(ev)
+        };
+        assert_eq!(bytes(key(false, KeyModifiers::CTRL)), b"\x17");
+        assert_eq!(bytes(key(true, KeyModifiers::CTRL)), b"\x08");
+        assert_eq!(bytes(key(false, KeyModifiers::NONE)), b"\x7f");
+        assert_eq!(bytes(key(false, KeyModifiers::ALT)), b"\x1b\x7f");
     }
 
     /// Replaying the same keystroke encodes it per terminal mode: why broadcast sends keys, not bytes.
