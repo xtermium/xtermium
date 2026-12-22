@@ -152,7 +152,6 @@
   "No shared logins yet.": "Aún no hay credenciales compartidas.",
   "New login": "Nueva credencial",
   "Host / port": "Host / puerto",
-  "all sessions": "todas las sesiones",
   "Exported to {path}.": "Exportado a {path}.",
   "Export {what}": "Exportar {what}",
   "{n} sessions in this folder and its subfolders.": "{n} sesiones en esta carpeta y sus subcarpetas.",

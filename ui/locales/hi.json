@@ -152,7 +152,6 @@
   "No shared logins yet.": "अभी कोई साझा लॉगिन नहीं है।",
   "New login": "नया लॉगिन",
   "Host / port": "होस्ट / पोर्ट",
-  "all sessions": "सभी सत्र",
   "Exported to {path}.": "{path} में निर्यात किया गया।",
   "Export {what}": "{what} निर्यात करें",
   "{n} sessions in this folder and its subfolders.": "इस फ़ोल्डर और उसके सबफ़ोल्डरों में {n} सत्र।",

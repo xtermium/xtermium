@@ -152,7 +152,6 @@
   "No shared logins yet.": "Inga delade inloggningar än.",
   "New login": "Ny inloggning",
   "Host / port": "Värd / port",
-  "all sessions": "alla sessioner",
   "Exported to {path}.": "Exporterad till {path}.",
   "Export {what}": "Exportera {what}",
   "{n} sessions in this folder and its subfolders.": "{n} sessioner i den här mappen och dess undermappar.",

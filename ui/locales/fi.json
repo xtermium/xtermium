@@ -573,7 +573,6 @@
   "Your sessions and settings are encrypted, but the key is missing from this computer's keychain and no recovery passphrase was set. They can't be opened.": "Istuntosi ja asetuksesi on salattu, mutta avain puuttuu tämän tietokoneen avainnipusta eikä palautustunnuslausetta asetettu. Niitä ei voi avata.",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "Istuntosi muuttuivat sekä tällä laitteella että pilvessä edellisen synkronoinnin jälkeen. Valitse säilytettävä kopio: toinen korvataan, mitään ei yhdistetä.",
   "a saved SSH session…": "tallennettu SSH-istunto…",
-  "all sessions": "kaikki istunnot",
   "all sessions (ignore per-session colours and fonts)": "kaikki istunnot (ohita istuntokohtaiset värit ja fontit)",
   "anyone": "kuka tahansa",
   "ask each time": "kysy joka kerta",

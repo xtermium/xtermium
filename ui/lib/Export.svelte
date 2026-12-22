@@ -17,7 +17,8 @@
 
   const count = $derived(folder ? app.store.session.filter((s) => inside(s.folder, folder)).length : app.store.session.length);
   const ok = $derived(format !== "xtermium" || (pass.length >= 8 && pass === again));
-  const what = $derived(folder ? folder.split("/").pop()! : _("all sessions"));
+  // A whole sentence for all sessions: languages that put the verb last would start the title lowercase.
+  const title = $derived(folder ? _("Export {what}", { what: folder.split("/").pop()! }) : _("Export all sessions"));
 
   async function save() {
     [busy, error] = [true, ""];
@@ -36,7 +37,7 @@
   }
 </script>
 
-<Modal title={_("Export {what}", { what })} width={610} {onclose}>
+<Modal {title} width={610} {onclose}>
   <p>
     {folder ? _("{n} sessions in this folder and its subfolders.", { n: count }) : _("{n} sessions, with folders, tags and tunnels.", { n: count })}
     {_("Passwords are never included.")}

@@ -573,7 +573,6 @@
   "Your sessions and settings are encrypted, but the key is missing from this computer's keychain and no recovery passphrase was set. They can't be opened.": "Øktene og innstillingene dine er kryptert, men nøkkelen mangler i nøkkelringen på denne datamaskinen, og ingen gjenopprettingspassfrase ble angitt. De kan ikke åpnes.",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "Øktene dine er endret både på denne enheten og i skyen siden de sist var synkronisert. Velg hvilken kopi som skal beholdes: den andre erstattes, ingenting slås sammen.",
   "a saved SSH session…": "en lagret SSH-økt …",
-  "all sessions": "alle økter",
   "all sessions (ignore per-session colours and fonts)": "alle økter (se bort fra farger og skrifter per økt)",
   "anyone": "hvem som helst",
   "ask each time": "spør hver gang",

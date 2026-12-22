@@ -152,7 +152,6 @@
   "No shared logins yet.": "لا توجد بيانات دخول مشتركة بعد.",
   "New login": "بيانات دخول جديدة",
   "Host / port": "المضيف / المنفذ",
-  "all sessions": "كل الجلسات",
   "Exported to {path}.": "صُدّر إلى {path}.",
   "Export {what}": "تصدير {what}",
   "{n} sessions in this folder and its subfolders.": "{n} جلسة في هذا المجلد ومجلداته الفرعية.",
