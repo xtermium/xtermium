@@ -900,7 +900,11 @@ const FILES: [&str; 11] = ["sessions", "settings", "known", "tabs", "sync", "log
 /// Every encrypted file there can be: `FILES`, and the workspaces' own backgrounds
 /// (`background-<workspace id>`, `Settings::background_of`).
 fn files() -> Vec<String> {
-    let own = std::fs::read_dir(dir()).into_iter().flatten().flatten().filter_map(|e| {
+    files_in(&dir())
+}
+
+fn files_in(dir: &Path) -> Vec<String> {
+    let own = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().strip_suffix(".xtm")?.to_string();
         let id = name.strip_prefix("background-")?;
         (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(name)
@@ -918,6 +922,8 @@ pub enum KeyState {
 }
 
 /// One keychain entry per data folder, so portable installs (`XTERMIUM_HOME`) keep their own key.
+/// It goes by the folder's path, as versions up to 0.11 look for it; a second one goes by the
+/// folder's own id (`folder_id`), so a folder that was moved, or is named another way, still opens.
 fn keychain() -> Option<keyring::Entry> {
     keychain_of(&dir())
 }
@@ -926,6 +932,66 @@ fn keychain_of(dir: &Path) -> Option<keyring::Entry> {
     use sha2::{Digest, Sha256};
     let id = vault::hex(&Sha256::digest(dir.to_string_lossy().as_bytes())[..8]);
     keyring::Entry::new("xtermium", &format!("data-key-{id}")).ok()
+}
+
+fn keychain_by_id(id: &str) -> Option<keyring::Entry> {
+    keyring::Entry::new("xtermium", &format!("data-key-id-{id}")).ok()
+}
+
+/// The data folder's own id, 32 hex digits. No secret: it only names the key in the keychain.
+const FOLDER_ID: &str = "folder.id";
+
+fn folder_id(dir: &Path) -> Option<String> {
+    let id = std::fs::read_to_string(dir.join(FOLDER_ID)).ok()?.trim().to_string();
+    (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
+}
+
+/// The folder's id, given to one that has none. None for a folder that isn't there yet or can't
+/// be written: its key then goes by its path alone.
+fn own_folder_id(dir: &Path) -> Option<String> {
+    if let Some(id) = folder_id(dir) {
+        return Some(id);
+    }
+    if !dir.is_dir() {
+        return None;
+    }
+    write_plain(&dir.join(FOLDER_ID), vault::hex(&vault::random::<16>()).as_bytes()).ok()?;
+    folder_id(dir)
+}
+
+fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
+    Key::try_from(vault::unhex(&entry?.get_password().ok()?).ok()?).ok()
+}
+
+/// Puts the key in the keychain, under the folder's path and its id; false when it can't be kept
+/// by the path. An entry that has it already isn't written again: a keychain may ask at each.
+fn keep_key(k: &Key) -> bool {
+    let keep = |entry: Option<keyring::Entry>, had: Option<Key>| had.as_ref() == Some(k) || entry.is_some_and(|e| e.set_password(&vault::hex(k)).is_ok());
+    if let Some(id) = own_folder_id(&dir()) {
+        keep(keychain_by_id(&id), kept(keychain_by_id(&id)));
+    }
+    keep(keychain(), kept(keychain()))
+}
+
+/// Whether `k` opens any of the encrypted files in `dir`; None when there are none, or not one
+/// of them can be read just now.
+fn opens(dir: &Path, k: &Key) -> Option<bool> {
+    let mut read = false;
+    for f in files_in(dir) {
+        let Ok(sealed) = std::fs::read(dir.join(format!("{f}.xtm"))) else { continue };
+        if vault::open(k, &f, &sealed).is_ok() {
+            return Some(true);
+        }
+        read = true;
+    }
+    read.then_some(false)
+}
+
+/// The folder's key among those the keychain has: the one by its path, else the one by its id.
+/// One that opens nothing there is another folder's (this one was moved to where that one was,
+/// or is a copy whose key changed since), and saving under it would lose what is there.
+fn choose(by_path: Option<Key>, by_id: impl FnOnce() -> Option<Key>, opens: impl Fn(&Key) -> Option<bool>) -> Option<Key> {
+    by_path.filter(|k| opens(k) != Some(false)).or_else(|| by_id().filter(|k| opens(k) != Some(false)))
 }
 
 fn path(name: &str) -> PathBuf {
@@ -943,10 +1009,11 @@ pub fn key() -> Result<Key> {
 /// Loads the key from the keychain, or makes one on first run. Returns a note for the user when
 /// the keychain can't hold it.
 pub fn init_key() -> (KeyState, String) {
-    if let Some(k) = keychain().and_then(|e| e.get_password().ok()).and_then(|h| vault::unhex(&h).ok())
-        && let Ok(k) = Key::try_from(k)
-    {
+    let dir = dir();
+    let by_id = || folder_id(&dir).and_then(|id| kept(keychain_by_id(&id)));
+    if let Some(k) = choose(kept(keychain()), by_id, |k| opens(&dir, k)) {
         set_key(k);
+        keep_key(&k);
         return (KeyState::Ready, String::new());
     }
     if files().iter().any(|f| path(f).exists()) {
@@ -954,13 +1021,13 @@ pub fn init_key() -> (KeyState, String) {
     }
     let k = vault::random::<32>();
     set_key(k);
-    match keychain().map(|e| e.set_password(&vault::hex(&k))) {
-        Some(Ok(())) => (KeyState::Ready, String::new()),
-        _ => (
-            KeyState::Ready,
-            "The OS keychain isn't available. Set a recovery passphrase in Settings > Security: you'll need it to open your sessions next time.".into(),
-        ),
+    if keep_key(&k) {
+        return (KeyState::Ready, String::new());
     }
+    (
+        KeyState::Ready,
+        "The OS keychain isn't available. Set a recovery passphrase in Settings > Security: you'll need it to open your sessions next time.".into(),
+    )
 }
 
 pub fn has_recovery() -> bool {
@@ -972,9 +1039,7 @@ pub fn unlock(passphrase: &str) -> Result<()> {
     let r: vault::Recovery = toml::from_str(&std::fs::read_to_string(dir().join(RECOVERY))?)?;
     let k = vault::unwrap(passphrase, &r)?;
     set_key(k);
-    if let Some(e) = keychain() {
-        let _ = e.set_password(&vault::hex(&k));
-    }
+    keep_key(&k);
     Ok(())
 }
 
@@ -1014,9 +1079,7 @@ pub fn rekey(new: Key) -> Result<()> {
         write_plain(&path(&f), &vault::seal(&new, &f, &p))?;
     }
     crate::snapshot::rekey(&old, &new)?;
-    if let Some(e) = keychain() {
-        let _ = e.set_password(&vault::hex(&new));
-    }
+    keep_key(&new);
     Ok(())
 }
 
@@ -1043,9 +1106,7 @@ pub fn start_over() -> Result<()> {
     let _ = std::fs::remove_file(dir().join(RECOVERY));
     let k = vault::random::<32>();
     set_key(k);
-    if let Some(e) = keychain() {
-        let _ = e.set_password(&vault::hex(&k));
-    }
+    keep_key(&k);
     Ok(())
 }
 
@@ -1600,6 +1661,38 @@ pub fn forget(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A moved folder's key is found by the folder's id, and never one that opens nothing there.
+    #[test]
+    fn a_moved_folder_finds_its_key() {
+        let (own, other): (Key, Key) = ([1; 32], [2; 32]);
+        let fits = |k: &Key| Some(*k == own);
+        assert_eq!(choose(Some(own), || panic!("not asked for"), fits), Some(own), "where it always was");
+        assert_eq!(choose(None, || Some(own), fits), Some(own), "moved");
+        assert_eq!(choose(Some(other), || Some(own), fits), Some(own), "moved to where another folder was");
+        assert_eq!(choose(Some(own), || Some(other), fits), Some(own), "a copy, its twin's key changed");
+        assert_eq!(choose(None, || Some(other), fits), None, "the key changed under an older version, then it moved");
+        assert_eq!(choose(Some(own), || None, |_| None), Some(own), "files that can't be read say nothing");
+
+        let base = dir().join("moved-test");
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!((own_folder_id(&base), opens(&base, &own)), (None, None), "no folder yet, and none is made");
+        assert!(!base.exists());
+        write_plain(&base.join("known.xtm"), &vault::seal(&own, "known", b"x")).unwrap();
+        assert_eq!((opens(&base, &own), opens(&base, &other)), (Some(true), Some(false)));
+        // One damaged file doesn't make the key wrong.
+        write_plain(&base.join("sessions.xtm"), b"damaged").unwrap();
+        assert_eq!(opens(&base, &own), Some(true));
+        let id = own_folder_id(&base).unwrap();
+        let moved = base.with_file_name("moved-test-2");
+        let _ = std::fs::remove_dir_all(&moved);
+        std::fs::rename(&base, &moved).unwrap();
+        assert_eq!(own_folder_id(&moved), Some(id.clone()), "the id goes along");
+        std::fs::write(moved.join(FOLDER_ID), "../../x").unwrap();
+        assert_eq!(folder_id(&moved), None);
+        assert_ne!(own_folder_id(&moved), Some(id), "a damaged one is replaced");
+        let _ = std::fs::remove_dir_all(moved);
+    }
 
     /// A save stamps the sessions that are new or changed, and no other; an unstamped session
     /// is written as it was before stamps.

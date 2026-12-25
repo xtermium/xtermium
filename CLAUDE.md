@@ -118,7 +118,9 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
 ## Data and storage
 
 - Everything on disk is encrypted with a data key kept in the OS keychain (`src/vault.rs`,
-  `src/config.rs`: `<name>.xtm`, list in `FILES`; a recovery passphrase can restore the key).
+  `src/config.rs`: `<name>.xtm`, list in `FILES`; a recovery passphrase can restore the key). The keychain has it twice: by the
+  folder's path (as versions up to 0.11 look for it: keep writing it) and by the folder's own `folder.id`, so a
+  moved folder still opens; a key that opens none of the folder's files is never taken (`choose`).
 - **One data folder holds everything** (`config::dir`): `~/.xtermium`, or `XTERMIUM_HOME`.
   Never write to the OS temp or app-data folders: `logs/`, `custom.css`, `webview/` (the windows'
   browser data: the main window is built in `setup` with `create: false` in tauri.conf.json, and
