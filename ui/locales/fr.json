@@ -1659,5 +1659,9 @@
   "The owner kept control of the file.": "Le propriétaire a gardé la main sur le fichier.",
   "You have control: what you type goes to its owner, who saves it.": "Tu as la main : ce que tu tapes va à son propriétaire, qui l'enregistre.",
   "Shared with you to read.": "Partagé avec toi en lecture.",
-  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Cet ordinateur est maintenant connecté à un autre compte, ses ordinateurs associés ont donc été retirés. Associez-les de nouveau pour les utiliser avec ce compte."
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Cet ordinateur est maintenant connecté à un autre compte, ses ordinateurs associés ont donc été retirés. Associez-les de nouveau pour les utiliser avec ce compte.",
+  "Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.": "Son xtermium est fermé, verrouillé ou hors ligne, ou il n’accepte plus vos ordinateurs.",
+  "Can't be reached now": "Injoignable pour le moment",
+  "Forget {name}": "Oublier {name}",
+  "Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.": "Oublier {name} ? Cet ordinateur ne pourra plus ouvrir ses onglets, et une nouvelle association demandera un nouveau code de sa part."
 }

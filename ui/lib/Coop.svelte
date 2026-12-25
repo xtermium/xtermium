@@ -125,6 +125,15 @@
     toast(_("Paired with {name}.", { name: p.name }));
     look();
   }
+  /** The paired computer about to be forgotten: asked first, since pairing again takes someone sitting at it. */
+  let forgetting = $state<string | null>(null);
+  async function forget(c: CoopComputer) {
+    if (!(await act("reach_forget", { id: c.id }))) return;
+    forgetting = null;
+    // Shown at once: with the server away, asking for the list again changes nothing.
+    computers = computers.filter((x) => x.on || x.id !== c.id).map((x) => (x.id === c.id ? { ...x, paired: false } : x));
+    look();
+  }
   /** Before there is a ring it is drawn with you alone on it. */
   const alone = $derived.by((): CoopMember[] => {
     const a = app.sync.account;
@@ -214,11 +223,24 @@
         <span class="grow name" title={c.name}>{c.name}</span>
         <span class="weak">{OS_NAME[c.os] ?? c.os}</span>
         {#if c.paired}
-          <button disabled={busy} onclick={() => act("reach_open", { id: c.id })}>{_("Open its tabs")}</button>
+          {#if c.on}
+            <button disabled={busy} onclick={() => act("reach_open", { id: c.id })}>{_("Open its tabs")}</button>
+          {:else}
+            <span class="weak" title={_("Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.")}>{_("Can't be reached now")}</span>
+          {/if}
+          <button class="flat icon-only" disabled={busy} title={_("Forget")} aria-label={_("Forget {name}", { name: c.name })} onclick={() => ([error, pairing, forgetting] = ["", null, c.id])}><Icon name="trash" /></button>
         {:else}
-          <button disabled={busy} onclick={() => ((error = ""), (pairing = { id: c.id, name: c.name, code: "" }))}>{_("Pair…")}</button>
+          <button disabled={busy} onclick={() => ([error, forgetting, pairing] = ["", null, { id: c.id, name: c.name, code: "" }])}>{_("Pair…")}</button>
         {/if}
       </div>
+      {#if forgetting === c.id}
+        <p class="weak">{_("Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.", { name: c.name })}</p>
+        <div class="row">
+          <span class="grow"></span>
+          <button {@attach (el) => el.focus()} onclick={() => (forgetting = null)}>{_("Cancel")}</button>
+          <button class="danger" disabled={busy} onclick={() => forget(c)}>{_("Forget")}</button>
+        </div>
+      {/if}
       {#if pairing?.id === c.id}
         <!-- Once per computer: the code shows there, in its Settings, to whoever sits at it. -->
         <p class="weak">{_("On {name}, open Settings › Account and sync › Your computers › Pair a computer, and type the code it shows.", { name: c.name })}</p>
