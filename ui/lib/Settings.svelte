@@ -549,8 +549,11 @@
       .catch(() => {});
   /** The clock a pairing code counts down by, read with the status. */
   let reachNow = $state(Date.now());
+  // Worked out apart, so settings that come in anew (a sync, another window) with this still on don't
+  // run the effect again: its cleanup would take away the code someone is typing on the other computer.
+  const reaching = $derived(page === "sync" && !!app.settings?.reach);
   $effect(() => {
-    if (page !== "sync" || !app.settings?.reach) return void (reach = null);
+    if (!reaching) return void (reach = null);
     reachLook();
     const again = setInterval(() => ((reachNow = Date.now()), reachLook()), 1000);
     // A code is for whoever is looking at it: leaving the page takes it away.

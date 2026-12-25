@@ -102,6 +102,8 @@ const REFUSED: u32 = 3;
 const LEFT: u32 = 4;
 /// A computer that isn't paired with the one it dialed, or gave a wrong pairing code.
 const UNPAIRED: u32 = 5;
+/// The computer reached couldn't ask the sync server about the one dialing, or was told no.
+const UNSURE: u32 = 6;
 
 // ---- the wire: postcard messages behind a u32 length ----
 
@@ -519,8 +521,12 @@ fn relay_url(named: Option<String>) -> Res<RelayUrl> {
 /// Tells the server the key this ring will use, before it is bound: the relay lets an endpoint in
 /// only once the server knows it as a signed-in account's (`POST /v1/coop/node`, docs/sync.md).
 async fn register(handle: &AppHandle, key: &SecretKey) -> Res<()> {
+    tell_key(handle, key).await.map_err(|e| said(&e))
+}
+
+async fn tell_key(handle: &AppHandle, key: &SecretKey) -> anyhow::Result<()> {
     let body = serde_json::json!({ "id": key.public().to_string() });
-    call(handle, reqwest::Method::POST, "/v1/coop/node", Some(body)).await.map(|_| ()).map_err(|e| said(&e))
+    call(handle, reqwest::Method::POST, "/v1/coop/node", Some(body)).await.map(|_| ())
 }
 
 /// An endpoint with `key`, a key of its own for this ring, no discovery of any kind, and `mode`
@@ -906,6 +912,11 @@ fn said(e: &anyhow::Error) -> String {
 
 fn later(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<sync::Trouble>(), Some(sync::Trouble::Later { .. } | sync::Trouble::Busy { .. }))
+}
+
+/// The server has this computer's key down as another account's.
+fn taken(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<sync::Trouble>(), Some(sync::Trouble::Taken { .. }))
 }
 
 fn parse<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Res<T> {
@@ -2820,6 +2831,7 @@ const REACH_BEAT: Duration = Duration::from_secs(60);
 const REACH_REFUSED: &str =
     "That computer didn't let this one in. Both need the same account and its synced data (Settings › Account and sync).";
 const NOT_PAIRED: &str = "This computer isn't paired with that one. Pair them first: the computer to reach shows a code in Settings › Account and sync.";
+const REACH_UNSURE: &str = "That computer couldn't confirm this one with the sync server. Try again in a moment.";
 const WRONG_CODE: &str = "That code isn't right, or it has run out. Ask for a new one on the computer to reach.";
 /// How long a pairing code works, and how many wrong ones it survives.
 const CODE_FOR: Duration = Duration::from_secs(10 * 60);
@@ -2846,6 +2858,10 @@ struct Own {
     /// The endpoint's secret key, hex.
     #[serde(default)]
     key: String,
+    /// Computers whose pairing was removed here while the server hasn't heard yet: told again
+    /// every minute (`reach_look`), or the account page would go on listing them.
+    #[serde(default)]
+    removed: Vec<String>,
     /// Computers that may open this one's tabs: paired here, by a code this one showed.
     #[serde(default)]
     guest: Vec<Paired>,
@@ -2889,9 +2905,37 @@ impl Own {
             })
         })
     }
+
+    /// This computer's endpoint key, known to the server as the signed-in account's. Another
+    /// account used here before may still hold the old key there: the pairings were that
+    /// account's too, so this computer starts afresh, with a new key and nobody paired.
+    async fn known_key(handle: &AppHandle) -> Res<SecretKey> {
+        let key = Own::key()?;
+        match tell_key(handle, &key).await {
+            Ok(()) => Ok(key),
+            Err(e) if taken(&e) => {
+                Own::edit(|own| *own = Own::default())?;
+                let key = Own::key()?;
+                register(handle, &key).await?;
+                Ok(key)
+            }
+            Err(e) => Err(said(&e)),
+        }
+    }
+
+    /// Drops the pairings that were here `before` the server was asked and aren't among those it
+    /// `listed`; one made while it answered stays. The endpoint ids dropped come back.
+    fn settle(&mut self, before: &[String], listed: &[String]) -> Vec<String> {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.guest)
+            .into_iter()
+            .partition(|p| before.contains(&p.id) && !listed.contains(&p.id));
+        self.guest = kept;
+        gone.into_iter().map(|p| p.id).collect()
+    }
 }
 
 /// A pairing code being shown: the code, until when it works, and the wrong tries it has left.
+#[derive(Clone)]
 struct Code {
     code: String,
     until: std::time::Instant,
@@ -3015,12 +3059,18 @@ async fn reach_look(handle: &AppHandle) {
             {
                 ring.finish(None, "");
                 let mut st = STANDING.lock().unwrap();
-                (st.error, st.retry, st.code) = (said(&e), Some(now + PRO_EVERY), None);
+                // Another account signed in here: a new key puts that right at once (`Own::known_key`).
+                (st.error, st.retry, st.code) = (said(&e), (!taken(&e)).then_some(now + PRO_EVERY), None);
                 return;
             }
             // A pairing removed on the account page is gone here too, and whoever it let in is out.
+            let own = Own::load();
+            let before: Vec<String> = own.guest.into_iter().map(|p| p.id).collect();
             if let Ok(listed) = pairs_of(handle, &ring.id).await {
-                ring.keep_paired(&listed);
+                ring.keep_paired(&before, &listed);
+            }
+            for id in own.removed {
+                tell_removed(handle, &ring.id, &id).await;
             }
         }
         None if wanted => {
@@ -3072,8 +3122,7 @@ async fn reach_stand(handle: &AppHandle) -> Result<(), (String, bool)> {
         return Ok(());
     }
     reach_key().map_err(|e| (e, true))?;
-    let key = Own::key().map_err(|e| (e, true))?;
-    register(handle, &key).await.map_err(|e| (e, true))?;
+    let key = Own::known_key(handle).await.map_err(|e| (e, true))?;
     let ep = bind(key, relay().map_err(|e| (e, false))?, Some(REACH_ALPN)).await.map_err(|e| (e, true))?;
     if let Err(e) = reach_tell(handle, &ep).await {
         ep.close().await;
@@ -3137,9 +3186,13 @@ impl Ring {
         if !id_ok(&guest) {
             return Err("That address isn't one the server could know.".into());
         }
+        let unsure = |e: anyhow::Error| {
+            conn.close(UNSURE.into(), b"unsure");
+            said(&e)
+        };
         let known = call(&self.handle, reqwest::Method::GET, &format!("/v1/coop/node/{guest}"), None)
             .await
-            .map_err(|e| said(&e))?;
+            .map_err(unsure)?;
         if known["mine"].as_bool() != Some(true) {
             return Err("That computer isn't signed in to this account.".into());
         }
@@ -3151,26 +3204,31 @@ impl Ring {
         let paired = Own::load().guest.iter().any(|p| p.id == guest);
         if paired {
             // No answer from the server is a no: a pairing the account page removed must not get in.
-            let listed = pairs_of(&self.handle, &host).await.map_err(|e| said(&e))?;
+            let listed = pairs_of(&self.handle, &host).await.map_err(unsure)?;
             if !listed.contains(&guest) {
                 Own::edit(|own| own.guest.retain(|p| p.id != guest))?;
                 return Err(unpaired());
             }
         } else {
-            let ok = {
+            let shown = {
                 let mut st = STANDING.lock().unwrap();
-                Own::load().guest.len() < MAX_PAIRED && take_code(&mut st.code, &code, std::time::Instant::now())
+                let shown = st.code.clone();
+                let ok = Own::load().guest.len() < MAX_PAIRED && take_code(&mut st.code, &code, std::time::Instant::now());
+                ok.then_some(shown).flatten()
             };
-            if !ok {
-                return Err(unpaired());
-            }
+            let Some(shown) = shown else { return Err(unpaired()) };
+            Own::edit(|own| own.removed.retain(|id| *id != guest))?;
             // The server's copy first (the account page shows it and removes from it): a pairing
             // it won't keep is no pairing.
             let body = serde_json::json!({
                 "host": host, "host_name": this_computer(), "host_os": this_os(),
                 "guest": guest, "guest_name": name, "guest_os": os,
             });
-            call(&self.handle, reqwest::Method::POST, "/v1/coop/pairs", Some(body)).await.map_err(|e| said(&e))?;
+            if let Err(e) = call(&self.handle, reqwest::Method::POST, "/v1/coop/pairs", Some(body)).await {
+                // Nothing was paired, so the code wasn't used: it works again, for the time it had.
+                STANDING.lock().unwrap().code.get_or_insert(shown);
+                return Err(unsure(e));
+            }
             Own::edit(|own| own.guest.push(Paired { id: guest.clone(), name: name.clone(), os: os.clone(), at: now_secs() }))?;
         }
         write_msg(&mut send, &Msg::Hello(self.hello())).await?;
@@ -3189,15 +3247,16 @@ impl Ring {
         Ok(Some((send, recv, Person { id: reach_id(&guest), name, image: None }, hello.wire)))
     }
 
-    /// Keeps only the computers the server still lists as paired (`listed`, their endpoint ids):
-    /// one removed on the account page is forgotten here, and cut off if it is connected.
-    fn keep_paired(&self, listed: &[String]) {
-        let gone: Vec<String> = Own::load().guest.into_iter().map(|p| p.id).filter(|id| !listed.contains(id)).collect();
-        if gone.is_empty() {
+    /// Of the computers paired `before` the server was asked, keeps those it still lists
+    /// (`listed`, their endpoint ids): one removed on the account page is forgotten here, and cut
+    /// off if it is connected.
+    fn keep_paired(&self, before: &[String], listed: &[String]) {
+        if before.iter().all(|id| listed.contains(id)) {
             return;
         }
-        let _ = Own::edit(|own| own.guest.retain(|p| listed.contains(&p.id)));
-        self.cut(&gone);
+        if let Ok(gone) = Own::edit(|own| own.settle(before, listed)) {
+            self.cut(&gone);
+        }
     }
 
     /// Closes the connections of the computers with these endpoint ids.
@@ -3267,8 +3326,9 @@ pub struct Computer {
 async fn computers(handle: &AppHandle) -> Res<Vec<ApiDevice>> {
     let v = call(handle, reqwest::Method::GET, "/v1/coop/devices", None).await.map_err(|e| said(&e))?;
     let all: Vec<ApiDevice> = parse(v["devices"].clone())?;
-    let here = current().filter(|r| r.reach && r.owner).map(|r| r.id.clone());
-    Ok(all.into_iter().filter(|d| id_ok(&d.id) && Some(&d.id) != here.as_ref()).collect())
+    // By its key, standing by or not: the server lists this one for three minutes after a crash.
+    let here = Own::key()?.public().to_string();
+    Ok(all.into_iter().filter(|d| id_ok(&d.id) && d.id != here).collect())
 }
 
 /// Your other computers that can be reached now.
@@ -3317,6 +3377,7 @@ async fn reach_dial(
         return Err(match close_code(&conn).await {
             Some(UNPAIRED) if code.is_empty() => NOT_PAIRED.into(),
             Some(UNPAIRED) => WRONG_CODE.into(),
+            Some(UNSURE) => REACH_UNSURE.into(),
             _ => REACH_REFUSED.into(),
         });
     };
@@ -3346,8 +3407,7 @@ async fn reach_connect(
         .find(|d| d.id == id)
         .ok_or("That computer can't be reached right now.")?;
     make_room()?;
-    let key = Own::key()?;
-    register(handle, &key).await?;
+    let key = Own::known_key(handle).await?;
     let ep = bind(key, relay()?, None).await?;
     match reach_dial(&ep, &d, &secret, code).await {
         Ok((conn, send, recv, wire)) => Ok((ep, d, conn, send, recv, wire)),
@@ -3445,6 +3505,14 @@ pub fn reach_pair_stop() {
     STANDING.lock().unwrap().code = None;
 }
 
+/// Tells the server that the pairing of `host` (this computer) with `id` is over; once it has
+/// heard, it is told no more.
+async fn tell_removed(handle: &AppHandle, host: &str, id: &str) {
+    if call(handle, reqwest::Method::DELETE, &format!("/v1/coop/pairs/{host}/{id}"), None).await.is_ok() {
+        let _ = Own::edit(|own| own.removed.retain(|r| r != id));
+    }
+}
+
 /// Ends the pairing with computer `id`, here and on the server: it can't open this computer's
 /// tabs any more, and is cut off if it has them open. Pairing again takes a new code.
 #[tauri::command]
@@ -3452,14 +3520,19 @@ pub async fn reach_unpair(handle: AppHandle, id: String) -> Res<()> {
     if !id_ok(&id) {
         return Err("That computer isn't paired with this one.".into());
     }
-    Own::edit(|own| own.guest.retain(|p| p.id != id))?;
+    Own::edit(|own| {
+        own.guest.retain(|p| p.id != id);
+        if !own.removed.contains(&id) {
+            own.removed.push(id.clone());
+        }
+    })?;
     if let Some(ring) = current().filter(|r| r.reach && r.owner) {
         ring.cut(std::slice::from_ref(&id));
     }
     // This computer's own list is what lets one in, so it is unpaired whatever the server says;
-    // the account page's copy follows when the server hears.
+    // the account page's copy follows when the server hears (`Own::removed`).
     let host = Own::key()?.public().to_string();
-    let _ = call(&handle, reqwest::Method::DELETE, &format!("/v1/coop/pairs/{host}/{id}"), None).await;
+    tell_removed(&handle, &host, &id).await;
     Ok(())
 }
 
@@ -3936,6 +4009,21 @@ mod tests {
         let mut open = fresh();
         assert!(!take_code(&mut open, "A7K2M9QX", now + CODE_FOR), "ten minutes on it has run out");
         assert!(!take_code(&mut None, "A7K2M9QX", now), "no code is being shown");
+    }
+
+    /// The server's list only takes pairings away, and never one made while it was answering.
+    #[test]
+    fn a_pairing_made_while_the_server_answers_stays() {
+        let pair = |id: &str| Paired { id: id.into(), name: id.into(), os: "linux".into(), at: 1 };
+        let mut own = Own { guest: vec![pair("kept"), pair("removed"), pair("new")], ..Default::default() };
+        let gone = own.settle(&["kept".into(), "removed".into()], &["kept".into(), "unknown".into()]);
+        assert_eq!(gone, ["removed"]);
+        assert_eq!(own.guest, [pair("kept"), pair("new")]);
+        // The file holds it all, and one from before `removed` still reads.
+        own.removed.push("removed".into());
+        let back: Own = toml::from_str(&toml::to_string(&own).unwrap()).unwrap();
+        assert_eq!((back.guest.len(), back.removed.len()), (2, 1));
+        assert!(toml::from_str::<Own>("key = \"ab\"").unwrap().removed.is_empty());
     }
 
     /// Two endpoints on this computer (no relay) open as two computers of one account do. With the
