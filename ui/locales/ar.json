@@ -1659,5 +1659,9 @@
   "The owner kept control of the file.": "احتفظ المالك بالتحكم في الملف.",
   "You have control: what you type goes to its owner, who saves it.": "لديك التحكم: ما تكتبه يذهب إلى مالكه، وهو من يحفظه.",
   "Shared with you to read.": "مشارك معك للقراءة.",
-  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "سُجّل الدخول إلى حساب آخر على هذا الكمبيوتر، لذلك أُزيلت أجهزة الكمبيوتر المقترنة به. أقرنها من جديد لاستخدامها مع هذا الحساب."
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "سُجّل الدخول إلى حساب آخر على هذا الكمبيوتر، لذلك أُزيلت أجهزة الكمبيوتر المقترنة به. أقرنها من جديد لاستخدامها مع هذا الحساب.",
+  "Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.": "xtermium عليه مغلق أو مقفل أو غير متصل، أو لم يعد يسمح لأجهزتك بالوصول إليه.",
+  "Can't be reached now": "لا يمكن الوصول إليه الآن",
+  "Forget {name}": "نسيان {name}",
+  "Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.": "نسيان {name}؟ لن يتمكن هذا الكمبيوتر من فتح علامات تبويبه بعد الآن، ويتطلب الاقتران من جديد رمزًا جديدًا منه."
 }

@@ -731,8 +731,9 @@ export type Update = { version: string; newer: boolean; page: string; download: 
  *  a picture URL or null. */
 export type CoopMember = { id: string; name: string; image: string | null; state: string; owner?: boolean; you?: boolean; online?: boolean; /** Let in to watch only. */ view_only?: boolean };
 /** A computer of yours that can be reached now (src/coop.rs `reach_devices`): `os` is "windows", "macos" or "linux";
- *  `paired`: this computer was paired with it, so its tabs open without a code. */
-export type CoopComputer = { id: string; name: string; os: string; paired: boolean };
+ *  `paired`: this computer was paired with it, so its tabs open without a code;
+ *  `on`: false for a paired one that can't be reached, listed so it can be forgotten. */
+export type CoopComputer = { id: string; name: string; os: string; paired: boolean; on: boolean };
 /** Whether this computer can be reached (src/coop.rs `reach_status`): standing by, the computers that have its
  *  tabs open, why not, the computers paired with it (`at`: when, unix seconds) and the pairing code it shows. */
 export type ReachStatus = { standing: boolean; guests: string[]; error: string; paired: { id: string; name: string; os: string; at: number }[]; code: { code: string; until: number } | null };

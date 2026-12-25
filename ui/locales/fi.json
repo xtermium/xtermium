@@ -1659,5 +1659,9 @@
   "The owner kept control of the file.": "Omistaja piti tiedoston hallinnan.",
   "You have control: what you type goes to its owner, who saves it.": "Sinulla on hallinta: kirjoittamasi menee omistajalle, joka tallentaa sen.",
   "Shared with you to read.": "Jaettu sinulle luettavaksi.",
-  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Tämä tietokone on nyt kirjautunut toiselle tilille, joten sen paritetut tietokoneet poistettiin. Parita ne uudelleen, jotta voit käyttää niitä tällä tilillä."
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Tämä tietokone on nyt kirjautunut toiselle tilille, joten sen paritetut tietokoneet poistettiin. Parita ne uudelleen, jotta voit käyttää niitä tällä tilillä.",
+  "Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.": "Sen xtermium on suljettu, lukittu tai offline-tilassa, tai se ei enää salli tietokoneidesi yhteyksiä.",
+  "Can't be reached now": "Ei tavoitettavissa nyt",
+  "Forget {name}": "Unohda {name}",
+  "Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.": "Unohdetaanko {name}? Tämä tietokone ei voi enää avata sen välilehtiä, ja uusi paritus vaatii siltä uuden koodin."
 }

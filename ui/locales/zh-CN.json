@@ -1659,5 +1659,9 @@
   "The owner kept control of the file.": "所有者保留了文件的控制权。",
   "You have control: what you type goes to its owner, who saves it.": "你拥有控制权:你输入的内容会发给所有者,由其保存。",
   "Shared with you to read.": "已与你共享,供阅读。",
-  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "这台计算机现已登录另一个账户，因此已移除与它配对的计算机。请重新配对，以便在此账户下使用。"
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "这台计算机现已登录另一个账户，因此已移除与它配对的计算机。请重新配对，以便在此账户下使用。",
+  "Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.": "那台计算机上的 xtermium 已关闭、已锁定或离线，或者不再允许你的计算机访问。",
+  "Can't be reached now": "现在无法访问",
+  "Forget {name}": "忘记 {name}",
+  "Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.": "忘记 {name}？这台计算机将无法再打开它的标签页，重新配对需要它提供新的配对码。"
 }

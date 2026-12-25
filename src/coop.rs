@@ -2862,6 +2862,10 @@ struct Own {
     /// every minute (`reach_look`), or the account page would go on listing them.
     #[serde(default)]
     removed: Vec<String>,
+    /// The other way round: computers this one forgot (`reach_forget`) while the server hasn't
+    /// heard yet. Told again whenever the dialog lists your computers.
+    #[serde(default)]
+    forgotten: Vec<String>,
     /// Another account's pairings were dropped here (`fresh`) and the person hasn't said OK to
     /// the notice yet: it is kept, since nobody may be at the computer when it happens.
     #[serde(default)]
@@ -3212,15 +3216,16 @@ impl Ring {
             conn.close(UNPAIRED.into(), b"unpaired");
             "That computer isn't paired with this one.".to_string()
         };
-        let paired = Own::load().guest.iter().any(|p| p.id == guest);
+        let mut paired = Own::load().guest.iter().any(|p| p.id == guest);
         if paired {
             // No answer from the server is a no: a pairing the account page removed must not get in.
             let listed = pairs_of(&self.handle, &host).await.map_err(unsure)?;
             if !listed.contains(&guest) {
                 Own::edit(|own| own.guest.retain(|p| p.id != guest))?;
-                return Err(unpaired());
+                paired = false; // the code it may have brought pairs it anew
             }
-        } else {
+        }
+        if !paired {
             let shown = {
                 let mut st = STANDING.lock().unwrap();
                 let shown = st.code.clone();
@@ -3331,6 +3336,8 @@ pub struct Computer {
     os: String,
     /// This computer was paired with it: its tabs open without a code.
     paired: bool,
+    /// It can be reached now. One that can't is listed only while paired, to be forgotten.
+    on: bool,
 }
 
 /// The account's computers standing by (`GET /v1/coop/devices`; needs Pro), without this one.
@@ -3342,15 +3349,26 @@ async fn computers(handle: &AppHandle) -> Res<Vec<ApiDevice>> {
     Ok(all.into_iter().filter(|d| id_ok(&d.id) && d.id != here).collect())
 }
 
-/// Your other computers that can be reached now.
+/// Your other computers that can be reached now, then the paired ones that can't.
 #[tauri::command]
 pub async fn reach_devices(handle: AppHandle) -> Res<Vec<Computer>> {
     let list = computers(&handle).await?;
-    let paired = Own::load().host;
-    Ok(list
-        .into_iter()
-        .map(|d| Computer { paired: paired.iter().any(|p| p.id == d.id), id: d.id, name: line(&d.name), os: line(&d.os) })
-        .collect())
+    let own = Own::load();
+    if !own.forgotten.is_empty() {
+        let guest = Own::key()?.public().to_string();
+        for host in &own.forgotten {
+            tell_forgotten(&handle, host, &guest).await;
+        }
+    }
+    Ok(listed(list, own.host))
+}
+
+fn listed(on: Vec<ApiDevice>, paired: Vec<Paired>) -> Vec<Computer> {
+    let off: Vec<Paired> = paired.iter().filter(|p| !on.iter().any(|d| d.id == p.id)).cloned().collect();
+    on.into_iter()
+        .map(|d| Computer { paired: paired.iter().any(|p| p.id == d.id), id: d.id, name: line(&d.name), os: line(&d.os), on: true })
+        .chain(off.into_iter().map(|p| Computer { id: p.id, name: p.name, os: p.os, paired: true, on: false }))
+        .collect()
 }
 
 /// Dials computer `d` (three tries) and opens the connection as `admit_own` expects: our Hello,
@@ -3436,6 +3454,13 @@ async fn reach_connect(
 pub async fn reach_pair(handle: AppHandle, id: String, code: String) -> Res<()> {
     let code = clean_passcode(&code)?;
     let _one = BUSY.lock().await;
+    // The server must have heard that an earlier pairing is over before this one is made, not after.
+    if Own::load().forgotten.contains(&id) {
+        tell_forgotten(&handle, &id, &Own::key()?.public().to_string()).await;
+        if Own::load().forgotten.contains(&id) {
+            return Err("The sync server can't be reached right now. Try again in a moment.".into());
+        }
+    }
     let (ep, d, conn, ..) = reach_connect(&handle, &id, &code).await?;
     conn.close(LEFT.into(), b"paired");
     ep.close().await;
@@ -3522,6 +3547,30 @@ async fn tell_removed(handle: &AppHandle, host: &str, id: &str) {
     if call(handle, reqwest::Method::DELETE, &format!("/v1/coop/pairs/{host}/{id}"), None).await.is_ok() {
         let _ = Own::edit(|own| own.removed.retain(|r| r != id));
     }
+}
+
+/// The same from the other end: `guest` (this computer) forgot computer `host`.
+async fn tell_forgotten(handle: &AppHandle, host: &str, guest: &str) {
+    if call(handle, reqwest::Method::DELETE, &format!("/v1/coop/pairs/{host}/{guest}"), None).await.is_ok() {
+        let _ = Own::edit(|own| own.forgotten.retain(|h| h != host));
+    }
+}
+
+/// Forgets computer `id`, whose tabs this one could open: gone here at once, and from that
+/// computer's own list once it sees the server's (within a minute). Pairing again takes a new code.
+#[tauri::command]
+pub async fn reach_forget(handle: AppHandle, id: String) -> Res<()> {
+    if !id_ok(&id) {
+        return Err(NOT_PAIRED.into());
+    }
+    Own::edit(|own| {
+        own.host.retain(|p| p.id != id);
+        if !own.forgotten.contains(&id) {
+            own.forgotten.push(id.clone());
+        }
+    })?;
+    tell_forgotten(&handle, &id, &Own::key()?.public().to_string()).await;
+    Ok(())
 }
 
 /// Ends the pairing with computer `id`, here and on the server: it can't open this computer's
@@ -4061,6 +4110,17 @@ mod tests {
         assert!(own.host.is_empty() && own.reset);
         own.fresh();
         assert!(own.reset, "still unread");
+    }
+
+    /// A paired computer that is off stays on the list, once, so it can be forgotten.
+    #[test]
+    fn paired_computers_that_are_off_are_listed() {
+        let node = || Node { id: "n".into(), relay: None, addrs: vec![] };
+        let on = |id: &str| ApiDevice { id: id.into(), name: id.into(), os: "linux".into(), node: node() };
+        let pair = |id: &str| Paired { id: id.into(), name: id.into(), os: "linux".into(), at: 1 };
+        let list = listed(vec![on("a"), on("b")], vec![pair("b"), pair("c")]);
+        let said: Vec<_> = list.iter().map(|c| (c.id.as_str(), c.paired, c.on)).collect();
+        assert_eq!(said, [("a", false, true), ("b", true, true), ("c", true, false)]);
     }
 
     /// Two endpoints on this computer (no relay) open as two computers of one account do. With the

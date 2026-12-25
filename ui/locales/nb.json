@@ -1659,5 +1659,9 @@
   "The owner kept control of the file.": "Eieren beholdt kontrollen over filen.",
   "You have control: what you type goes to its owner, who saves it.": "Du har kontrollen: det du skriver går til eieren, som lagrer det.",
   "Shared with you to read.": "Delt med deg for lesing.",
-  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Denne datamaskinen er nå logget på en annen konto, så de parede datamaskinene ble fjernet. Par dem på nytt for å bruke dem med denne kontoen."
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Denne datamaskinen er nå logget på en annen konto, så de parede datamaskinene ble fjernet. Par dem på nytt for å bruke dem med denne kontoen.",
+  "Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.": "xtermium der er lukket, låst eller frakoblet, eller den slipper ikke lenger inn datamaskinene dine.",
+  "Can't be reached now": "Kan ikke nås nå",
+  "Forget {name}": "Glem {name}",
+  "Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.": "Glemme {name}? Denne datamaskinen kan ikke lenger åpne fanene der, og ny paring krever en ny kode derfra."
 }

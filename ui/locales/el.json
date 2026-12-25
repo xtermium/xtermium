@@ -1659,5 +1659,9 @@
   "The owner kept control of the file.": "Ο κάτοχος κράτησε τον έλεγχο του αρχείου.",
   "You have control: what you type goes to its owner, who saves it.": "Έχεις τον έλεγχο: ό,τι πληκτρολογείς πηγαίνει στον ιδιοκτήτη του, που το αποθηκεύει.",
   "Shared with you to read.": "Μοιρασμένο μαζί σου για ανάγνωση.",
-  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Αυτός ο υπολογιστής είναι πλέον συνδεδεμένος σε άλλον λογαριασμό, γι’ αυτό αφαιρέθηκαν οι συζευγμένοι υπολογιστές του. Κάνε ξανά σύζευξη για να τους χρησιμοποιήσεις με αυτόν τον λογαριασμό."
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Αυτός ο υπολογιστής είναι πλέον συνδεδεμένος σε άλλον λογαριασμό, γι’ αυτό αφαιρέθηκαν οι συζευγμένοι υπολογιστές του. Κάνε ξανά σύζευξη για να τους χρησιμοποιήσεις με αυτόν τον λογαριασμό.",
+  "Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.": "Το xtermium του είναι κλειστό, κλειδωμένο ή εκτός σύνδεσης, ή δεν επιτρέπει πλέον πρόσβαση στους υπολογιστές σου.",
+  "Can't be reached now": "Μη προσβάσιμος τώρα",
+  "Forget {name}": "Λήθη του {name}",
+  "Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.": "Λήθη του {name}; Αυτός ο υπολογιστής δεν θα μπορεί πια να ανοίγει τις καρτέλες του, και η νέα σύζευξη χρειάζεται νέο κωδικό από εκεί."
 }

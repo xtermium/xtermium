@@ -1659,5 +1659,9 @@
   "The owner kept control of the file.": "Właściciel zachował kontrolę nad plikiem.",
   "You have control: what you type goes to its owner, who saves it.": "Masz kontrolę: to, co wpisujesz, trafia do właściciela, który to zapisuje.",
   "Shared with you to read.": "Udostępnione Tobie do odczytu.",
-  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Ten komputer jest teraz zalogowany na inne konto, więc usunięto sparowane z nim komputery. Sparuj je ponownie, aby używać ich z tym kontem."
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Ten komputer jest teraz zalogowany na inne konto, więc usunięto sparowane z nim komputery. Sparuj je ponownie, aby używać ich z tym kontem.",
+  "Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.": "Jego xtermium jest zamknięty, zablokowany lub offline albo nie wpuszcza już twoich komputerów.",
+  "Can't be reached now": "Teraz niedostępny",
+  "Forget {name}": "Zapomnij {name}",
+  "Forget {name}? This computer can't open its tabs any more, and pairing again takes a new code from it.": "Zapomnieć {name}? Ten komputer nie otworzy już jego kart, a ponowne sparowanie wymaga nowego kodu z tamtego komputera."
 }
