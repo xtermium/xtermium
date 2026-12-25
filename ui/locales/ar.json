@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "{name} يطلب التحكم في الملف المشترك.",
   "The owner kept control of the file.": "احتفظ المالك بالتحكم في الملف.",
   "You have control: what you type goes to its owner, who saves it.": "لديك التحكم: ما تكتبه يذهب إلى مالكه، وهو من يحفظه.",
-  "Shared with you to read.": "مشارك معك للقراءة."
+  "Shared with you to read.": "مشارك معك للقراءة.",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "سُجّل الدخول إلى حساب آخر على هذا الكمبيوتر، لذلك أُزيلت أجهزة الكمبيوتر المقترنة به. أقرنها من جديد لاستخدامها مع هذا الحساب."
 }

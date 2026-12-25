@@ -273,6 +273,16 @@
     root.setProperty("--gold-fill", c);
     root.setProperty("--gold-fill-ink", light ? "#111" : "#fff");
   }
+  /** Another account signed in on this computer, so its pairings were dropped (src/coop.rs `known_key`): said
+   *  until someone answers, and again at the next start or unlock if nobody did. */
+  async function pairingsDropped() {
+    if (!wins.leads || app.locked !== null || lock.locked || !(await invoke<boolean>("reach_was_reset").catch(() => false))) return;
+    const run = () => void invoke("reach_reset_seen").catch(failed);
+    toast(_("This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account."), { label: _("OK"), run }, true);
+  }
+  $effect(() => void (app.settings && app.locked === null && !lock.locked && untrack(pairingsDropped)));
+  listen("reach-reset", pairingsDropped);
+
   let saveTimer = 0;
   let loaded = false;
   /** The settings as last stored, by this window or another: they are to be shown, not stored again. */

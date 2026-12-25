@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "{name} ber om kontroll over den delte filen.",
   "The owner kept control of the file.": "Eieren beholdt kontrollen over filen.",
   "You have control: what you type goes to its owner, who saves it.": "Du har kontrollen: det du skriver går til eieren, som lagrer det.",
-  "Shared with you to read.": "Delt med deg for lesing."
+  "Shared with you to read.": "Delt med deg for lesing.",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Denne datamaskinen er nå logget på en annen konto, så de parede datamaskinene ble fjernet. Par dem på nytt for å bruke dem med denne kontoen."
 }

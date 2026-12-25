@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "Ο/Η {name} ζητά τον έλεγχο του κοινόχρηστου αρχείου.",
   "The owner kept control of the file.": "Ο κάτοχος κράτησε τον έλεγχο του αρχείου.",
   "You have control: what you type goes to its owner, who saves it.": "Έχεις τον έλεγχο: ό,τι πληκτρολογείς πηγαίνει στον ιδιοκτήτη του, που το αποθηκεύει.",
-  "Shared with you to read.": "Μοιρασμένο μαζί σου για ανάγνωση."
+  "Shared with you to read.": "Μοιρασμένο μαζί σου για ανάγνωση.",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Αυτός ο υπολογιστής είναι πλέον συνδεδεμένος σε άλλον λογαριασμό, γι’ αυτό αφαιρέθηκαν οι συζευγμένοι υπολογιστές του. Κάνε ξανά σύζευξη για να τους χρησιμοποιήσεις με αυτόν τον λογαριασμό."
 }

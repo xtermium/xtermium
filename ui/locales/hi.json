@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "{name} साझा फ़ाइल का कंट्रोल माँग रहा है।",
   "The owner kept control of the file.": "मालिक ने फ़ाइल का कंट्रोल अपने पास रखा।",
   "You have control: what you type goes to its owner, who saves it.": "कंट्रोल आपके पास है: आप जो टाइप करते हैं वह इसके मालिक को जाता है, जो उसे सहेजता है।",
-  "Shared with you to read.": "पढ़ने के लिए आपके साथ साझा।"
+  "Shared with you to read.": "पढ़ने के लिए आपके साथ साझा।",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "यह कंप्यूटर अब दूसरे खाते में साइन इन है, इसलिए इससे जोड़े गए कंप्यूटर हटा दिए गए। इस खाते के साथ इस्तेमाल करने के लिए उन्हें फिर से जोड़ें।"
 }
