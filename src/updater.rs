@@ -169,9 +169,18 @@ pub async fn update_install(handle: AppHandle) -> Res<()> {
     if crate::unsaved_in(&handle, None).is_some() {
         return Err("Save the files you have open in editor tabs first.".into());
     }
+    // They run the program that is being replaced.
+    let open = crate::profiles::others_open();
+    if !open.is_empty() {
+        return Err(format!("Close the other open profiles first: {}.", open.join(", ")));
+    }
     let Some((update, bytes)) = FOUND.lock().unwrap().take() else { return Err("Download it first.".into()) };
     crate::agent_log::flush();
-    update.install(&bytes).map_err(|e| e.to_string())?;
+    if let Err(e) = update.install(&bytes) {
+        // Kept, to try again.
+        *FOUND.lock().unwrap() = Some((update, bytes));
+        return Err(e.to_string());
+    }
     handle.restart();
 }
 

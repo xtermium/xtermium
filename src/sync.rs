@@ -544,13 +544,18 @@ impl State {
     }
 }
 
-/// This computer's name and OS, as shown to whoever resolves a conflict elsewhere.
+/// This computer's name and OS, as shown to whoever resolves a conflict, or reaches it, elsewhere: with
+/// the profile's name in any but Default, as two of them may be in one account.
 pub fn this_device() -> (String, String) {
     let name = ["COMPUTERNAME", "HOSTNAME"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|n| !n.is_empty()))
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|n| n.trim().to_string()))
         .unwrap_or_default();
+    let name = match crate::profiles::other_name() {
+        Some(p) if !name.is_empty() => format!("{name} ({p})"),
+        _ => name,
+    };
     let os = match std::env::consts::OS {
         "windows" => "Windows",
         "macos" => "macOS",

@@ -66,6 +66,13 @@ Still to see:
   Not on macOS (does its keychain ask for the second entry?) or Linux (GNOME Keyring, KWallet), nor
   on a network drive.
 
+- Profiles: seen on Windows, two and three open at once (sessions, terminals, the command line and MCP tokens
+  apart, making, renaming, deleting, a missing folder, 0.11.0 running Default beside a newer Work). Not seen: macOS and Linux
+  at all (does a second process start from the .app and the AppImage, does its window come forward), a
+  real update refused while another profile is open and then installed, start at sign-in opening the profile
+  set to open, two profiles of one account reaching each other's computers ("OFFICE-PC (Work)"), a
+  profile on a USB drive that is pulled out while it runs.
+
 ## macOS
 
 The macOS build is signed and notarized (since v0.10.0), but nobody has run these on a Mac yet.

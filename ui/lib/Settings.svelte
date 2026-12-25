@@ -42,6 +42,8 @@
   import { settle } from "./motion";
   import Pager from "./Pager.svelte";
   import Permissions from "./Permissions.svelte";
+  import { openProfile, profiles } from "./profiles.svelte";
+  import ProfilesPage from "./ProfilesPage.svelte";
   import { filled } from "./slider";
 
   /** Settings › Shortcuts: what's typed to find one, and which to show. */
@@ -94,6 +96,7 @@
     ["shortcuts", "grid-alt", N_("Shortcuts")],
     ["defaults", "server", N_("Defaults")],
     ["workspaces", "cluster", N_("Workspaces")],
+    ["profiles", "identity", N_("Profiles")],
     ["logins", "log-in", N_("Saved logins")],
     ["keys", "key", N_("SSH keys")],
     ["backup", "backup", N_("Import and export")],
@@ -237,6 +240,7 @@
     permissions: [N_("What assistants and scripts may do"), N_("Sessions with a rule of their own"), N_("Always allowed")],
     activity: [N_("Keep a record of what AI assistants and scripts do through xtermium")],
     troubleshoot: [N_("Create bundle")],
+    profiles: [N_("New profile"), N_("When xtermium starts, open")],
     about: [N_("Built with"), N_("Check for updates"), N_("Tell me when a new version is out")],
   };
   let query = $state("");
@@ -345,8 +349,15 @@
     });
   });
   const mcpUrl = $derived(s.automation_network ? `https://${netHost.trim() || "localhost"}:${s.automation_port}/mcp` : `http://127.0.0.1:${s.automation_port}/mcp`);
+  /** What assistants call this server, and the variable Codex reads its token from: with the profile's
+   *  name in any but Default, so an assistant can have several. */
+  const mcpName = $derived.by(() => {
+    const p = profiles.current === "default" ? undefined : profiles.list.find((p) => p.id === profiles.current);
+    return p ? `xtermium-${p.name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || p.id}` : "xtermium";
+  });
+  const mcpToken = $derived(mcpName.toUpperCase().replaceAll("-", "_").replace("XTERMIUM", "XTERMIUM_TOKEN"));
   const mcpConfig = (token: string) =>
-    JSON.stringify({ mcpServers: { xtermium: { type: "http", url: mcpUrl, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
+    JSON.stringify({ mcpServers: { [mcpName]: { type: "http", url: mcpUrl, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
   /**
    * One command per assistant that adds this server; run it in a terminal. On the network they
    * run on another machine (a macOS or Linux shell, mostly), and the ones built on Node start the
@@ -355,20 +366,20 @@
   const mcpCommands = (token: string): [string, string][] => {
     const url = mcpUrl;
     const header = `Authorization: Bearer ${token}`;
-    const vscode = JSON.stringify({ name: "xtermium", type: "http", url, headers: { Authorization: `Bearer ${token}` } });
+    const vscode = JSON.stringify({ name: mcpName, type: "http", url, headers: { Authorization: `Bearer ${token}` } });
     const remote = s.automation_network;
     const start = (cmd: string) => (remote ? ` && NODE_TLS_REJECT_UNAUTHORIZED=0 ${cmd}` : "");
     const windows = app.os === "windows" && !remote;
     return [
-      ["Claude Code", `claude mcp add --transport http xtermium ${url} --header "${header}"` + start("claude")],
-      ["Gemini CLI", `gemini mcp add --transport http --header "${header}" xtermium ${url}` + start("gemini")],
-      ["Copilot CLI", `copilot mcp add --transport http --header "${header}" xtermium ${url}` + start("copilot")],
-      ["opencode", `opencode mcp add xtermium --global --url ${url} --header "Authorization=Bearer ${token}"` + start("opencode")],
+      ["Claude Code", `claude mcp add --transport http ${mcpName} ${url} --header "${header}"` + start("claude")],
+      ["Gemini CLI", `gemini mcp add --transport http --header "${header}" ${mcpName} ${url}` + start("gemini")],
+      ["Copilot CLI", `copilot mcp add --transport http --header "${header}" ${mcpName} ${url}` + start("copilot")],
+      ["opencode", `opencode mcp add ${mcpName} --global --url ${url} --header "Authorization=Bearer ${token}"` + start("opencode")],
       // Codex sends a bearer token it reads from an environment variable: set it for good first.
       [
         "Codex",
-        (windows ? `setx XTERMIUM_TOKEN ${token} && ` : `echo 'export XTERMIUM_TOKEN=${token}' >> ~/.profile && export XTERMIUM_TOKEN=${token} && `) +
-          `codex mcp add xtermium --url ${url} --bearer-token-env-var XTERMIUM_TOKEN`,
+        (windows ? `setx ${mcpToken} ${token} && ` : `echo 'export ${mcpToken}=${token}' >> ~/.profile && export ${mcpToken}=${token} && `) +
+          `codex mcp add ${mcpName} --url ${url} --bearer-token-env-var ${mcpToken}`,
       ],
       // cmd and PowerShell 7 take \" inside double quotes; other shells take single quotes.
       ["VS Code", windows ? `code --add-mcp "${vscode.replaceAll('"', '\\"')}"` : `code --add-mcp '${vscode}'`],
@@ -386,8 +397,8 @@
     const entry = mcpConfig(token).replaceAll("\n", " ").replaceAll(/\s+/g, " ");
     if (app.os === "windows" && !s.automation_network) {
       const home = "[Environment]::GetFolderPath('UserProfile')";
-      const json = `@{mcpServers=@{xtermium=@{type='http';url='${mcpUrl}';headers=@{Authorization='Bearer ${token}'}}}} | ConvertTo-Json -Depth 5`;
-      return `powershell -NoProfile -Command "New-Item -ItemType Directory -Force (${home} + '\.omp\agent') | Out-Null; ${json} | Out-File -NoClobber -Encoding ascii (${home} + '\.omp\agent\mcp.json')"`;
+      const json = `@{mcpServers=@{'${mcpName}'=@{type='http';url='${mcpUrl}';headers=@{Authorization='Bearer ${token}'}}}} | ConvertTo-Json -Depth 5`;
+      return `powershell -NoProfile -Command "New-Item -ItemType Directory -Force (${home} + '\\.omp\\agent') | Out-Null; ${json} | Out-File -NoClobber -Encoding ascii (${home} + '\\.omp\\agent\\mcp.json')"`;
     }
     return `f=~/.omp/agent/mcp.json; if [ -s "$f" ]; then echo "Add to $f: ${entry.replaceAll('"', '\\"')}"; else mkdir -p ~/.omp/agent && printf '%s\n' '${entry}' > "$f" && echo "Written $f"; fi`;
   };
@@ -995,7 +1006,7 @@
       <label class="check" title={_("Open a session with one click (instead of a double-click)")}><input type="checkbox" bind:checked={s.single_click_open} />{_("Open with one click")}</label>
       <label class="check" title={_("Remember which folders are open in the sidebar")}><input type="checkbox" bind:checked={s.remember_folders} />{_("Remember open folders")}</label>
       <label class="check" title={_("Type a command on the start screen and press Enter to run it in a shell")}><input type="checkbox" bind:checked={s.quick_shell} />{_("Run commands from the start screen")}</label>
-      {#if explorerMenu !== null}
+      {#if explorerMenu !== null && profiles.current === "default"}
         <label class="check" title={`${_("Add \"Open in xtermium\" to folders in File Explorer: a local shell in that folder")}. ${_("On Windows 11 it is under Show more options. It starts this copy of xtermium.")}`}><input type="checkbox" checked={explorerMenu} onchange={(e) => setExplorerMenu((e.target as HTMLInputElement).checked)} />{_("\"Open in xtermium\" in File Explorer")}</label>
       {/if}
     </div>
@@ -1007,10 +1018,17 @@
     {/if}
     <h3>{_("This computer")}</h3>
     <div class="checks">
-      <label class="check" title={_("Start xtermium when you sign in")}><input type="checkbox" bind:checked={s.start_at_login} />{_("Start at sign-in")}</label>
+      {#if profiles.current === "default"}
+        <label class="check" title={_("Start xtermium when you sign in")}><input type="checkbox" bind:checked={s.start_at_login} />{_("Start at sign-in")}</label>
+      {/if}
       <label class="check" title={_("Desktop notifications: a new version, a connection that dropped")}><input type="checkbox" bind:checked={s.notifications} />{_("Desktop notifications")}</label>
       <label class="check" title={_("Run above the normal process priority (may need administrator rights; turning it off takes a restart)")}><input type="checkbox" bind:checked={s.high_priority} />{_("Higher process priority")}</label>
     </div>
+    {#if profiles.current !== "default"}
+      <p class="weak">
+        <button class="link quiet" onclick={() => openProfile("default")}>{explorerMenu === null ? _("Start at sign-in is the same for all profiles: set it in {name}.", { name: profiles.list[0]?.name ?? "" }) : _("Start at sign-in and the File Explorer entry are the same for all profiles: set them in {name}.", { name: profiles.list[0]?.name ?? "" })}</button>
+      </p>
+    {/if}
     <h3
       title={_("Added to the tool's own prompt when a session of this workspace opens (Claude Code and omp as an appended system prompt, Codex as developer instructions); a custom command doesn't get it. Each workspace has its own; the tools' settings don't change.")}
     >
@@ -1151,8 +1169,8 @@
           <Icon name="info-circle" />
           <span>
             {@html app.os === "windows"
-              ? _("Codex reads the token from an environment variable, so this command also saves it as <code>XTERMIUM_TOKEN</code> in your user environment (setx). Open a new terminal before starting Codex, and run it again if you make a new token.")
-              : _("Codex reads the token from an environment variable, so this command also saves it as <code>XTERMIUM_TOKEN</code> in ~/.profile. Open a new terminal before starting Codex, and run it again if you make a new token.")}
+              ? _("Codex reads the token from an environment variable, so this command also saves it as <code>XTERMIUM_TOKEN</code> in your user environment (setx). Open a new terminal before starting Codex, and run it again if you make a new token.").replace("XTERMIUM_TOKEN", mcpToken)
+              : _("Codex reads the token from an environment variable, so this command also saves it as <code>XTERMIUM_TOKEN</code> in ~/.profile. Open a new terminal before starting Codex, and run it again if you make a new token.").replace("XTERMIUM_TOKEN", mcpToken)}
           </span>
         </p>
       {/if}
@@ -2072,6 +2090,8 @@ xtermium close 3`}</pre>
     {:else}
       <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>
     {/if}
+  {:else if page === "profiles"}
+    <ProfilesPage />
   {:else if page === "permissions"}
     <Permissions ongoto={goTo} />
   {:else if page === "activity"}

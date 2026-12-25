@@ -91,7 +91,8 @@ pub fn priority() -> Res<()> {
 pub fn setup(handle: &AppHandle) {
     std::thread::spawn(shell_env);
     let s = handle.state::<App>().settings.lock().unwrap().clone();
-    if s.start_at_login {
+    // There is one entry for the computer: Default's to keep (it opens the profile set to open).
+    if s.start_at_login && crate::profiles::id() == crate::profiles::DEFAULT {
         let _ = autostart(handle, true);
     }
     if s.update_notify && kind() != "debug" {
@@ -291,6 +292,7 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
     }
     for k in [
         "XTERMIUM_HOME",
+        "XTERMIUM_PROFILE",
         "WEBVIEW2_USER_DATA_FOLDER",
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
         "TERM",

@@ -121,12 +121,20 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   `src/config.rs`: `<name>.xtm`, list in `FILES`; a recovery passphrase can restore the key). The keychain has it twice: by the
   folder's path (as versions up to 0.11 look for it: keep writing it) and by the folder's own `folder.id`, so a
   moved folder still opens; a key that opens none of the folder's files is never taken (`choose`).
-- **One data folder holds everything** (`config::dir`): `~/.xtermium`, or `XTERMIUM_HOME`.
+- **One data folder holds everything** (`config::dir`): the running profile's.
   Never write to the OS temp or app-data folders: `logs/`, `custom.css`, `webview/` (the windows'
   browser data: the main window is built in `setup` with `create: false` in tauri.conf.json, and
   detached windows and profile-less website views pass `config::webview_dir()` too, else Tauri
   uses local app data) and `temp/<pid>/` (`config::temp`: this run's passing data, swept at the
   next start). Tests get a scratch folder from `dir()`, never the real one.
+- **Profiles** (`src/profiles.rs`, `ui/lib/profiles.svelte.ts`, Settings › Profiles): each is a data folder with a key of its own,
+  run by its own process. The base folder (`config::base`: `~/.xtermium`, or `XTERMIUM_HOME`) is Default's and holds
+  the plain list `profiles.toml` and the others in `profiles/<id>/`; versions up to 0.11 open it and know nothing
+  of the rest: keep it so. `profiles::select` picks one first thing in `main`; nothing may call `config::dir`
+  before. `--profile` counts only before a command. A process tells its terminals which it is by
+  `XTERMIUM_PROFILE` and `XTERMIUM_HOME`. A missing folder or unknown name is an error, never Default and never
+  a new folder. What there is once per computer (start at sign-in, the File Explorer entry) is Default's; an
+  update waits until the other profiles are closed. Anything new that is per computer needs the same thought.
 - `sessions.xtm` = `Store`: sessions, tunnels, folders, snippets, shared logins (`credential`),
   saved layouts (`layout`), and `workspace` = the other workspaces. The default workspace's data is
   the top-level fields. In memory `App.store` holds **only the workspace in use** (so most code

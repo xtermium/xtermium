@@ -10,6 +10,7 @@
   import { addressSession, host, KIND_COLOR, KIND_ICON, type SavedLayout, type Session, type Snippet, type TunnelStats } from "./api";
   import Icon from "./Icon.svelte";
   import { portal } from "./menu";
+  import { openProfile, profiles } from "./profiles.svelte";
   import SessionIcon from "./SessionIcon.svelte";
   import { app, failed, inside, lookOf, workspaceOp } from "./state.svelte";
 
@@ -86,6 +87,9 @@
       ...app.workspaceList
         .filter((w) => w.id !== app.store.id)
         .map((w) => ({ label: _("Switch to workspace: {name}", { name: w.name || _("Default") }), hint: _("Workspace"), icon: "cluster", color: w.color || "var(--weak)", in: ["workspaces"] as Filter[], run: () => workspaceOp({ op: "switch", name: w.name }).catch(failed) })),
+      ...profiles.list
+        .filter((p) => p.id !== profiles.current && !p.missing)
+        .map((p) => ({ label: _("Switch to profile: {name}", { name: p.name }), hint: _("Profile"), icon: "identity", color: p.color || "var(--weak)", run: () => void openProfile(p.id) })),
       ...app.store.layout.map((l) => ({ label: _("Open layout: {name}", { name: l.name }), hint: l.pane.map((s) => s.name).join(", "), icon: "grid-alt", color: "var(--weak)", run: () => onlayout(l) })),
       ...app.store.snippet.map((s, i) => ({
         label: _("Run snippet: {name}", { name: s.name }),

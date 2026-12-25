@@ -595,7 +595,8 @@ impl Drop for Held {
 fn hold(path: &std::path::Path, sealed: bool) -> Option<(std::path::PathBuf, Held)> {
     // Windows and macOS name files whatever their case.
     let key = |p: &std::path::Path| std::path::PathBuf::from(if cfg!(any(windows, target_os = "macos")) { p.to_string_lossy().to_lowercase() } else { p.to_string_lossy().into_owned() });
-    if key(path).starts_with(key(&crate::config::dir())) && !key(path).starts_with(key(&logs_dir())) {
+    // The base folder's too: it has the other profiles and the list of them.
+    if [crate::config::dir(), crate::config::base()].iter().any(|d| key(path).starts_with(key(d))) && !key(path).starts_with(key(&logs_dir())) {
         return None;
     }
     let stem = path.file_stem()?.to_string_lossy().into_owned();
@@ -2443,6 +2444,11 @@ fn run_argv(
         None => portable_pty::CommandBuilder::new_default_prog(),
     };
     cmd.args(parts);
+    // The `xtermium` command in there talks to this one, so to its folder. Said, since the pty library
+    // reads the user's variables afresh on Windows, where XTERMIUM_HOME may name another (Scoop sets it).
+    if let Some(home) = std::env::var_os("XTERMIUM_HOME") {
+        cmd.env("XTERMIUM_HOME", home);
+    }
     // The shell's environment first (the PATH the program is looked up on included), then the
     // session's own, so it wins.
     for (k, v) in crate::support::shell_env() {

@@ -24,6 +24,7 @@ mod broadcast;
 mod paths;
 mod certs;
 mod fido;
+mod profiles;
 mod prompt;
 mod rdp;
 #[allow(dead_code)] // each binary uses one direction of the protocol
@@ -627,7 +628,7 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     // What assistants may always do is given and taken back by its own commands (agent_guard.rs):
     // neither a window's older copy nor a restored backup changes it.
     settings.agent_grants = have.agent_grants.clone();
-    if settings.start_at_login != have.start_at_login {
+    if settings.start_at_login != have.start_at_login && profiles::id() == profiles::DEFAULT {
         support::autostart(window.app_handle(), settings.start_at_login).map_err(|e| format!("Start at login: {e}"))?;
     }
     if settings.high_priority && !have.high_priority {
@@ -2397,6 +2398,14 @@ fn own_windows(handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'sta
 fn main() {
     // `xtermium <command>` drives the running app from scripts instead of starting another.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Which profile, so which data folder: before anything reads it.
+    let (args, note) = match profiles::select(&args) {
+        Ok(p) => p,
+        Err(e) => {
+            cli::refuse(&e, &args);
+            std::process::exit(2);
+        }
+    };
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);
     }
@@ -2405,6 +2414,7 @@ fn main() {
     // One xtermium per data folder: a second start shows the running one's window instead (with
     // the folder's shell).
     let Some(_instance) = instance::claim(here.as_deref()) else { return };
+    profiles::used();
     // Started from a console or script that ignores Ctrl+C (background jobs, some launchers),
     // xtermium would pass that on to every shell it starts, and Ctrl+C would stop nothing in
     // them. Windows lets a process clear it for itself and its children.
@@ -2432,6 +2442,7 @@ fn main() {
 
     let (prompter, prompts) = Prompter::new();
     let (key, notice) = config::init_key();
+    let notice = if note.is_empty() { notice } else { note };
     let app = App {
         store: Mutex::new(Store::default()),
         rest: Mutex::new(Store::default()),
@@ -2490,6 +2501,7 @@ fn main() {
             instance::listen(a.handle().clone());
             coop::reach_keeper(a.handle().clone());
             tray::setup(a)?;
+            profiles::show_title(a.handle());
             // The lock comes on after the minutes set without input (Settings › Security).
             let handle = a.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -2532,6 +2544,14 @@ fn main() {
         })
         .invoke_handler(own_windows(tauri::generate_handler![
             boot,
+            profiles::profiles,
+            profiles::profile_create,
+            profiles::profile_folder,
+            profiles::profile_edit,
+            profiles::profile_find,
+            profiles::profile_delete,
+            profiles::profile_start,
+            profiles::profile_open,
             wins::window_new,
             wins::window_ready,
             wins::windows_state,
