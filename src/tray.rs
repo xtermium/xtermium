@@ -251,6 +251,13 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// What it says when pointed at (profiles.rs `title`).
+pub fn tooltip(h: &AppHandle, text: &str) {
+    if let Some(t) = h.tray_by_id(ID) {
+        let _ = t.set_tooltip(Some(text));
+    }
+}
+
 /// The icon shows while Keep running is on.
 pub fn apply(h: &AppHandle, keep_running: bool) {
     if let Some(t) = h.tray_by_id(ID) {

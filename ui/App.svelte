@@ -39,6 +39,8 @@
   import TitleBar from "./lib/TitleBar.svelte";
   import { agentDoes, agents } from "./lib/agents.svelte";
   import { DIALOG, glide, MENU, still } from "./lib/motion";
+  import { newProfile } from "./lib/ProfilesPage.svelte";
+  import { loadProfiles, openProfile, profiles } from "./lib/profiles.svelte";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
   import TextFile from "./lib/TextFile.svelte";
@@ -1141,6 +1143,9 @@
   // ---- saved layouts: sessions opened together in a pane arrangement, one click (the tab bar's
   // Layouts menu, or the palette). Stored with the workspace's sessions.
   let layoutsMenu = $state<{ x: number; y: number } | null>(null);
+  /** The profile this window belongs to and the others (Settings › Profiles); the title bar has them once there are two. */
+  let profilesMenu = $state<{ x: number; y: number } | null>(null);
+  const profile = $derived(profiles.list.length > 1 ? profiles.list.find((p) => p.id === profiles.current) : undefined);
   /** The name a layout is being saved under, while asking for it. */
   let naming = $state<string | null>(null);
   /** The tabs on screen, in tab-strip order: what a layout saves. */
@@ -2204,7 +2209,7 @@
   onkeydowncapture={keydown}
   oninputcapture={cleanInput}
   onchangecapture={clampNumber}
-  onclick={() => ([tabMenu, groupMenu, showTasks, layoutsMenu, workspaceMenu, allTabs] = [null, null, null, null, null, null])}
+  onclick={() => ([tabMenu, groupMenu, showTasks, layoutsMenu, profilesMenu, workspaceMenu, allTabs] = [null, null, null, null, null, null, null])}
   onpointerdown={(e) => guidePop && !(e.target as Element).closest?.(".guide-pop, .guide-button") && closeGuide()}
 />
 
@@ -2886,6 +2891,18 @@
       <button disabled={!onScreen.length} onclick={() => ((naming = ""), (layoutsMenu = null))}><Icon name="plus" />{_("Save the panes as a layout…")}</button>
     </div>
   {/if}
+  {#if profilesMenu}
+    <div class="menu tasks-list under" {@attach menu(() => (profilesMenu = null), profilesMenu.x, profilesMenu.y)}>
+      {#each profiles.list as p (p.id)}
+        {@const here = p.id === profiles.current}
+        <button aria-current={here ? "true" : undefined} disabled={p.missing} title={p.missing ? _("Its folder isn't there") : undefined} onclick={() => here || openProfile(p.id)}>
+          <Icon name={here ? "check" : "identity"} color={p.color || undefined} /><span class="grow title">{p.name}</span>{#if p.open && !here}<span class="weak">{_("open")}</span>{/if}
+        </button>
+      {/each}
+      <button class="sep" onclick={newProfile}><Icon name="plus" />{_("New profile…")}</button>
+      <button onclick={() => openSettings("profiles")}><Icon name="cog" />{_("Manage profiles…")}</button>
+    </div>
+  {/if}
   {#if naming !== null}
     <Modal title={_("Save layout")} width={377} onclose={() => ((naming = null), refocus())}>
       <p class="weak">{_("{n} sessions: the ones on screen and those in tab groups, with their panes, sizes, names, colours and groups. Opening the layout puts each back where it was.", { n: laidOut.length })}</p>
@@ -3182,6 +3199,12 @@
     {#if ready && app.locked === null && !lock.locked}
       <button class="flat icon-only bar-tool" tabindex="-1" class:on={showTunnels} onclick={() => (showTunnels = !showTunnels)} title={tip(_("SSH tunnels"), "tunnels")} aria-label={_("SSH tunnels")}><Icon name="transfer-alt" size={18} /></button>
       <button class="flat icon-only bar-tool" tabindex="-1" class:on={!!layoutsMenu} onclick={(e) => (layoutsMenu = under(e, layoutsMenu))} title={_("Saved layouts: sessions opened together in panes")} aria-label={_("Saved layouts")} aria-haspopup="menu" aria-expanded={!!layoutsMenu}><Icon name="grid-alt" size={18} /></button>
+      {#if profile}
+        {@const name = _("Profile: {name}", { name: profile.name })}
+        <button class="flat profile" tabindex="-1" class:on={!!profilesMenu} onclick={(e) => (loadProfiles(), (profilesMenu = under(e, profilesMenu)))} title={name} aria-label={name} aria-haspopup="menu" aria-expanded={!!profilesMenu}>
+          <Icon name="identity" color={profile.color || undefined} size={18} /><span class="ws-name">{profile.name}</span><Icon name="chevron-down" size={18} />
+        </button>
+      {/if}
     {/if}
   {/snippet}
   {#snippet end()}
@@ -3522,6 +3545,18 @@
     border-inline-start: 1px solid var(--line);
     border-radius: 0;
     justify-content: center;
+  }
+  /* the profile this window belongs to, beside the tools: only its icon wears its colour */
+  .profile {
+    max-width: 144px;
+    height: var(--control);
+    min-height: 0;
+    gap: 3px;
+    padding: 0 3px 0 5px;
+    margin-inline-start: 5px;
+  }
+  .profile:not(.on, :hover) {
+    color: inherit;
   }
   .ws-name {
     min-width: 0;

@@ -10,6 +10,9 @@ use std::time::Duration;
 const USAGE: &str = "\
 Drive the running xtermium (turn on Settings > MCP first). Output is JSON.
 
+  xtermium --profile <name> [command]    start that profile, or run a command on it; without it,
+                                         the profile whose terminal this is, or the one set to open
+
 Terminals
   xtermium sessions [--folder <folder>] [--query <text>]
                                          saved sessions, all or the ones that match
@@ -431,6 +434,30 @@ fn settings() -> Result<crate::Settings, String> {
         crate::config::KeyState::Ready => Ok(crate::Settings::load()),
         crate::config::KeyState::Locked { .. } => Err("xtermium's data is locked: unlock it in the app first.".into()),
     }
+}
+
+/// Tells whoever started xtermium why it doesn't start: on the console, or for a shortcut on Windows
+/// in a box.
+/// ponytail: macOS and Linux only write it; a box there needs the interface running.
+pub fn refuse(why: &str, args: &[String]) {
+    attach_console();
+    eprintln!("{why}");
+    #[cfg(windows)]
+    if !args.iter().any(|a| COMMANDS.contains(&a.as_str())) && !has_console() {
+        use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW};
+        use windows::core::{HSTRING, w};
+        // SAFETY: both texts live through the call.
+        unsafe { MessageBoxW(None, &HSTRING::from(why), w!("xtermium"), MB_ICONERROR | MB_SETFOREGROUND) };
+    }
+    #[cfg(not(windows))]
+    let _ = args;
+}
+
+/// Whether what is written to stderr goes anywhere.
+#[cfg(windows)]
+fn has_console() -> bool {
+    use std::os::windows::io::AsRawHandle;
+    !std::io::stderr().as_raw_handle().is_null()
 }
 
 /// The app is a GUI program on Windows: without this, output started from a console goes nowhere.

@@ -38,7 +38,7 @@
   }
   async function install() {
     Object.assign(own, { stage: "installing", error: "" });
-    await invoke("update_install").catch((e) => Object.assign(own, { stage: "", error: String(e) }));
+    await invoke("update_install").catch((e) => Object.assign(own, { stage: "ready", error: String(e) }));
   }
 
   // The licences of the code xtermium is built from, in the system's viewer for text.

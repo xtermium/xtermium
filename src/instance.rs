@@ -29,17 +29,32 @@ pub fn claim(here: Option<&str>) -> Option<Instance> {
     claim_in(&crate::config::dir(), here)
 }
 
-fn claim_in(dir: &Path, here: Option<&str>) -> Option<Instance> {
+pub fn claim_in(dir: &Path, here: Option<&str>) -> Option<Instance> {
     let _ = crate::config::private(dir);
     // Not truncated: whoever holds it may be writing it.
     let Ok(lock) = File::options().create(true).truncate(false).write(true).open(dir.join("instance.lock")) else {
         return Some(Instance { _lock: None });
     };
-    if lock.try_lock().is_ok() {
-        return Some(Instance { _lock: Some(lock) });
+    // More than once: another profile looking whether this one is open (`running`) holds it a moment.
+    for _ in 0..5 {
+        if lock.try_lock().is_ok() {
+            return Some(Instance { _lock: Some(lock) });
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
     let _ = wake(&port_file(dir), here);
     None
+}
+
+/// Whether an xtermium runs on this data folder. Makes nothing there.
+pub fn running(dir: &Path) -> bool {
+    File::options().write(true).open(dir.join("instance.lock")).is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+/// Brings the window of the xtermium on `dir` forward, if one runs there. By an empty folder to open:
+/// that only shows a window, also where another start means a new one (`listen`).
+pub fn show(dir: &Path) -> bool {
+    running(dir) && wake(&port_file(dir), Some("")).is_ok()
 }
 
 fn port_file(dir: &Path) -> PathBuf {
@@ -53,6 +68,13 @@ fn wake(port_file: &Path, here: Option<&str>) -> std::io::Result<()> {
     let port: u16 = port.trim().parse().map_err(std::io::Error::other)?;
     let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2))?;
     let secret = secret.trim();
+    // Windows lets only the program in front give the keyboard away: this one was just clicked or
+    // started, so it passes that on to the one it wakes.
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
     match here {
         Some(dir) => s.write_all(format!("{secret}\nshow\n{dir}").as_bytes()),
         None => s.write_all(format!("{secret}\nshow").as_bytes()),

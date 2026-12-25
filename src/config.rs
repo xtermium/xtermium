@@ -817,14 +817,20 @@ fn localhost() -> String {
     "127.0.0.1".into()
 }
 
-/// The data folder, which holds everything xtermium keeps: `XTERMIUM_HOME` (portable installs),
-/// or `~/.xtermium`.
+/// This process's data folder, which holds everything xtermium keeps: the one of the profile it runs
+/// (profiles.rs), for Default `base` itself.
 pub fn dir() -> PathBuf {
     if cfg!(test) {
         // Tests never touch the real data folder, not even where XTERMIUM_HOME names it (the Scoop
         // install sets it for the user); ssh.rs `test_home` uses this one too.
         return std::env::temp_dir().join(format!("xtermium-test-{}", std::process::id()));
     }
+    crate::profiles::dir()
+}
+
+/// The folder the profiles are in, and Default's data folder: `XTERMIUM_HOME` (Scoop, portable
+/// installs), or `~/.xtermium`.
+pub fn base() -> PathBuf {
     if let Some(d) = std::env::var_os("XTERMIUM_HOME") {
         return d.into();
     }
@@ -959,6 +965,12 @@ fn own_folder_id(dir: &Path) -> Option<String> {
     folder_id(dir)
 }
 
+/// The keychain's entries for a data folder that is being deleted.
+pub fn keys_of(dir: &Path) -> Vec<keyring::Entry> {
+    let by_id = folder_id(dir).and_then(|id| keychain_by_id(&id));
+    by_id.into_iter().chain(keychain_of(dir)).collect()
+}
+
 fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
     Key::try_from(vault::unhex(&entry?.get_password().ok()?).ok()?).ok()
 }
@@ -966,11 +978,26 @@ fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
 /// Puts the key in the keychain, under the folder's path and its id; false when it can't be kept
 /// by the path. An entry that has it already isn't written again: a keychain may ask at each.
 fn keep_key(k: &Key) -> bool {
+    keep_key_in(&dir(), k)
+}
+
+fn keep_key_in(dir: &Path, k: &Key) -> bool {
     let keep = |entry: Option<keyring::Entry>, had: Option<Key>| had.as_ref() == Some(k) || entry.is_some_and(|e| e.set_password(&vault::hex(k)).is_ok());
-    if let Some(id) = own_folder_id(&dir()) {
+    if let Some(id) = own_folder_id(dir) {
         keep(keychain_by_id(&id), kept(keychain_by_id(&id)));
     }
-    keep(keychain(), kept(keychain()))
+    keep(keychain_of(dir), kept(keychain_of(dir)))
+}
+
+/// Gives the new, empty data folder `dir` its key, and the recovery passphrase that opens it. Not
+/// without the keychain: the first start would make another key, which the passphrase doesn't open.
+pub fn new_recovery(dir: &Path, passphrase: &str) -> Result<()> {
+    let k = vault::random::<32>();
+    let r = vault::wrap(passphrase, &k)?;
+    if !keep_key_in(dir, &k) {
+        anyhow::bail!("The OS keychain isn't available: make the profile without a passphrase, then set one in its Settings > Security.");
+    }
+    write_plain(&dir.join(RECOVERY), toml::to_string_pretty(&r)?.as_bytes())
 }
 
 /// Whether `k` opens any of the encrypted files in `dir`; None when there are none, or not one

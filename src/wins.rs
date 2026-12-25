@@ -186,6 +186,7 @@ pub async fn open(h: &AppHandle) -> Res<String> {
     KNOWN.lock().unwrap().ready.remove(&label);
     let mut conf = h.config().app.windows[0].clone();
     conf.label = label.clone();
+    conf.title = crate::profiles::title();
     let mut b = crate::own_bar(tauri::WebviewWindowBuilder::from_config(h, &conf).map_err(|e| e.to_string())?).data_directory(config::webview_dir());
     // As big as the one it was asked from, a step down and across, so both can be seen.
     if let Some(w) = from

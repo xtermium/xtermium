@@ -539,7 +539,7 @@ impl Default for Settings {
             rdp_scale: true,
             smb_auto_login: true,
             automation: false,
-            automation_port: 8721,
+            automation_port: crate::profiles::port(),
             automation_network: false,
             automation_token: String::new(),
             agent_rule: crate::config::AgentRule::Ask,
