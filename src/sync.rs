@@ -292,13 +292,15 @@ pub enum Trouble {
     /// A 429 from the server itself, on a `call`: its sentence ("Too many tries at a passcode…")
     /// for the person, and like `Later`, worth trying again in `after` seconds.
     Busy { message: String, after: u64 },
+    /// A 409 on a `call`: what was sent clashes with what the server has, in its own words.
+    Taken { message: String },
 }
 
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Self::SignedOut => write!(f, "Signed out: sign in again to sync."),
-            Self::NeedsPro { message } | Self::Busy { message, .. } => write!(f, "{message}"),
+            Self::NeedsPro { message } | Self::Busy { message, .. } | Self::Taken { message } => write!(f, "{message}"),
             Self::Later { .. } => write!(f, "The sync server can't be reached right now."),
         }
     }
@@ -367,6 +369,7 @@ fn refused(status: u16, after: u64, body: &[u8]) -> anyhow::Error {
     match (status, said(body)) {
         (401 | 403 | 429, None) | (502..=504 | 520..=530, _) => Trouble::Later { after }.into(),
         (429, Some(message)) => Trouble::Busy { message, after }.into(),
+        (409, Some(message)) => Trouble::Taken { message }.into(),
         (s, message) => anyhow!(message.unwrap_or_else(|| format!("sync server: HTTP {s}"))),
     }
 }
@@ -806,6 +809,9 @@ mod tests {
         assert!(e.downcast_ref::<Trouble>().is_none(), "not a sign-out, not a retry");
         assert_eq!(e.to_string(), "Only the person who started the ring can do that.");
         assert_eq!(refused(500, 30, b"").to_string(), "sync server: HTTP 500");
+        let e = refused(409, 30, br#"{"error": "That endpoint id belongs to another account."}"#);
+        assert_eq!(e.to_string(), "That endpoint id belongs to another account.");
+        assert!(matches!(later(e), Some(Trouble::Taken { .. })));
     }
 
     /// The API of docs/sync.md, in memory: (revision, files, recovery) or nothing.
