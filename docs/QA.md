@@ -67,9 +67,9 @@ Still to see:
   on a network drive.
 
 - Profiles: seen on Windows, two and three open at once (sessions, terminals, the command line and MCP tokens
-  apart, making, renaming, deleting, a missing folder, 0.11.0 running Default beside a newer Work). Not seen: macOS and Linux
-  at all (does a second process start from the .app and the AppImage, does its window come forward), a
-  real update refused while another profile is open and then installed, start at sign-in opening the profile
+  apart, making, renaming, deleting, a missing folder, 0.11.0 running Default beside a newer Work), and on Linux from the AppImage two open at once (2026-12-26).
+  Not seen: macOS at all (does a second process start from the .app, does its window come forward), the rest on Linux, a
+  real update on Windows and macOS with another profile open (Linux: refused, then installed, 2026-12-26), start at sign-in opening the profile
   set to open, two profiles of one account reaching each other's computers ("OFFICE-PC (Work)"), a
   profile on a USB drive that is pulled out while it runs.
 
@@ -350,8 +350,9 @@ Seen working on Windows 11 over the webview's DevTools. Still to see:
 - Several windows on macOS and Linux, and with a Terminal Co-op ring running.
 - Corner radius and Spacing at 0 and 21 on macOS and Linux (the system's own window corners).
 - xtermium updating itself: check, download and signature were seen working against a local server,
-  with good, changed and mislabelled files. Putting the new version in place hasn't been run on any
-  system: the Windows setup and MSI, the macOS app, the AppImage.
+  with good, changed and mislabelled files. Putting the new version in place was seen on Linux on
+  2026-12-26 (Ubuntu 24.04 in a container): the AppImage found the published nightly, checked it, replaced
+  itself with the very file and started again. Not run: the Windows setup and MSI, the macOS app.
 - The package manager's command in Settings › About on a Scoop, Chocolatey, Homebrew and AUR copy
   (the detection is unit-tested only).
 - The interface as reworked on 2026-12-19 and 20 (tabs and groups, solid dialogs, the two-cell

@@ -169,10 +169,10 @@ pub async fn update_install(handle: AppHandle) -> Res<()> {
     if crate::unsaved_in(&handle, None).is_some() {
         return Err("Save the files you have open in editor tabs first.".into());
     }
-    // They run the program that is being replaced.
+    // They run the program that is being replaced, also with their windows closed (in the tray).
     let open = crate::profiles::others_open();
     if !open.is_empty() {
-        return Err(format!("Close the other open profiles first: {}.", open.join(", ")));
+        return Err(format!("Other profiles are still running: {}. Closing the window can leave one in the tray: choose Exit in its tray menu first.", open.join(", ")));
     }
     let Some((update, bytes)) = FOUND.lock().unwrap().take() else { return Err("Download it first.".into()) };
     crate::agent_log::flush();
