@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "{name} が共有ファイルの操作権をリクエストしています。",
   "The owner kept control of the file.": "オーナーがファイルの操作権を保持しました。",
   "You have control: what you type goes to its owner, who saves it.": "操作権があります。入力した内容は所有者に送られ、所有者が保存します。",
-  "Shared with you to read.": "閲覧用に共有されています。"
+  "Shared with you to read.": "閲覧用に共有されています。",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "このコンピューターは別のアカウントでサインインしたため、ペアリング済みのコンピューターは削除されました。このアカウントで使うには、もう一度ペアリングしてください。"
 }

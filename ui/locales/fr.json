@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "{name} demande la main sur le fichier partagé.",
   "The owner kept control of the file.": "Le propriétaire a gardé la main sur le fichier.",
   "You have control: what you type goes to its owner, who saves it.": "Tu as la main : ce que tu tapes va à son propriétaire, qui l'enregistre.",
-  "Shared with you to read.": "Partagé avec toi en lecture."
+  "Shared with you to read.": "Partagé avec toi en lecture.",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Cet ordinateur est maintenant connecté à un autre compte, ses ordinateurs associés ont donc été retirés. Associez-les de nouveau pour les utiliser avec ce compte."
 }

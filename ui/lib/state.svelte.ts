@@ -539,16 +539,17 @@ export function guideDone(id: string) {
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 /** The most notes shown at once: the oldest leaves for a newer one. */
 const TOASTS = 3;
-/** Returns the note's id, for `dismiss` to take it away early. A note said again while it still
+/** Returns the note's id, for `dismiss` to take it away early. With `stay` it waits for its button. A note said again while it still
  *  shows (a key held down, a shortcut pressed over and over) stays the one note and starts its
  *  time over, so the same sentence never piles up. */
-export function toast(text: string, action?: ToastAction) {
+export function toast(text: string, action?: ToastAction, stay = false) {
   const same = toasts.find((t) => t.text === text);
   const id = same?.id ?? ++toastId;
   if (same) same.action = action;
   else toasts.push({ id, text, action });
   while (toasts.length > TOASTS) dismiss(toasts[0].id);
   clearTimeout(toastTimers.get(id));
+  if (stay) return id;
   toastTimers.set(
     id,
     setTimeout(() => dismiss(id), action ? 8000 : 2400),

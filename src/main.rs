@@ -2686,6 +2686,8 @@ fn main() {
             coop::reach_pair_stop,
             coop::reach_unpair,
             coop::reach_status,
+            coop::reach_was_reset,
+            coop::reach_reset_seen,
             coop::coop_decline,
             coop::coop_kick,
             coop::coop_rename,

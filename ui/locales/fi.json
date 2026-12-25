@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "{name} pyytää jaetun tiedoston hallintaa.",
   "The owner kept control of the file.": "Omistaja piti tiedoston hallinnan.",
   "You have control: what you type goes to its owner, who saves it.": "Sinulla on hallinta: kirjoittamasi menee omistajalle, joka tallentaa sen.",
-  "Shared with you to read.": "Jaettu sinulle luettavaksi."
+  "Shared with you to read.": "Jaettu sinulle luettavaksi.",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "Tämä tietokone on nyt kirjautunut toiselle tilille, joten sen paritetut tietokoneet poistettiin. Parita ne uudelleen, jotta voit käyttää niitä tällä tilillä."
 }

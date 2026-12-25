@@ -1658,5 +1658,6 @@
   "{name} asks for control of the shared file.": "{name} 请求共享文件的控制权。",
   "The owner kept control of the file.": "所有者保留了文件的控制权。",
   "You have control: what you type goes to its owner, who saves it.": "你拥有控制权:你输入的内容会发给所有者,由其保存。",
-  "Shared with you to read.": "已与你共享,供阅读。"
+  "Shared with you to read.": "已与你共享,供阅读。",
+  "This computer is signed in to another account now, so its paired computers were removed. Pair them again to use them with this account.": "这台计算机现已登录另一个账户，因此已移除与它配对的计算机。请重新配对，以便在此账户下使用。"
 }

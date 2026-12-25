@@ -2862,6 +2862,10 @@ struct Own {
     /// every minute (`reach_look`), or the account page would go on listing them.
     #[serde(default)]
     removed: Vec<String>,
+    /// Another account's pairings were dropped here (`fresh`) and the person hasn't said OK to
+    /// the notice yet: it is kept, since nobody may be at the computer when it happens.
+    #[serde(default)]
+    reset: bool,
     /// Computers that may open this one's tabs: paired here, by a code this one showed.
     #[serde(default)]
     guest: Vec<Paired>,
@@ -2914,13 +2918,20 @@ impl Own {
         match tell_key(handle, &key).await {
             Ok(()) => Ok(key),
             Err(e) if taken(&e) => {
-                Own::edit(|own| *own = Own::default())?;
+                Own::edit(Own::fresh)?;
+                let _ = handle.emit("reach-reset", ());
                 let key = Own::key()?;
                 register(handle, &key).await?;
                 Ok(key)
             }
             Err(e) => Err(said(&e)),
         }
+    }
+
+    /// Forgets the key and every pairing; worth a notice (`reset`) only if there was one.
+    fn fresh(&mut self) {
+        let reset = self.reset || !self.guest.is_empty() || !self.host.is_empty();
+        *self = Own { reset, ..Own::default() };
     }
 
     /// Drops the pairings that were here `before` the server was asked and aren't among those it
@@ -3536,6 +3547,18 @@ pub async fn reach_unpair(handle: AppHandle, id: String) -> Res<()> {
     Ok(())
 }
 
+/// Whether to say that this computer's pairings were dropped, as another account signed in here.
+#[tauri::command]
+pub fn reach_was_reset() -> bool {
+    Own::load().reset
+}
+
+/// The person read that notice: it isn't shown again.
+#[tauri::command]
+pub fn reach_reset_seen() -> Res<()> {
+    Own::edit(|own| own.reset = false)
+}
+
 /// Whether this computer can be reached now, for Settings › Account and sync: standing by, the
 /// computers connected, or why not; the computers paired with it, and the code it is showing.
 #[derive(Serialize)]
@@ -4024,6 +4047,20 @@ mod tests {
         let back: Own = toml::from_str(&toml::to_string(&own).unwrap()).unwrap();
         assert_eq!((back.guest.len(), back.removed.len()), (2, 1));
         assert!(toml::from_str::<Own>("key = \"ab\"").unwrap().removed.is_empty());
+    }
+
+    /// Another account's key and pairings go, with a notice that stays until it is read; a
+    /// computer that had no pairing has nothing to say.
+    #[test]
+    fn dropped_pairings_are_told_until_read() {
+        let mut own = Own { key: "ab".into(), ..Default::default() };
+        own.fresh();
+        assert!(own.key.is_empty() && !own.reset, "nothing was paired");
+        own.host.push(Paired { id: "a".into(), name: "a".into(), os: "linux".into(), at: 1 });
+        own.fresh();
+        assert!(own.host.is_empty() && own.reset);
+        own.fresh();
+        assert!(own.reset, "still unread");
     }
 
     /// Two endpoints on this computer (no relay) open as two computers of one account do. With the
