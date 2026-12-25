@@ -59,6 +59,13 @@ Still to see:
 - iDRAC 7 and 8 after the shared changes (notes kept on the top window, key target).
 - The Java hints: an iLO with firmware older than 2.70, a MegaRAC with the H5Viewer disabled.
 
+## The data folder
+
+- A moved or renamed data folder opening by itself (its key found by `folder.id`): seen on Windows, with
+  the folder moved, swapped with another, spelled another way and opened by an older version in between.
+  Not on macOS (does its keychain ask for the second entry?) or Linux (GNOME Keyring, KWallet), nor
+  on a network drive.
+
 ## macOS
 
 The macOS build is signed and notarized (since v0.10.0), but nobody has run these on a Mac yet.
