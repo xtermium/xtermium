@@ -1,7 +1,8 @@
 // Tooltips: every element's `title`, drawn in the app's own panel (app.css `.tooltip`) once the
 // pointer has rested on it for a second and a half, each one anew: they are for someone who
 // stops to wonder, and stay out of the way of someone who knows where they are going. A title
-// ending in a shortcut, as `tip()` writes them ("Snippets (Ctrl+Shift+S)"), shows it in key caps.
+// ending in a shortcut, as `tip()` writes them ("Snippets (Ctrl+Shift+S)"), or in several with commas
+// between, shows it in key caps.
 // The title is taken off the element while the pointer is on it, so the system's own tooltip
 // doesn't show as well. Over a website or BMC console the system's shows instead: those pages are
 // native views laid over the window, and would cover ours.
@@ -9,7 +10,8 @@
 /** How long the pointer rests on an element before its tooltip shows. */
 const DELAY = 1500;
 /** The shortcut at the end of a title: "(Ctrl+Shift+S)", "(⇧⌘S)" (macOS), "(F6)", "(Esc)". */
-const KEYS = / \(((?:(?:Ctrl|Alt|Shift|Meta)\+)+\S+|[⌃⌥⇧⌘]+\S+|F\d{1,2}|Esc)\)$/;
+const KEY = /(?:(?:Ctrl|Alt|Shift|Meta)\+)+[^\s,]+|[⌃⌥⇧⌘]+[^\s,]+|F\d{1,2}|Esc/.source;
+const KEYS = new RegExp(` \\(((?:${KEY})(?:, (?:${KEY}))*)\\)$`);
 
 let on: HTMLElement | null = null;
 let text = "";
@@ -36,7 +38,7 @@ function show() {
   box.className = "tooltip";
   box.setAttribute("aria-hidden", "true");
   box.append(keys ? text.slice(0, keys.index) : text);
-  if (keys) box.append(Object.assign(document.createElement("kbd"), { textContent: keys[1] }));
+  for (const key of keys?.[1].split(", ") ?? []) box.append(Object.assign(document.createElement("kbd"), { textContent: key }));
   document.body.append(box);
 
   // Under the element, centred; above it when there's no room. A tall one (a splitter, a row of

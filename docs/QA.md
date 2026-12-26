@@ -333,7 +333,7 @@ Fixes from a review of the newest code; what was seen and what wasn't.
 
 - The Dynamic layout, seen on Windows with local shells (2026-12-26). Not seen: SSH, desktops and websites split by it, a
   pinned tab in it, two workspaces that keep their tabs apart, the plus and minus keys of keyboards other than US,
-  right to left, macOS and Linux.
+  macOS and Linux.
 
 - "Only this workspace's tabs" with a website or BMC console tab open in the workspace left
   behind: its native view must go out of sight with the tab and come back with it (seen with
@@ -361,8 +361,8 @@ Seen working on Windows 11 over the webview's DevTools. Still to see:
   (the detection is unit-tested only).
 - The interface as reworked on 2026-12-19 and 20 (tabs and groups, solid dialogs, the two-cell
   start screen with Recent, Settings' compact pages, previews, search and pages on long lists),
-  seen on the dark theme at 1280 by 800 only. Not seen: the light theme, the start screen
-  stacked (under 754px), Settings' pages one to a row (under 987px), a display scaled above
+  seen on the dark theme at 1280 by 800, and the start screen stacked (2026-12-26). Not seen: the light
+  theme, Settings' pages one to a row (under 987px), a display scaled above
   100%, right to left.
 - Shaders moving with sound: the hit detector is unit-tested with made-up drums; real music
   hasn't been played through it.

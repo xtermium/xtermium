@@ -5,7 +5,7 @@
   // Images are also kept in the settings, under Custom, to pick again and rename.
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { AMBER, COLORS, ICONS } from "./api";
+  import { AMBER, COLORS, ICON_NAMES, ICONS } from "./api";
   import Icon from "./Icon.svelte";
   import { shrinkIcon } from "./images";
   import SessionIcon from "./SessionIcon.svelte";
@@ -91,22 +91,23 @@
 <span>{_("Icon")}</span>
 <div class="col">
   <div class="row wrap icons">
-    <button class="flat icon-only" class:selected={!icon} title={_("Default")} onclick={() => (icon = "")}><SessionIcon icon={fallbackIcon} color={iconColor || color || autoColor} {still} /></button>
+    <button class="flat icon-only" class:selected={!icon} aria-pressed={!icon} title={_("Default")} onclick={() => (icon = "")}><SessionIcon icon={fallbackIcon} color={iconColor || color || autoColor} {still} /></button>
     {#each ICONS.filter((i) => i !== fallbackIcon) as i (i)}
-      <button class="flat icon-only" class:selected={icon === i} title={i} onclick={() => (icon = i)}><SessionIcon icon={i} color={iconColor || color || autoColor} {still} /></button>
+      {@const name = _(ICON_NAMES[ICONS.indexOf(i)])}
+      <button class="flat icon-only" class:selected={icon === i} aria-pressed={icon === i} aria-label={name} title={name} onclick={() => (icon = i)}><SessionIcon icon={i} color={iconColor || color || autoColor} {still} /></button>
     {/each}
   </div>
   {#if !icon.startsWith("data:")}
-    <div class="seg" role="group" aria-label={_("Icon motion")}>
-      <button class:selected={!still} onclick={() => (still = false)} title={_("The icon moves while the pointer is over it")}>{_("Animated")}</button>
-      <button class:selected={still} onclick={() => (still = true)} title={_("The icon never moves")}>{_("Static")}</button>
+    <div class="seg motion" role="group" aria-label={_("Icon motion")}>
+      <button class:selected={!still} aria-pressed={!still} onclick={() => (still = false)} title={_("The icon moves while the pointer is over it")}>{_("Animated")}</button>
+      <button class:selected={still} aria-pressed={still} onclick={() => (still = true)} title={_("The icon never moves")}>{_("Static")}</button>
     </div>
   {/if}
   {#if saved.length || icon.startsWith("data:")}
     <span class="weak">{_("Custom")}</span>
     <div class="row wrap icons">
       {#each saved as c (c.data)}
-        <button class="flat icon-only" class:selected={icon === c.data} title={c.name} onclick={() => (icon = c.data)}><SessionIcon icon={c.data} /></button>
+        <button class="flat icon-only" class:selected={icon === c.data} aria-pressed={icon === c.data} title={c.name} onclick={() => (icon = c.data)}><SessionIcon icon={c.data} /></button>
       {/each}
       {#if icon.startsWith("data:") && !mine}
         <button class="flat icon-only selected" title={_("Keep under Custom")} onclick={() => keep(_("Your image"))}><SessionIcon {icon} /></button>
@@ -181,6 +182,10 @@
   .icons .selected {
     background: var(--picked);
     border-color: var(--picked-line);
+  }
+  /* under the icons it is about, from the same edge */
+  .motion {
+    align-self: start;
   }
   .link {
     min-width: 144px;

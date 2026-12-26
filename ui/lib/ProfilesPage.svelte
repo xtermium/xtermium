@@ -10,8 +10,9 @@
 <script lang="ts">
   // Settings › Profiles: the profiles on this computer (src/profiles.rs), made, renamed, coloured,
   // opened and deleted, and which one a plain start opens. Changes are kept at once.
+  import { tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { COLORS } from "./api";
+  import { COLORS, marked } from "./api";
   import { _ } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import { loadProfiles, openProfile, profiles, type Profile } from "./profiles.svelte";
@@ -31,6 +32,13 @@
   const passBad = $derived(
     fresh.hasData || (!fresh.pass && !fresh.again) ? "" : fresh.pass.length < 12 ? _("At least 12 characters.") : fresh.pass !== fresh.again ? _("The passphrases differ.") : "",
   );
+  /** An opened row is closed again: the keyboard goes back to the button that opened it. */
+  let list = $state<HTMLElement>();
+  async function shut(id: string) {
+    [edit, del] = [null, null];
+    await tick();
+    list?.querySelector<HTMLElement>(`[data-edit="${id}"]`)?.focus();
+  }
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
   /** Runs a change and reads the list again; whether it went well. */
@@ -50,7 +58,7 @@
   const pick = () => invoke<string | null>("pick_path", { dirs: true, start: "" });
 
   async function save() {
-    if (edit?.name.trim() && (await act("profile_edit", { ...edit }))) edit = null;
+    if (edit?.name.trim() && (await act("profile_edit", { ...edit }))) shut(edit.id);
   }
   async function remove() {
     const p = profiles.list.find((p) => p.id === del?.id);
@@ -103,10 +111,10 @@
   {_("Each profile is a separate xtermium: its own sessions, workspaces, settings, account, lock and encryption key. Several can be open at once, each in its own window.")}
 </p>
 {#if profiles.error}<p class="error">{profiles.error}</p>{/if}
-<div class="keys">
+<div class="keys" bind:this={list}>
   {#each profiles.list as p (p.id)}
-    <div class="row key">
-      <Icon name="identity" color={(edit?.id === p.id ? edit.color : p.color) || (p.id === profiles.current ? "var(--gold)" : "")} />
+    <div class="row key" class:opened={edit?.id === p.id || del?.id === p.id}>
+      <Icon name="identity" color={marked(edit?.id === p.id ? edit.color : p.color) || (p.id === profiles.current ? "var(--gold)" : "")} />
       {#if edit?.id === p.id}
         <input
           class="grow"
@@ -116,11 +124,11 @@
           {@attach (el) => (el.focus(), el.select())}
           onkeydown={(e) => {
             if (e.key === "Enter") save();
-            if (e.key === "Escape") (e.stopPropagation(), (edit = null));
+            if (e.key === "Escape") (e.stopPropagation(), shut(p.id));
           }}
         />
         <button disabled={!edit.name.trim() || busy} onclick={save}>{_("Save")}</button>
-        <button class="flat" onclick={() => (edit = null)}>{_("Cancel")}</button>
+        <button class="flat" onclick={() => shut(p.id)}>{_("Cancel")}</button>
       {:else}
         <span class="grow" title={p.folder}>{p.name}</span>
         {#if p.id === profiles.current}
@@ -131,7 +139,7 @@
         {:else}
           <button class="flat" onclick={() => openProfile(p.id)}>{p.open ? _("Switch to it") : _("Open")}</button>
         {/if}
-        <button class="flat icon-only" title={_("Rename or colour")} aria-label={_("Rename or colour {name}", { name: p.name })} onclick={() => ((edit = { id: p.id, name: p.name, color: p.color }), (del = null))}><Icon name="edit" /></button>
+        <button class="flat icon-only" data-edit={p.id} title={_("Rename or colour")} aria-label={_("Rename or colour {name}", { name: p.name })} onclick={() => ((edit = { id: p.id, name: p.name, color: p.color }), (del = null))}><Icon name="edit" /></button>
         {#if p.id === "default"}
           <span class="slot"></span>
         {:else}
@@ -158,16 +166,16 @@
           <label class="check"><input type="checkbox" bind:checked={del.files} />{_("Delete what xtermium keeps in that folder too. This can't be undone.")}</label>
         {/if}
         <div class="row">
-          <input class="grow" bind:value={del.name} placeholder={_("Type {name} to delete it", { name: p.name })} aria-label={_("Type {name} to delete it", { name: p.name })} {@attach (el) => el.focus()} onkeydown={(e) => e.key === "Escape" && (e.stopPropagation(), (del = null))} />
+          <input class="grow" bind:value={del.name} placeholder={_("Type {name} to delete it", { name: p.name })} aria-label={_("Type {name} to delete it", { name: p.name })} {@attach (el) => el.focus()} onkeydown={(e) => e.key === "Escape" && (e.stopPropagation(), shut(p.id))} />
           <button class="primary danger" disabled={!same(del.name, p.name) || busy} onclick={remove}>{_("Delete")}</button>
-          <button class="flat" onclick={() => (del = null)}>{_("Cancel")}</button>
+          <button class="flat" onclick={() => shut(p.id)}>{_("Cancel")}</button>
         </div>
       </div>
     {/if}
   {/each}
 </div>
 {#if profiles.list.length > 1}
-  <div class="form">
+  <div class="form start">
     <span>{_("When xtermium starts, open")}</span>
     <select value={profiles.start} onchange={(e) => act("profile_start", { id: e.currentTarget.value })}>
       {#each profiles.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
@@ -233,6 +241,15 @@
     padding: 5px 5px 5px 8px;
     border-bottom: 1px solid var(--line);
   }
+  /* what a row opened to stands under it, inside the row's line */
+  .key.opened {
+    border-bottom: 0;
+  }
+  /* as wide as the names in it */
+  .start select {
+    justify-self: start;
+    max-width: 100%;
+  }
   /* the room Delete takes in the other rows, so the buttons line up */
   .slot {
     flex: none;
@@ -242,8 +259,10 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-    padding: 3px 0 8px;
-    padding-inline-start: 21px;
+    padding: 3px 5px 8px;
+    /* under the name, past the icon */
+    padding-inline-start: calc(8px + var(--icon) + var(--gap));
+    border-bottom: 1px solid var(--line);
   }
   p {
     margin: 0;

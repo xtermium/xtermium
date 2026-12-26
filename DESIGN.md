@@ -272,13 +272,13 @@ Don't:
 - Don't put a shadow on a resting panel, tab, row or button or write a new shadow value for a floating layer: use `--shadow-float` or `--shadow-menu` (a dialog has none: `--shadow-dialog` is `none`).
 - Don't use amber for headings, icons, illustration or large fills other than the primary
 - Don't use a kind hue to show state, or a status colour to mean a kind of connection.
-- Don't let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tab
+- Don't let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tabs,
 - Don't hard-code the accent's hex (the places that must show the default take `AMBER`
 - Don't animate the interface's own icons, bar a spinner or a pulse that says something is
 - Don't add big padding or wide gaps.
 - Don't set a title, button, tag, status line, menu or list in the mono, or bring back a
 - Don't use the logo's amber `#FFC20E` or `--mark` outside the logo, or recolour, stretch,
-Components (21): Buttons, Menus, Navigation, Kind Glyph (signature), Broadcast Outline (signature), Backgrounds, Session Icons, Button, Primary Button, Toggle (on), Tool Button, Search Field, Menu, Title Bar, Tab Strip, Session Rack, Tag, Status Bar, Kind Glyph, Tooltip, Getting Started
+Components (23): Buttons, Menus, Navigation, Kind Glyph (signature), Broadcast Outline (signature), Backgrounds, Session Icons, Button, Primary Button, Toggle (on), Tool Button, Search Field, Menu, Title Bar, Layout Buttons, Tab Strip, Session Rack, Tag, Status Bar, Kind Glyph, Session Icon, Tooltip, Getting Started
 Map: ui/lib/scale.test.ts
 Map: ui/app.css
 Map: .impeccable/design.json
@@ -286,5 +286,8 @@ Map: ui/lib/Logo.svelte
 Map: ui/lib/backdrop.ts
 Map: ui/lib/WorkspacePicker.svelte
 Map: assets/logo-horizontal.svg
+Map: ui/lib/SessionIcon.svelte
+Map: assets/icons/session
+Map: ui/lib/split.ts
 Map: ui/lib/Guide.svelte
 Full: .impeccable/design-full.md (read a section when you need its detail)

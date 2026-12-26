@@ -13,6 +13,8 @@ test("every session icon is drawn, and has a moving part", () => {
   const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
   assert.ok(KINDS.length > 10);
   assert.equal(new Set(ICONS).size, ICONS.length);
+  const called = api.split("export const ICON_NAMES = [")[1].split("];")[0].match(/N_\(/g)!.length;
+  assert.equal(called, ICONS.length, "each has a name");
   for (const name of new Set([...ICONS, ...KINDS, "folder-open"])) {
     const svg = readFileSync(new URL(`../../assets/icons/session/${name}.svg`, import.meta.url), "utf8");
     assert.match(svg, /viewBox="0 0 24 24"/, name);

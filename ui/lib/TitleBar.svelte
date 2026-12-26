@@ -125,6 +125,11 @@
     justify-content: center;
     padding: 0 13px;
   }
+  @media (max-width: 754px) {
+    .centre {
+      padding: 0 5px;
+    }
+  }
   /* The same line the centre's button sets in the main window (App.svelte `.where`). */
   .name {
     overflow: hidden;
