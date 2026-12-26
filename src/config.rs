@@ -582,6 +582,10 @@ pub enum Kind {
         /// `agent_history`). Only a tab's session carries one; a saved session never (clean.rs).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         resume: String,
+        /// A handoff note to start from, by its id (the Handoffs panel, `automation::with_handoff`).
+        /// Like `resume` only a tab's, and only for its first run (`Kind::forget_handoff`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        handoff: String,
         /// The workspace's system prompt (`Store::agent_prompt`), filled in as the tab opens
         /// (`Store::resolve`); never stored with the session.
         #[serde(skip)]
@@ -696,6 +700,13 @@ impl Kind {
         }
         v.extend(args.split_whitespace().map(String::from));
         v
+    }
+
+    /// The next run doesn't start from the handoff note again.
+    pub fn forget_handoff(&mut self) {
+        if let Kind::Agent { handoff, .. } = self {
+            handoff.clear();
+        }
     }
 
     /// The same on one line, for a tab's label.
@@ -1575,6 +1586,7 @@ impl Tabs {
             t.grouped.extend(even(&w.grouped));
             t.groups.extend_from_slice(&w.groups);
         }
+        t.tabs.iter_mut().for_each(|s| s.kind.forget_handoff());
         t
     }
 

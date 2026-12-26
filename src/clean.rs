@@ -135,8 +135,9 @@ impl Store {
                     }
                     h.clone()
                 }
-                Kind::Agent { tool, args, dir, mode, effort, model, mcp_off, skills_off, mcp_known, skills_known, env, resume, .. } => {
+                Kind::Agent { tool, args, dir, mode, effort, model, mcp_off, skills_off, mcp_known, skills_known, env, resume, handoff, .. } => {
                     resume.clear(); // a saved session always starts a new conversation
+                    handoff.clear();
                     if !crate::config::AGENTS.contains(&tool.as_str()) {
                         *tool = "custom".into();
                         mode.clear();

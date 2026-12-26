@@ -58,8 +58,9 @@ export type Kind =
    *  (AGENT_MODES), `effort` (AGENT_EFFORTS) and `model` ("" = the tool's default) and then `args`; "custom": `args` is the command.
    *  `mcp_off` and `skills_off` name what stays off in the session, `mcp_known` and `skills_known` what there
    *  was to choose from then: one that came since is off too; `env` is its variables, one NAME=value a line;
-   *  `resume` (a tab's session only) a past conversation to go on with, by the tool's id for it. */
-  | { type: "agent"; tool: string; args: string; dir: Portable; mode: string; effort: string; model: string; mcp_off: string[]; skills_off: string[]; mcp_known?: string[]; skills_known?: string[]; env: string; resume?: string }
+   *  `resume` (a tab's session only) a past conversation to go on with, by the tool's id for it;
+   *  `handoff` (likewise) the handoff note its first run starts from. */
+  | { type: "agent"; tool: string; args: string; dir: Portable; mode: string; effort: string; model: string; mcp_off: string[]; skills_off: string[]; mcp_known?: string[]; skills_known?: string[]; env: string; resume?: string; handoff?: string }
   /** A tab someone in your Terminal Co-op ring shares with you (App.svelte `openRemote`): `tab` is its
    *  number at the owner, `picture` a remote desktop rather than a terminal. Never stored or saved. */
   | { type: "coop"; tab: number; picture: boolean; /** An editor tab's text, to read (TextFile.svelte). */ file?: boolean; owner: string }
