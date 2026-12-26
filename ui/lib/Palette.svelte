@@ -198,6 +198,7 @@
           class:on={filter === f}
           aria-pressed={filter === f}
           tabindex="-1"
+          data-keys
           title={_("Search only these; pick again for everything. Tab and Shift+Tab step through the filters.")}
           onmousedown={(e) => e.preventDefault()}
           onclick={() => choose(f)}

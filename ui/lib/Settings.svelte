@@ -27,6 +27,7 @@
   import SoundPicker from "./SoundPicker.svelte";
   import TerminalPreview from "./TerminalPreview.svelte";
   import Icon from "./Icon.svelte";
+  import Keys from "./Keys.svelte";
   import { appIcon } from "./images";
   import Logo from "./Logo.svelte";
   import Modal from "./Modal.svelte";
@@ -1005,7 +1006,7 @@
     <div class="checks">
       <label class="check" title={_("Open a session with one click (instead of a double-click)")}><input type="checkbox" bind:checked={s.single_click_open} />{_("Open with one click")}</label>
       <label class="check" title={_("Remember which folders are open in the sidebar")}><input type="checkbox" bind:checked={s.remember_folders} />{_("Remember open folders")}</label>
-      <label class="check" title={_("Type a command on the start screen and press Enter to run it in a shell")}><input type="checkbox" bind:checked={s.quick_shell} />{_("Run commands from the start screen")}</label>
+      <label class="check" data-keys title={_("Type a command on the start screen and press Enter to run it in a shell")}><input type="checkbox" bind:checked={s.quick_shell} />{_("Run commands from the start screen")}</label>
       {#if explorerMenu !== null && profiles.current === "default"}
         <label class="check" title={`${_("Add \"Open in xtermium\" to folders in File Explorer: a local shell in that folder")}. ${_("On Windows 11 it is under Show more options. It starts this copy of xtermium.")}`}><input type="checkbox" checked={explorerMenu} onchange={(e) => setExplorerMenu((e.target as HTMLInputElement).checked)} />{_("\"Open in xtermium\" in File Explorer")}</label>
       {/if}
@@ -1047,7 +1048,7 @@
   {:else if page === "shortcuts"}
     {@const changed = Object.keys(s.shortcuts).length}
     {@const list = ACTIONS.filter((a) => (keyShow === "all" || a.id in s.shortcuts === (keyShow === "changed")) && (!chordQuery.trim() || score(chordQuery, _(a.label)) >= 0 || shown(keysOf(a.id, s.shortcuts)).toLowerCase().includes(chordQuery.trim().toLowerCase())))}
-    <div class="row keys-bar" title={_("Click a shortcut, then press the new keys. Backspace removes it, Escape keeps it as it was.")}>
+    <div class="row keys-bar" data-keys title={_("Click a shortcut, then press the new keys. Backspace removes it, Escape keeps it as it was.")}>
       <input class="grow" type="search" bind:value={chordQuery} placeholder={_("Search shortcuts")} aria-label={_("Search shortcuts")} />
       <div class="seg" role="group" aria-label={_("Show")}>
         <button class:selected={keyShow === "all"} aria-pressed={keyShow === "all"} onclick={() => (keyShow = "all")}>{_("All")}</button>
@@ -1055,14 +1056,14 @@
         <button class:selected={keyShow === "default"} aria-pressed={keyShow === "default"} onclick={() => (keyShow = "default")}>{_("Unchanged")}</button>
       </div>
     </div>
-    {#if hint}<p class="warn">{hint}</p>{/if}
+    {#if hint}<p class="warn"><Keys bare text={hint} /></p>{/if}
     {#if !list.length}<p class="weak">{keyShow === "changed" && !chordQuery.trim() ? _("No shortcut is changed.") : _("No shortcut matches.")}</p>{/if}
     <div class="shortcuts">
       {#each list as a (a.id)}
         {@const keys = keysOf(a.id, s.shortcuts)}
         {@const why = clash(a.id, keys)}
         <div class="row shortcut">
-          <span class="grow">{_(a.label)}{#if why}<span class="warn note">{why}</span>{/if}{#if recording === a.id && isWheel(a.id)}<span class="weak note">{OS === "macos" ? _("Hold ⌘, ⌃, ⌥ or ⇧ and turn the mouse wheel.") : _("Hold Ctrl, Alt, Shift or Meta and turn the mouse wheel.")}</span>{/if}</span>
+          <span class="grow">{_(a.label)}{#if why}<span class="warn note">{why}</span>{/if}{#if recording === a.id && isWheel(a.id)}<span class="weak note"><Keys bare text={OS === "macos" ? _("Hold ⌘, ⌃, ⌥ or ⇧ and turn the mouse wheel.") : _("Hold Ctrl, Alt, Shift or Meta and turn the mouse wheel.")} /></span>{/if}</span>
           <button
             class="flat chord"
             class:on={recording === a.id}
@@ -1962,7 +1963,7 @@ xtermium close 3`}</pre>
     </div>
     <h3>{_("Lock")}</h3>
     <p class="weak">
-      {_("The lock hides every xtermium window until you unlock it; your sessions keep running. It locks at start, on {keys}, from the title bar, and after the time below without input.", { keys: shortcut("lock") || _("its shortcut") })}
+      <Keys text={_("The lock hides every xtermium window until you unlock it; your sessions keep running. It locks at start, on {keys}, from the title bar, and after the time below without input.", { keys: shortcut("lock") || _("its shortcut") })} />
       <button class="link quiet" onclick={() => (page = "automation")}>{_("The MCP server and the command line lock with it.")}</button>
     </p>
     {#if lock.info}

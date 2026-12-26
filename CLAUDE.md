@@ -215,6 +215,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   `--fg --weak --line --raised --gold` (the accent, phosphor amber; user-changeable), per-kind hues `--k-*`.
   The interface is in the system face (`--ui`, inherited from `body`); the mono (`--mono`) only
   for what is read character by character: code, commands, `kbd`, fingerprints, passcodes.
+  A text that names keys draws them as key caps: `<Keys text={_("…")} />` (`bare` when it names one alone,
+  "press Enter"; on a `title`, `data-keys`). Toasts and tooltips do it by themselves.
   Rounded floating panels on a darker window, icon-only tool buttons with tooltips. Only layers
   floating over the work cast a shadow, from `--shadow-float/-menu/-dialog`, and they arrive with
   `float-in` (app.css) and go through `leave` (`ui/lib/motion.ts`, which also glides things in a row

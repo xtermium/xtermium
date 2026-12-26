@@ -11,6 +11,7 @@
   import { seeThrough, shape, type Boot, type Session, type Settings } from "./api";
   import { _, setLanguage } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
+  import Keys from "./Keys.svelte";
   import { menu } from "./menu";
   import { app, lock } from "./state.svelte";
   import LockScreen from "./LockScreen.svelte";
@@ -113,7 +114,7 @@
         onzoom={(scope, by) => (scope === "tab" ? (zoom = zoomed(zoom, by)) : emitTo("main", "font-step", by))}
       />
     {/if}
-    {#if hint}<div class="hint" role="status">{_("Ctrl+right-click for xtermium's menu: put back, paste, close")}</div>{/if}
+    {#if hint}<div class="hint" role="status"><Keys bare text={_("Ctrl+right-click for xtermium's menu: put back, paste, close")} /></div>{/if}
   </div>
   {#if ctx}
     <div class="menu" {@attach menu(() => (ctx = null), ctx.x, ctx.y)}>
