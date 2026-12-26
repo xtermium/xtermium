@@ -103,8 +103,9 @@ fn whole(dir: &str) -> bool {
     matches!(b, [b'/' | b'\\', ..]) || matches!(b, [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic())
 }
 
-/// Saves a note of an agent, script or command line that calls itself `from`.
-pub fn add(from: &str, title: &str, text: &str, dir: &str, to: &str) -> Result<Handoff, String> {
+/// A note from outside as it would be kept: title, text, who it's for and folder. The person isn't
+/// asked about one that would be refused (`agent_guard::World::targets`).
+pub fn checked(title: &str, text: &str, dir: &str, to: &str) -> Result<(String, String, String, String), String> {
     let (title, text, to) = cleaned(title, text, to)?;
     let dir = crate::clean::text(dir);
     if !whole(&dir) || dir.len() > 4096 {
@@ -116,6 +117,12 @@ pub fn add(from: &str, title: &str, text: &str, dir: &str, to: &str) -> Result<H
     if let Some(n) = crate::term::secret_line(&text) {
         return Err(format!("line {n} of the text looks like it holds a password or key: leave it out, and say where it's kept instead"));
     }
+    Ok((title, text, to, dir))
+}
+
+/// Saves a note of an agent, script or command line that calls itself `from`.
+pub fn add(from: &str, title: &str, text: &str, dir: &str, to: &str) -> Result<Handoff, String> {
+    let (title, text, to, dir) = checked(title, text, dir, to)?;
     let now = crate::config::now_ms();
     let id = crate::vault::hex(&crate::vault::random::<16>());
     let note = Handoff { id, title, text, dir, from: crate::clean::text(from), to, reviewed: false, created: now, changed: now };

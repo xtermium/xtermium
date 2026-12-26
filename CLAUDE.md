@@ -168,6 +168,9 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   the lock's hashes and passkey (`src/lock.rs`; never sent to the UI, changed only after an unlock),
   `agent-log.xtm` what assistants and scripts did (`src/agent_log.rs`; this device only: never synced,
   exported, backed up or shown by a tool),
+  `handoffs.xtm` notes from one AI agent to the next (`src/handoff.rs`, `Handoffs.svelte`; this device
+  only). Tools only add and read them; a tab started from one has its id for its first run alone
+  (`Kind::forget_handoff`) and gets it as a first prompt (`automation::with_handoff`),
   `background.xtm` the window's background every workspace shows, and `background-<workspace id>.xtm`
   a workspace's own (a `data:` picture or shader source; `Settings::background_of(workspace)` takes ""
   or a workspace id and gives the setting and its file name; `background_set` and a sync pull of

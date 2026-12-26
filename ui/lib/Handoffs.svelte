@@ -43,7 +43,8 @@
   });
 
   const agentName = (tool: string) => AGENTS.find(([t]) => t === tool)?.[1] ?? tool;
-  const from = (h: Handoff) => ((AGENT_NAMES as string[]).includes(h.from) ? _(h.from) : h.from);
+  /** What the writer calls itself; the tools xtermium knows ("codex-mcp-client") by their name. */
+  const from = (h: Handoff) => AGENTS.find(([t]) => h.from.startsWith(t))?.[1] ?? ((AGENT_NAMES as string[]).includes(h.from) ? _(h.from) : h.from);
   const to = (h: Handoff) => (h.to ? agentName(h.to) : _("anyone"));
   const fresh = (tool: string): Session => {
     const s = newSession("agent", "", agentName(tool));
@@ -123,8 +124,10 @@
                 }}><Icon name="play" />{_("Continue in…")}</button
               >
               <button onclick={() => change("handoff_review", { id: h.id, reviewed: !h.reviewed })}>{h.reviewed ? _("Mark as unreviewed") : _("Mark as reviewed")}</button>
-              <button class="flat icon-only" title={_("Edit")} aria-label={_("Edit {name}", { name: h.name })} onclick={() => (editing = { id: h.id, title: h.title, text: h.text, to: h.to, error: "" })}><Icon name="edit" /></button>
-              <button class="flat icon-only danger" title={_("Delete")} aria-label={_("Delete {name}", { name: h.name })} onclick={() => (deleting = h)}><Icon name="trash" /></button>
+              <span class="tools">
+                <button class="flat icon-only" title={_("Edit")} aria-label={_("Edit {name}", { name: h.name })} onclick={() => (editing = { id: h.id, title: h.title, text: h.text, to: h.to, error: "" })}><Icon name="edit" /></button>
+                <button class="flat icon-only danger" title={_("Delete")} aria-label={_("Delete {name}", { name: h.name })} onclick={() => (deleting = h)}><Icon name="trash" /></button>
+              </span>
             </div>
           {/if}
         </li>
@@ -235,6 +238,18 @@
   :global([dir="rtl"]) .to {
     display: inline-block;
     scale: -1 1;
+  }
+  .tools {
+    display: flex;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+  .col select {
+    align-self: flex-start;
   }
   .sr {
     position: absolute;

@@ -341,6 +341,9 @@ Fixes from a review of the newest code; what was seen and what wasn't.
 - Ids on two syncing computers updated from a version before ids: each gives the same ids to
   the same store, so the first sync after the update should ask nothing (unit-tested: two
   copies of one store come out identical; not run against the sync server with two devices).
+- Handoffs between agents: seen on Windows between Claude Code and Codex both ways, and handed to
+  omp, which had no working login there, so not what it makes of one. Not on macOS or Linux, nor
+  from WSL or an assistant on the network.
 - An AI agent session on the computer that reported "not a valid Win32 application": here a
   PATH entry in quotes holding npm's `claude` and `claude.cmd` reproduced the lookup and the
   fix was seen working (2026-11-14), but what that computer's PATH holds isn't known.
