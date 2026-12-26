@@ -138,7 +138,7 @@
           <button
             class="flat icon-only"
             disabled={p.open}
-            title={p.open ? _("Close it first to delete it") : _("Delete it with everything in it")}
+            title={p.open ? _("To delete it, first choose Exit in its tray menu") : _("Delete it with everything in it")}
             aria-label={_("Delete {name}", { name: p.name })}
             onclick={() => ((del = del?.id === p.id ? null : { id: p.id, name: "", files: false }), (edit = null))}><Icon name="trash" /></button
           >

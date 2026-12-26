@@ -1680,7 +1680,7 @@
   "Find it…": "इसे ढूँढें…",
   "Rename or colour": "नाम या रंग बदलें",
   "Rename or colour {name}": "{name} का नाम या रंग बदलें",
-  "Close it first to delete it": "हटाने के लिए पहले इसे बंद करें",
+  "To delete it, first choose Exit in its tray menu": "इसे हटाने के लिए, पहले इसके ट्रे मेनू में “बाहर निकलें” चुनें",
   "Delete it with everything in it": "इसे सब कुछ सहित हटाएँ",
   "Takes it off this list. Its folder stays: {folder}": "इसे इस सूची से हटाता है। इसका फ़ोल्डर बना रहता है: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "इसके सेशन, सेटिंग्स और इस कंप्यूटर पर रखी बाकी सब चीज़ें हटाता है। इसे वापस नहीं लाया जा सकता। जो सिंक हुआ, वह इसके खाते में रहता है।",

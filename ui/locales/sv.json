@@ -1680,7 +1680,7 @@
   "Find it…": "Hitta den…",
   "Rename or colour": "Byt namn eller färg",
   "Rename or colour {name}": "Byt namn eller färg på {name}",
-  "Close it first to delete it": "Stäng den först för att ta bort den",
+  "To delete it, first choose Exit in its tray menu": "För att ta bort den, välj först ”Avsluta” i dess meny i systemfältet",
   "Delete it with everything in it": "Ta bort den med allt innehåll",
   "Takes it off this list. Its folder stays: {folder}": "Tar bort den från listan. Mappen blir kvar: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "Tar bort dess sessioner, inställningar och allt annat den sparar på den här datorn. Det går inte att ångra. Det som synkats finns kvar i dess konto.",

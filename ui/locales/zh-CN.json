@@ -1680,7 +1680,7 @@
   "Find it…": "查找…",
   "Rename or colour": "重命名或更改颜色",
   "Rename or colour {name}": "重命名 {name} 或更改颜色",
-  "Close it first to delete it": "请先关闭再删除",
+  "To delete it, first choose Exit in its tray menu": "要删除它，请先在其托盘菜单中选择“退出”",
   "Delete it with everything in it": "连同其中所有内容一起删除",
   "Takes it off this list. Its folder stays: {folder}": "将其从此列表移除。文件夹会保留：{folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "删除它在此计算机上保存的会话、设置和其他所有内容。此操作无法撤消。已同步的内容保留在其账户中。",
