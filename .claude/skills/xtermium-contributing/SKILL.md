@@ -60,6 +60,7 @@ Lock gates automation, secure the instance port, keep website tabs out of the in
 ```
 
 - `scripts/changelog.mjs` turns history into release notes: one section per merged pull request (its title, then its commits' bullet lists), then commits made on `main` directly. A wrapped line joins its bullet; an indented `- ` stays nested; trailer lines such as `Co-Authored-By:` are dropped. `scripts/changelog.test.mjs` (in `npm test`) covers it.
+- Never put an AI session link (`Claude-Session:` or any `claude.ai/code/session_…` URL) in a commit message, pull request, release note or wiki commit: the repository is public. A `Co-Authored-By:` line is fine. In Claude Code, `"attribution": { "sessionUrl": false }` in `~/.claude/settings.json` leaves the link out.
 - Preview the notes for everything since the last tag: `node scripts/changelog.mjs` (arguments: `[ref] [previous tag]`).
 - So write the pull request title and the bullets for a developer reading what changed, not as a diary of the work.
 
