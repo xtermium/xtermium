@@ -17,6 +17,15 @@ test("chords name keys by position, modifiers in a fixed order", () => {
 
 const wheel = (mods: Partial<WheelEvent> = {}) => ({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods }) as WheelEvent;
 
+test("plus and minus with Shift are their keys, whatever the keyboard layout types there", () => {
+  const press = (key: string, keyCode: number, code = "") => chord({ key, keyCode, code, ctrlKey: true, shiftKey: true, altKey: false, metaKey: false } as KeyboardEvent);
+  assert.deepEqual([press("+", 187, "Equal"), press("*", 187, "BracketRight"), press("+", 107, "NumpadAdd")], Array(3).fill("Ctrl+Shift++"), "US, German, the number pad");
+  assert.deepEqual([press("_", 189, "Minus"), press("_", 189, "Slash"), press("-", 109, "NumpadSubtract")], Array(3).fill("Ctrl+Shift+-"));
+  const b = bindings({});
+  assert.deepEqual([b.get("Ctrl+Shift++"), b.get("Ctrl+Shift+-"), b.get("Ctrl+=")], ["split-right", "split-down", "font-bigger"]);
+  assert.equal(bindings({ lock: "Ctrl+Shift+_", "split-down": "" }).get("Ctrl+Shift+-"), "lock", "one recorded before keeps working");
+});
+
 test("a wheel turn needs a modifier to be a chord, and Ctrl+wheel zooms the tab by default", () => {
   assert.equal(wheelChord(wheel()), "", "a plain wheel scrolls and never binds");
   assert.equal(wheelChord(wheel({ ctrlKey: true })), "Ctrl+Wheel");
@@ -44,7 +53,7 @@ test("each system's defaults are chords a key press makes, apart from each other
     assert.equal(new Set(all).size, all.length, `${os}: no two actions share keys`);
     for (const k of all) {
       // chord()'s order, Ctrl Alt Shift Meta, or bindings() never finds it
-      assert.match(k, /^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?[^+]+$/, `${os}: ${k}`);
+      assert.match(k, /^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?([^+]+|\+)$/, `${os}: ${k}`);
       assert.equal(TERMINAL_KEYS[k], undefined, `${os}: ${k} is the terminal's`);
     }
   }

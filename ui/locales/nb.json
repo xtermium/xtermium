@@ -1694,5 +1694,13 @@
   "Create and open": "Opprett og åpne",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "Profilenes navn og farger er ikke kryptert: xtermium leser dem før det har en nøkkel.",
   "Switch to profile: {name}": "Bytt til profil: {name}",
-  "Profile": "Profil"
+  "Profile": "Profil",
+  "Split the pane to the right": "Del ruten mot høyre",
+  "Split the pane down": "Del ruten nedover",
+  "Layout: dynamic": "Oppsett: dynamisk",
+  "Dynamic: split the pane you're in, to the right or down": "Dynamisk: del ruten du er i, mot høyre eller nedover",
+  "Split right": "Del mot høyre",
+  "Split down": "Del nedover",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "Kringkasting viser fanene sine som fliser. Slå den av for å dele en rute.",
+  "This pane is too small to split.": "Denne ruten er for liten til å deles."
 }

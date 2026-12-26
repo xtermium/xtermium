@@ -456,7 +456,11 @@ fn chord(vk: u32) -> Option<String> {
         0x24 => "Home".into(),
         0x2D => "Insert".into(),
         0x2E => "Delete".into(),
+        // Plus and minus by their keys, as the page names them (ui/lib/actions.ts `SIGNED`).
+        0xBB if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 => "+".into(),
         0xBB => "=".into(),
+        0x6B => "+".into(),
+        0x6D => "-".into(),
         0xBC => ",".into(),
         0xBD => "-".into(),
         0xBE => ".".into(),

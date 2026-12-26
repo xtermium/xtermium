@@ -1694,5 +1694,13 @@
   "Create and open": "创建并打开",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "配置的名称和颜色未加密：xtermium 在获得密钥之前就要读取它们。",
   "Switch to profile: {name}": "切换到配置：{name}",
-  "Profile": "配置"
+  "Profile": "配置",
+  "Split the pane to the right": "向右拆分窗格",
+  "Split the pane down": "向下拆分窗格",
+  "Layout: dynamic": "布局：动态",
+  "Dynamic: split the pane you're in, to the right or down": "动态：向右或向下拆分当前窗格",
+  "Split right": "向右拆分",
+  "Split down": "向下拆分",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "广播以平铺方式显示其标签页。请先关闭广播再拆分窗格。",
+  "This pane is too small to split.": "此窗格太小，无法拆分。"
 }

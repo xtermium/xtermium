@@ -3,6 +3,7 @@
 import { alphas } from "./backdrop";
 import { invoke } from "@tauri-apps/api/core";
 import type { TabGroup } from "./groups";
+import type { Split } from "./split";
 import { N_ } from "./i18n.svelte";
 
 /** A program or path stored with a session or login (src/config.rs `Portable`): the same on every
@@ -187,8 +188,8 @@ export type Store = { session: Session[]; tunnel: Tunnel[]; folder: Folder[]; sn
 /** Sessions opened together in a pane arrangement (App.svelte `Layout`): `pane` in tab-strip
  *  order, `at` the pane each was in (255: none, it was in a group), `label` the name its tab was
  *  given ("" none), `color` its colour and `zoom` its font's, `groups` the tab groups and `in` the one
- *  each was in, `sizes` the panes' sizes as dragged (none: even). Older layouts have only `pane`, one per pane in order. */
-export type SavedLayout = { name: string; arrangement: string; pane: Session[]; at?: number[]; label?: string[]; color?: string[]; zoom?: number[]; groups?: TabGroup[]; in?: string[]; sizes?: { rows: number[]; cols: number[][] } };
+ *  each was in, `sizes` the panes' sizes as dragged (none: even), `split` how a dynamic one is split. Older layouts have only `pane`, one per pane in order. */
+export type SavedLayout = { name: string; arrangement: string; pane: Session[]; at?: number[]; label?: string[]; color?: string[]; zoom?: number[]; groups?: TabGroup[]; in?: string[]; sizes?: { rows: number[]; cols: number[][] }; split?: Split };
 /** A login sessions can share (`credential` on an endpoint or RDP/VNC/website session is its id).
  *  `gateway`: an SSH server those sessions connect through. */
 export type Credential = { id: string; name: string; user: string; password: string; key: Portable; gateway?: Gateway | null };

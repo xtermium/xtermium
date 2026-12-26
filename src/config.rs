@@ -65,7 +65,7 @@ fn upsert<T: Clone>(to: &mut Vec<T>, from: &[T], same: impl Fn(&T, &T) -> bool) 
 }
 
 /// A saved layout: its pane arrangement (ui/App.svelte `Layout`: single, columns, rows, grid,
-/// tiles), the sessions on screen in tab-strip order with the pane each was in and the name its
+/// tiles, dynamic), the sessions on screen in tab-strip order with the pane each was in and the name its
 /// tab was given, and the panes' sizes. Opening one takes the saved session of the same folder
 /// and name if there is one, so later edits apply; else this copy.
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -95,6 +95,38 @@ pub struct Layout {
     /// The panes' sizes as they were dragged; None: even.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sizes: Option<Sizes>,
+    /// How a dynamic arrangement is split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<Split>,
+}
+
+/// A part of a dynamic arrangement (ui/lib/split.ts `Split`), split in two: `b` below `a`, or to its
+/// right, `at` being `a`'s share of the room. A part that's None is a pane.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+pub struct Split {
+    pub down: bool,
+    pub at: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a: Option<Box<Split>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<Box<Split>>,
+}
+
+impl Split {
+    /// Whether every line is somewhere between its parts, and there aren't more parts than a layout
+    /// has panes (which also bounds how deep it goes).
+    pub fn is_sound(&self) -> bool {
+        fn count(s: &Split, left: usize) -> Option<usize> {
+            if !(s.at > 0.0 && s.at < 1.0) {
+                return None;
+            }
+            [&s.a, &s.b].into_iter().try_fold(left, |left, part| match part {
+                Some(p) => count(p, left),
+                None => left.checked_sub(1),
+            })
+        }
+        count(self, 64).is_some()
+    }
 }
 
 impl Layout {

@@ -1694,5 +1694,13 @@
   "Create and open": "Skapa och öppna",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "Profilernas namn och färger är inte krypterade: xtermium läser dem innan det har en nyckel.",
   "Switch to profile: {name}": "Byt till profil: {name}",
-  "Profile": "Profil"
+  "Profile": "Profil",
+  "Split the pane to the right": "Dela panelen åt höger",
+  "Split the pane down": "Dela panelen nedåt",
+  "Layout: dynamic": "Layout: dynamisk",
+  "Dynamic: split the pane you're in, to the right or down": "Dynamisk: dela panelen du är i, åt höger eller nedåt",
+  "Split right": "Dela åt höger",
+  "Split down": "Dela nedåt",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "Rundsändningen visar sina flikar som plattor. Stäng av den för att dela en panel.",
+  "This pane is too small to split.": "Den här panelen är för liten för att delas."
 }

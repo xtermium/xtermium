@@ -1694,5 +1694,13 @@
   "Create and open": "Utwórz i otwórz",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "Nazwy i kolory profili nie są szyfrowane: xtermium czyta je, zanim ma klucz.",
   "Switch to profile: {name}": "Przełącz na profil: {name}",
-  "Profile": "Profil"
+  "Profile": "Profil",
+  "Split the pane to the right": "Podziel panel w prawo",
+  "Split the pane down": "Podziel panel w dół",
+  "Layout: dynamic": "Układ: dynamiczny",
+  "Dynamic: split the pane you're in, to the right or down": "Dynamiczny: podziel bieżący panel w prawo lub w dół",
+  "Split right": "Podziel w prawo",
+  "Split down": "Podziel w dół",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "Nadawanie pokazuje swoje karty jako kafelki. Wyłącz je, aby podzielić panel.",
+  "This pane is too small to split.": "Ten panel jest za mały, aby go podzielić."
 }
