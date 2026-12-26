@@ -2468,6 +2468,9 @@ fn run_argv(
     if let Some(home) = std::env::var_os("XTERMIUM_HOME") {
         cmd.env("XTERMIUM_HOME", home);
     }
+    if let Some(k) = crate::support::not_for_children() {
+        cmd.env_remove(k);
+    }
     // The shell's environment first (the PATH the program is looked up on included), then the
     // session's own, so it wins.
     for (k, v) in crate::support::shell_env() {

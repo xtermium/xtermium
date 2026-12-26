@@ -100,6 +100,9 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   the keyboard goes, on X11 and Wayland.
 - More tabs than fit, as under macOS: the strip's fades (CSS masks on WebKitGTK), its arrows and
   the All tabs list.
+- Moving backgrounds (shaders, GIFs) on X11: they froze on Xfce with Intel graphics, and ran on with
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` set by hand (2026-12-26). xtermium sets it there by itself now: not yet
+  seen on that computer, nor on other desktops, nor what it costs in CPU, a remote desktop's video included.
 
 ## Right to left
 

@@ -109,6 +109,38 @@ pub fn setup(handle: &AppHandle) {
     }
 }
 
+/// WebKitGTK's switch for handing frames to the window as GPU buffers (any value but "0" turns that off).
+const DMABUF_OFF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+/// The value xtermium gives it, so its own setting can be told from the person's.
+const OURS: &str = "xtermium";
+
+/// On X11, animations (shader and GIF backgrounds) can freeze: WebKitGTK draws the next frame only
+/// once the window has shown the last one, and there that word doesn't always come, so they moved a
+/// frame per click. Without the GPU buffers they run on (seen on Xfce with Intel graphics, 2026-12-26).
+/// A value the person set stays, "0" (keep the buffers) too. Before any thread or window starts.
+pub fn keep_frames_coming() {
+    let backend = std::env::var("GDK_BACKEND").unwrap_or_default();
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    if cfg!(target_os = "linux") && on_x11(&backend, wayland) && std::env::var_os(DMABUF_OFF).is_none() {
+        unsafe { std::env::set_var(DMABUF_OFF, OURS) };
+    }
+}
+
+/// Whether GTK will open its windows on X11: the first backend GDK_BACKEND names ("x11", as the
+/// AppImage may set, "wayland,x11", "*"), else Wayland wherever there is one.
+fn on_x11(backend: &str, wayland: bool) -> bool {
+    match backend.split(',').next().unwrap_or_default().trim() {
+        "x11" => true,
+        _ => !wayland,
+    }
+}
+
+/// The variable to take out of what a program started from here gets: `keep_frames_coming`'s is for
+/// xtermium's own windows, not for a WebKit program run in a terminal.
+pub fn not_for_children() -> Option<&'static str> {
+    std::env::var_os(DMABUF_OFF).is_some_and(|v| v == OURS).then_some(DMABUF_OFF)
+}
+
 /// The environment the person's shell sets up, for programs xtermium starts (agent tools, `code`,
 /// Codex's listing). On macOS and Linux an app started from the desktop has the system's PATH,
 /// not the one .zshrc or .bashrc builds (Homebrew, nvm, ~/.local/bin, where those tools live),
@@ -169,6 +201,9 @@ pub fn shell_env_lines(out: &str) -> Vec<(String, String)> {
 /// `cmd` with the shell's environment (`shell_env`) on top of the app's: a program the shell finds,
 /// this command finds too, since Rust looks the program up on the PATH the command carries.
 pub fn with_shell_env(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    if let Some(k) = not_for_children() {
+        cmd.env_remove(k);
+    }
     for (k, v) in shell_env() {
         cmd.env(k, v);
     }
@@ -515,7 +550,14 @@ pub async fn pick_background(window: tauri::Window) -> Res<Option<(String, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{Personal, latest, semver, shell_env_lines, zip};
+    use super::{Personal, latest, on_x11, semver, shell_env_lines, zip};
+
+    #[test]
+    fn x11_is_told_from_wayland() {
+        for (backend, wayland, x11) in [("", false, true), ("", true, false), ("x11", true, true), ("x11,wayland", true, true), ("wayland,x11", true, false), ("wayland,x11", false, true), ("*", true, false)] {
+            assert_eq!(on_x11(backend, wayland), x11, "{backend:?}, wayland {wayland}");
+        }
+    }
 
     /// PATH comes over as it is, new variables come along, the shell's bookkeeping and what the
     /// app already has stay out.

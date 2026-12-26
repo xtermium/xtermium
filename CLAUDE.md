@@ -108,6 +108,9 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
 - **The sound backgrounds hear** (`src/sound.rs`; `sound/ear.rs` says a hit the moment something sudden
   falls, no tempo worked out, as keenly as `background_sound.sense`) is listened to only while some window says it needs
   it: `sound_listen` is a lease of 5 s, renewed by a page that is really drawing.
+- **On X11 WebKitGTK runs without its GPU buffers** (`support::keep_frames_coming`, early in `main`): with
+  them, animations can freeze there. The variable it sets has the value `xtermium`, so programs started from a
+  tab don't get it (`not_for_children`), and the person's own value wins.
 - **Sync commands run on the main thread.** One that may read the clipboard (`term_key`,
   `term_mouse`) is `async`: on X11 a read waits for the clipboard's owner, and when that's our own
   page the answer needs the main loop (a 3 s freeze, then an empty paste).
