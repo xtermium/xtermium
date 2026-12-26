@@ -121,6 +121,16 @@ Restore points (full copies of xtermium's data on this computer; restore in Sett
   xtermium restore-points                the ones kept, newest first
   xtermium restore-point                 keep one of everything now";
 
+fn asks_help(args: &[String]) -> bool {
+    args.first().is_some_and(|a| ["help", "--help", "-h"].contains(&a.as_str()))
+}
+
+/// What is said of a command that can't be run. Not the whole help: it would push what is wrong off the
+/// screen.
+fn wrong(msg: &str) -> String {
+    format!("{msg}\n\nxtermium help lists the commands and their options.")
+}
+
 /// Runs a command-line invocation; None when the arguments aren't one (the app starts as usual).
 pub fn run(args: &[String]) -> Option<i32> {
     let parsed = parse(args)?;
@@ -128,9 +138,9 @@ pub fn run(args: &[String]) -> Option<i32> {
     let (tool, mut arguments) = match parsed {
         Ok(call) => call,
         Err(msg) => {
-            // The whole help after it would push what is wrong off the screen.
-            eprintln!("{msg}\n\nxtermium help lists the commands and their options.");
-            return Some(2);
+            let help = asks_help(args);
+            if help { println!("{USAGE}") } else { eprintln!("{}", wrong(&msg)) }
+            return Some(if help { 0 } else { 2 });
         }
     };
     if tool == "handoff_save" && arguments.get("text").is_none() {
@@ -634,6 +644,16 @@ mod tests {
         assert!(a["save"].as_str().unwrap().ends_with("screenshot-4.png"));
         assert!(p("screenshot 4 --region 1,2").unwrap().is_err());
         assert_eq!(p("wait 3 ready --timeout 5000").unwrap().unwrap(), ("wait_for", json!({ "tab": 3, "pattern": "ready", "timeout_ms": 5000 })));
+    }
+
+    /// Asking for help is a command, and gives all of it; a mistake says only what is wrong.
+    #[test]
+    fn help_is_help() {
+        for a in ["help", "--help", "-h"] {
+            assert!(asks_help(&[a.into()]) && p(a).is_some(), "{a}");
+        }
+        assert!(!asks_help(&["run".into(), "help".into()]) && !asks_help(&[]));
+        assert!(wrong("--x isn't an option").lines().count() < 5);
     }
 
     /// A word of the command that looks like an option is never dropped: it's refused with what to
