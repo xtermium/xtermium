@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { _, N_ } from "./i18n.svelte";
-  import { COLORS, host, KVM_VENDORS, marked, newId, newSession, openUrl, type Folder, type Session, type Workspaces } from "./api";
+  import { byName, COLORS, host, KVM_VENDORS, marked, newId, newSession, openUrl, type Folder, type Session, type Workspaces } from "./api";
   import Appearance from "./Appearance.svelte";
   import Export from "./Export.svelte";
   import Icon from "./Icon.svelte";
@@ -18,7 +18,7 @@
   import Modal from "./Modal.svelte";
   import { settle } from "./motion";
   import SessionIcon from "./SessionIcon.svelte";
-  import { app, folderColor, inside, lookOf, saveStore, sessionId, sessionKey, tip, toast, useWorkspaces } from "./state.svelte";
+  import { app, folderAt, folderColor, inside, lookOf, saveStore, sessionId, sessionKey, tip, toast, useWorkspaces } from "./state.svelte";
 
   const KIND_NAMES: Record<string, string> = {
     ssh: "SSH",
@@ -146,12 +146,11 @@
     if (by) s.sidebar_sort[app.store.id] = by;
     else delete s.sidebar_sort[app.store.id];
   }
-  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
   /** `root`: the empty space around the sessions; `many`: on one of several picked rows. */
   let menu = $state<{ x: number; y: number; i?: number; folder?: string; root?: boolean; many?: boolean } | null>(null);
   let list: HTMLDivElement;
 
-  const folderOf = (path: string) => app.store.folder.find((f) => f.path === path);
+  const folderOf = folderAt;
   /** Every folder there is, stored or there through a session (Prod/Web counts Prod too). */
   const folders = $derived(
     new Set([...app.store.folder.map((f) => f.path), ...app.store.session.flatMap((s) => s.folder.split("/").filter(Boolean).map((_, i, p) => p.slice(0, i + 1).join("/")))]),
@@ -169,7 +168,7 @@
   const tagsOf = (path: string) => folderOf(path)?.tags ?? [];
   /** Sibling folders: the ones dragged into place first, in that order, then the rest by name. */
   const rank = (p: string) => folderOf(p)?.order || Infinity;
-  const byOrder = (a: Node, b: Node) => rank(a.path) - rank(b.path) || nameOf(a.path).localeCompare(nameOf(b.path));
+  const byOrder = (a: Node, b: Node) => rank(a.path) - rank(b.path) || byName(nameOf(a.path), nameOf(b.path));
 
   const tree = $derived.by(() => {
     const root: Node = { path: "", children: new Map(), items: [], count: 0, latest: 0 };
@@ -391,7 +390,7 @@
     // through their sessions.
     app.store.folder = app.store.folder.filter((f) => f.tags.length || f.color || f.icon || f.order || !countIn(f.path));
     if (fresh) open[parent] = true;
-    editing = null;
+    [editing, chosen] = [null, new Set()]; // the pick names folders by path
     saveStore();
   }
 
@@ -503,12 +502,13 @@
     }
     if (where === "into") open[to] = true;
     else reorder(at, to, where === "after");
+    chosen = new Set(); // it names folders by path
     saveStore();
   }
 
   /** Puts folder `p` before or after its sibling `to`, numbering all the siblings to keep the order. */
   function reorder(p: string, to: string, after: boolean) {
-    const siblings = [...folders].filter((f) => f !== p && parentOf(f) === parentOf(p)).sort((a, b) => rank(a) - rank(b) || nameOf(a).localeCompare(nameOf(b)));
+    const siblings = [...folders].filter((f) => f !== p && parentOf(f) === parentOf(p)).sort((a, b) => rank(a) - rank(b) || byName(nameOf(a), nameOf(b)));
     siblings.splice(siblings.indexOf(to) + (after ? 1 : 0), 0, p);
     siblings.forEach((path, i) => {
       const f = folderOf(path);
@@ -527,6 +527,7 @@
     if (row !== undefined && row > i) to--;
     list.splice(to, 0, s);
     if (folder) open[folder] = true;
+    chosen = new Set(); // it names sessions by their place in the list
     saveStore();
   }
 

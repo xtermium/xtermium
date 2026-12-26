@@ -32,6 +32,9 @@
   w.isFocused().then((f) => (away = !f));
   w.onFocusChanged((e) => (away = !e.payload));
 
+  /** The window's edges and corners, by the names Tauri has for them. */
+  const EDGES = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"] as const;
+
   /** A window button keeps the keyboard where it was (in the terminal). */
   const keep = (e: MouseEvent) => e.preventDefault();
 
@@ -79,6 +82,13 @@
     {/if}
   </div>
 </header>
+{#if OS === "linux" && !max}
+  <!-- Without the system's frame nothing else resizes the window: the page takes every press before GTK sees it. -->
+  {#each EDGES as edge (edge)}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="edge {edge}" onmousedown={(e) => e.button === 0 && (e.preventDefault(), w.startResizeDragging(edge))}></div>
+  {/each}
+{/if}
 {#if winMenu}
   <div class="menu" aria-label={_("Window")} {@attach menu(() => (winMenu = null), winMenu.x, winMenu.y)}>
     <button onclick={() => w.minimize()}>{_("Minimize")}</button>
@@ -118,6 +128,53 @@
   .mark {
     width: var(--control);
     margin-inline-end: 8px;
+  }
+  /* Over everything, the lock and the dialogs too, but no wider than the room round the panels. The corners come
+     last, over the sides' ends. */
+  .edge {
+    --grip: min(5px, var(--rim));
+    position: fixed;
+    z-index: 10001;
+    inset: 0;
+  }
+  .North,
+  .South {
+    height: var(--grip);
+    cursor: ns-resize;
+  }
+  .East,
+  .West {
+    width: var(--grip);
+    cursor: ew-resize;
+  }
+  .South {
+    top: auto;
+  }
+  .East {
+    left: auto;
+  }
+  .NorthEast,
+  .NorthWest,
+  .SouthEast,
+  .SouthWest {
+    width: 8px;
+    height: 8px;
+  }
+  .NorthEast,
+  .SouthWest {
+    cursor: nesw-resize;
+  }
+  .NorthWest,
+  .SouthEast {
+    cursor: nwse-resize;
+  }
+  .NorthEast,
+  .SouthEast {
+    left: auto;
+  }
+  .SouthEast,
+  .SouthWest {
+    top: auto;
   }
   .centre {
     min-width: 0;

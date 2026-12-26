@@ -488,19 +488,16 @@ struct With {
     share: Option<UnboundedSender<Vec<u8>>>,
 }
 
-/// The session: until the tab closes (Ok) or the server hangs up (an error). `says`: what the
-/// tab shows while there's no picture yet.
-#[allow(clippy::too_many_arguments)]
-async fn run(
+/// Connects and signs in. `says`: what the tab shows meanwhile. The SSH gateway's forwarded port
+/// comes along, to be kept for as long as the session.
+async fn begin(
     host: &str,
     port: u16,
     gateway: Option<&config::Endpoint>,
     with: &mut With,
     prompt: &Prompter,
-    out: &Out,
-    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Ctl>,
     says: &(dyn Fn(&str) + Sync),
-) -> anyhow::Result<()> {
+) -> anyhow::Result<(vnc::VncClient, Option<crate::ssh::Forward>)> {
     use anyhow::Context;
     // Through a gateway: a local port forwarded to the server (kept open while this runs).
     let fwd = match gateway {
@@ -573,6 +570,48 @@ async fn run(
         }
         (with.password, with.saved) = (Some(p), remember);
     }
+    Ok((vnc, fwd))
+}
+
+/// The session: until the tab closes (Ok) or the server hangs up (an error). `says`: what the
+/// tab shows while there's no picture yet.
+#[allow(clippy::too_many_arguments)]
+async fn run(
+    host: &str,
+    port: u16,
+    gateway: Option<&config::Endpoint>,
+    with: &mut With,
+    prompt: &Prompter,
+    out: &Out,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Ctl>,
+    says: &(dyn Fn(&str) + Sync),
+) -> anyhow::Result<()> {
+    // The tab can close while this still connects, or waits on a server that says nothing: then it
+    // stops. What else comes meanwhile is kept for when the desktop is up.
+    let mut early = std::collections::VecDeque::new();
+    let (vnc, _fwd) = {
+        let connecting = begin(host, port, gateway, with, prompt, says);
+        tokio::pin!(connecting);
+        loop {
+            tokio::select! {
+                c = &mut connecting => break c,
+                ctl = rx.recv() => match ctl {
+                    Some(Ctl::Close) | None => return Ok(()),
+                    // There is no picture yet: dropping the question says so.
+                    Some(Ctl::Shot(_)) => {}
+                    Some(c) => early.push_back(c),
+                },
+            }
+        }
+    }
+    .inspect_err(|_| {
+        // The ring's place is kept through a reconnect; the rest was for this desktop.
+        for c in early.drain(..) {
+            if let Ctl::Share(sink) = c {
+                with.share = sink;
+            }
+        }
+    })?;
 
     let mut screen: Option<Screen> = None;
     let mut held = Held::default();
@@ -665,7 +704,7 @@ async fn run(
             // Paces what follows, and asks again now and then: an update with nothing in it
             // for us would otherwise be the last.
             _ = tick.tick() => asked &= asked_at.elapsed() < ASK_AGAIN,
-            ctl = rx.recv() => match ctl {
+            ctl = async { if early.is_empty() { rx.recv().await } else { early.pop_front() } } => match ctl {
                 // Looking only: nothing reaches the desktop, which keeps its size too.
                 Some(Ctl::Input(_)) if with.view_only => {}
                 Some(Ctl::Input(Input::Resize { width, height, .. })) => {
@@ -915,6 +954,29 @@ fn keysym(code: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tab closed while the server says nothing lets go of the connection; a screenshot asked for
+    /// meanwhile is told there is none.
+    #[tokio::test]
+    async fn closing_stops_a_silent_connection() {
+        use tokio::io::AsyncReadExt;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (tx, mut rx) = unbounded_channel();
+        let session = tokio::spawn(async move {
+            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: None };
+            let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+        });
+        let (mut conn, _) = server.accept().await.unwrap();
+        let (shot, answer) = tokio::sync::oneshot::channel();
+        tx.send(Ctl::Shot(shot)).unwrap();
+        let soon = Duration::from_secs(3);
+        assert!(tokio::time::timeout(soon, answer).await.expect("no answer").is_err());
+        tx.send(Ctl::Close).unwrap();
+        tokio::time::timeout(soon, session).await.expect("still connecting").unwrap().unwrap();
+        assert!(matches!(tokio::time::timeout(soon, conn.read(&mut [0; 16])).await, Ok(Ok(0) | Err(_))));
+    }
 
     /// A Co-op viewer who joins gets the whole screen as a single frame from the corner.
     #[test]

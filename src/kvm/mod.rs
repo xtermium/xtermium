@@ -287,7 +287,7 @@ const INPUT: &str = r#"
     CODES[code] ??
     (/^Key[A-Z]$/.test(code) ? code.toLowerCase().charCodeAt(3) : /^Digit\d$/.test(code) ? code.charCodeAt(5) : /^F([1-9]|1[0-2])$/.test(code) ? 0xffbd + +code.slice(1) : 0);
   // The queue outlives this call: input sent while earlier text is still being typed waits its turn.
-  const q = (window.__xtmInput ??= { ops: [], busy: false, held: 0, x: 0, y: 0 });
+  const q = (window.__xtmInput ??= { ops: [], busy: false, held: 0, down: new Set(), x: 0, y: 0 });
   // A mouse event on the picture at desktop pixel x, y: noVNC maps it back through its own scale.
   const mouse = (type, x, y, init) => {
     const c = screen();
@@ -303,7 +303,24 @@ const INPUT: &str = r#"
   const step = (f, pace = 25) => ops.push([f, pace]);
   for (const e of evs) {
     if (e.t === "text") for (const c of e.text) step(() => typeChar(c));
-    else if (e.t === "key") step(() => (viewer() && symOf(e.code) ? viewer().sendKey(symOf(e.code), e.down) : undefined));
+    else if (e.t === "key")
+      step(() => {
+        const sym = symOf(e.code);
+        if (!viewer() || !sym) return;
+        q.down[e.down ? "add" : "delete"](sym);
+        viewer().sendKey(sym, e.down);
+      });
+    // Whoever pressed them is gone: every key and button still down is let go.
+    else if (e.t === "release")
+      step(() => {
+        for (const sym of q.down) viewer()?.sendKey(sym, false);
+        q.down.clear();
+        BITS.forEach((bit, button) => {
+          if (!(q.held & bit)) return;
+          q.held &= ~bit;
+          mouse("mouseup", q.x, q.y, { button });
+        });
+      }, 0);
     else if (e.t === "move") step(() => mouse("mousemove", e.x, e.y, {}), 0);
     else if (e.t === "button")
       step(() => {

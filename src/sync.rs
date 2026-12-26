@@ -633,12 +633,18 @@ impl Device {
     }
 
     /// Something worth keeping: replacing it with another copy would lose it.
-    fn has_data(&self) -> bool {
-        !(self.store.sessions.is_empty()
-            && self.store.tunnels.is_empty()
-            && self.known.ssh.is_empty()
-            && self.known.ca.is_empty()
-            && self.known.rdp.is_empty())
+    pub fn has_data(&self) -> bool {
+        let (s, k) = (&self.store, &self.known);
+        !(s.sessions.is_empty()
+            && s.tunnels.is_empty()
+            && s.credentials.is_empty()
+            && s.snippets.is_empty()
+            && s.layouts.is_empty()
+            && s.workspaces.iter().all(|w| w.data.sessions.is_empty())
+            && k.ssh.is_empty()
+            && k.ca.is_empty()
+            && k.rdp.is_empty()
+            && k.https.is_empty())
     }
 }
 
@@ -1049,6 +1055,19 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert!(merged.font_size == 17.0 && merged.sync_token == "other-tok" && merged.workspace == "Home");
         assert!(merged.automation_port == 9000 && merged.background.stamp == 3);
         assert!(merged.for_cloud() == theirs, "pulling must not look like a change, or devices would trade it back and forth");
+    }
+
+    /// Joining asks before it replaces anything a person made, not only the default workspace's sessions.
+    #[test]
+    fn everything_counts_as_data() {
+        let empty = || device(&[]);
+        assert!(!empty().has_data() && device(&["a"]).has_data());
+        let mut lab = empty();
+        lab.store.workspaces.push(crate::config::Workspace { name: "Lab".into(), data: device(&["a"]).store });
+        assert!(lab.has_data(), "a session in another workspace");
+        let mut snippet = empty();
+        snippet.store.snippets.push(crate::config::Snippet { name: "df".into(), ..Default::default() });
+        assert!(snippet.has_data(), "a snippet");
     }
 
     #[tokio::test]

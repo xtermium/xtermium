@@ -6,6 +6,7 @@
   import { placeholders, score } from "./actions";
   import { keyParts } from "./keys";
   import type { Snippet } from "./api";
+  import Discard from "./Discard.svelte";
   import Icon from "./Icon.svelte";
   import Keys from "./Keys.svelte";
   import Modal from "./Modal.svelte";
@@ -32,6 +33,17 @@
   /** The snippet being edited, and as it `was`, or null for a new one. */
   let editing = $state<{ was: Snippet | null; s: Snippet } | null>(null);
   const edit = (s: Snippet) => (editing = { was: $state.snapshot(s), s: $state.snapshot(s) });
+  /** The form was left with changes, by Cancel or (`all`) by closing the whole dialog: asked about first. */
+  let discarding = $state<{ all: boolean } | null>(null);
+  function leave(all: boolean) {
+    const blank: Snippet = { name: "", text: "", run: true };
+    if (editing && JSON.stringify($state.snapshot(editing.s)) !== JSON.stringify(editing.was ?? blank)) return void (discarding = { all });
+    drop(all);
+  }
+  function drop(all: boolean) {
+    [editing, discarding] = [null, null];
+    if (all) onclose();
+  }
   untrack(() => start !== null && app.store.snippet[start] && edit(app.store.snippet[start]));
 
   const shown = $derived(
@@ -71,7 +83,7 @@
   }
 </script>
 
-<Modal title={_("Snippets")} width={610} {onclose}>
+<Modal title={_("Snippets")} width={610} onclose={() => leave(true)}>
   {#if editing}
     <div class="form">
       <span>{_("Name")}</span>
@@ -85,7 +97,7 @@
     <p class="weak">{@html keyParts(_("Each line is typed and ends with Enter. Write <code>{{name}}</code> for a value to ask for when it runs."), true).map((p, i) => (i % 2 ? `<kbd>${p}</kbd>` : p)).join("")}</p>
     <div class="row">
       <button class="primary" disabled={!!problem} onclick={save}>{_("Save")}</button>
-      <button onclick={() => (editing = null)}>{_("Cancel")}</button>
+      <button onclick={() => leave(false)}>{_("Cancel")}</button>
       {#if problem}<span class="weak">{problem}</span>{/if}
     </div>
   {:else}
@@ -125,6 +137,10 @@
     </div>
   {/if}
 </Modal>
+{#if discarding}
+  {@const all = discarding.all}
+  <Discard ondiscard={() => drop(all)} onkeep={() => (discarding = null)} />
+{/if}
 
 <style>
   .code {

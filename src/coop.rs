@@ -27,7 +27,7 @@ use crate::{App, Tab, rdp, sync, term, web};
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayProtocolVersion, RelayUrl, SecretKey, TransportAddr};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -86,6 +86,12 @@ const PRO_EVERY: Duration = Duration::from_secs(5 * 60);
 const RENEW_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often the owner's ring looks at how long the owner has been away (`idle_watch`).
 const IDLE_EVERY: Duration = Duration::from_secs(60);
+/// A shared tab is sent whole at most this often, however many viewers ask (`Whole`).
+const WHOLE_EVERY: Duration = Duration::from_millis(250);
+/// The least time one viewer's copies take, each reading a selection under the tab's lock.
+const COPY_PACE: Duration = Duration::from_millis(50);
+/// How many events for a shared website may wait for its page (`SiteInput`).
+const SITE_WAITING: usize = 512;
 /// The UI hears of changes at most this often (20 Hz): cursors would flood it otherwise.
 const EMIT_EVERY: Duration = Duration::from_millis(50);
 /// How often the owner's pointer over a shared website or console is read from its page (15 Hz).
@@ -411,13 +417,13 @@ struct ApiJoin {
 // ---- rules that don't need a network (and so have tests) ----
 
 /// The member an incoming connection is: its NodeId is listed as approved, and the Hello names that
-/// row's user. Anything else is somebody who was not let in.
-fn admit<'a>(members: &'a [ApiMember], node: &str, hello: &Hello) -> Result<&'a ApiMember, &'static str> {
+/// row's user (`user`). Anything else is somebody who was not let in.
+fn admit<'a>(members: &'a [ApiMember], node: &str, user: &str) -> Result<&'a ApiMember, &'static str> {
     let m = members
         .iter()
         .find(|m| m.state == "approved" && m.node.as_ref().is_some_and(|n| n.id == node))
         .ok_or("That address isn't on the ring's list.")?;
-    if m.id != hello.user_id {
+    if m.id != user {
         return Err("That person isn't the one the ring let in.");
     }
     Ok(m)
@@ -433,6 +439,144 @@ fn clean_passcode(typed: &str) -> Res<String> {
         return Err("A passcode is 8 letters and digits, like A7K2M9QX.".into());
     }
     Ok(code)
+}
+
+/// What the owner decided about someone and the server may not have heard yet: out of the ring
+/// (`kicked`), or in it only to watch.
+struct Decision {
+    no: u64,
+    kicked: bool,
+    heard: bool,
+}
+
+/// The owner's decisions that keep someone out or from typing. They hold here from the click on,
+/// over whatever the server's list says, until a list asked for after the server heard shows them.
+#[derive(Default)]
+struct Decisions {
+    /// Numbers the decisions and the looks at the server's list, in the order they were made.
+    count: u64,
+    /// The latest look whose answer is shown: an older one that arrives after it is ignored.
+    shown: u64,
+    of: HashMap<String, Decision>,
+}
+
+impl Decisions {
+    fn make(&mut self, user: &str, kicked: bool) -> u64 {
+        self.count += 1;
+        self.of.insert(user.into(), Decision { no: self.count, kicked, heard: false });
+        self.count
+    }
+
+    /// What the server still has to hear: who, the decision's number, and whether it is a kick.
+    fn unheard(&self) -> Vec<(String, u64, bool)> {
+        self.of.iter().filter(|(_, d)| !d.heard).map(|(id, d)| (id.clone(), d.no, d.kicked)).collect()
+    }
+
+    fn hear(&mut self, no: u64) {
+        self.of.values_mut().filter(|d| d.no == no).for_each(|d| d.heard = true);
+    }
+
+    /// The server's list is about to be asked for: this look's number, and the decisions its answer
+    /// is sure to know.
+    fn look(&mut self) -> (u64, Vec<u64>) {
+        self.count += 1;
+        (self.count, self.of.values().filter(|d| d.heard).map(|d| d.no).collect())
+    }
+
+    /// The list a look brought, put right by what the server may not know. False: a newer one is shown.
+    fn listed(&mut self, (no, known): (u64, Vec<u64>), members: &mut [ApiMember]) -> bool {
+        if no < self.shown {
+            return false;
+        }
+        self.shown = no;
+        // Someone who asks to join anew waits for a new yes, whatever was decided before.
+        let asks = |id: &str| members.iter().any(|m| m.id == id && m.state == "pending");
+        self.of.retain(|id, d| !known.contains(&d.no) && !asks(id));
+        self.apply(members);
+        true
+    }
+
+    fn apply(&self, members: &mut [ApiMember]) {
+        for m in members {
+            match self.of.get(&m.id) {
+                Some(d) if d.kicked => m.state = "kicked".into(),
+                Some(_) => m.view_only = true,
+                None => {}
+            }
+        }
+    }
+}
+
+/// When a shared tab was last sent whole, and whether it is about to be again: what several viewers
+/// ask for within `WHOLE_EVERY` is one sending, since each goes to all of them and holds the tab.
+#[derive(Default)]
+struct Whole {
+    last: Option<std::time::Instant>,
+    due: bool,
+}
+
+impl Whole {
+    /// Someone asks at `now`: how long until it goes (zero: at once), None when one is on its way.
+    fn ask(&mut self, now: std::time::Instant) -> Option<Duration> {
+        if self.due {
+            return None;
+        }
+        let wait = self.last.map_or(Duration::ZERO, |at| WHOLE_EVERY.saturating_sub(now - at));
+        if wait.is_zero() {
+            self.last = Some(now);
+        } else {
+            self.due = true;
+        }
+        Some(wait)
+    }
+
+    fn sent(&mut self, now: std::time::Instant) {
+        (self.last, self.due) = (Some(now), false);
+    }
+}
+
+/// What the viewer with control does to a shared website, in order: the page takes one event at a
+/// time, so a key's release never gets there before its press. None ends it (the share is over).
+#[derive(Default)]
+struct SiteInput {
+    waiting: Mutex<VecDeque<Option<rdp::Input>>>,
+    wake: Notify,
+}
+
+impl SiteInput {
+    fn push(&self, ev: rdp::Input) {
+        let mut waiting = self.waiting.lock().unwrap();
+        // The page doesn't keep up: what waits is dropped, and nothing stays held on it.
+        if waiting.len() >= SITE_WAITING {
+            waiting.clear();
+            waiting.push_back(Some(rdp::Input::Release));
+        } else {
+            waiting.push_back(Some(ev));
+        }
+        self.wake.notify_one();
+    }
+
+    /// The viewer lost control: what they did that the page hasn't seen is forgotten, and what
+    /// they held is let go.
+    fn release(&self) {
+        *self.waiting.lock().unwrap() = [Some(rdp::Input::Release)].into();
+        self.wake.notify_one();
+    }
+
+    fn end(&self) {
+        *self.waiting.lock().unwrap() = [Some(rdp::Input::Release), None].into();
+        self.wake.notify_one();
+    }
+
+    async fn next(&self) -> Option<rdp::Input> {
+        loop {
+            let ev = self.waiting.lock().unwrap().pop_front();
+            if let Some(ev) = ev {
+                return ev;
+            }
+            self.wake.notified().await;
+        }
+    }
 }
 
 /// Starting a ring, and every acceptance of someone into it, needs Pro.
@@ -579,12 +723,16 @@ async fn open_guest(conn: &Connection, ours: &Hello) -> Res<(SendStream, RecvStr
 }
 
 /// Writes what is queued on a control stream, in order, until the stream or the queue ends.
-fn control_writer(mut send: SendStream) -> UnboundedSender<Msg> {
+/// `answered` hears of each `Msg::Selection` written.
+fn control_writer(mut send: SendStream, answered: Arc<Notify>) -> UnboundedSender<Msg> {
     let (tx, mut rx) = unbounded_channel::<Msg>();
     spawn(async move {
         while let Some(m) = rx.recv().await {
             if write_msg(&mut send, &m).await.is_err() {
                 break;
+            }
+            if matches!(m, Msg::Selection { .. }) {
+                answered.notify_one();
             }
         }
         let _ = send.finish();
@@ -608,6 +756,10 @@ impl Queue {
         (Self { tx, pending: Default::default(), lagged: Default::default() }, rx)
     }
 
+    fn counters(&self) -> (Arc<AtomicUsize>, Arc<AtomicBool>) {
+        (self.pending.clone(), self.lagged.clone())
+    }
+
     fn push(&self, bytes: Vec<u8>) {
         // Behind already: what follows is dropped too, until the writer has caught up with the
         // flag and asked for the tab again.
@@ -621,19 +773,27 @@ impl Queue {
 }
 
 /// One shared tab's frames to one viewer, on a uni-stream of its own. `again` asks the tab for a
-/// whole frame; it runs when this viewer was too slow and its backlog was dropped.
-async fn frame_writer(conn: Connection, tab: u32, mut rx: UnboundedReceiver<Vec<u8>>, q: Queue, again: impl Fn()) {
+/// whole frame; it runs when this viewer was too slow and its backlog was dropped. Ends, and closes
+/// the stream, once the tab's `Queue` is gone: so it gets the queue's counters, never the queue
+/// itself (a sender kept here would keep the stream open, and a connection has 100 of them).
+async fn frame_writer(
+    conn: Connection,
+    tab: u32,
+    mut rx: UnboundedReceiver<Vec<u8>>,
+    (pending, lagged): (Arc<AtomicUsize>, Arc<AtomicBool>),
+    again: impl Fn(),
+) {
     let Ok(mut s) = conn.open_uni().await else { return };
     while let Some(bytes) = rx.recv().await {
-        if q.lagged.swap(false, Relaxed) {
+        if lagged.swap(false, Relaxed) {
             while rx.try_recv().is_ok() {}
-            q.pending.store(0, Relaxed);
+            pending.store(0, Relaxed);
             again();
             continue;
         }
         let len = bytes.len();
         let sent = write_msg(&mut s, &Msg::Frame { tab, bytes }).await;
-        q.pending.fetch_sub(len.min(q.pending.load(Relaxed)), Relaxed);
+        pending.fetch_sub(len.min(pending.load(Relaxed)), Relaxed);
         if sent.is_err() {
             return;
         }
@@ -830,6 +990,9 @@ struct Hosted {
     /// The one viewer driving this desktop (`may_drive`); None: the owner. Always None for a
     /// text tab, where everyone types.
     controller: Option<String>,
+    whole: Whole,
+    /// A website's input, on its way to the page.
+    site: Option<Arc<SiteInput>>,
 }
 
 /// A tab shared with us. Frames reach `channel` once the UI has opened it (`coop_open_remote`).
@@ -847,6 +1010,8 @@ struct State {
     host: Person,
     /// The server's last word on who is in the ring (the owner sees every state, a viewer the approved).
     members: Vec<ApiMember>,
+    /// The owner's decisions the server's list may not show yet.
+    decided: Decisions,
     peers: HashMap<String, Peer>,
     link: Option<Link>,
     hosted: BTreeMap<u32, Hosted>,
@@ -879,6 +1044,8 @@ struct Ring {
     changed: Notify,
     st: Mutex<State>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// What is decided about someone goes to the server one at a time, in order.
+    telling: tokio::sync::Mutex<()>,
 }
 
 static CURRENT: Mutex<Option<Arc<Ring>>> = Mutex::new(None);
@@ -943,6 +1110,7 @@ impl Ring {
                 me,
                 host,
                 members: vec![],
+                decided: Decisions::default(),
                 peers: HashMap::new(),
                 link: None,
                 hosted: BTreeMap::new(),
@@ -954,6 +1122,7 @@ impl Ring {
                 wants: BTreeSet::new(),
             }),
             tasks: Mutex::new(vec![]),
+            telling: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1097,6 +1266,7 @@ impl Ring {
         }
         for (tab, h) in hosted {
             h.tasks.iter().for_each(JoinHandle::abort);
+            self.shut(tab, &h);
             with_tab(&self.handle, tab, |t| share_tab(t, None));
         }
         let _ = self.handle.emit(
@@ -1134,15 +1304,26 @@ impl Ring {
 
     /// Asks the server who is in the ring now.
     async fn fetch_members(&self) -> anyhow::Result<()> {
+        let look = self.st().decided.look();
         let v = call(&self.handle, reqwest::Method::GET, &format!("/v1/coop/rings/{}", self.id), None).await?;
-        let r: ApiRing = serde_json::from_value(v)?;
+        let mut r: ApiRing = serde_json::from_value(v)?;
         let mut st = self.st();
+        if !st.decided.listed(look, &mut r.members) {
+            return Ok(());
+        }
         st.host = r.owner;
         st.members = r.members;
         if let Some(code) = r.passcode {
             st.passcode = Some((code, r.passcode_until));
         }
-        // Whoever the server no longer lists as approved (removed, or left) is cut off here too.
+        drop(st);
+        self.cut_out();
+        Ok(())
+    }
+
+    /// Whoever is no longer listed as approved (removed, or left) is cut off here too.
+    fn cut_out(&self) {
+        let mut st = self.st();
         let out: Vec<String> = st
             .peers
             .keys()
@@ -1164,7 +1345,36 @@ impl Ring {
             self.gone(&p.person.id);
         }
         self.notify();
-        Ok(())
+    }
+
+    /// Tells the server what it hasn't heard of the owner's decisions. The first refusal comes back;
+    /// what wasn't heard stays, for the next time (`coop_refresh`, `idle_watch`).
+    async fn hand_on(&self) -> anyhow::Result<()> {
+        let _one = self.telling.lock().await;
+        let unheard = self.st().decided.unheard();
+        let mut refused = Ok(());
+        for (user, no, kicked) in unheard {
+            let path = format!("/v1/coop/rings/{}/members/{user}", self.id);
+            let body = if kicked {
+                serde_json::json!({ "state": "kicked" })
+            } else {
+                serde_json::json!({ "state": "approved", "view_only": true })
+            };
+            match call(&self.handle, reqwest::Method::POST, &path, Some(body)).await {
+                Ok(_) => self.st().decided.hear(no),
+                Err(e) if later(&e) => return Err(e),
+                Err(e) => refused = refused.and(Err(e)),
+            }
+        }
+        refused
+    }
+
+    /// Tells the server the ring is over, on a task of its own: the ring's own ones end with it.
+    fn end_there(&self) {
+        let (handle, path) = (self.handle.clone(), format!("/v1/coop/rings/{}", self.id));
+        spawn(async move {
+            let _ = call(&handle, reqwest::Method::DELETE, &path, None).await;
+        });
     }
 
     /// Accepts connections; each is greeted, and let in only if the server lists it as approved.
@@ -1210,8 +1420,8 @@ impl Ring {
             let _ = self.fetch_members().await;
         }
         let members = self.st().members.clone();
-        let (send, recv, hello) = open_host(conn, &self.hello(), |h| admit(&members, &node, h).map(|_| ())).await?;
-        let m = admit(&members, &node, &hello)?.clone();
+        let (send, recv, hello) = open_host(conn, &self.hello(), |h| admit(&members, &node, &h.user_id).map(|_| ())).await?;
+        let m = admit(&members, &node, &hello.user_id)?.clone();
         Ok((send, recv, Person { id: m.id, name: m.name, image: m.image }, hello.wire))
     }
 
@@ -1225,9 +1435,22 @@ impl Ring {
         person: Person,
         wire: u8,
     ) -> Res<()> {
-        let ctl = control_writer(send);
+        let answered = Arc::new(Notify::new());
+        let ctl = control_writer(send, answered.clone());
+        let node = conn.remote_id().to_string();
         let shares = {
             let mut st = self.st();
+            // The opening took a while (the other end sets its pace): they may have been taken out,
+            // or this computer locked, since they were looked up. Asked again under the lock that
+            // lets them in, so whoever takes them out from here on finds them connected.
+            let still = if self.reach {
+                !crate::lock::is_locked() && Own::load().guest.iter().any(|p| p.id == node)
+            } else {
+                admit(&st.members, &node, &person.id).is_ok()
+            };
+            if !still {
+                return Err("They were taken out meanwhile.".into());
+            }
             if self.over.load(Relaxed) || (!st.peers.contains_key(&person.id) && st.peers.len() >= MAX_PEERS) {
                 return Err("The ring is full.".into());
             }
@@ -1294,7 +1517,16 @@ impl Ring {
             }
             count += 1;
             if count <= 400 {
+                let copy = wire >= 2 && matches!(m, Msg::Copy { .. });
                 self.on_peer(&person, m);
+                // Nothing more is taken from them until their copy's answer is on its way: answers
+                // nobody reads would pile up here, half a megabyte each.
+                if copy {
+                    tokio::select! {
+                        _ = answered.notified() => tokio::time::sleep(COPY_PACE).await,
+                        _ = conn.closed() => {}
+                    }
+                }
             }
         }
         let mut st = self.st();
@@ -1320,7 +1552,7 @@ impl Ring {
     /// Who drives shared desktop `tab` from now: viewer `user` (connected), or the owner again when
     /// `user` is empty. Everyone in the ring hears, and the ask this answers is done.
     fn control(&self, tab: u32, user: &str) -> Res<()> {
-        {
+        let lost = {
             let mut st = self.st();
             if !user.is_empty() && !st.peers.contains_key(user) {
                 return Err("That person isn't connected to the ring.".into());
@@ -1332,12 +1564,53 @@ impl Ring {
             if h.info.kind == Shape::Text {
                 return Err("A shared terminal has no control to give: everyone types.".into());
             }
-            h.controller = (!user.is_empty()).then(|| user.to_string());
+            let was = std::mem::replace(&mut h.controller, (!user.is_empty()).then(|| user.to_string()));
             st.wants.retain(|(t, u)| !(*t == tab && u == user));
+            was.is_some_and(|w| w != user)
+        };
+        // Before anyone hears of it, so what the next one presses isn't let go.
+        if lost {
+            self.let_go(tab);
         }
         self.tell(tab, user);
         self.notify();
         Ok(())
+    }
+
+    /// The viewer who drove shared desktop `tab` doesn't any more: the keys and buttons they held are
+    /// let go, since their own releases are refused from now on.
+    fn let_go(&self, tab: u32) {
+        let site = self.st().hosted.get(&tab).and_then(|h| h.site.clone());
+        match site {
+            Some(site) => site.release(),
+            None => self.desktop(tab, rdp::Input::Release, None),
+        }
+    }
+
+    /// The same as tab `tab` stops being shared.
+    fn shut(&self, tab: u32, h: &Hosted) {
+        if let Some(site) = &h.site {
+            site.end();
+        } else if h.controller.is_some() {
+            self.desktop(tab, rdp::Input::Release, None);
+        }
+    }
+
+    /// An event for shared desktop `tab`: a website takes it through its queue (`site`), a BMC
+    /// console through its page (web.rs), RDP and VNC as the owner's own.
+    fn desktop(&self, tab: u32, ev: rdp::Input, site: Option<&SiteInput>) {
+        if let Some(site) = site {
+            return site.push(ev);
+        }
+        if web::console(tab) == Some(true) {
+            let _ = web::console_input(&self.handle, tab, &[ev]);
+            return;
+        }
+        with_tab(&self.handle, tab, |t| match t {
+            Tab::Rdp(t) => t.input(ev),
+            Tab::Vnc(t) => t.input(ev),
+            Tab::Term(_) => {}
+        });
     }
 
     /// Tells every viewer who drives desktop `tab` now ("" the owner).
@@ -1432,6 +1705,7 @@ impl Ring {
             }
         }
         for tab in drove {
+            self.let_go(tab);
             self.tell(tab, "");
         }
         self.notify();
@@ -1440,14 +1714,14 @@ impl Ring {
     /// A new frame stream for one viewer and one tab.
     fn add_queue(self: &Arc<Self>, peer: &mut Peer, tab: u32) {
         let (q, rx) = Queue::new();
-        peer.queues.insert(tab, q.clone());
         let ring = self.clone();
-        spawn(frame_writer(peer.conn.clone(), tab, rx, q, move || ring.refresh(tab)));
+        spawn(frame_writer(peer.conn.clone(), tab, rx, q.counters(), move || ring.refresh(tab)));
+        peer.queues.insert(tab, q);
     }
 
     /// What a verified viewer sent. Their user id is the one the server gave their address, never
     /// one they wrote.
-    fn on_peer(&self, from: &Person, m: Msg) {
+    fn on_peer(self: &Arc<Self>, from: &Person, m: Msg) {
         match m {
             Msg::Input { tab, input } => self.drive(tab, &from.id, input),
             Msg::Ask { tab, want } => self.asked(tab, &from.id, want),
@@ -1570,10 +1844,10 @@ impl Ring {
         if crate::lock::is_locked() {
             return;
         }
-        let (controller, watching) = {
+        let (controller, site, watching) = {
             let st = self.st();
             match st.hosted.get(&tab) {
-                Some(h) => (h.controller.clone(), st.members.iter().any(|m| m.id == from && m.view_only)),
+                Some(h) => (h.controller.clone(), h.site.clone(), st.members.iter().any(|m| m.id == from && m.view_only)),
                 None => return,
             }
         };
@@ -1587,16 +1861,9 @@ impl Ring {
             }
             return;
         }
-        // A website or BMC console tab: its view takes the input (web.rs), not a tab of `tabs`.
-        if let (Hands::Desktop(json), Some(console)) = (&hands, web::console(tab)) {
-            let Ok(ev) = serde_json::from_slice::<rdp::Input>(json).map_err(|_| ()).and_then(|e| desktop_ok(&e).then_some(e).ok_or(())) else { return };
-            if console {
-                let _ = web::console_input(&self.handle, tab, &[ev]);
-            } else {
-                let handle = self.handle.clone();
-                spawn(async move {
-                    let _ = web::site_input(&handle, tab, ev).await;
-                });
+        if let Hands::Desktop(json) = hands {
+            if let Some(ev) = serde_json::from_slice::<rdp::Input>(&json).ok().filter(desktop_ok) {
+                self.desktop(tab, ev, site.as_deref());
             }
             return;
         }
@@ -1615,28 +1882,30 @@ impl Ring {
             (Some(Tab::Term(t)), Hands::Text(s)) => t.apply(&term::typed(&s.chars().take(4096).collect::<String>())),
             (Some(Tab::Term(t)), Hands::Paste(s)) if paste_ok(&s).is_ok() => t.paste(&s),
             (Some(Tab::Term(t)), Hands::Mouse(m, cw, ch)) => t.mouse_remote(&m, (cw, ch)),
-            (Some(Tab::Rdp(t)), Hands::Desktop(json)) => {
-                if let Ok(ev) = serde_json::from_slice::<rdp::Input>(&json)
-                    .map_err(|_| ())
-                    .and_then(|e| desktop_ok(&e).then_some(e).ok_or(()))
-                {
-                    t.input(ev);
-                }
-            }
-            (Some(Tab::Vnc(t)), Hands::Desktop(json)) => {
-                if let Ok(ev) = serde_json::from_slice::<rdp::Input>(&json)
-                    .map_err(|_| ())
-                    .and_then(|e| desktop_ok(&e).then_some(e).ok_or(()))
-                {
-                    t.input(ev);
-                }
-            }
             _ => {}
         }
     }
 
-    /// Sends a shared tab whole again to everyone watching it.
-    fn refresh(&self, tab: u32) {
+    /// Sends a shared tab whole again to everyone watching it, now or a moment later (`Whole`).
+    fn refresh(self: &Arc<Self>, tab: u32) {
+        let asked = self.st().hosted.get_mut(&tab).and_then(|h| h.whole.ask(std::time::Instant::now()));
+        match asked {
+            None => {}
+            Some(Duration::ZERO) => self.send_whole(tab),
+            Some(wait) => {
+                let ring = self.clone();
+                spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    if let Some(h) = ring.st().hosted.get_mut(&tab) {
+                        h.whole.sent(std::time::Instant::now());
+                    }
+                    ring.send_whole(tab);
+                });
+            }
+        }
+    }
+
+    fn send_whole(&self, tab: u32) {
         let (sink, force) = {
             let st = self.st();
             match st.hosted.get(&tab) {
@@ -1668,14 +1937,29 @@ impl Ring {
             tasks.push(spawn(self.clone().shoot(tab, tx.clone(), force.clone(), feed)));
             tasks.push(spawn(self.clone().point(tab)));
         }
+        let site = (feed == Feed::Site).then(|| {
+            let (site, handle) = (Arc::new(SiteInput::default()), self.handle.clone());
+            let events = site.clone();
+            // Not one of `tasks`: it ends by itself, once what was held is let go (`SiteInput::end`).
+            spawn(async move {
+                while let Some(ev) = events.next().await {
+                    let _ = web::site_input(&handle, tab, ev).await;
+                }
+            });
+            site
+        });
         let ctls = {
             let mut st = self.st();
             // Two requests for the same tab at once: the second one gives up.
             if st.hosted.contains_key(&tab) {
                 tasks.iter().for_each(JoinHandle::abort);
+                if let Some(site) = site {
+                    site.end();
+                }
                 return Ok(());
             }
-            st.hosted.insert(tab, Hosted { info: info.clone(), sink: tx.downgrade(), force, tasks, controller: None });
+            let sink = tx.downgrade();
+            st.hosted.insert(tab, Hosted { info: info.clone(), sink, force, tasks, controller: None, whole: Whole::default(), site });
             let mut ctls = vec![];
             let ring = self.clone();
             let needs = needs(&Msg::Share(info.clone()));
@@ -1717,6 +2001,7 @@ impl Ring {
             (h, st.peers.values().map(|p| p.ctl.clone()).collect::<Vec<_>>())
         };
         h.tasks.iter().for_each(JoinHandle::abort);
+        self.shut(tab, &h);
         with_tab(&self.handle, tab, |t| share_tab(t, None));
         if let Some(t) = self.handle.state::<App>().texts.lock().unwrap().get_mut(&tab) {
             t.sink = None;
@@ -1748,12 +2033,17 @@ impl Ring {
 
     /// A website or console tab has no frames of its own: its picture is taken (a website through
     /// its view's DevTools, Windows only; a console from its screen's canvas) as often, and as
-    /// finely, as Settings › Terminal Co-op says, and sent when it changed, as `MSG_JPEG`.
+    /// finely, as Settings › Terminal Co-op says, and sent when it changed, as `MSG_JPEG`. None is
+    /// taken while nobody is connected; the first to connect gets one at once.
     async fn shoot(self: Arc<Self>, tab: u32, tx: UnboundedSender<Vec<u8>>, force: Arc<AtomicBool>, feed: Feed) {
         let (mut last, mut failed) = (vec![], 0);
         loop {
+            if self.st().peers.is_empty() {
+                force.store(true, Relaxed);
+                tokio::time::sleep(POINT_EVERY).await;
+                continue;
+            }
             let (every, quality) = self.handle.state::<App>().settings.lock().unwrap().coop_quality.stream();
-            tokio::time::sleep(every).await;
             let shot = match feed {
                 Feed::Console => web::console_jpeg(&self.handle, tab, quality).await,
                 _ => site_jpeg(&self.handle, tab, quality).await,
@@ -1779,6 +2069,7 @@ impl Ring {
                     }
                 }
             }
+            tokio::time::sleep(every).await;
         }
     }
 
@@ -1786,18 +2077,24 @@ impl Ring {
     /// page (web.rs `pointer`) and sent on as everyone else's are: the view is native, so the window
     /// itself never sees the pointer over it. Ends with the share (`Hosted::tasks`).
     async fn point(self: Arc<Self>, tab: u32) {
-        let mut last: Option<(i32, i32)> = None;
+        // `fresh`: someone is connected again, and the clicks the page kept meanwhile are old.
+        let (mut last, mut fresh): (Option<(i32, i32)>, bool) = (None, true);
         loop {
             tokio::time::sleep(POINT_EVERY).await;
+            if self.st().peers.is_empty() {
+                (last, fresh) = (None, true);
+                continue;
+            }
             let Ok(seen) = web::pointer(&self.handle, tab).await else { continue };
             let at = seen.as_ref().and_then(|p| p.at).unwrap_or((-1, -1));
             if last != Some(at) {
                 last = Some(at);
                 self.my_cursor(tab, at.0, at.1);
             }
-            for (x, y, button) in seen.map(|p| p.clicks).unwrap_or_default() {
+            for (x, y, button) in seen.map(|p| p.clicks).filter(|_| !fresh).unwrap_or_default() {
                 self.my_click(tab, x, y, button);
             }
+            fresh = false;
         }
     }
 
@@ -1827,7 +2124,7 @@ impl Ring {
             let account = sync::account("", &t).await;
             if pro_lapsed(&account) {
                 self.pro.store(false, Relaxed);
-                let _ = call(&self.handle, reqwest::Method::DELETE, &format!("/v1/coop/rings/{}", self.id), None).await;
+                self.end_there();
                 return self.finish(Some("pro"), "The ring ended because your XTermium Pro isn't active any more.");
             }
             if account.is_ok() {
@@ -1847,9 +2144,10 @@ impl Ring {
     async fn idle_watch(self: Arc<Self>) {
         loop {
             tokio::time::sleep(IDLE_EVERY).await;
+            let _ = self.hand_on().await;
             let minutes = self.handle.state::<App>().settings.lock().unwrap().coop_idle;
             if idle_out(minutes, idle()) {
-                let _ = call(&self.handle, reqwest::Method::DELETE, &format!("/v1/coop/rings/{}", self.id), None).await;
+                self.end_there();
                 let long = match minutes {
                     60 => "an hour".to_string(),
                     1440 => "a day".to_string(),
@@ -1958,7 +2256,7 @@ impl Ring {
             conn.close(REFUSED.into(), b"not the owner");
             return Err("That isn't the ring's owner, so xtermium didn't join.".into());
         }
-        let ctl = control_writer(send);
+        let ctl = control_writer(send, Default::default());
         {
             let mut st = self.st();
             st.link = Some(Link { conn: conn.clone(), ctl, wire: hello.wire });
@@ -2284,6 +2582,9 @@ pub async fn coop_create(handle: AppHandle) -> Res<Payload> {
     }
     ring.keep(spawn(ring.clone().accept_loop()));
     ring.keep(spawn(ring.clone().watch()));
+    // Starting it is the owner being here: where the UI tells of input (Linux) it does so only
+    // once there is a ring, and `idle` would count from whenever that last was, or from 1970.
+    coop_active();
     ring.keep(spawn(ring.clone().idle_watch()));
     ring.keep(spawn(ring.clone().emitter()));
     *CURRENT.lock().unwrap() = Some(ring.clone());
@@ -2350,6 +2651,10 @@ fn idle_out(minutes: u32, idle: Duration) -> bool {
 #[tauri::command]
 pub async fn coop_refresh() -> Res<Payload> {
     let ring = host()?;
+    // Decisions the server missed go first, unless they are on their way already.
+    if ring.telling.try_lock().is_ok() {
+        let _ = ring.hand_on().await;
+    }
     if let Err(e) = ring.fetch_members().await {
         if said(&e) == GONE {
             ring.finish(Some("ended"), GONE);
@@ -2380,6 +2685,7 @@ pub async fn coop_passcode() -> Res<Payload> {
     Ok(ring.payload())
 }
 
+/// Lets someone in, lets them type, or turns down their ask: done once the server has it.
 async fn decide(user: &str, state: &str, view_only: Option<bool>) -> Res<Payload> {
     let ring = host()?;
     if !id_ok(user) {
@@ -2393,7 +2699,39 @@ async fn decide(user: &str, state: &str, view_only: Option<bool>) -> Res<Payload
     if let Some(v) = view_only {
         body["view_only"] = v.into();
     }
-    call(&ring.handle, reqwest::Method::POST, &path, Some(body)).await.map_err(|e| said(&e))?;
+    {
+        let _one = ring.telling.lock().await;
+        call(&ring.handle, reqwest::Method::POST, &path, Some(body)).await.map_err(|e| said(&e))?;
+        // An earlier decision to keep them from typing is over.
+        ring.st().decided.of.remove(user);
+    }
+    let _ = ring.fetch_members().await;
+    Ok(ring.payload())
+}
+
+/// Takes someone out of the ring (`kicked`), or sets them to watch only: here at once, whatever the
+/// server says, and it is told until it has heard (`Decisions`). The error says it hasn't yet.
+async fn restrict(user: &str, kicked: bool) -> Res<Payload> {
+    let ring = host()?;
+    if !id_ok(user) {
+        return Err("That person isn't in the ring.".into());
+    }
+    let no = {
+        let mut st = ring.st();
+        let State { decided, members, .. } = &mut *st;
+        let no = decided.make(user, kicked);
+        decided.apply(members);
+        no
+    };
+    ring.cut_out();
+    ring.gone(user);
+    let told = ring.hand_on().await;
+    if ring.st().decided.unheard().iter().any(|d| d.1 == no) {
+        let why = told.err().map(|e| said(&e)).unwrap_or_default();
+        let name = Some(ring.person(user).0).filter(|n| !n.is_empty()).unwrap_or_else(|| "That person".into());
+        let done = if kicked { "is out of the ring" } else { "can only watch now" };
+        return Err(format!("{name} {done}, but the sync server doesn't know yet. xtermium keeps telling it. {why}"));
+    }
     let _ = ring.fetch_members().await;
     Ok(ring.payload())
 }
@@ -2409,12 +2747,7 @@ pub async fn coop_approve(user: String, view_only: Option<bool>) -> Res<Payload>
 /// back the desktops they drove, and their asks for control are dropped.
 #[tauri::command]
 pub async fn coop_view_only(user: String, on: bool) -> Res<Payload> {
-    decide(&user, "approved", Some(on)).await?;
-    let ring = host()?;
-    if on {
-        ring.gone(&user);
-    }
-    Ok(ring.payload())
+    if on { restrict(&user, false).await } else { decide(&user, "approved", Some(false)).await }
 }
 
 /// Turns down a person who asked; they can ask again with the passcode, and only the owner's yes lets them in.
@@ -2426,16 +2759,7 @@ pub async fn coop_decline(user: String) -> Res<Payload> {
 /// Removes a person from the ring: their connection closes, and they're back only if they ask again and the owner says yes.
 #[tauri::command]
 pub async fn coop_kick(user: String) -> Res<Payload> {
-    let payload = decide(&user, "kicked", None).await?;
-    let ring = host()?;
-    let peer = ring.st().peers.remove(&user);
-    if let Some(p) = peer {
-        let _ = p.ctl.send(Msg::Kicked);
-        p.conn.close(KICKED.into(), b"kicked");
-        ring.st().cursors.retain(|(_, u), _| *u != user);
-        ring.gone(&user);
-    }
-    Ok(payload)
+    restrict(&user, true).await
 }
 
 /// Gives viewer `user` control of your shared desktop `tab` (keys and pointer; nobody else's reach
@@ -2526,12 +2850,12 @@ pub async fn coop_end() -> Res<()> {
     let path =
         if ring.owner { format!("/v1/coop/rings/{}", ring.id) } else { format!("/v1/coop/rings/{}/leave", ring.id) };
     let method = if ring.owner { reqwest::Method::DELETE } else { reqwest::Method::POST };
-    // Whatever the server says, this side is done: the person asked to stop. The server keeps no
-    // ring for one's own computers, so there it hears nothing.
+    // Whatever the server says, and before it says it, this side is done: the person asked to stop.
+    // The server keeps no ring for one's own computers, so there it hears nothing.
+    ring.finish(None, "");
     if !ring.reach {
         let _ = call(&ring.handle, method, &path, None).await;
     }
-    ring.finish(None, "");
     Ok(())
 }
 
@@ -3111,6 +3435,18 @@ async fn reach_look(handle: &AppHandle) {
     }
 }
 
+/// xtermium was locked (main.rs): a computer standing by shows its tabs to nobody from this moment
+/// on, not from the keeper's next look, and on a shared desktop nothing a viewer held stays down.
+pub fn locked() {
+    let Some(ring) = current().filter(|r| r.owner) else { return };
+    if ring.reach {
+        STANDING.lock().unwrap().code = None;
+        return ring.finish(None, "");
+    }
+    let driven: Vec<u32> = ring.st().hosted.iter().filter(|(_, h)| h.controller.is_some()).map(|(t, _)| *t).collect();
+    driven.into_iter().for_each(|tab| ring.let_go(tab));
+}
+
 /// xtermium is quitting (main.rs `RunEvent::Exit`): a computer standing by goes off the account's
 /// list now, not three minutes on. Two seconds at most: quitting never waits on a server.
 pub fn quitting() {
@@ -3497,7 +3833,7 @@ pub async fn reach_open(handle: AppHandle, id: String) -> Res<Payload> {
         let mut st = ring.st();
         st.members =
             vec![ApiMember { id: me.id, name: me.name, image: None, state: "approved".into(), node: None, view_only: false }];
-        st.link = Some(Link { conn: conn.clone(), ctl: control_writer(send), wire });
+        st.link = Some(Link { conn: conn.clone(), ctl: control_writer(send, Default::default()), wire });
         st.stage = "joined";
     }
     let to = ring.clone();
@@ -3758,15 +4094,15 @@ mod tests {
             member("u2", "pending", "node-b"),
             member("u3", "kicked", "node-c"),
         ];
-        assert_eq!(admit(&list, "node-a", &hello("u1")).unwrap().id, "u1");
+        assert_eq!(admit(&list, "node-a", "u1").unwrap().id, "u1");
         // Not on the list at all.
-        assert!(admit(&list, "node-z", &hello("u1")).is_err());
+        assert!(admit(&list, "node-z", "u1").is_err());
         // Listed, but waiting or removed.
-        assert!(admit(&list, "node-b", &hello("u2")).is_err());
-        assert!(admit(&list, "node-c", &hello("u3")).is_err());
+        assert!(admit(&list, "node-b", "u2").is_err());
+        assert!(admit(&list, "node-c", "u3").is_err());
         // An approved address claiming to be somebody else.
-        assert!(admit(&list, "node-a", &hello("u2")).is_err());
-        assert!(admit(&[], "node-a", &hello("u1")).is_err());
+        assert!(admit(&list, "node-a", "u2").is_err());
+        assert!(admit(&[], "node-a", "u1").is_err());
     }
 
     #[test]
@@ -4060,6 +4396,113 @@ mod tests {
         assert!(rx.try_recv().is_err(), "the frame past the limit was dropped");
     }
 
+    /// What the owner decided holds from the click on: against a list asked for before the server
+    /// heard, against one that arrives late, and so against a redial (`admit`), until a list asked
+    /// for afterwards shows it.
+    #[test]
+    fn a_decision_holds_until_the_server_has_it() {
+        let list = || vec![member("u1", "approved", "node-a"), member("u2", "approved", "node-b")];
+        let mut d = Decisions::default();
+        let before = d.look();
+        let (kick, watch) = (d.make("u1", true), d.make("u2", false));
+        let mut m = list();
+        assert!(d.listed(before, &mut m));
+        assert!(admit(&m, "node-a", "u1").is_err(), "a redial after the kick");
+        assert!(admit(&m, "node-b", "u2").unwrap().view_only);
+        // The server is away, and still lists both as before.
+        assert_eq!(d.unheard().len(), 2);
+        let look = d.look();
+        let mut m = list();
+        assert!(d.listed(look, &mut m) && m[0].state == "kicked" && m[1].view_only);
+        // It hears while a look is on its way, whose answer may be from before.
+        let (late, crossing) = (d.look(), d.look());
+        d.hear(kick);
+        d.hear(watch);
+        assert!(d.unheard().is_empty());
+        let mut m = list();
+        assert!(d.listed(crossing, &mut m) && m[0].state == "kicked" && m[1].view_only);
+        // From here the server's word counts again, and an older answer is ignored.
+        let look = d.look();
+        let mut m = list();
+        assert!(d.listed(look, &mut m) && m[0].state == "approved" && !m[1].view_only);
+        assert!(!d.listed(late, &mut list()));
+        // Someone taken out who asks anew is asking, not out.
+        d.make("u1", true);
+        let look = d.look();
+        let mut m = vec![member("u1", "pending", "node-c")];
+        assert!(d.listed(look, &mut m) && m[0].state == "pending" && d.unheard().is_empty());
+    }
+
+    /// However often viewers ask for a tab whole, it goes at once and then once every `WHOLE_EVERY`,
+    /// and an ask is never lost.
+    #[test]
+    fn whole_tabs_are_sent_only_so_often() {
+        let (mut w, now) = (Whole::default(), std::time::Instant::now());
+        assert_eq!(w.ask(now), Some(Duration::ZERO));
+        let soon = now + Duration::from_millis(50);
+        assert_eq!(w.ask(soon), Some(Duration::from_millis(200)));
+        assert_eq!(w.ask(soon), None, "the one on its way serves this ask too");
+        w.sent(now + WHOLE_EVERY);
+        assert!(w.ask(now + WHOLE_EVERY).is_some_and(|d| !d.is_zero()));
+        w.sent(now + WHOLE_EVERY * 2);
+        assert_eq!(w.ask(now + WHOLE_EVERY * 3), Some(Duration::ZERO));
+    }
+
+    /// A shared website's input goes one event after another, and a viewer who loses control
+    /// leaves nothing behind but the letting go.
+    #[tokio::test]
+    async fn a_shared_websites_input_keeps_its_order() {
+        let key = |down| rdp::Input::Key { code: "KeyA".into(), down };
+        let site = SiteInput::default();
+        site.push(key(true));
+        site.push(key(false));
+        assert!(matches!(site.next().await, Some(rdp::Input::Key { down: true, .. })));
+        assert!(matches!(site.next().await, Some(rdp::Input::Key { down: false, .. })));
+        site.push(key(true));
+        site.release();
+        assert!(matches!(site.next().await, Some(rdp::Input::Release)));
+        for _ in 0..=SITE_WAITING {
+            site.push(key(true));
+        }
+        assert!(matches!(site.next().await, Some(rdp::Input::Release)), "too much waiting: all of it let go");
+        assert!(site.waiting.lock().unwrap().is_empty());
+        site.push(key(true));
+        site.end();
+        assert!(matches!(site.next().await, Some(rdp::Input::Release)));
+        assert!(site.next().await.is_none());
+    }
+
+    /// A tab no longer shared gives its stream back: a connection has 100, and one tab after another
+    /// may be shared for as long as it lasts. Run by hand: `cargo test -- --ignored coop`.
+    #[test]
+    #[ignore = "opens sockets on this computer"]
+    fn loopback_streams_are_given_back() {
+        tauri::async_runtime::block_on(async {
+            let owner = bind(SecretKey::generate(), RelayMode::Disabled, Some(ALPN)).await.unwrap();
+            let viewer = bind(SecretKey::generate(), RelayMode::Disabled, None).await.unwrap();
+            let port = owner.bound_sockets().into_iter().find(|s| s.is_ipv4()).expect("an IPv4 socket").port();
+            let to = EndpointAddr::new(owner.id()).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], port)));
+            let accepted = {
+                let owner = owner.clone();
+                spawn(async move { owner.accept().await.unwrap().await.unwrap() })
+            };
+            let conn = viewer.connect(to, ALPN).await.unwrap();
+            let host = accepted.await.unwrap();
+            let (tx, mut frames) = unbounded_channel();
+            spawn(read_frames(conn.clone(), move |tab, _| _ = tx.send(tab)));
+            for tab in 0..150 {
+                let (q, rx) = Queue::new();
+                spawn(frame_writer(host.clone(), tab, rx, q.counters(), || {}));
+                q.push(vec![1; 10]);
+                let got = tokio::time::timeout(Duration::from_secs(5), frames.recv()).await;
+                assert_eq!(got.unwrap_or_else(|_| panic!("no frame of tab {tab}")), Some(tab));
+            }
+            conn.close(LEFT.into(), b"left");
+            owner.close().await;
+            viewer.close().await;
+        });
+    }
+
     /// A pairing code pairs one computer, once, for ten minutes, and gives out after five wrong
     /// tries; a computer that brings none (it thinks it is paired) costs no try.
     #[test]
@@ -4222,10 +4665,10 @@ mod tests {
                     while let Some(incoming) = owner.accept().await {
                         let conn = incoming.await.unwrap();
                         let node = conn.remote_id().to_string();
-                        match open_host(&conn, &hello("owner"), |h| admit(&approved, &node, h).map(|_| ())).await {
+                        match open_host(&conn, &hello("owner"), |h| admit(&approved, &node, &h.user_id).map(|_| ())).await {
                             Ok((send, mut recv, who)) => {
                                 assert_eq!(who.user_id, "u1");
-                                let ctl = control_writer(send);
+                                let ctl = control_writer(send, Default::default());
                                 ctl.send(Msg::Share(ShareInfo {
                                     tab: 7,
                                     title: "build".into(),
@@ -4237,7 +4680,7 @@ mod tests {
                                 }))
                                 .unwrap();
                                 let (q, rx) = Queue::new();
-                                spawn(frame_writer(conn.clone(), 7, rx, q.clone(), || {}));
+                                spawn(frame_writer(conn.clone(), 7, rx, q.counters(), || {}));
                                 for n in 0..3u8 {
                                     q.push(vec![n; 300_000]);
                                 }
@@ -4265,7 +4708,7 @@ mod tests {
             let conn = viewer.connect(on_loopback(&owner), ALPN).await.unwrap();
             let (send, mut recv, who) = open_guest(&conn, &hello("u1")).await.unwrap();
             assert_eq!(who.user_id, "owner");
-            let ctl = control_writer(send);
+            let ctl = control_writer(send, Default::default());
             let Some(Msg::Share(info)) = read_msg(&mut recv, MAX_CTL).await.unwrap() else { panic!("no Share") };
             assert_eq!((info.tab, info.cols), (7, 80));
             let (frames_tx, mut frames) = unbounded_channel();

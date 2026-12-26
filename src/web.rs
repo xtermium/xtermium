@@ -1013,23 +1013,30 @@ pub fn web_marks(window: Window, id: u32, marks: Vec<Mark>) -> Res<()> {
 #[cfg(windows)]
 pub async fn site_input(handle: &AppHandle, id: u32, ev: Input) -> Res<()> {
     let view = site_view(handle, id)?;
-    let stale = DRIVE.lock().unwrap().get(&id).is_none_or(|d| d.measured.elapsed() > Duration::from_secs(2));
+    // (Letting go says nothing about where: it isn't held up, or lost, over the page's answer.)
+    let stale = !matches!(ev, Input::Release) && DRIVE.lock().unwrap().get(&id).is_none_or(|d| d.measured.elapsed() > Duration::from_secs(2));
     if stale {
         let dpr: f64 = serde_json::from_str(&eval(&view, "devicePixelRatio".into()).await?).unwrap_or(1.0);
         let mut all = DRIVE.lock().unwrap();
         let d = all.entry(id).or_default();
         (d.dpr, d.measured) = (dpr.max(0.1), std::time::Instant::now());
     }
-    let Some((method, params)) = DRIVE.lock().unwrap().entry(id).or_default().event(ev) else { return Ok(()) };
-    devtools(&view, method, params).await.map(|_| ())
+    let calls = DRIVE.lock().unwrap().entry(id).or_default().event(ev);
+    let mut done = Ok(());
+    for (method, params) in calls {
+        done = done.and(devtools(&view, method, params).await.map(|_| ()));
+    }
+    done
 }
 
-/// What a shared website's page has from the ring's input so far: the modifiers and buttons held,
+/// What a shared website's page has from the ring's input so far: the modifiers, buttons and keys held,
 /// where the pointer is (CSS pixels), and the page's device pixel ratio as last measured.
 #[cfg(windows)]
 struct Drive {
     modifiers: u32,
     buttons: u32,
+    /// By DOM code, only those `key_of` knows: a viewer names them, so the list stays short.
+    keys: Vec<String>,
     x: f64,
     y: f64,
     dpr: f64,
@@ -1039,7 +1046,7 @@ struct Drive {
 #[cfg(windows)]
 impl Default for Drive {
     fn default() -> Self {
-        Drive { modifiers: 0, buttons: 0, x: 0.0, y: 0.0, dpr: 1.0, measured: std::time::Instant::now() - Duration::from_secs(60) }
+        Drive { modifiers: 0, buttons: 0, keys: vec![], x: 0.0, y: 0.0, dpr: 1.0, measured: std::time::Instant::now() - Duration::from_secs(60) }
     }
 }
 
@@ -1048,8 +1055,8 @@ static DRIVE: Mutex<BTreeMap<u32, Drive>> = Mutex::new(BTreeMap::new());
 
 #[cfg(windows)]
 impl Drive {
-    /// The DevTools call for `ev`, if it has one: (method, params as JSON).
-    fn event(&mut self, ev: Input) -> Option<(&'static str, String)> {
+    /// The DevTools calls for `ev`: (method, params as JSON).
+    fn event(&mut self, ev: Input) -> Vec<(&'static str, String)> {
         use serde_json::json;
         // Alt 1, Ctrl 2, Meta 4, Shift 8, as DevTools counts them.
         let modifier = |code: &str| match code {
@@ -1062,31 +1069,55 @@ impl Drive {
         match ev {
             Input::Move { x, y } => {
                 (self.x, self.y) = (f64::from(x) / self.dpr, f64::from(y) / self.dpr);
-                Some(("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": self.x, "y": self.y, "modifiers": self.modifiers, "buttons": self.buttons, "button": button_name(self.buttons) }).to_string()))
+                vec![("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": self.x, "y": self.y, "modifiers": self.modifiers, "buttons": self.buttons, "button": button_name(self.buttons) }).to_string())]
             }
             Input::Button { button, down, x, y } => {
                 (self.x, self.y) = (f64::from(x) / self.dpr, f64::from(y) / self.dpr);
-                let bit = [1, 4, 2].get(usize::from(button)).copied().unwrap_or(0);
-                self.buttons = if down { self.buttons | bit } else { self.buttons & !bit };
-                let name = ["left", "middle", "right"].get(usize::from(button)).copied().unwrap_or("none");
-                Some(("Input.dispatchMouseEvent", json!({ "type": if down { "mousePressed" } else { "mouseReleased" }, "x": self.x, "y": self.y, "button": name, "buttons": self.buttons, "clickCount": 1, "modifiers": self.modifiers }).to_string()))
+                vec![self.press(button, down)]
             }
-            Input::Wheel { dx, dy } => Some(("Input.dispatchMouseEvent", json!({ "type": "mouseWheel", "x": self.x, "y": self.y, "deltaX": -dx * 100.0, "deltaY": -dy * 100.0, "modifiers": self.modifiers }).to_string())),
+            Input::Wheel { dx, dy } => vec![("Input.dispatchMouseEvent", json!({ "type": "mouseWheel", "x": self.x, "y": self.y, "deltaX": -dx * 100.0, "deltaY": -dy * 100.0, "modifiers": self.modifiers }).to_string())],
             Input::Key { code, down } => {
                 let m = modifier(&code);
                 self.modifiers = if down { self.modifiers | m } else { self.modifiers & !m };
                 let (key, vk) = key_of(&code, self.modifiers & 8 != 0);
-                Some(("Input.dispatchKeyEvent", json!({ "type": if down { "keyDown" } else { "keyUp" }, "code": code, "key": key, "windowsVirtualKeyCode": vk, "modifiers": self.modifiers }).to_string()))
+                self.keys.retain(|k| *k != code);
+                if down && vk != 0 {
+                    self.keys.push(code.clone());
+                }
+                vec![("Input.dispatchKeyEvent", json!({ "type": if down { "keyDown" } else { "keyUp" }, "code": code, "key": key, "windowsVirtualKeyCode": vk, "modifiers": self.modifiers }).to_string())]
             }
-            Input::Text { text } => Some(("Input.insertText", json!({ "text": text }).to_string())),
+            Input::Text { text } => vec![("Input.insertText", json!({ "text": text }).to_string())],
             Input::Release => {
+                let mut calls = vec![];
+                for code in std::mem::take(&mut self.keys) {
+                    calls.extend(self.event(Input::Key { code, down: false }));
+                }
+                for (button, bit) in (0..).zip(BUTTON_BITS) {
+                    if self.buttons & bit != 0 {
+                        calls.push(self.press(button, false));
+                    }
+                }
                 self.modifiers = 0;
-                None
+                calls
             }
-            _ => None,
+            _ => vec![],
         }
     }
+
+    /// Mouse `button` pressed or let go where the pointer is.
+    fn press(&mut self, button: u8, down: bool) -> (&'static str, String) {
+        let bit = BUTTON_BITS.get(usize::from(button)).copied().unwrap_or(0);
+        self.buttons = if down { self.buttons | bit } else { self.buttons & !bit };
+        let name = ["left", "middle", "right"].get(usize::from(button)).copied().unwrap_or("none");
+        let kind = if down { "mousePressed" } else { "mouseReleased" };
+        let params = serde_json::json!({ "type": kind, "x": self.x, "y": self.y, "button": name, "buttons": self.buttons, "clickCount": 1, "modifiers": self.modifiers });
+        ("Input.dispatchMouseEvent", params.to_string())
+    }
 }
+
+/// The bits of `buttons` for the left, middle and right button, as the DOM counts them.
+#[cfg(windows)]
+const BUTTON_BITS: [u32; 3] = [1, 4, 2];
 
 /// The DevTools name of the one button held, for a move (none when several or none are).
 #[cfg(windows)]
@@ -1332,12 +1363,12 @@ fn site(profile: &str) -> PathBuf {
 }
 
 /// Removes the profiles of website sessions that are gone (`keep`: every saved one's), once the
-/// sessions are loaded; at start, while no website tab has its profile open.
+/// sessions are loaded; at start, while no website tab has its profile open. Which ones is settled at
+/// once, so one made later is safe; deleting them, thousands of files each, doesn't hold the window up.
 pub fn sweep_sites(keep: &std::collections::HashSet<String>) {
-    for dir in std::fs::read_dir(sites()).into_iter().flatten().flatten() {
-        if !keep.contains(dir.file_name().to_string_lossy().as_ref()) {
-            let _ = std::fs::remove_dir_all(dir.path());
-        }
+    let gone: Vec<_> = std::fs::read_dir(sites()).into_iter().flatten().flatten().filter(|d| !keep.contains(d.file_name().to_string_lossy().as_ref())).map(|d| d.path()).collect();
+    if !gone.is_empty() {
+        std::thread::spawn(move || gone.iter().for_each(|d| drop(std::fs::remove_dir_all(d))));
     }
 }
 
@@ -1387,16 +1418,25 @@ mod tests {
         assert_eq!(key_of("Enter", false), ("Enter".into(), 0x0D));
         assert_eq!(key_of("F5", false), ("F5".into(), 0x74));
         let mut d = Drive { dpr: 2.0, ..Default::default() };
-        let (m, p) = d.event(Input::Button { button: 0, down: true, x: 200, y: 100 }).unwrap();
+        let (m, p) = d.event(Input::Button { button: 0, down: true, x: 200, y: 100 }).remove(0);
         assert_eq!(m, "Input.dispatchMouseEvent");
         let p: serde_json::Value = serde_json::from_str(&p).unwrap();
         assert_eq!((p["type"].as_str(), p["x"].as_f64(), p["y"].as_f64(), p["button"].as_str(), p["buttons"].as_u64()), (Some("mousePressed"), Some(100.0), Some(50.0), Some("left"), Some(1)));
         d.event(Input::Key { code: "ShiftLeft".into(), down: true });
-        let (_, p) = d.event(Input::Key { code: "KeyB".into(), down: true }).unwrap();
+        let (_, p) = d.event(Input::Key { code: "KeyB".into(), down: true }).remove(0);
         let p: serde_json::Value = serde_json::from_str(&p).unwrap();
         assert_eq!((p["key"].as_str(), p["modifiers"].as_u64()), (Some("B"), Some(8)));
-        assert!(d.event(Input::Paste).is_none());
-        assert_eq!(d.event(Input::Text { text: "é".into() }).unwrap().0, "Input.insertText");
+        assert!(d.event(Input::Paste).is_empty());
+        assert_eq!(d.event(Input::Text { text: "é".into() })[0].0, "Input.insertText");
+        // Whoever held them lost control: the page hears of every key and button let go, once.
+        let mut up = || -> Vec<String> {
+            let of = |p: &str| serde_json::from_str::<serde_json::Value>(p).unwrap();
+            let word = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
+            d.event(Input::Release).iter().map(|(_, p)| of(p)).map(|v| format!("{} {}{}", word(&v, "type"), word(&v, "code"), word(&v, "button"))).collect()
+        };
+        assert_eq!(up(), ["keyUp ShiftLeft", "keyUp KeyB", "mouseReleased left"]);
+        assert!(up().is_empty());
+        assert_eq!((d.modifiers, d.buttons), (0, 0));
     }
 
 }

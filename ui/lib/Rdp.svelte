@@ -6,6 +6,7 @@
   import { onDestroy, onMount } from "svelte";
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { optionSign } from "./actions";
   import { bytes, COOP_MSG_JPEG, type Meta, type Session } from "./api";
   import { throttle } from "./coop";
   import AgentHand from "./AgentHand.svelte";
@@ -112,8 +113,21 @@
     inbox = inbox
       .then(() => handle(b))
       .catch(() => {})
-      .then(() => void (frame && !gone && invoke("rdp_drawn", { id }).catch(() => {})));
+      .then(() => void (frame && !gone && drawn()));
   }
+
+  /** A frame came while the tab was out of the panes, and the backend hasn't been told it was drawn. */
+  let owed = false;
+  /** The backend may send the next frame. Out of the panes nobody sees them, so it isn't told: it
+   *  then sends a few a second (its own rule for a window that doesn't answer), and the picture is
+   *  nearly right when the tab comes back. Not while the ring watches the tab: it gets the same frames. */
+  function drawn() {
+    owed = !canvas.clientWidth && !shared;
+    if (!owed) invoke("rdp_drawn", { id }).catch(() => {});
+  }
+  $effect(() => {
+    if (shared && owed) drawn();
+  });
 
   async function handle(b: Uint8Array) {
     if (gone) return;
@@ -381,7 +395,13 @@
     // An accent waiting for its letter: the next key's character comes with it (as "é").
     if (e.key === "Dead") return;
     // Plain characters go as Unicode (any layout); everything else as scancodes.
-    const chord = (e.ctrlKey || e.altKey || e.metaKey || win.size) && !e.getModifierState("AltGraph");
+    const sign = optionSign(e);
+    const chord = (e.ctrlKey || e.altKey || e.metaKey || win.size) && !sign && !e.getModifierState("AltGraph");
+    // The desktop has the Option of a Mac's sign ("@", "|") down as Alt, which would make Alt+@ of it. Ctrl
+    // goes down in between: an Alt pressed and let go alone opens a menu there.
+    // ponytail: Option held on for a chord after the sign (⌥F) is only the letter there until pressed again.
+    if (down && sign)
+      for (const [code, down] of [["ControlLeft", true], ["AltLeft", false], ["AltRight", false], ["ControlLeft", false]] as const) send({ t: "key", code, down });
     if (down && [...e.key].length === 1 && !chord) send({ t: "text", text: e.key });
     else send({ t: "key", code, down });
   }
@@ -449,6 +469,7 @@
 
   /** The picture is drawn for the pane's own pixels (surface.ts `fit`). */
   function room() {
+    if (owed) drawn();
     const r = box.getBoundingClientRect();
     if (r.width >= 1 && r.height >= 1) screen.fit(Math.round(r.width * devicePixelRatio), Math.round(r.height * devicePixelRatio));
   }

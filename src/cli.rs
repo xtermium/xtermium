@@ -31,7 +31,9 @@ Terminals
   xtermium run <tab> <command> [--until <regex>] [--wait <ms>] [--lines <n>] [--grep <regex>]
                                          type a command and press Enter; with --until, wait for its
                                          output to match; with --wait alone, for it to settle;
-                                         --grep keeps only the output's lines that match
+                                         --grep keeps only the output's lines that match;
+                                         a command with options of its own goes after --,
+                                         like: xtermium run 3 -- ls --all
   xtermium read <tab> [--lines <n>] [--from <row>] [--grep <regex>]
                                          the last lines of a tab; --from: only what was printed
                                          since that row (the \"row\" of an earlier run or read)
@@ -126,7 +128,8 @@ pub fn run(args: &[String]) -> Option<i32> {
     let (tool, mut arguments) = match parsed {
         Ok(call) => call,
         Err(msg) => {
-            eprintln!("{msg}\n\n{USAGE}");
+            // The whole help after it would push what is wrong off the screen.
+            eprintln!("{msg}\n\nxtermium help lists the commands and their options.");
             return Some(2);
         }
     };
@@ -159,6 +162,27 @@ const COMMANDS: &[&str] = &[
     "sessions", "tabs", "tunnels", "open", "close", "run", "read", "wait", "type", "key", "screenshot", "click", "move",
     "drag", "scroll", "tunnel", "workspaces", "workspace", "clone-workspace", "sync-workspace", "layouts", "layout", "logins", "detach", "attach", "move-to", "restore-points", "restore-point", "web-read", "web-click", "web-fill", "web-go", "web-eval", "focus", "reconnect", "files", "upload", "download", "file-read", "file-write", "mkdir", "rename", "delete", "edit-tab", "panes", "note", "snippets", "help", "--help", "-h",
 ];
+/// The options each command has; any other is refused, never dropped: it may be meant for the host.
+fn options(cmd: &str) -> &'static [&'static str] {
+    match cmd {
+        "sessions" => &["--folder", "--query"],
+        "handoffs" => &["--dir", "--for"],
+        "handoff-save" => &["--dir", "--for", "--text"],
+        "files" => &["--limit"],
+        "open" => &["--shell", "--dir", "--address", "--url", "--window"],
+        "run" => &["--until", "--wait", "--lines", "--grep"],
+        "read" => &["--lines", "--from", "--grep"],
+        "wait" => &["--timeout", "--lines"],
+        "screenshot" => &["--out", "--max-width", "--region"],
+        "click" => &["--right", "--middle", "--double"],
+        "scroll" => &["--at"],
+        "web-read" => &["--chars"],
+        "web-click" => &["--text"],
+        "web-fill" => &["--text", "--submit"],
+        "edit-tab" => &["--name", "--color", "--window"],
+        _ => &[],
+    }
+}
 /// Flags that take a value; every other `--flag` is on or off.
 const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color", "--for"];
 
@@ -173,7 +197,15 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let mut plain: Vec<&str> = vec![];
     let mut rest = args[1..].iter().map(String::as_str);
     while let Some(a) = rest.next() {
-        if a.starts_with("--") && a.len() > 2 {
+        if a == "--" && plain.len() < 2 {
+            // Before the words, or right after the tab. Further on it's the command's (`git checkout -- a`).
+            plain.extend(rest.by_ref());
+        } else if a.starts_with("--") && a.len() > 2 {
+            if !options(cmd).contains(&a) {
+                return Some(Err(format!(
+                    "{a} isn't an option of xtermium {cmd}. If it belongs to what you send, put -- before it all, like: xtermium run 3 -- ls --all"
+                )));
+            }
             flags.push((a, if VALUED.contains(&a) { rest.next() } else { None }));
         } else {
             plain.push(a);
@@ -602,5 +634,22 @@ mod tests {
         assert!(a["save"].as_str().unwrap().ends_with("screenshot-4.png"));
         assert!(p("screenshot 4 --region 1,2").unwrap().is_err());
         assert_eq!(p("wait 3 ready --timeout 5000").unwrap().unwrap(), ("wait_for", json!({ "tab": 3, "pattern": "ready", "timeout_ms": 5000 })));
+    }
+
+    /// A word of the command that looks like an option is never dropped: it's refused with what to
+    /// do about it, or goes as it is after `--` or in quotes.
+    #[test]
+    fn the_commands_own_options_are_kept() {
+        for line in ["run 3 apt upgrade --dry-run", "run 3 ls --color x", "type 3 --help", "tabs --all", "open --shell bash --login", "web-fill 7 3 --x"] {
+            let e = p(line).unwrap().unwrap_err();
+            assert!(e.contains("isn't an option of"), "{line}: {e}");
+        }
+        let run = |command: &str| ("run", json!({ "tab": 3, "command": command }));
+        assert_eq!(p("run 3 -- apt upgrade --dry-run --wait 5").unwrap().unwrap(), run("apt upgrade --dry-run --wait 5"));
+        assert_eq!(p("run 3 git checkout -- a.txt").unwrap().unwrap(), run("git checkout -- a.txt"), "a -- inside the command is the command's");
+        let quoted = ["run", "3", "git log --oneline"].map(String::from);
+        assert_eq!(parse(&quoted).unwrap().unwrap(), run("git log --oneline"));
+        assert_eq!(p("type 3 -- --help").unwrap().unwrap(), ("type", json!({ "tab": 3, "text": "--help" })));
+        assert_eq!(p("run --wait 5 3 -- ls --color").unwrap().unwrap(), ("run", json!({ "tab": 3, "command": "ls --color", "wait_ms": 5 })));
     }
 }

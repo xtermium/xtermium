@@ -9,6 +9,7 @@ use tauri::menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 const ID: &str = "main";
@@ -26,7 +27,7 @@ pub struct Task {
 }
 
 /// The menu's words, in the interface's language.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Labels {
     open: String,
     window: String,
@@ -59,6 +60,13 @@ fn png(data_url: &str) -> Option<Image<'static>> {
 
 /// Each window's open tabs (wins.rs).
 static TASKS: Mutex<BTreeMap<String, Vec<Task>>> = Mutex::new(BTreeMap::new());
+
+/// The menu's words as last sent; None before that.
+static LABELS: Mutex<Option<Labels>> = Mutex::new(None);
+
+/// Whether the icon shows. The menu is built only while it does: making it costs, on every change of
+/// a tab, and nobody can open the menu of an icon that isn't there.
+static SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// A window went: so did its part of the list.
 /// ponytail: the menu shows the rest from the next change on, which the tabs it handed over make.
@@ -260,22 +268,30 @@ pub fn tooltip(h: &AppHandle, text: &str) {
 
 /// The icon shows while Keep running is on.
 pub fn apply(h: &AppHandle, keep_running: bool) {
+    // Coming up, it has the menu of the tabs open by now (`tray_tasks` only kept them till then).
+    if !SHOWN.swap(keep_running, Ordering::SeqCst) && keep_running {
+        let _ = follow_tabs(h);
+    }
     if let Some(t) = h.tray_by_id(ID) {
         let _ = t.set_visible(keep_running);
     }
+}
+
+/// Gives the icon the menu of every window's tabs.
+fn follow_tabs(h: &AppHandle) -> Result<(), String> {
+    let Some(t) = h.tray_by_id(ID) else { return Ok(()) };
+    let tasks = TASKS.lock().unwrap().clone();
+    let labels = LABELS.lock().unwrap().clone().unwrap_or_default();
+    t.set_menu(Some(menu(h, &tasks, &labels).map_err(|e| e.to_string())?)).map_err(|e| e.to_string())
 }
 
 /// The open tabs changed (or the language): the menu follows.
 #[tauri::command]
 pub fn tray_tasks(h: AppHandle, window: tauri::Window, tasks: Vec<Task>, labels: Labels) -> Result<(), String> {
     crate::wins::holds(window.label(), tasks.iter().map(|t| t.id).filter(|&id| id != 0).collect());
-    let tasks = {
-        let mut all = TASKS.lock().unwrap();
-        all.insert(window.label().into(), tasks);
-        all.clone()
-    };
-    let Some(t) = h.tray_by_id(ID) else { return Ok(()) };
-    t.set_menu(Some(menu(&h, &tasks, &labels).map_err(|e| e.to_string())?)).map_err(|e| e.to_string())
+    TASKS.lock().unwrap().insert(window.label().into(), tasks);
+    *LABELS.lock().unwrap() = Some(labels);
+    if SHOWN.load(Ordering::SeqCst) { follow_tabs(&h) } else { Ok(()) }
 }
 
 #[cfg(test)]

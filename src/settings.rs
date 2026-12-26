@@ -608,19 +608,24 @@ impl Default for Settings {
 impl Settings {
     /// Stored encrypted in `settings.xtm`; unreadable or missing settings fall back to defaults.
     pub fn load() -> Self {
-        let text = crate::config::read("settings");
-        text.ok().and_then(|s| Self::parse(&s)).unwrap_or_default()
+        Self::read().unwrap_or_default()
+    }
+
+    /// The stored settings, the defaults when there are none yet; an error when they can't be read.
+    pub fn read() -> anyhow::Result<Self> {
+        let text = crate::config::read("settings")?;
+        Self::parse(&text).map(Option::unwrap_or_default)
     }
 
     /// A settings file's text, cleaned: an older version may have saved it under wider limits.
     /// No text at all is a new install: it gets the defaults, not an older file's missing fields.
-    fn parse(text: &str) -> Option<Self> {
+    fn parse(text: &str) -> anyhow::Result<Option<Self>> {
         if text.trim().is_empty() {
-            return None;
+            return Ok(None);
         }
-        let mut settings: Self = toml::from_str(text).ok()?;
+        let mut settings: Self = toml::from_str(text)?;
         settings.sanitize();
-        Some(settings)
+        Ok(Some(settings))
     }
 
     /// Makes the automation token if there is none yet; true if it did. It's made once and kept
@@ -692,6 +697,8 @@ impl Settings {
     pub fn for_cloud(&self) -> Settings {
         let mut s = self.clone();
         s.take_device_fields(&Settings::default());
+        // The default is the profile's own port: two profiles of one account would each see the other's as a change.
+        s.automation_port = 8721;
         s
     }
 
@@ -871,16 +878,16 @@ mod tests {
     /// before it existed doesn't.
     #[test]
     fn a_new_install_gets_the_guide() {
-        assert!(Settings::parse("").is_none(), "no file: `load` takes the defaults");
+        assert!(Settings::parse("").unwrap().is_none() && Settings::parse("opacity = ").is_err(), "no file: `load` takes the defaults");
         assert!(Settings::default().guide);
-        assert!(!Settings::parse("sidebar_collapsed = false").unwrap().guide);
+        assert!(!Settings::parse("sidebar_collapsed = false").unwrap().unwrap().guide);
     }
 
     /// A saved opacity below the lowest readable one is raised to it.
     #[test]
     fn a_low_opacity_is_raised() {
         for (saved, loaded) in [(0.9, 0.9), (0.6, 0.8)] {
-            assert_eq!(Settings::parse(&format!("opacity = {saved}\n")).unwrap().opacity, loaded);
+            assert_eq!(Settings::parse(&format!("opacity = {saved}\n")).unwrap().unwrap().opacity, loaded);
         }
     }
 }

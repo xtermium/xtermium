@@ -1,7 +1,7 @@
 // Run with `npm test`: node runs TypeScript directly.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTIONS, bindings, follow, cell, chord, defaultKeys, even, fill, find, type Filter, keysOf, neighbour, nudge, type Os, ownWindow, placeholders, quickConnect, resize, score, shown, TERMINAL_KEYS, tile, wheelAction, wheelChord } from "./actions.ts";
+import { ACTIONS, bindings, follow, cell, chord, defaultKeys, even, fill, find, type Filter, keysOf, neighbour, nudge, type Os, ownWindow, placeholders, quickConnect, resize, score, shown, stays, TERMINAL_KEYS, tile, wheelAction, wheelChord, altGr } from "./actions.ts";
 
 const key = (code: string, key: string, mods: Partial<KeyboardEvent> = {}) =>
   chord({ code, key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods } as KeyboardEvent);
@@ -13,6 +13,20 @@ test("chords name keys by position, modifiers in a fixed order", () => {
   assert.equal(key("Comma", ",", { ctrlKey: true }), "Ctrl+,");
   assert.equal(key("Tab", "Tab", { ctrlKey: true }), "Ctrl+Tab");
   assert.equal(key("ShiftLeft", "Shift", { shiftKey: true }), "");
+});
+
+test("AltGr types, Ctrl+Alt is a chord away from Windows, Option types a Mac's signs", () => {
+  const types = (os: Os, key: string, mods: Partial<KeyboardEvent>, graph = false) =>
+    altGr({ key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, getModifierState: () => graph, ...mods } as unknown as KeyboardEvent, os);
+  const ctrlAlt = { ctrlKey: true, altKey: true };
+  assert.equal(types("windows", "@", ctrlAlt), true);
+  assert.equal(types("linux", "f", ctrlAlt), false, "Emacs's C-M-f");
+  assert.equal(types("macos", "f", ctrlAlt), false);
+  assert.equal(types("linux", "@", {}, true), true);
+  for (const sign of "@[]{}|\\~#") assert.equal(types("macos", sign, { altKey: true }), true, sign);
+  for (const key of ["∫", "b", "ArrowLeft", "1"]) assert.equal(types("macos", key, { altKey: true }), false, key);
+  assert.equal(types("macos", "@", { altKey: true, metaKey: true }), false);
+  assert.equal(types("linux", "|", { altKey: true }), false);
 });
 
 const wheel = (mods: Partial<WheelEvent> = {}) => ({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods }) as WheelEvent;
@@ -210,4 +224,11 @@ test("broadcast's panes are the ticked tabs, and no other", () => {
   assert.deepEqual(follow([3, 1], [1, 2, 3]), [3, 1, 2], "ticking shows it again, last");
   assert.deepEqual(follow([1, 2], []), [null], "none ticked leaves one empty pane");
   assert.deepEqual(follow([null, 7], [7]), [7], "an untiled layout's empty pane goes");
+});
+
+test("the keyboard stays with its tab when a pane before it goes", () => {
+  assert.equal(stays([2, 3], 2, 1), 0, "tab 1's pane went: tab 2 moved up and keeps the keyboard");
+  assert.equal(stays([1, 3], 2, 1), 1, "its own went: what took its place");
+  assert.equal(stays([1, 2], 3, 2), 1, "the last one went");
+  assert.equal(stays([null], null, 3), 0);
 });

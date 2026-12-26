@@ -24,7 +24,8 @@ gethostname = "1"
 directories = "6"
 # Paths without the \\?\ prefix that canonicalizing adds on Windows (Tauri's resource folder).
 dunce = "1"
-arboard = "3"
+# On Wayland by its own protocol (KDE, sway…): there the X11 clipboard is only for X11 windows, and ours isn't one.
+arboard = { version = "3", features = ["wayland-data-control"] }
 fontdb = "0.24"
 image = { version = "0.25", default-features = false, features = ["png"] }
 getrandom = "0.4"

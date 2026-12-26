@@ -4,7 +4,7 @@
   // The default, the sessions with a rule of their own, and what was answered "always".
   import { invoke } from "@tauri-apps/api/core";
   import { _ } from "./i18n.svelte";
-  import { AGENT_DOES, AGENT_RULES, type AgentGrant, type AgentRule, type Session } from "./api";
+  import { AGENT_DOES, AGENT_RULES, byName, type AgentGrant, type AgentRule, type Session } from "./api";
   import Icon from "./Icon.svelte";
   import SessionIcon from "./SessionIcon.svelte";
   import { app, failed, lookOf, saveStore, toast } from "./state.svelte";
@@ -16,7 +16,7 @@
   const sessions = $derived(app.store.session.filter((x) => x.kind.type !== "agent"));
   const full = (x: Session) => (x.folder ? `${x.folder}/${x.name}` : x.name);
   const ruled = $derived(sessions.filter((x) => x.agent_rule));
-  const others = $derived(sessions.filter((x) => !x.agent_rule).sort((a, b) => full(a).localeCompare(full(b))));
+  const others = $derived(sessions.filter((x) => !x.agent_rule).sort((a, b) => byName(full(a), full(b))));
   function rule(x: Session, to: AgentRule) {
     x.agent_rule = to;
     saveStore();

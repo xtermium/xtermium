@@ -7,9 +7,11 @@
 // light asks for every pixel and 60 frames with a line `#pragma xtermium(sharp)`, which other
 // GLSL compilers pass over.
 import { _ } from "./i18n.svelte";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { still as less } from "./motion";
 import { hear, push, sound } from "./sound.svelte";
+import { lock } from "./state.svelte";
 
 const SCALE = 0.5;
 const FPS = 30;
@@ -61,9 +63,17 @@ function fragment(src: string): [string, number] {
   return [src, 0];
 }
 
-function context(): WebGL2RenderingContext | null {
-  if (gl && !gl.isContextLost()) return gl;
+// The GPU started over (a driver update, a crash): the browser gives the context back only when told
+// that it's wanted. Everything made in it is gone by then.
+canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+canvas.addEventListener("webglcontextrestored", () => {
+  gl = null;
   programs.clear();
+});
+
+/** The context, null where there is none. A lost one is given as it is until it's back. */
+function context(): WebGL2RenderingContext | null {
+  if (gl) return gl;
   gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
   if (!gl) return null;
   // One triangle over the whole frame.
@@ -80,6 +90,7 @@ function context(): WebGL2RenderingContext | null {
 function compiled(src: string): Program | string | undefined {
   const g = context();
   if (!g) return _("Shaders need WebGL 2, which this system doesn't have.");
+  if (g.isContextLost()) return undefined;
   const known = programs.get(src);
   if (known) return typeof known === "function" ? known() : known;
   const [fs, before] = fragment(src);
@@ -190,10 +201,12 @@ async function look() {
 }
 /** Goes on drawing, if there is something to and someone to see it. */
 function wake() {
-  if (views.size && !asleep) raf ||= requestAnimationFrame(tick);
+  if (views.size && !asleep && !lock.locked) raf ||= requestAnimationFrame(tick);
 }
 setInterval(() => look().catch(() => {}), 1000);
 addEventListener("focus", () => ((asleep = false), wake()));
+// The lock screen covers it all. Unlocked, it goes on at once (after state.svelte.ts heard it too).
+void listen("lock", () => setTimeout(wake));
 
 /** As fast as the fastest shader on show asks. */
 function pace() {
@@ -201,7 +214,7 @@ function pace() {
 }
 
 function tick(now: number) {
-  if (asleep) return void (raf = 0);
+  if (asleep || lock.locked) return void (raf = 0);
   raf = requestAnimationFrame(tick);
   // 4 ms of slack: a 60 Hz screen's frames come a little early or late, and 144 Hz skips every other.
   if (now - last < 1000 / fps - 4) return;
@@ -231,7 +244,7 @@ function tick(now: number) {
     by.set(key, [...(by.get(key) ?? []), v]);
   }
   const g = by.size ? context() : null;
-  if (!g) return;
+  if (!g || g.isContextLost()) return;
   const d = new Date();
   const light = +(document.documentElement.dataset.theme === "light");
   frames++;

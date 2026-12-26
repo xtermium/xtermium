@@ -115,6 +115,15 @@ export function chord(e: KeyboardEvent): string {
   return [...modifiers(e), key].filter(Boolean).join("+");
 }
 
+/** Whether a key press with Ctrl or Alt held types its character instead of being a chord: AltGr, which
+ *  Windows reports as Ctrl+Alt. On a Mac that is Option when it gives a sign (⌥L is "@" on a German keyboard,
+ *  ⌥7 "|"): the ones shells need are only there. With a letter Option stays Alt (⌥B: a word back). */
+export const altGr = (e: KeyboardEvent, os: Os = OS) =>
+  e.getModifierState("AltGraph") || (os === "windows" && e.ctrlKey && e.altKey && e.key.length === 1) || optionSign(e, os);
+
+/** A Mac's Option with a key that gives an ASCII sign. */
+export const optionSign = (e: KeyboardEvent, os: Os = OS) => os === "macos" && e.altKey && !e.ctrlKey && !e.metaKey && /^[!-/:-@[-`{-~]$/.test(e.key);
+
 /** The modifiers held during an event, in the order chords name them. */
 const modifiers = (e: KeyboardEvent | WheelEvent) => [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta"].filter(Boolean) as string[];
 
@@ -344,4 +353,11 @@ export function neighbour(rects: [number, number, number, number][], from: numbe
 export function follow(panes: (number | null)[], keys: number[]): (number | null)[] {
   const next = [...panes.filter((p): p is number => p !== null && keys.includes(p)), ...keys.filter((k) => !panes.includes(k))];
   return next.length ? next : [null];
+}
+
+/** The pane with the keyboard once panes went or changed: the one that shows tab `was` still, wherever
+ *  it is by now, else the one in place `at`, or the last. */
+export function stays(panes: (number | null)[], was: number | null | undefined, at: number): number {
+  const i = was == null ? -1 : panes.indexOf(was);
+  return i >= 0 ? i : Math.max(0, Math.min(at, panes.length - 1));
 }

@@ -11,7 +11,7 @@
   import { _ } from "./i18n.svelte";
   import { onDestroy, onMount, tick as nextTick, untrack } from "svelte";
   import { Channel, invoke } from "@tauri-apps/api/core";
-  import { OS, wheelAction } from "./actions";
+  import { altGr, OS, wheelAction } from "./actions";
   import { bytes, css, fontStack, openUrl, type Meta, type Session } from "./api";
   import { remoteView, selectionRows, throttle } from "./coop";
   import AgentHand from "./AgentHand.svelte";
@@ -465,9 +465,8 @@
     if (e.isComposing || e.keyCode === 229 || IGNORED.has(e.key) || !id) return;
     blink();
     if (remote && clipboardChord(e)) return;
-    // Ctrl+Alt is AltGr on Windows layouts: its characters arrive as text.
-    const altGr = e.getModifierState("AltGraph") || (e.ctrlKey && e.altKey && e.key.length === 1);
-    const chord = (e.ctrlKey || e.altKey || e.metaKey) && !altGr;
+    // AltGr's characters arrive as text.
+    const chord = (e.ctrlKey || e.altKey || e.metaKey) && !altGr(e);
     // A stopped session (it ended, or couldn't connect): Return, Escape, Backspace or Ctrl+C
     // close the tab, S saves the output, R restarts (backend). While it reconnects by itself,
     // Escape only stops that, as the reconnect bar says.
@@ -499,6 +498,24 @@
       if (remote) toOwner("coop_remote_key", { key });
       else invoke("term_key", { id, key });
     }
+  }
+
+  /** Copy and paste that come as such, not as keys: macOS gives ⌘C and ⌘V to the Edit menu before the page.
+   *  Left to the field, a paste would be typed, each line break an Enter. */
+  function pasted(e: ClipboardEvent) {
+    e.preventDefault();
+    if (!id || dialogTakesKeys()) return;
+    const text = e.clipboardData?.getData("text/plain");
+    if (!remote) invoke("term_key", { id, key: { key: "v", ctrl: true, alt: false, shift: true, meta: false } });
+    else if (text) toOwner("coop_remote_paste", { text }, true);
+  }
+
+  function copied(e: ClipboardEvent) {
+    // With nothing selected it stays the field's, which is empty: the clipboard keeps what it has.
+    if (!id || dialogTakesKeys() || !(remote ? mine : meta.selected)) return;
+    e.preventDefault();
+    // WebKit empties the clipboard once this returns: the text goes there after that.
+    setTimeout(() => (remote ? ask(0, true) : invoke("term_key", { id, key: { key: "c", ctrl: true, alt: false, shift: true, meta: false } })));
   }
 
   function text() {
@@ -687,7 +704,7 @@
     if (!id) return;
     if (query !== searched) step = 0;
     searched = query;
-    invoke<[number, number]>("term_find", { id, query, case: matchCase, step }).then((r) => (found = r));
+    invoke<[number, number] | null>("term_find", { id, query, case: matchCase, step }).then((r) => r && (found = r)); // null: a newer search answers
   }
 
   function closeFind() {
@@ -797,6 +814,13 @@
     if (n) mouse("wheel", e, n);
   }
 
+  /** Tells the backend whether anyone sees this terminal: a hidden one gets few frames. Not once it is
+   *  released: the window it went to says so then. */
+  const tellSeen = () => id && !remote && !released && invoke("term_visible", { id, on: visible });
+  $effect(() => {
+    void visible;
+    untrack(tellSeen);
+  });
   $effect(() => {
     if (visible) untrack(onScreen);
     else if (gpu) {
@@ -905,6 +929,7 @@
     // Closed while starting: end it now (onDestroy found no id yet).
     if (gone) return void (!remote && invoke("close_tab", { id }));
     if (!remote) onid(id);
+    if (!visible) tellSeen();
     fit();
   });
   let gone = false;
@@ -954,6 +979,9 @@
     onkeyup={(e) => e.key === LINK_KEY && hoverLinks(false)}
     oninput={(e) => !(e as unknown as InputEvent).isComposing && text()}
     oncompositionend={text}
+    onpaste={pasted}
+    oncopy={copied}
+    {@attach (el) => el.addEventListener("beforecopy", (e) => e.preventDefault()) /* The menu's Copy is on, though the field is empty. */}
     onfocus={() => !dialogTakesKeys() && ((focused = true), blink(), onfocus())}
     onblur={() => ((focused = false), blink(), hoverLinks(false))}
   ></textarea>

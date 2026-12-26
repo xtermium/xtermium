@@ -175,14 +175,18 @@ pub fn run(
 ) -> anyhow::Result<()> {
     // Unanswered, the connect takes up to 15 s: say what's going on meanwhile.
     feed(format!("\x1b[2mConnecting to {host}:{port}…\x1b[0m\r\n").as_bytes());
-    let addr = (host, port)
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("{host} has no address"))?;
-    let sock = TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(|e| match e.kind() {
-        std::io::ErrorKind::TimedOut => anyhow::anyhow!("{host}:{port} didn't answer within 15 s"),
-        _ => anyhow::anyhow!("connecting to {host}:{port}: {e}"),
-    })?;
+    // Every address the name has, as SSH does: a server may listen on IPv4 alone.
+    let mut sock = Err(anyhow::anyhow!("{host} has no address"));
+    for addr in (host, port).to_socket_addrs()? {
+        sock = TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(|e| match e.kind() {
+            std::io::ErrorKind::TimedOut => anyhow::anyhow!("{host}:{port} didn't answer within 15 s"),
+            _ => anyhow::anyhow!("connecting to {host}:{port}: {e}"),
+        });
+        if sock.is_ok() {
+            break;
+        }
+    }
+    let sock = sock?;
     sock.set_nodelay(true)?;
     let mut writer = sock.try_clone()?;
     let mut reader = sock.try_clone()?;
@@ -300,5 +304,16 @@ mod tests {
         let got = server.join().unwrap();
         assert_eq!(got, [&[IAC, WILL, NAWS, IAC, SB, NAWS, 0, 100, 0, 30, IAC, SE][..], b"root\r\0"].concat());
         drop(tx);
+    }
+
+    /// "localhost" is both ::1 and 127.0.0.1; a server on IPv4 alone is reached all the same.
+    #[test]
+    fn tries_every_address() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || drop(listener.accept()));
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let r = run("localhost", port, "xterm", (80, 24), rx, |_| {});
+        assert!(r.is_ok() || r.as_ref().unwrap_err().is::<Lost>(), "{r:?}");
     }
 }

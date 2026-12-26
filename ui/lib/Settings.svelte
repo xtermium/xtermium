@@ -444,7 +444,7 @@
   let points = $state<Point[] | null>(null);
   /** The restore point waiting for a second click on Restore; `push`: then replace the cloud copy. */
   let restoring = $state<{ id: string; push: boolean } | null>(null);
-  const REASONS: Record<string, string> = { manual: N_("Taken by you"), daily: N_("Daily"), "before-restore": N_("Before a restore"), "before-sync": N_("Before a workspace sync"), "before-share": N_("Before workspaces shared") };
+  const REASONS: Record<string, string> = { manual: N_("Taken by you"), daily: N_("Daily"), "before-restore": N_("Before a restore"), "before-sync": N_("Before a workspace sync"), "before-cloud": N_("Before the cloud copy"), "before-share": N_("Before workspaces shared") };
   $effect(() => {
     if (page === "backup" && !points) invoke<Point[]>("restore_points").then((p) => (points = p));
   });

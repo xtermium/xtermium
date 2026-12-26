@@ -1763,5 +1763,8 @@
   "Mark as reviewed": "確認済みにする",
   "Delete this handoff?": "この引き継ぎを削除しますか?",
   "{title} can't be brought back.": "{title} は元に戻せません。",
-  "Notes from one agent to the next: handoff_save, handoffs.": "エージェントから次のエージェントへのメモ: handoff_save、handoffs。"
+  "Notes from one agent to the next: handoff_save, handoffs.": "エージェントから次のエージェントへのメモ: handoff_save、handoffs。",
+  "Using the cloud copy keeps a restore point of this device's first.": "クラウドのコピーを使うと、先にこのデバイスの復元ポイントが作成されます。",
+  "What you changed isn't saved.": "変更はまだ保存されていません。",
+  "Before the cloud copy": "クラウドのコピーの前"
 }

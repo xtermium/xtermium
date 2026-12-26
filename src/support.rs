@@ -135,10 +135,48 @@ fn on_x11(backend: &str, wayland: bool) -> bool {
     }
 }
 
-/// The variable to take out of what a program started from here gets: `keep_frames_coming`'s is for
-/// xtermium's own windows, not for a WebKit program run in a terminal.
-pub fn not_for_children() -> Option<&'static str> {
-    std::env::var_os(DMABUF_OFF).is_some_and(|v| v == OURS).then_some(DMABUF_OFF)
+/// What a program started from here must not get of xtermium's own environment: each variable with the value
+/// it gets instead, None being none. Those are `keep_frames_coming`'s, and the AppImage's (`outside`).
+pub fn not_for_children() -> &'static [(String, Option<String>)] {
+    static CHANGED: std::sync::LazyLock<Vec<(String, Option<String>)>> = std::sync::LazyLock::new(|| {
+        let vars = || std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        let ours = vars().filter(|(k, v)| k == DMABUF_OFF && v == OURS).map(|(k, _)| (k, None));
+        let image = std::env::var("APPDIR").ok().filter(|d| cfg!(target_os = "linux") && d.len() > 1);
+        ours.chain(image.iter().flat_map(|d| outside(d, vars()))).collect()
+    });
+    &CHANGED
+}
+
+/// What of `vars` an AppImage, unpacked at `dir`, set for its own program: Python looks for its modules in
+/// there, other programs load its libraries. They don't start, or go wrong, with those. A list (XDG_DATA_DIRS)
+/// keeps the entries that lie elsewhere. PATH stays as it is: the `xtermium` command is in there.
+fn outside(dir: &str, vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Option<String>)> {
+    let within = |p: &str| p.strip_prefix(dir.trim_end_matches('/')).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    vars.filter(|(k, _)| k != "PATH")
+        .filter_map(|(k, v)| {
+            // These name no path in there; an app that updates itself would take APPIMAGE for its own file.
+            if ["APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "PYTHONDONTWRITEBYTECODE"].contains(&k.as_str()) {
+                return Some((k, None));
+            }
+            if !v.split(':').any(within) {
+                return None;
+            }
+            let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !within(p)).collect();
+            let rest = (!rest.is_empty()).then(|| rest.join(":"));
+            Some((k, rest))
+        })
+        .collect()
+}
+
+/// `cmd` without what is xtermium's own (`not_for_children`).
+fn without_ours(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    for (k, v) in not_for_children() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    cmd
 }
 
 /// The environment the person's shell sets up, for programs xtermium starts (agent tools, `code`,
@@ -155,34 +193,74 @@ pub fn shell_env() -> &'static [(String, String)] {
 }
 
 fn read_shell_env() -> Vec<(String, String)> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
     if cfg!(windows) {
         return vec![];
     }
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-    let Ok(mut child) = Command::new(&shell).args(["-ilc", "command env"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return vec![] };
+    let mut cmd = std::process::Command::new(shell);
+    cmd.args(["-ilc", "command env"]);
+    shell_env_lines(&said(without_ours(&mut cmd), std::time::Duration::from_secs(8)).unwrap_or_default())
+}
+
+/// What a command writes until it ends; None when it can't start or takes longer than `limit`. A program it
+/// left running may keep its output open: only the command itself is waited for.
+fn said(cmd: &mut std::process::Command, limit: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::{Duration, Instant};
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // A session of its own, without the terminal xtermium was started from: an interactive bash that finds
+        // itself in the background of one stops its whole group, xtermium with it (`xtermium &`).
+        // SAFETY: setsid is safe to call between fork and exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            })
+        };
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     // Read on a thread of its own: a shell printing more than the pipe holds would wait for us.
-    let Some(mut stdout) = child.stdout.take() else { return vec![] };
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(16);
+    std::thread::spawn(move || {
+        let mut buf = [0; 8192];
+        while let Ok(n @ 1..) = stdout.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                return;
+            }
+        }
     });
-    let started = std::time::Instant::now();
+    let (started, mut out) = (Instant::now(), vec![]);
+    let tick = Duration::from_millis(50);
     loop {
+        match rx.recv_timeout(tick) {
+            Ok(b) => out.extend(b),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(tick),
+        }
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < std::time::Duration::from_secs(8) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Ok(None) if started.elapsed() < limit => {}
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return vec![];
+                return None;
             }
         }
     }
-    let out = reader.join().unwrap_or_default();
-    shell_env_lines(&out)
+    // The rest of what it wrote is on its way (the pipe and the queue hold less than this together); a program
+    // left behind may go on writing for ever.
+    let enough = out.len() + (1 << 20);
+    while out.len() < enough
+        && let Ok(b) = rx.recv_timeout(tick * 5)
+    {
+        out.extend(b);
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// `env`'s lines as variables worth passing on: PATH always, the rest only when the app doesn't
@@ -193,7 +271,7 @@ pub fn shell_env_lines(out: &str) -> Vec<(String, String)> {
         .filter_map(|l| l.split_once('='))
         .filter(|(k, _)| !k.is_empty() && !k.starts_with(|c: char| c.is_ascii_digit()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .filter(|(k, _)| !matches!(*k, "PWD" | "OLDPWD" | "SHLVL" | "_" | "TERM" | "COLUMNS" | "LINES"))
-        .filter(|(k, _)| *k == "PATH" || std::env::var_os(k).is_none())
+        .filter(|(k, _)| *k == "PATH" || std::env::var_os(k).is_none() || not_for_children().iter().any(|(n, _)| n == k))
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
 }
@@ -201,9 +279,7 @@ pub fn shell_env_lines(out: &str) -> Vec<(String, String)> {
 /// `cmd` with the shell's environment (`shell_env`) on top of the app's: a program the shell finds,
 /// this command finds too, since Rust looks the program up on the PATH the command carries.
 pub fn with_shell_env(cmd: &mut std::process::Command) -> &mut std::process::Command {
-    if let Some(k) = not_for_children() {
-        cmd.env_remove(k);
-    }
+    without_ours(cmd);
     for (k, v) in shell_env() {
         cmd.env(k, v);
     }
@@ -550,13 +626,51 @@ pub async fn pick_background(window: tauri::Window) -> Res<Option<(String, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{Personal, latest, on_x11, semver, shell_env_lines, zip};
+    use super::{Personal, latest, on_x11, outside, semver, shell_env_lines, zip};
 
     #[test]
     fn x11_is_told_from_wayland() {
         for (backend, wayland, x11) in [("", false, true), ("", true, false), ("x11", true, true), ("x11,wayland", true, true), ("wayland,x11", true, false), ("wayland,x11", false, true), ("*", true, false)] {
             assert_eq!(on_x11(backend, wayland), x11, "{backend:?}, wayland {wayland}");
         }
+    }
+
+    /// What an AppImage set for its own program stays there; the person's own values come through.
+    #[test]
+    fn an_appimage_keeps_its_environment_to_itself() {
+        let d = "/tmp/.mount_xt";
+        let vars = [
+            ("PYTHONHOME", "/tmp/.mount_xt/usr/"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_xt/usr/lib/:/tmp/.mount_xt/lib/:"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_xt/usr/share:/usr/share:/tmp/.mount_xt/usr/share/:/usr/local/share"),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+            ("APPDIR", d),
+            ("APPIMAGE", "/home/me/xtermium.AppImage"),
+            ("PATH", "/tmp/.mount_xt/usr/bin/:/usr/bin"),
+            ("OTHER", "/tmp/.mount_xtra/lib"),
+            ("HOME", "/home/me"),
+        ];
+        let got = outside(d, vars.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let got: Vec<(&str, Option<&str>)> = got.iter().map(|(k, v)| (k.as_str(), v.as_deref())).collect();
+        assert_eq!(got, [("PYTHONHOME", None), ("LD_LIBRARY_PATH", None), ("XDG_DATA_DIRS", Some("/usr/share:/usr/local/share")), ("PYTHONDONTWRITEBYTECODE", None), ("APPDIR", None), ("APPIMAGE", None)]);
+    }
+
+    /// A program the shell leaves running keeps its output open: what the shell said is used all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_behind_is_not_waited_for() {
+        use std::time::{Duration, Instant};
+        let sh = |script: &str, limit| super::said(std::process::Command::new("sh").args(["-c", script]), Duration::from_secs(limit));
+        let at = Instant::now();
+        assert_eq!(sh("sleep 20 & echo A=1", 8).as_deref(), Some("A=1\n"));
+        assert!(sh("yes & echo A=1", 8).is_some_and(|s| s.contains("A=1\n")), "one that goes on writing");
+        assert_eq!(sh("sleep 20", 1), None);
+        assert!(at.elapsed() < Duration::from_secs(8));
+        assert_eq!(sh("head -c 300000 /dev/zero | tr '\\0' x", 8).map(|s| s.len()), Some(300_000), "more than a pipe holds");
+        // It leads a session of its own, so it can't stop xtermium's group.
+        let ids = sh("ps -o sid= -o pid= -p $$", 8).unwrap();
+        let ids: Vec<&str> = ids.split_whitespace().collect();
+        assert_eq!(ids[0], ids[1]);
     }
 
     /// PATH comes over as it is, new variables come along, the shell's bookkeeping and what the
