@@ -1694,5 +1694,13 @@
   "Create and open": "作成して開く",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "プロファイルの名前と色は暗号化されません。xtermium はキーを得る前にそれらを読み込みます。",
   "Switch to profile: {name}": "プロファイルを切り替え: {name}",
-  "Profile": "プロファイル"
+  "Profile": "プロファイル",
+  "Split the pane to the right": "ペインを右に分割",
+  "Split the pane down": "ペインを下に分割",
+  "Layout: dynamic": "レイアウト: ダイナミック",
+  "Dynamic: split the pane you're in, to the right or down": "ダイナミック: 今いるペインを右または下に分割",
+  "Split right": "右に分割",
+  "Split down": "下に分割",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "ブロードキャストはタブをタイルで表示します。ペインを分割するにはオフにしてください。",
+  "This pane is too small to split.": "このペインは小さすぎて分割できません。"
 }

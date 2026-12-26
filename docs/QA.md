@@ -331,6 +331,10 @@ Fixes from a review of the newest code; what was seen and what wasn't.
 
 ## Tabs and workspaces
 
+- The Dynamic layout, seen on Windows with local shells (2026-12-26). Not seen: SSH, desktops and websites split by it, a
+  pinned tab in it, two workspaces that keep their tabs apart, the plus and minus keys of keyboards other than US,
+  right to left, macOS and Linux.
+
 - "Only this workspace's tabs" with a website or BMC console tab open in the workspace left
   behind: its native view must go out of sight with the tab and come back with it (seen with
   local shells only, 2026-11-14).

@@ -299,7 +299,7 @@ impl Store {
             if l.at.len() != l.panes.len() {
                 l.at.clear();
             }
-            l.at.iter_mut().filter(|a| **a > 15).for_each(|a| *a = crate::config::Layout::OFF_SCREEN);
+            l.at.iter_mut().filter(|a| **a > 63).for_each(|a| *a = crate::config::Layout::OFF_SCREEN);
             let each = |v: &[String]| v.iter().take(l.panes.len()).map(|s| text(s).chars().take(60).collect()).collect::<Vec<String>>();
             (l.labels, l.colors, l.grouped) = (each(&l.labels), each(&l.colors), each(&l.grouped));
             l.zoom.truncate(l.panes.len());
@@ -311,6 +311,9 @@ impl Store {
             let fractions = |v: &[f64]| !v.is_empty() && v.len() <= 16 && v.iter().all(|x| x.is_finite() && *x > 0.0 && *x <= 1.0);
             if l.sizes.as_ref().is_some_and(|s| !fractions(&s.rows) || s.cols.len() != s.rows.len() || !s.cols.iter().all(|c| fractions(c))) {
                 l.sizes = None;
+            }
+            if l.arrangement != "dynamic" || l.split.as_ref().is_some_and(|s| !s.is_sound()) {
+                l.split = None;
             }
         }
         self.layouts.retain(|l| !l.name.is_empty() && !l.panes.is_empty() && seen.insert(l.name.clone()));
@@ -338,7 +341,7 @@ impl Store {
 }
 
 /// Pane arrangements a saved layout can have (ui/App.svelte `Layout`).
-const LAYOUTS: [&str; 5] = ["single", "columns", "rows", "grid", "tiles"];
+const LAYOUTS: [&str; 6] = ["single", "columns", "rows", "grid", "tiles", "dynamic"];
 
 /// The app icon's largest `data:` URL: a 256px PNG is far smaller.
 const APP_ICON_MAX: usize = 512 * 1024;
@@ -505,6 +508,27 @@ mod tests {
         s.background_of(&id.replace('0', "f")).unwrap(); // looked at, never set
         s.sanitize();
         assert_eq!(s.workspace_backgrounds.keys().collect::<Vec<_>>(), [id]);
+    }
+
+    /// A dynamic layout keeps how it is split, through the file it's saved in; one that can't be is dropped.
+    #[test]
+    fn layouts_keep_their_split() {
+        use crate::config::{Kind, Layout, Split};
+        let s = || Session::new("s", "", Kind::Telnet { host: "h".into(), port: 23 });
+        let inner = Split { down: false, at: 0.25, ..Default::default() };
+        let split = Split { down: true, at: 0.5, a: None, b: Some(Box::new(inner)) };
+        let l = Layout { name: "x".into(), arrangement: "dynamic".into(), panes: vec![s(), s(), s()], at: vec![0, 1, 2], split: Some(split.clone()), ..Default::default() };
+        let through = |l: Layout| {
+            let text = toml::to_string(&Store { layouts: vec![l], ..Default::default() }).unwrap();
+            let mut back: Store = toml::from_str(&text).unwrap();
+            back.sanitize();
+            back.layouts.remove(0)
+        };
+        assert_eq!(through(l.clone()).split, Some(split.clone()));
+        assert_eq!(through(Layout { split: Some(Split { at: 1.5, ..split.clone() }), ..l.clone() }).split, None);
+        assert_eq!(through(Layout { arrangement: "grid".into(), ..l }).split, None);
+        let deep = (0..70).fold(split, |s, _| Split { down: true, at: 0.5, a: Some(Box::new(s)), b: None });
+        assert!(!deep.is_sound(), "more parts than panes");
     }
 
     /// A layout keeps its tab groups, the tabs of theirs that were in no pane, and the tabs' looks.

@@ -1694,5 +1694,13 @@
   "Create and open": "إنشاء وفتح",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "أسماء الملفات الشخصية وألوانها غير مشفّرة: يقرؤها xtermium قبل أن يكون لديه مفتاح.",
   "Switch to profile: {name}": "الانتقال إلى الملف الشخصي: {name}",
-  "Profile": "ملف شخصي"
+  "Profile": "ملف شخصي",
+  "Split the pane to the right": "تقسيم اللوحة إلى اليمين",
+  "Split the pane down": "تقسيم اللوحة إلى الأسفل",
+  "Layout: dynamic": "التخطيط: ديناميكي",
+  "Dynamic: split the pane you're in, to the right or down": "ديناميكي: قسّم اللوحة التي أنت فيها، إلى اليمين أو الأسفل",
+  "Split right": "تقسيم إلى اليمين",
+  "Split down": "تقسيم إلى الأسفل",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "يعرض البث علامات تبويبه في مربعات. أوقفه لتقسيم لوحة.",
+  "This pane is too small to split.": "هذه اللوحة أصغر من أن تُقسَّم."
 }

@@ -44,11 +44,15 @@ export const ACTIONS: Action[] = [
   { id: "edge-right", label: "Move the pane's edge right", keys: "Alt+Shift+ArrowRight", mac: "Ctrl+Meta+ArrowRight" },
   { id: "edge-up", label: "Move the pane's edge up", keys: "Alt+Shift+ArrowUp", mac: "Ctrl+Meta+ArrowUp" },
   { id: "edge-down", label: "Move the pane's edge down", keys: "Alt+Shift+ArrowDown", mac: "Ctrl+Meta+ArrowDown" },
+  // Windows Terminal's way of splitting. Ctrl+Shift+- is also how Ctrl+_ is typed (undo in shells and Emacs).
+  { id: "split-right", label: "Split the pane to the right", keys: "Ctrl+Shift++", mac: "Shift+Meta++" },
+  { id: "split-down", label: "Split the pane down", keys: "Ctrl+Shift+-", mac: "Shift+Meta+-" },
   { id: "layout-single", label: "Layout: single", keys: "" },
   { id: "layout-columns", label: "Layout: side by side", keys: "" },
   { id: "layout-rows", label: "Layout: stacked", keys: "" },
   { id: "layout-grid", label: "Layout: 2 × 2 grid", keys: "" },
   { id: "layout-tiles", label: "Layout: tiles", keys: "" },
+  { id: "layout-dynamic", label: "Layout: dynamic", keys: "" },
   { id: "toggle-sidebar", label: "Show or hide the activity bar and sessions", keys: "Ctrl+Shift+B", mac: "Shift+Meta+B" },
   { id: "collapse-sidebar", label: "Show or hide the sessions", keys: "Ctrl+Shift+L", mac: "Shift+Meta+L" },
   { id: "toggle-files", label: "Show or hide the file panel", keys: "Ctrl+Shift+E", mac: "Shift+Meta+E" },
@@ -89,19 +93,25 @@ export const TERMINAL_KEYS: Record<string, string> = {
 
 const MODIFIERS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock"]);
 
+/** The plus and minus keys by their key codes, which are theirs on every keyboard layout, whatever Shift
+ *  makes of them ("+", "*", "_"…). */
+const SIGNED: Record<number, string> = { 187: "+", 189: "-" };
+
 /** The chord a key press makes, like "Ctrl+Shift+P"; "" for a lone modifier. Letters and digits
- *  go by physical key, so Shift or the keyboard layout don't change them. */
+ *  go by physical key, so Shift or the keyboard layout don't change them; plus and minus neither, with Shift. */
 export function chord(e: KeyboardEvent): string {
   if (MODIFIERS.has(e.key)) return "";
   const key = e.code.startsWith("Key")
     ? e.code.slice(3)
     : e.code.startsWith("Digit")
       ? e.code.slice(5)
-      : e.key === " "
-        ? "Space"
-        : e.key.length === 1
-          ? e.key.toUpperCase()
-          : e.key;
+      : e.shiftKey && SIGNED[e.keyCode]
+        ? SIGNED[e.keyCode]
+        : e.key === " "
+          ? "Space"
+          : e.key.length === 1
+            ? e.key.toUpperCase()
+            : e.key;
   return [...modifiers(e), key].filter(Boolean).join("+");
 }
 
@@ -136,9 +146,10 @@ export const ownWindow = (label: string, framed: boolean) => !framed && (label =
 /** An action's chord before any change of yours: its own for macOS or Linux where those differ. */
 export const defaultKeys = (a: Action | undefined, os: Os = OS) => (a ? ((os === "macos" ? a.mac : os === "linux" ? a.linux : undefined) ?? a.keys) : "");
 
-/** The chord bound to an action, with the user's changes applied. */
+/** The chord bound to an action, with the user's changes applied. One recorded as "Ctrl+Shift+_"
+ *  (before `SIGNED`) is the minus key's. */
 export const keysOf = (id: string, overrides: Record<string, string>, os: Os = OS) =>
-  overrides[id] ?? defaultKeys(ACTIONS.find((a) => a.id === id), os);
+  overrides[id]?.replace(/(Shift\+(?:Meta\+)?)_$/, "$1-") ?? defaultKeys(ACTIONS.find((a) => a.id === id), os);
 
 /** Apple's signs for the modifiers (in its order, ⌃⌥⇧⌘, which chord() keeps too) and the arrows. */
 const SIGNS: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Meta: "⌘", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
@@ -308,7 +319,8 @@ export function resize(shape: number[], sizes: Sizes, pane: number, dx: number, 
 export const DIRECTIONS: Record<string, [number, number]> = { "focus-left": [-1, 0], "focus-right": [1, 0], "focus-up": [0, -1], "focus-down": [0, 1] };
 
 /** The pane next to pane `from` in direction [dx, dy], from their rectangles (tile() order);
- *  -1 at the edge. The nearest one that way wins, and the one most in line with `from` on a tie. */
+ *  -1 at the edge. Only a pane past `from`'s edge on that side and level with some of it counts;
+ *  the nearest one wins, and the one most in line with `from` on a tie. */
 export function neighbour(rects: [number, number, number, number][], from: number, [dx, dy]: [number, number]): number {
   const mid = ([l, t, w, h]: number[]) => [l + w / 2, t + h / 2];
   const [x, y] = mid(rects[from]);
@@ -316,7 +328,10 @@ export function neighbour(rects: [number, number, number, number][], from: numbe
   rects.forEach((r, i) => {
     const [cx, cy] = mid(r);
     const along = (cx - x) * dx + (cy - y) * dy;
-    if (i === from || along < 0.5) return;
+    const [l, t, w, h] = rects[from];
+    const past = dx ? (dx > 0 ? r[0] - l - w : l - r[0] - r[2]) : dy > 0 ? r[1] - t - h : t - r[1] - r[3];
+    const level = dx ? Math.min(t + h, r[1] + r[3]) - Math.max(t, r[1]) : Math.min(l + w, r[0] + r[2]) - Math.max(l, r[0]);
+    if (i === from || past < -0.5 || level < 0.5) return;
     const d = along + 2 * Math.abs(dx ? cy - y : cx - x);
     if (d < least) [best, least] = [i, d];
   });

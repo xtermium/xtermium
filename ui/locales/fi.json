@@ -1694,5 +1694,13 @@
   "Create and open": "Luo ja avaa",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "Profiilien nimiä ja värejä ei salata: xtermium lukee ne ennen kuin sillä on avain.",
   "Switch to profile: {name}": "Vaihda profiiliin: {name}",
-  "Profile": "Profiili"
+  "Profile": "Profiili",
+  "Split the pane to the right": "Jaa ruutu oikealle",
+  "Split the pane down": "Jaa ruutu alas",
+  "Layout: dynamic": "Asettelu: dynaaminen",
+  "Dynamic: split the pane you're in, to the right or down": "Dynaaminen: jaa nykyinen ruutu oikealle tai alas",
+  "Split right": "Jaa oikealle",
+  "Split down": "Jaa alas",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "Yleislähetys näyttää välilehtensä laattoina. Poista se käytöstä jakaaksesi ruudun.",
+  "This pane is too small to split.": "Tämä ruutu on liian pieni jaettavaksi."
 }

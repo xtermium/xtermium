@@ -223,6 +223,9 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   Spacing, 0 to 21): `shape()` in `ui/lib/api.ts` sets `--r-window` and `--panel-gap`, the other radii
   follow by `calc`, and at 0 room panels share one hairline (`data-merged`, `--seam`). So no raw radius or
   panel gap anywhere, and look at a layout change at 0 and 21 too.
+- The panes are `panes` in every layout, by index; `rect` says where each is. The first five layouts are rows of panes
+  (`shape`, `sizes`); Dynamic is a tree of splits (`ui/lib/split.ts`, `tree`), whose leaves are `panes` in order:
+  change both together, by `addPane` and `dropPane`.
 - One tab can be pinned to its place (App.svelte `pin`): it stays put through every layout and keeps the
   focus; `besidePin` and `homeward` do it.
 - Form fields get their names for screen readers from the label beside them (`ui/lib/names.ts`,

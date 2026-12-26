@@ -41,6 +41,7 @@
   import { DIALOG, glide, MENU, still } from "./lib/motion";
   import { newProfile } from "./lib/ProfilesPage.svelte";
   import { loadProfiles, openProfile, profiles } from "./lib/profiles.svelte";
+  import * as Tree from "./lib/split";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
   import TextFile from "./lib/TextFile.svelte";
@@ -85,18 +86,20 @@
     /** A website's pop-up or new-tab link, from a tab the ring shares: shared too, once it has started. */
     share?: boolean;
   };
-  /** "tiles": a pane for every ticked tab, sized to fit however many there are (broadcast ticks them all). */
-  type Layout = "single" | "columns" | "rows" | "grid" | "tiles";
+  /** "tiles": a pane for every ticked tab, sized to fit however many there are (broadcast ticks them all).
+   *  "dynamic": panes split in two on demand (split.ts, `split`). */
+  type Layout = "single" | "columns" | "rows" | "grid" | "tiles" | "dynamic";
   type Prompt = { id: number; title: string; text: string; input: boolean | null; answer: string; remember: boolean };
 
   /** The layouts to pick from, and their columns and rows. */
-  const GRID: Record<Exclude<Layout, "tiles">, [number, number]> = { single: [1, 1], columns: [2, 1], rows: [1, 2], grid: [2, 2] };
+  const GRID: Record<Exclude<Layout, "tiles" | "dynamic">, [number, number]> = { single: [1, 1], columns: [2, 1], rows: [1, 2], grid: [2, 2] };
   const LAYOUTS: [Layout, string][] = [
     ["single", N_("Single")],
     ["columns", N_("Side by side")],
     ["rows", N_("Stacked")],
     ["grid", N_("2 × 2 grid")],
     ["tiles", N_("Tiles: tick the tabs to show side by side")],
+    ["dynamic", N_("Dynamic: split the pane you're in, to the right or down")],
   ];
 
   let ready = $state(false);
@@ -104,6 +107,8 @@
   let layout = $state<Layout>("single");
   /** Tab key shown in each pane. */
   let panes = $state<(number | null)[]>([null]);
+  /** How the dynamic layout is split; its leaves are `panes`, in order. */
+  let tree = $state.raw<Tree.Split>(null);
   /** Pane that has the keyboard. */
   let focus = $state(0);
   /** A pane edge is being dragged: the focus ring follows it at once instead of gliding. */
@@ -405,7 +410,7 @@
 
   /** Background and detached tabs, and closed ones while they can still be reopened, as Tasks lists them. */
   const tasks = $derived(tabs.filter((t) => t.background || t.detached || t.closed));
-  const count = (l: Layout) => (l === "tiles" ? Math.max(1, strip.length) : GRID[l][0] * GRID[l][1]);
+  const count = (l: Layout) => (l === "tiles" ? Math.max(1, strip.length) : l === "dynamic" ? panes.length : GRID[l][0] * GRID[l][1]);
   const activeTab = $derived(tabs.find((t) => t.key === panes[focus]));
   /** This workspace's saved sessions with a tab, by `sessionId`: true while one of those tabs is up
    *  (the sidebar marks them). A tab opened in another workspace is another session, whatever its name. */
@@ -758,7 +763,7 @@
    *  only, side by side with it. */
   function besidePin(key: number) {
     if (layout === "tiles") return void (panes = [...panes.filter((p) => p !== null), key]);
-    if (panes.length < 2) setLayout("columns");
+    if (panes.length < 2) layout === "dynamic" ? addPane(0, false) : setLayout("columns");
     const others = panes.map((_, i) => i).filter((i) => !pinned(i) && i !== Math.min(pin!.at, panes.length - 1));
     const free = others.find((i) => panes[i] === null);
     if (!panes.includes(key)) panes[free ?? (others.includes(beside) ? beside : others[0])] = key;
@@ -813,14 +818,61 @@
   function setLayout(l: Layout) {
     if (l !== "single") guideDone("split");
     const was = panes[focus];
-    layout = l;
-    const n = count(l);
-    panes = Array.from({ length: n }, (_, i) => panes[i] ?? null);
-    if (was != null && !panes.includes(was)) panes[n - 1] = was;
+    if (l === "dynamic") {
+      // It starts as the layout that was there, less the panes with nothing in them.
+      if (layout !== l) [tree, layout] = [Tree.fromRows($state.snapshot(current)), l];
+      dropEmpty();
+    } else {
+      layout = l;
+      const n = count(l);
+      panes = Array.from({ length: n }, (_, i) => panes[i] ?? null);
+      if (was != null && !panes.includes(was)) panes[n - 1] = was;
+    }
     focus = Math.max(0, panes.indexOf(was ?? null));
     homeward();
     fill();
     tick().then(refocus);
+  }
+
+  // ---- the dynamic layout: the focused pane splits in two, to the right or down ----
+  /** Splits pane `i` in halves; the new one, empty, is `i + 1`. */
+  function addPane(i: number, down: boolean) {
+    tree = Tree.divide(tree, i, down);
+    panes = [...panes.slice(0, i + 1), null, ...panes.slice(i + 1)];
+    if (pin && pin.at > i) pin.at++;
+  }
+  /** Takes pane `i` away: the pane it was split from gets its room, and the keyboard if it had that. */
+  function dropPane(i: number) {
+    if (panes.length < 2) return;
+    if (focus === i) focus = Tree.heir(tree, i);
+    else if (focus > i) focus--;
+    tree = Tree.remove(tree, i);
+    panes = panes.filter((_, n) => n !== i);
+    if (pin && pin.at > i) pin.at--;
+  }
+  function dropEmpty() {
+    for (let i = panes.length - 1; i >= 0; i--) if (panes[i] === null) dropPane(i);
+  }
+  /** The smallest a pane gets by splitting, in pixels either way: a few letters, or lines. */
+  const PANE_MIN = 55;
+  /** Splits a tab's pane (`t`, the focused one), from any layout. The new pane has the same session once
+   *  more, or a local shell for what there can be only one of: a desktop, a page, a serial port, a file. */
+  function split(down: boolean, t = activeTab) {
+    if (!t) return void localShell();
+    if (tiling) return void toast(_("Broadcast shows its tabs in tiles. Turn it off to split a pane."));
+    if (!panes.includes(t.key)) show(t.key);
+    const area = document.querySelector(".panes")?.getBoundingClientRect();
+    const [, , w, h] = rect(panes.indexOf(t.key));
+    if (area && (down ? area.height * h : area.width * w) / 200 < PANE_MIN) return void toast(_("This pane is too small to split."));
+    setLayout("dynamic");
+    const at = panes.indexOf(t.key);
+    if (at < 0) return;
+    guideDone("split");
+    addPane(at, down);
+    focus = at + 1;
+    if (["ssh", "shell", "telnet", "winrm", "agent"].includes(t.session.kind.type)) duplicate(t);
+    else localShell();
+    dropEmpty();
   }
 
   /** Tiled: a tab gets a pane of its own, or gives its pane back (the last one stays). */
@@ -895,11 +947,13 @@
 
   /** A tab leaves the panes (closed, to the background, to its own window), and `heir` (`nextTo`, asked
    *  while the tab was in the strip) takes its place: tiled, its pane goes
-   *  too (the last one stays, empty). With one tab left, or none, the split ends: there is nothing
+   *  too (the last one stays, empty), and so it does in the dynamic layout. With one tab left, or none, the split ends: there is nothing
    *  to put beside it, and the layout buttons only show with two tabs. */
   function unpane(key: number, heir: number | null = null) {
     const to = tiling || !strip.some((t) => t.key === heir) ? null : heir;
-    panes = layout === "tiles" && strip.length ? panes.filter((p) => p !== key) : panes.map((p) => (p === key ? to : p));
+    if (layout === "dynamic" && panes.length > 1) {
+      if (panes.includes(key)) dropPane(panes.indexOf(key));
+    } else panes = layout === "tiles" && strip.length ? panes.filter((p) => p !== key) : panes.map((p) => (p === key ? to : p));
     focus = Math.min(focus, panes.length - 1);
     if (strip.length <= 1 && layout !== "single") return setLayout("single");
     homeward();
@@ -1171,7 +1225,7 @@
       zoom: laidOut.map((t) => t.zoom ?? 0),
       in: laidOut.map((t) => t.group ?? ""),
       groups: $state.snapshot(groups.filter((g) => laidOut.some((t) => t.group === g.id))),
-      sizes: $state.snapshot(current),
+      ...(layout === "dynamic" ? { split: tree } : { sizes: $state.snapshot(current) }),
     };
     const at = app.store.layout.findIndex((x) => x.name === name);
     if (at >= 0) app.store.layout[at] = l;
@@ -1187,7 +1241,11 @@
   function openLayout(l: SavedLayout) {
     layoutsMenu = null;
     setLayout(l.arrangement as Layout);
-    panes = layout === "tiles" ? [] : panes.map(() => null);
+    if (layout === "dynamic") {
+      // Without how it was split (it couldn't be read), the panes it had, tiled.
+      tree = l.split ? Tree.read(l.split) : Tree.fromRows(even(tileRows(Math.max(1, l.at?.filter((a) => a !== OFF_SCREEN).length ?? l.pane.length))));
+      panes = Array(Tree.leaves(tree)).fill(null);
+    } else panes = layout === "tiles" ? [] : panes.map(() => null);
     focus = 0;
     // New groups each time: the layout may be open already.
     const made = new Map((l.groups ?? []).map((g) => [g.id, { ...$state.snapshot(g), id: crypto.randomUUID() as string }]));
@@ -1209,6 +1267,8 @@
       const tiled = keys.filter((k, i): k is number => k !== undefined && at[i] !== OFF_SCREEN);
       if (tiled.length) [panes, focus] = [tiled, 0];
     }
+    // A pane whose session didn't open goes.
+    if (layout === "dynamic") dropEmpty();
     // The saved sizes, if they fit this arrangement's shape.
     const s = l.sizes;
     if (s && s.rows.length === shape.length && s.cols.every((c, r) => c.length === shape[r])) sizes[shape.join()] = s;
@@ -1473,27 +1533,39 @@
   };
 
   /** Panes per row, top to bottom. */
-  const shape = $derived(layout === "tiles" ? tileRows(panes.length) : Array<number>(GRID[layout][1]).fill(GRID[layout][0]));
+  const shape = $derived(layout === "tiles" || layout === "dynamic" ? tileRows(panes.length) : Array<number>(GRID[layout][1]).fill(GRID[layout][0]));
   /** Pane sizes dragged by hand, per shape (2 side by side, 2 × 2…); even until then. */
   let sizes = $state<Record<string, Sizes>>({});
   const current = $derived(sizes[shape.join()] ?? even(shape));
 
   /** Pane rectangle in percent: [left, top, width, height]. */
-  const rect = (pane: number) => cell(shape, current, pane);
+  const dynamic = $derived(Tree.rects(tree));
+  const rect = (pane: number) => (layout === "dynamic" ? (dynamic[pane] ?? [0, 0, 100, 100]) : cell(shape, current, pane));
 
   /** Drags the line before row `row` (`col` -1) or before pane `col` of row `row`. */
   function resize(e: PointerEvent, row: number, col: number) {
+    const [key, start] = [shape.join(), $state.snapshot(current)];
+    drag(e, (x, y) => {
+      const s = structuredClone(start);
+      if (col < 0) s.rows = nudge(s.rows, row, y);
+      else s.cols[row] = nudge(s.cols[row], col, x);
+      sizes[key] = s;
+    });
+  }
+  /** Drags a line of the dynamic layout. */
+  function dragLine(e: PointerEvent, l: Tree.Line) {
+    drag(e, (x, y) => (tree = Tree.put(tree, l.path, l.at + (100 * (l.down ? y : x)) / l.room[l.down ? 3 : 2])));
+  }
+  /** Follows the pointer from a press on a line until it's let go: `moved` gets how far it is from
+   *  there, as fractions of the panes' area. */
+  function drag(e: PointerEvent, moved: (x: number, y: number) => void) {
     const handle = e.currentTarget as HTMLElement;
     const area = handle.parentElement!.getBoundingClientRect();
-    const [key, start] = [shape.join(), $state.snapshot(current)];
     handle.setPointerCapture(e.pointerId);
     sizing = true;
     const move = (m: PointerEvent) => {
       if (!m.buttons) return end();
-      const s = structuredClone(start);
-      if (col < 0) s.rows = nudge(s.rows, row, (m.clientY - e.clientY) / area.height);
-      else s.cols[row] = nudge(s.cols[row], col, (m.clientX - e.clientX) / area.width);
-      sizes[key] = s;
+      moved((m.clientX - e.clientX) / area.width, (m.clientY - e.clientY) / area.height);
     };
     const end = () => {
       sizing = false;
@@ -1614,7 +1686,7 @@
     // No pane that way: the keys stay the terminal's (Alt+arrows move by word in some shells).
     if ((DIRECTIONS[id] ?? MOVES[id]) && toward(DIRECTIONS[id] ?? MOVES[id]) < 0) return;
     // No pane that way to share an edge with: the keys stay the terminal's.
-    if (EDGES[id] && !paneResized(EDGES[id])) return;
+    if (EDGES[id] && !edgeMove(EDGES[id])) return;
     e.preventDefault();
     e.stopPropagation();
     run(id);
@@ -1685,6 +1757,8 @@
 
   /** The layout to go back to when broadcast stops tiling every tab. */
   let untiled: Layout = "single";
+  /** The dynamic layout as it was then. */
+  let unsplit: { tree: Tree.Split; panes: (number | null)[] } = { tree: null, panes: [] };
 
   /** Broadcast shows the tabs it types into at once, each in a pane of its own: the ticked ones. */
   function toggleBroadcast() {
@@ -1693,6 +1767,7 @@
     if (broadcasting) {
       guideDone("broadcast");
       untiled = layout;
+      unsplit = { tree, panes: [...panes] };
       // The panes are the ticked tabs, in the strip's order to begin with; the effect above
       // keeps them so. Set in one go: a tab left without a pane for a moment would put its
       // terminal to sleep.
@@ -1703,6 +1778,13 @@
     } else if (layout === "tiles") {
       // Back to the layout it started from; one that was tiled before shows every tab again.
       if (untiled === "tiles") panes = strip.length ? strip.map((t) => t.key) : [null];
+      if (untiled === "dynamic" && strip.length > 1) {
+        const was = panes[focus];
+        layout = "dynamic";
+        tree = unsplit.tree;
+        panes = unsplit.panes.map((k) => (strip.some((t) => t.key === k) ? k : null));
+        focus = Math.max(0, panes.indexOf(was));
+      }
       setLayout(strip.length > 1 ? untiled : "single");
     }
     tick().then(refocus);
@@ -1711,7 +1793,7 @@
   // ---- the strip keeps to the workspace in use (Settings › General, or a tab's menu): tabs of
   // the other workspaces run on, out of the strip and the panes, until their workspace is back.
   /** Each workspace's panes as it was left, to find them again. */
-  const left = new Map<string, { layout: Layout; panes: (number | null)[]; focus: number }>();
+  const left = new Map<string, { layout: Layout; tree: Tree.Split; panes: (number | null)[]; focus: number }>();
   let settledIn: string | undefined;
   /** The panes after the strip changed under them (a workspace switch, the setting, tabs reopened):
    *  what the workspace showed last, less the tabs the strip no longer has. */
@@ -1719,14 +1801,15 @@
     if (broadcasting) toggleBroadcast();
     const here = app.store.id;
     if (here !== settledIn) {
-      if (settledIn !== undefined) left.set(settledIn, { layout, panes: [...panes], focus });
+      if (settledIn !== undefined) left.set(settledIn, { layout, tree, panes: [...panes], focus });
       settledIn = here;
       const back = app.settings?.tabs_by_workspace ? left.get(here) : undefined;
-      if (back) [layout, panes, focus] = [back.layout, back.panes, back.focus];
+      if (back) [layout, tree, panes, focus] = [back.layout, back.tree, back.panes, back.focus];
     }
     const keys = new Set(strip.map((t) => t.key));
     const kept = panes.map((p) => (p !== null && keys.has(p) ? p : null));
     panes = layout === "tiles" ? kept.filter((p) => p !== null) : kept;
+    if (layout === "dynamic") dropEmpty();
     if (!panes.length) panes = [null];
     focus = Math.min(focus, panes.length - 1);
     if (strip.length <= 1 && layout !== "single") return setLayout("single");
@@ -1758,13 +1841,19 @@
   // A detached tab's window turns the wheel for everyone's size too; the settings live here.
   mine<number>("font-step", (e) => fontStep(e.payload));
 
-  /** The panes' sizes with an edge of the focused pane moved [x, y] by the step in Settings ›
-   *  Terminal (actions.ts `resize`); null if it has no neighbour that way. */
-  function paneResized([dx, dy]: [number, number]): Sizes | null {
+  /** Moves an edge of the focused pane [x, y] by the step in Settings › Terminal (actions.ts `resize`,
+   *  split.ts `push`), once called; null if it has no neighbour that way. */
+  function edgeMove([dx, dy]: [number, number]): (() => void) | null {
     const area = document.querySelector(".panes")?.getBoundingClientRect();
     if (!area?.width || panes.length < 2) return null;
     const step = app.settings?.pane_step ?? 21;
-    return resized(shape, $state.snapshot(current), focus, (dx * step) / area.width, (dy * step) / area.height);
+    const by: [number, number] = [(dx * step) / area.width, (dy * step) / area.height];
+    if (layout === "dynamic") {
+      const next = Tree.push(tree, focus, ...by);
+      return next && (() => (tree = next));
+    }
+    const next = resized(shape, $state.snapshot(current), focus, ...by);
+    return next && (() => (sizes[shape.join()] = next));
   }
 
   /** The pane next to the focused one in a direction, -1 if none. */
@@ -1790,8 +1879,7 @@
       return;
     }
     if (EDGES[id]) {
-      const s = paneResized(EDGES[id]);
-      if (s) sizes[shape.join()] = s;
+      edgeMove(EDGES[id])?.();
       return;
     }
     const n = /^tab-(\d)$/.exec(id);
@@ -1836,6 +1924,9 @@
       case "reconnect":
         if (t && !coopTab(t)) reconnect(t.key);
         break;
+      case "split-right":
+      case "split-down":
+        return split(id === "split-down");
       case "duplicate-tab":
         if (t && !coopTab(t)) duplicate(t);
         break;
@@ -2177,9 +2268,9 @@
 {/snippet}
 
 {#snippet layoutGlyph(l: Layout)}
-  <!-- Tiles: drawn with three panes. -->
-  {@const [cols, rows] = l === "tiles" ? [1, 1] : GRID[l]}
-  {@const cells = l === "tiles" ? [0, 1, 2].map((i) => tile(3, i)) : Array.from({ length: cols * rows }, (_, i): [number, number, number, number] => [(i % cols) * (100 / cols), Math.floor(i / cols) * (100 / rows), 100 / cols, 100 / rows])}
+  <!-- Tiles and dynamic: drawn with three panes. -->
+  {@const [cols, rows] = l === "tiles" || l === "dynamic" ? [1, 1] : GRID[l]}
+  {@const cells = l === "tiles" ? [0, 1, 2].map((i) => tile(3, i)) : l === "dynamic" ? Tree.rects(Tree.divide(Tree.divide(null, 0, false), 1, true)) : Array.from({ length: cols * rows }, (_, i): [number, number, number, number] => [(i % cols) * (100 / cols), Math.floor(i / cols) * (100 / rows), 100 / cols, 100 / rows])}
   <svg width="21" height="17" viewBox="0 0 20 16" aria-hidden="true">
     {#each cells as [x, y, w, h], i (i)}
       <rect
@@ -2710,7 +2801,18 @@
             </div>
           {/each}
         <!-- Lines between panes, in the gap: drag to resize, double-click to even them out. -->
-        {#if strip.length && panes.length > 1}
+        {#if strip.length && layout === "dynamic"}
+          {#each Tree.lines(tree) as l (l.path)}
+            {@const [left, top, width, height] = l.room}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="sizer {l.down ? 'rows' : 'cols'}"
+              style={l.down ? `top: ${top + height * l.at}%; left: ${left}%; right: ${100 - left - width}%` : `left: ${left + width * l.at}%; top: ${top}%; height: ${height}%`}
+              onpointerdown={(e) => dragLine(e, l)}
+              ondblclick={() => (tree = Tree.put(tree, l.path, 0.5))}
+            ></div>
+          {/each}
+        {:else if strip.length && panes.length > 1}
           {#each shape as across, r (r)}
             {@const first = shape.slice(0, r).reduce((a, b) => a + b, 0)}
             {@const [, top, , height] = rect(first)}
@@ -2787,6 +2889,8 @@
       </div>
       <button disabled={!t || !!coopTab(t)} onclick={() => reconnect(k)}><Icon name="refresh" />{_("Reconnect tab")}{@render keys("reconnect")}</button>
       <button disabled={!t || !!coopTab(t)} onclick={() => t && duplicate(t)}><Icon name="copy" />{_("Duplicate tab")}{@render keys("duplicate-tab")}</button>
+      <button disabled={!t || tiling} onclick={() => t && split(false, t)}><span class="icon split">{@render layoutGlyph("columns")}</span>{_("Split right")}{@render keys("split-right")}</button>
+      <button disabled={!t || tiling} onclick={() => t && split(true, t)}><span class="icon split">{@render layoutGlyph("rows")}</span>{_("Split down")}{@render keys("split-down")}</button>
       <button disabled={!t || !detachable(t.session.kind)} onclick={() => detach(k)}><Icon name="log-out" />{_("Move to a new window")}{@render keys("detach-tab")}</button>
       {#if t && wins.shown > 1 && !coopTab(t)}<button onclick={() => give([t], "")}><Icon name="log-out" />{_("Move to the other window")}</button>{/if}
       {#if t && isDesktop(t.session.kind)}
@@ -3211,7 +3315,7 @@
     {#if ready && app.locked === null && !lock.locked}
       <div class="layouts" role="group" aria-label={_("Layout")}>
         {#each LAYOUTS as [l, name] (l)}
-          <button class="flat icon-only bar-tool" tabindex="-1" class:on={layout === l} title={tip(_(name), `layout-${l}`)} aria-label={_(name)} onclick={() => setLayout(l)}>{@render layoutGlyph(l)}</button>
+          <button class="flat icon-only bar-tool" tabindex="-1" class:on={layout === l} title={tip(l === "dynamic" ? `${_(name)} (${[shortcut("split-right"), shortcut("split-down")].filter(Boolean).join(", ")})`.replace(" ()", "") : _(name), `layout-${l}`)} aria-label={_(name)} onclick={() => setLayout(l)}>{@render layoutGlyph(l)}</button>
         {/each}
       </div>
     {/if}
@@ -3576,6 +3680,17 @@
   .tinted-field .workspace {
     border-inline-start-color: color-mix(in srgb, var(--ws) 34%, var(--line));
     color: var(--ws);
+  }
+  /* a layout's drawing as a menu item's icon, as wide as the others */
+  .split {
+    display: inline-flex;
+    flex: none;
+    width: var(--icon);
+    justify-content: center;
+  }
+  .split :global(svg) {
+    flex: none;
+    width: var(--icon);
   }
   .layouts {
     display: flex;

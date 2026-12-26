@@ -1694,5 +1694,13 @@
   "Create and open": "बनाएँ और खोलें",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "प्रोफ़ाइलों के नाम और रंग एन्क्रिप्ट नहीं होते: xtermium उन्हें कुंजी मिलने से पहले पढ़ता है।",
   "Switch to profile: {name}": "प्रोफ़ाइल पर जाएँ: {name}",
-  "Profile": "प्रोफ़ाइल"
+  "Profile": "प्रोफ़ाइल",
+  "Split the pane to the right": "पेन को दाईं ओर बाँटें",
+  "Split the pane down": "पेन को नीचे की ओर बाँटें",
+  "Layout: dynamic": "लेआउट: डायनेमिक",
+  "Dynamic: split the pane you're in, to the right or down": "डायनेमिक: जिस पेन में आप हैं उसे दाईं ओर या नीचे बाँटें",
+  "Split right": "दाईं ओर बाँटें",
+  "Split down": "नीचे की ओर बाँटें",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "ब्रॉडकास्ट अपने टैब टाइल में दिखाता है। पेन बाँटने के लिए इसे बंद करें।",
+  "This pane is too small to split.": "यह पेन बाँटने के लिए बहुत छोटा है।"
 }

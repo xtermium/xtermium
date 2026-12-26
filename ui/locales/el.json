@@ -1694,5 +1694,13 @@
   "Create and open": "Δημιουργία και άνοιγμα",
   "Profiles' names and colours aren't encrypted: xtermium reads them before it has a key.": "Τα ονόματα και τα χρώματα των προφίλ δεν κρυπτογραφούνται: το xtermium τα διαβάζει πριν έχει κλειδί.",
   "Switch to profile: {name}": "Μετάβαση στο προφίλ: {name}",
-  "Profile": "Προφίλ"
+  "Profile": "Προφίλ",
+  "Split the pane to the right": "Διαίρεση του πλαισίου προς τα δεξιά",
+  "Split the pane down": "Διαίρεση του πλαισίου προς τα κάτω",
+  "Layout: dynamic": "Διάταξη: δυναμική",
+  "Dynamic: split the pane you're in, to the right or down": "Δυναμική: διαιρέστε το πλαίσιο όπου βρίσκεστε, δεξιά ή κάτω",
+  "Split right": "Διαίρεση δεξιά",
+  "Split down": "Διαίρεση κάτω",
+  "Broadcast shows its tabs in tiles. Turn it off to split a pane.": "Η μετάδοση δείχνει τις καρτέλες της σε πλακίδια. Απενεργοποιήστε την για να διαιρέσετε ένα πλαίσιο.",
+  "This pane is too small to split.": "Αυτό το πλαίσιο είναι πολύ μικρό για διαίρεση."
 }
