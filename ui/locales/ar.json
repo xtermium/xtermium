@@ -614,7 +614,6 @@
   "Shared with the ring": "مشارك مع الحلقة",
   "Getting started: {n} of {total} done": "البدء: اكتمل {n} من {total}",
   "Tasks: tabs running in the background": "المهام: ألسنة تعمل في الخلفية",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "سجل الجلسات: محادثات هذا الوكيل السابقة في مجلده، لمتابعتها أو إعادة تسميتها أو حذفها",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "مستعرض الملفات: ملفات جلسات SSH وVNC (SFTP) وRDP (المجلدات المشتركة) الظاهرة على الشاشة",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "مستعرض الملفات: اعرض لسان SSH أو RDP أو VNC متصلًا لتصفّح ملفاته، أو لسان وكيل ذكاء اصطناعي لعرض سجل جلساته",
   "Session history": "سجل الجلسات",

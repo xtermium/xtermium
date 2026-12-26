@@ -1518,6 +1518,33 @@ fn agent_history_delete(tool: String, path: String) -> Res<()> {
     agent_history::delete(&tool, &path).map_err(fail)
 }
 
+/// The handoff notes of an agent tab's folder ("" the home folder), for the panel beside it
+/// (handoff.rs, ui/lib/Handoffs.svelte).
+#[tauri::command]
+async fn handoffs(dir: String) -> Res<Vec<handoff::Seen>> {
+    let dir = paths::expand(if dir.trim().is_empty() { "~" } else { &dir }).display().to_string();
+    Ok(handoff::list(&dir, "", "")?.into_iter().map(Into::into).collect())
+}
+
+/// A handoff note as the person changed it.
+#[tauri::command]
+async fn handoff_edit(handle: AppHandle, id: String, title: String, text: String, to: String) -> Res<()> {
+    handoff::edit(&id, &title, &text, &to)?;
+    handle.emit("handoffs-changed", ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn handoff_review(handle: AppHandle, id: String, reviewed: bool) -> Res<()> {
+    handoff::review(&id, reviewed)?;
+    handle.emit("handoffs-changed", ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn handoff_delete(handle: AppHandle, id: String) -> Res<()> {
+    handoff::delete(&id)?;
+    handle.emit("handoffs-changed", ()).map_err(|e| e.to_string())
+}
+
 /// The system's file or folder picker; None if cancelled.
 #[tauri::command]
 async fn pick_path(window: tauri::Window, dirs: bool, start: String) -> Option<String> {
@@ -2599,6 +2626,10 @@ fn main() {
             agent_history,
             agent_history_rename,
             agent_history_delete,
+            handoffs,
+            handoff_edit,
+            handoff_review,
+            handoff_delete,
             save_settings,
             default_settings,
             save_tabs,

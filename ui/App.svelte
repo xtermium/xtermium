@@ -26,6 +26,7 @@
   import Settings, { openSettings } from "./lib/Settings.svelte";
   import LockScreen from "./lib/LockScreen.svelte";
   import Files from "./lib/Files.svelte";
+  import Handoffs from "./lib/Handoffs.svelte";
   import History from "./lib/History.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import SignIn from "./lib/SignIn.svelte";
@@ -115,6 +116,8 @@
   let sizing = $state(false);
   let broadcasting = $state(false);
   let showFiles = $state(false);
+  /** What the panel beside an AI agent tab shows. */
+  let agentPanel = $state<"history" | "handoffs">("history");
   let showTunnels = $state(false);
   /** The tunnel, or snippet, whose form its dialog opens on (the palette's Edit); null for the list. */
   let editTunnel = $state<number | null>(null);
@@ -720,6 +723,8 @@
   function started(key: number, id: number) {
     update(key, { id });
     const t = tabs.find((t) => t.key === key);
+    // Its first run has the handoff note: opened again or duplicated, the tab starts without.
+    if (t?.session.kind.type === "agent") delete t.session.kind.handoff;
     if (t?.share) {
       t.share = false;
       share(t, true);
@@ -2561,13 +2566,13 @@
               disabled={!canFiles}
               title={tip(
                 historyTab
-                  ? _("Session history: the past conversations of this agent in its folder, to go on with, rename or delete")
+                  ? _("Session history and handoffs: this agent's past conversations in its folder, and the notes agents left there")
                   : canFiles
                     ? _("File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen")
                     : _("File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history"),
                 "toggle-files",
               )}
-              aria-label={historyTab ? _("Session history") : _("File Browser")}
+              aria-label={historyTab ? _("Session history and handoffs") : _("File Browser")}
               onclick={() => (showFiles = !showFiles)}><Icon name="folder-open" /></button
             >
             <button class="flat icon-only" class:on={showSnippets} title={tip(_("Snippets: saved commands to type into the terminal"), "snippets")} aria-label={_("Snippets")} onclick={() => (showSnippets = !showSnippets)}>
@@ -2854,7 +2859,17 @@
     {#if showFiles && (fileTabs.length || historyTab)}
       <aside class="files">
         {#if historyTab}
-          <History session={historyTab.session} title={titleOf(historyTab)} onresume={(s) => open(s)} />
+          {#snippet head()}
+            <div class="seg" role="group" aria-label={_("Show")}>
+              <button class:selected={agentPanel === "history"} aria-pressed={agentPanel === "history"} onclick={() => (agentPanel = "history")}>{_("Session history")}</button>
+              <button class:selected={agentPanel === "handoffs"} aria-pressed={agentPanel === "handoffs"} onclick={() => (agentPanel = "handoffs")}>{_("Handoffs")}</button>
+            </div>
+          {/snippet}
+          {#if agentPanel === "handoffs"}
+            <Handoffs session={historyTab.session} {head} onopen={(s) => open(s)} />
+          {:else}
+            <History session={historyTab.session} title={titleOf(historyTab)} {head} onresume={(s) => open(s)} />
+          {/if}
         {/if}
         {#each fileTabs as t (t.key)}
           {@const k = t.session.kind}

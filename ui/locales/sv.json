@@ -614,7 +614,6 @@
   "Shared with the ring": "Delad med ringen",
   "Getting started: {n} of {total} done": "Kom igång: {n} av {total} klara",
   "Tasks: tabs running in the background": "Uppgifter: flikar som körs i bakgrunden",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "Sessionshistorik: den här agentens tidigare konversationer i dess mapp, att fortsätta, byta namn på eller ta bort",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "Filbläddrare: filerna för SSH- och VNC-sessionerna (SFTP) och RDP-sessionerna (delade mappar) på skärmen",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "Filbläddrare: visa en ansluten SSH-, RDP- eller VNC-flik för att bläddra bland dess filer, eller en AI-agentflik för dess sessionshistorik",
   "Session history": "Sessionshistorik",

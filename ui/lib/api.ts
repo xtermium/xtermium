@@ -4,7 +4,7 @@ import { alphas } from "./backdrop";
 import { invoke } from "@tauri-apps/api/core";
 import type { TabGroup } from "./groups";
 import type { Split } from "./split";
-import { N_ } from "./i18n.svelte";
+import { _, N_ } from "./i18n.svelte";
 
 /** A program or path stored with a session or login (src/config.rs `Portable`): the same on every
  *  system, or one for each, since sessions sync between Windows, macOS and Linux computers. */
@@ -633,6 +633,17 @@ export function bytes(m: unknown): Uint8Array {
   if (m instanceof ArrayBuffer) return new Uint8Array(m);
   if (m instanceof Uint8Array) return m;
   return Uint8Array.from(m as number[]);
+}
+
+/** A moment as "2 h ago", "3 d ago", or the date once it is far. */
+export function ago(ms: number): string {
+  if (!ms) return "";
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return _("just now");
+  if (s < 3600) return _("{n} min ago", { n: Math.floor(s / 60) });
+  if (s < 86400) return _("{n} h ago", { n: Math.floor(s / 3600) });
+  if (s < 7 * 86400) return _("{n} d ago", { n: Math.floor(s / 86400) });
+  return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
 export const openUrl = (url: string) => invoke("open_url", { url });

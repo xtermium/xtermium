@@ -34,6 +34,24 @@ pub struct Handoff {
     pub changed: u64,
 }
 
+/// A note for the Handoffs panel: with its title (`name`) and text (`shown`) as they really are, the
+/// characters that don't show written out.
+#[derive(Serialize)]
+pub struct Seen {
+    #[serde(flatten)]
+    note: Handoff,
+    name: String,
+    shown: String,
+}
+
+impl From<Handoff> for Seen {
+    fn from(note: Handoff) -> Self {
+        let visible = |s: &str| crate::agent_guard::visible(s, false);
+        let shown = note.text.split('\t').map(visible).collect::<Vec<_>>().join("\t");
+        Seen { name: visible(&note.title), shown, note }
+    }
+}
+
 /// Oldest first; read from the file when first needed.
 static NOTES: Mutex<Option<Vec<Handoff>>> = Mutex::new(None);
 
@@ -239,6 +257,14 @@ pub(crate) mod tests {
         let note = add("x", "t", "x", "/w", "").unwrap();
         edit(&note.id, "t", secret, "").unwrap();
         assert_eq!(get(&note.id).unwrap().text, secret);
+    }
+
+    /// The person sees what a note really holds: characters that don't show are written out.
+    #[test]
+    fn hidden_characters_show() {
+        let h = Handoff { title: "a\u{202e}b".into(), text: "if x:\n\ty\u{200b}z".into(), ..Default::default() };
+        let seen = Seen::from(h);
+        assert_eq!((seen.name.as_str(), seen.shown.as_str()), (r"a\u{202e}b", "if x:\n\ty\\u{200b}z"));
     }
 
     #[test]
