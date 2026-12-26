@@ -176,7 +176,9 @@ pub async fn update_install(handle: AppHandle) -> Res<()> {
     }
     let Some((update, bytes)) = FOUND.lock().unwrap().take() else { return Err("Download it first.".into()) };
     crate::agent_log::flush();
+    crate::profiles::reopen(true);
     if let Err(e) = update.install(&bytes) {
+        crate::profiles::reopen(false);
         // Kept, to try again.
         *FOUND.lock().unwrap() = Some((update, bytes));
         return Err(e.to_string());

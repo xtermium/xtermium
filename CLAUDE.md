@@ -134,7 +134,7 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   before. `--profile` counts only before a command. A process tells its terminals which it is by
   `XTERMIUM_PROFILE` and `XTERMIUM_HOME`. A missing folder or unknown name is an error, never Default and never
   a new folder. What there is once per computer (start at sign-in, the File Explorer entry) is Default's; an
-  update waits until the other profiles are closed. Anything new that is per computer needs the same thought.
+  update waits until the other profiles are closed, and `next` in the list has its restart open the same one (`reopen`). Anything new that is per computer needs the same thought.
 - `sessions.xtm` = `Store`: sessions, tunnels, folders, snippets, shared logins (`credential`),
   saved layouts (`layout`), and `workspace` = the other workspaces. The default workspace's data is
   the top-level fields. In memory `App.store` holds **only the workspace in use** (so most code
