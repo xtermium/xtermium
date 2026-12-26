@@ -46,12 +46,15 @@ struct List {
     /// The one a start without a name opens: an id, or `last`.
     start: String,
     last: String,
+    /// The id of the one an update was installed from: the next start is its restart (`reopen`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
     profile: Vec<Profile>,
 }
 
 impl Default for List {
     fn default() -> Self {
-        Self { start: DEFAULT.into(), last: DEFAULT.into(), profile: vec![Profile { id: DEFAULT.into(), name: "Default".into(), ..Default::default() }] }
+        Self { start: DEFAULT.into(), last: DEFAULT.into(), next: None, profile: vec![Profile { id: DEFAULT.into(), name: "Default".into(), ..Default::default() }] }
     }
 }
 
@@ -159,7 +162,8 @@ pub fn port() -> u16 {
 }
 
 /// Which profile a start is for: the one named, the one whose terminal it runs in (`inherited`, an id),
-/// or the one set to open, with a note when that can't be and Default opens in its place.
+/// or the one set to open, with a note when that can't be and Default opens in its place. After an update,
+/// the one it was installed from (`reopen`), unless another that is there is named.
 fn pick(base: &Path, named: Option<&str>, inherited: Option<&str>) -> Res<(Profile, String)> {
     let there = |p: &Profile| match missing(base, p) {
         true => Err(format!("The folder of the profile {} isn't there: {}", p.name, dir_of(base, p).display())),
@@ -167,7 +171,8 @@ fn pick(base: &Path, named: Option<&str>, inherited: Option<&str>) -> Res<(Profi
     };
     if named.is_some() || inherited.is_some_and(|i| i != DEFAULT) {
         let list = read(base)?;
-        let found = named.map_or_else(|| list.by_id(inherited.unwrap_or_default()), |n| list.named(n));
+        let next = || list.by_id(list.next.as_deref()?);
+        let found = named.map_or_else(|| list.by_id(inherited.unwrap_or_default()), |n| list.named(n).or_else(next));
         let p = found.ok_or_else(|| {
             let all: Vec<&str> = list.profile.iter().map(|p| p.name.as_str()).collect();
             format!("There is no profile named {} in {}. There is: {}", named.or(inherited).unwrap_or_default(), base.display(), all.join(", "))
@@ -180,7 +185,7 @@ fn pick(base: &Path, named: Option<&str>, inherited: Option<&str>) -> Res<(Profi
         Ok(l) => l,
         Err(e) => return Ok((own(&List::default()), e)),
     };
-    let start = if list.start == LAST { &list.last } else { &list.start };
+    let start = list.next.as_ref().unwrap_or(if list.start == LAST { &list.last } else { &list.start });
     match list.by_id(start).filter(|_| inherited.is_none()) {
         Some(p) => match there(p) {
             Ok(()) => Ok((p.clone(), String::new())),
@@ -220,10 +225,29 @@ pub fn select(args: &[String]) -> Res<(Vec<String>, String)> {
 
 /// Keeps which one was used last, for `start = "last"`. With Default alone there is nothing to keep.
 pub fn used() {
-    let base = config::base();
-    if read(&base).is_ok_and(|l| l.profile.len() > 1 && l.last != id()) {
-        let _ = change(&base, |l| {
-            l.last = id().into();
+    opened(&config::base(), id());
+}
+
+fn opened(base: &Path, id: &str) {
+    if read(base).is_ok_and(|l| l.profile.len() > 1 && (l.last != id || l.next.is_some())) {
+        let _ = change(base, |l| {
+            (l.last, l.next) = (id.into(), None);
+            Ok(())
+        });
+    }
+}
+
+/// Before an update is installed (`true`): the next start opens this profile again. The restart itself
+/// can't say so: it has the arguments of this start, whose `--profile` name may be gone by a rename, and
+/// not always the environment (an MSI's). `false` when the installing failed.
+pub fn reopen(yes: bool) {
+    next(&config::base(), yes.then(id));
+}
+
+fn next(base: &Path, id: Option<&str>) {
+    if read(base).is_ok_and(|l| l.profile.len() > 1 && l.next.as_deref() != id) {
+        let _ = change(base, |l| {
+            l.next = id.map(String::from);
             Ok(())
         });
     }
@@ -573,6 +597,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&moved);
         std::fs::rename(&b, &moved).unwrap();
         assert_eq!(pick(&moved, Some("Work"), None).map(|(p, _)| dir_of(&moved, &p)).unwrap(), moved.join("profiles").join(&work.id));
+    }
+
+    /// An update's restart gets the arguments xtermium was started with, and through a Windows installer
+    /// maybe not the environment.
+    #[test]
+    fn an_update_opens_the_same_profile_again() {
+        let b = base("update");
+        let work = create(&b, "Work", "", None, "").unwrap();
+        create(&b, "Home", "", None, "").unwrap();
+        edit(&b, &work.id, "Office", "").unwrap();
+        next(&b, Some(&work.id));
+        assert_eq!(who(&b, Some("Work"), None).unwrap(), "Office", "renamed while it ran");
+        assert_eq!(who(&b, Some("Work"), Some(&work.id)).unwrap(), "Office");
+        assert_eq!(who(&b, None, None).unwrap(), "Office", "opened from the picker");
+        assert_eq!(who(&b, Some("Home"), None).unwrap(), "Home", "one that is there is meant");
+
+        change(&b, |l| { l.start = work.id.clone(); Ok(()) }).unwrap();
+        next(&b, Some(DEFAULT));
+        assert_eq!(who(&b, None, None).unwrap(), "Default", "not the one set to open");
+
+        // For that one start only.
+        opened(&b, &work.id);
+        assert!(who(&b, Some("Work"), None).is_err());
+        assert_eq!(who(&b, None, None).unwrap(), "Office");
+        assert_eq!(read(&b).unwrap().last, work.id);
+
+        // With Default alone no list is made.
+        let b = base("update-alone");
+        next(&b, Some(DEFAULT));
+        opened(&b, DEFAULT);
+        assert!(!file(&b).exists());
     }
 
     #[test]
