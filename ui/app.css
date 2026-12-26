@@ -295,6 +295,8 @@ kbd {
   background: rgba(var(--deep-rgb), 1);
   font-size: var(--t-s);
   line-height: var(--phi);
+  /* the plus of a chord and the plus key stay two ("Ctrl+Shift++") */
+  font-variant-ligatures: none;
 }
 
 code {

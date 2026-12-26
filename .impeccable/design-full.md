@@ -283,7 +283,7 @@ end names the exceptions).
 - Near-black neutrals in six tonal steps (the website's ground, surfaces and hairlines), a dark
   theme by default and a full light theme.
 - One accent, Phosphor Amber, which the user can change. It is never decoration.
-- Eleven cable colours, one per kind of connection, used only to say "this is an SSH/RDP/… thing".
+- Twelve cable colours, one per kind of connection, used only to say "this is an SSH/RDP/… thing".
 - The system face for the whole interface; JetBrains Mono only for code, commands, keys, fingerprints and passcodes.
 - The brand kit's horizontal logo on the start screen and in Settings › About; its own amber and
   white stay inside it.
@@ -348,16 +348,17 @@ The connection hues, one per kind of session (`--k-*`), keyed like cable colours
   by the hue alone.
 - **Champagne** (`k-coop`): tabs shared with you in a Terminal Co-op ring.
 
-They colour a session's icon (always), the 2px connector on top of its tab (unless the tab
-carries a mark), and the tile behind a kind glyph (15% of the hue). Components read them through
+They colour a session's icon (always), its tab's icon (unless the tab carries a mark), and the
+tile behind a kind glyph (15% of the hue). Components read them through
 a local `--kind`.
 
 **Marks.** A person can mark a session, a folder or a tab with a colour (`COLORS` in `api.ts`:
 nine swatches, no amber, plus any colour). A mark never takes a kind hue's place: it tints the
-session's or folder's name (`.tinted`, its OKLCH lightness held to at least `--tint-lo`, 0.72, on
+session's or folder's name (`.tinted`, its Oklab lightness held to at least `--tint-lo`, 0.72, on
 dark and at most `--tint-hi`, 0.48, on light, so every swatch reads at 4.8:1 or better while
 keeping its hue) and the tab's
-connector line. A folder has no kind, so its icon wears its mark too. A folder's mark carries
+icon. A folder and a profile have no kind, so their icons wear the mark too, held to the same
+lightness (`marked` in `api.ts`): raw, the swatches are 2:1 to 3.6:1 on white. A folder's mark carries
 down to every name inside it, under each session's own.
 
 ### Tertiary
@@ -550,7 +551,10 @@ sits on the window's ground with no panel of its own, in three parts. At the sta
 mark alone (`Logo.svelte` with `mark`, 26px, its centre over the activity bar's buttons; or the picture chosen under Settings › Appearance ›
 App icon, which also takes the mark's place on the start screen, the windows, the taskbar and the
 tray), then, in the main window, SSH tunnels and the saved layouts' menu (flat 26px tools like the bar's
-others, 18px glyphs; the menu hangs under its button). The window's other tools are on the activity bar under the mark.
+others, 18px glyphs; the menu hangs under its button), and once there are two profiles, the one
+this window belongs to: its icon in its mark, its name at most 144px wide and a chevron, a flat
+button as tall as the bar's tools, 5px after them. Its menu lists the profiles (this one ticked,
+an open one saying so in `weak`), then New profile… and Manage profiles…. The window's other tools are on the activity bar under the mark.
 In the centre, once a way to unlock is set, Lock: a flat tool like the bar's others (an 18px
 glyph in a 26px square, its hover slab that square, in amber `gold-fill` on dark (the amber
 the activity bar's `+` is filled with), in `fg` black on light), 8px before the field's leading edge. It hangs there
@@ -567,8 +571,11 @@ workspace in use its colour, then Manage workspaces…. A workspace with a colou
 field (`.tinted-field`): the edge at 55% of it, a 13% wash over the field's ground and the chevron
 in it, and its icon in the picker's rows, so two workspaces aren't taken for each other. A right click on the bar's free space or the mark
 opens the window's menu: Windows' own system menu, on Linux a `.menu` of Minimize, Maximize, Close. Locked, the centre is empty. A detached tab's window shows its name
-there. At the end, the five layout buttons (21px glyphs in 26px squares, 3px apart, the one in
-use amber), then the three
+there. At the end, the six layout buttons (21px glyphs in 26px squares, 3px apart, the one in
+use amber): Single, Side by side, Stacked, 2 × 2 grid, Tiles and Dynamic, each drawn as its panes.
+In a window under 754px the profile keeps its icon alone, the layout buttons close ranks and the
+field's side padding goes from 13px to 5px, so at the smallest window (640px) the field still
+says something. Then the three
 window buttons, 46px wide, square, their glyphs 10px hairlines in `weak`; under the pointer they
 take `hover`, and Close takes `error`. The room between is what the window is dragged by (a
 double click maximizes). While another window has the keyboard the bar's contents drop to half
@@ -613,7 +620,7 @@ The start screen is one panel in two cells, side by side, 34px around each and n
 them: the welcome in the first, the ways to start (or Getting started) in the second, each
 centred in its cell's height and at most 610px wide, 13px between its parts. The welcome is one
 column as wide as its widest part, held towards the middle, so the prompt, the logo and the words
-start on one line and the two cells read as one group. Under two 377px columns (754px) the cells stack. Once
+start on one line and the two cells read as one group. Where two 377px columns don't fit, the cells stack from one edge and scroll. Once
 Getting started is put away the second cell lists the ways to start and, under a `weak` Recent
 heading, the five saved sessions of the workspace opened last on this device, each a flat row
 like the ways to start: its icon in its kind hue and its name, its folder in the tooltip. The welcome starts at the website's
@@ -700,9 +707,21 @@ stands in its row (Generate beside the passphrase), and what only explains a con
 tooltip. What warns stays on the page in words: no recovery passphrase, a failed sync, what
 deleting a workspace takes with it, what a trusted authority can vouch for.
 
-This is a desktop app: things shrink, ellipsize and scroll rather than reflow. The three places
+A list whose rows open (Settings › Profiles) opens them in place: what a row opens to starts
+under its name, past the icon, and the row's hairline moves below it, so it never reads as the
+next row's. The first field in it takes the keyboard, and Save, Cancel or Escape hands it back to
+the button that opened the row. A select outside a form's grid is as wide as its longest choice.
+
+The panes of the first five layouts are rows of cells. **Dynamic** splits the pane you're in, to
+the right or down, in halves, as often as a new pane is at least 55px that way; a closed pane's
+room goes to the one it was split from. Its lines drag, even out on a double-click and never leave
+a side under a tenth, as in the other layouts, and the focus ring, the gaps and the shared
+hairline at 0 spacing are theirs too. "Right" is the screen's right in every language. Picked with
+one pane on screen it changes nothing to see, so a toast names the two shortcuts.
+
+This is a desktop app: things shrink, ellipsize and scroll rather than reflow. The few places
 that do reflow do it at a width off the same scale: the start screen's cells stack under 754px
-(two 377px columns, a container query), and Settings' paired rows and check boxes go one to a row
+(two 377px columns, `auto-fit`), the title bar tightens under 754px, and Settings' paired rows and check boxes go one to a row
 under 987px. Long names truncate with an ellipsis; Settings page names wrap to two lines instead.
 Layout uses logical properties (`inset-inline`, `margin-inline-start`, `padding-inline-end`) so
 right-to-left languages mirror for free.
@@ -1002,7 +1021,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
 ### Tags, Keys and Toasts
 - **Tag:** amber text on the amber wash, 3px corners, `0 5px`, label size, at most 80px wide.
 - **Key cap (`kbd`):** an inset well with a hairline and a 2px bottom border so it reads as a
-  key, in the mono at label size.
+  key, in the mono at label size, without ligatures (the two pluses of `Ctrl+Shift++` stay two).
 - **Toast:** panel, hairline, 5px corners, `5px 13px`, Menu shadow, 34px above the bottom edge.
   It arrives with `float-in` and leaves faster than it came, fading out in 0.1s. One with an
   action (Undo after a delete, Reopen after Close other tabs) carries an amber link button,
@@ -1010,7 +1029,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   the one toast and starts its time over, and three show at most (the oldest leaves).
 - **Tooltip (`.tooltip`, `ui/lib/tooltip.ts`):** a tool button's title in the app's own panel at
   `--float-alpha`, hairline, 5px corners, `3px 8px`, label size on golden lines, Menu shadow, at most 377px
-  wide; its shortcut follows in a `kbd` in `weak`. It hangs under what it explains (above when
+  wide; its shortcut follows in a `kbd` in `weak`, one cap each when there are several (Dynamic). It hangs under what it explains (above when
   there is no room) and takes no pointer. It shows once the pointer has rested there for 1.5s,
   each one anew.
 - **Quota bar (`Quota.svelte`):** sync storage used, in the account menu and Settings › Account and sync. A
@@ -1152,12 +1171,29 @@ see-through over a background like the panels.
 ### Session Icons
 Interface icons are Boxicons SVGs through `Icon.svelte`: 16–18px in controls, 13–15 in tabs and
 the status bar, 21 in the title bar, 34 on the lock. They stand still, except a loader that spins
-(in amber) or a live dot that pulses while something is in progress. Session and folder icons
-(`SessionIcon.svelte`) are one of 42 duotone drawings of xtermium's own (`assets/icons/session`)
-or the user's own picture. A drawing takes one hue, its kind's: 1.7px lines, a 26% wash inside, and a
-bright part that is the hue mixed with white (`.d-fill`, `.d-line`; on light the hue itself). It has small
-moving parts (blink, flow, spin, bob…) that play only while the pointer is over that session's row or tab, never on the interface's own
-buttons, and never under reduced motion.
+(in amber) or a live dot that pulses while something is in progress.
+
+Session and folder icons (`SessionIcon.svelte`) are 42 drawings of xtermium's own
+(`assets/icons/session`; `ICONS` and `ICON_NAMES` in `api.ts`), or the user's own picture. They are
+**duotone**: one hue, the session's kind's, in three strengths.
+- **Line:** 1.7px strokes, round caps and joins, on a 24px grid with 2 to 3px left clear round them.
+- **Wash:** the closed shapes filled with the hue at 26%.
+- **Bright part** (`.d-fill`, `.d-line`): the one or two details that say what it is (a lamp, a
+  prompt, a flame): the hue mixed with white, 45% hue on dark (`--icon-tone`), the hue itself on
+  light, where paler would fade into the ground.
+- **Moving part** (`.a-*`: blink, wave, flow, trace, spin, bob…): usually the bright one. It plays only
+  while the pointer is over that session's row or tab, never on the interface's own buttons, never
+  under reduced motion, and not at all when the icon is set to Static. At rest both look the same.
+
+A drawing holds no colour of its own, so a kind's hue always reads. It must still be told apart at
+13px: one subject, no more than two details. Names that left the list keep their plain Boxicon, so
+a saved session never changes its picture.
+
+**The icon picker** (`Appearance.svelte`) shows them at 18px in 30px squares, fourteen to a row in the session,
+folder and tab-group dialogs, the default first. The picked one stands on the amber wash with a 55% amber edge on
+both themes, since its glyph keeps its own colour. Under them, from the same edge, the Animated / Static
+segment, then pictures of your own. Every square has a name in the interface's language and says
+whether it's picked.
 
 ## Do's and Don'ts
 
@@ -1181,6 +1217,8 @@ buttons, and never under reduced motion.
   focuses yes is trusting a host, RDP server or BMC (Trust, as ssh's "yes"): seen for the first
   time, or with a key that changed, which is asked about with both fingerprints.
 - **Do** make tool buttons icon-only with a tooltip.
+- **Do** pass a person's colour through `marked()` for an icon and `.tinted` for a name, never raw.
+- **Do** draw a new session icon in the duotone's three strengths, with a moving part and no colour of its own.
 - **Do** keep motion to state and continuity, in three durations: `--quick` (0.1s) for an exit,
   `--move` (0.16s) for an arrival or a change of state, `--glide` (0.2s) for a thing moving to
   another place; arrivals on `--ease-out`, a new floating layer through `float-in`, exits faster
@@ -1208,8 +1246,8 @@ buttons, and never under reduced motion.
 - **Don't** use amber for headings, icons, illustration or large fills other than the primary
   button.
 - **Don't** use a kind hue to show state, or a status colour to mean a kind of connection.
-- **Don't** let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tab
-  lines, and accent presets stay off the kind hues and the error red.
+- **Don't** let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tabs,
+  and accent presets stay off the kind hues and the error red.
 - **Don't** hard-code the accent's hex (the places that must show the default take `AMBER`
   from `api.ts`), or the chrome as an opaque hex.
 - **Don't** animate the interface's own icons, bar a spinner or a pulse that says something is
@@ -1374,3 +1412,24 @@ what each one loses.
 
 Left as they are: a disabled menu item's reason is still tooltip-only, and the swatches are
 named by their hex value.
+
+## Audit (2026-12-26)
+
+The newest surfaces looked at in the app at 640, 820 and 1280px, on dark and light, in English,
+German and Arabic, with the corners and spacing at 0 and 21: the session icons and their picker, the Dynamic layout, Settings ›
+Profiles and the title bar's profile button.
+
+Fixed: at 640px the title bar's field was 20px wide once it had a profile and a sixth layout beside it; profile
+marks were drawn raw (as low as 2:1 on light); an opened profile's fields sat under the row's line and
+read as the next row's, and closing them dropped the keyboard; "When xtermium starts, open" was stretched across the
+page; the icon picker's names were file names in English, the picked one was unmarked on dark
+and to a screen reader, and Animated / Static floated in the middle; picking Dynamic with one pane seemed to do nothing;
+two shortcuts in one tooltip weren't key caps; `++` was drawn as one ligature. The start screen
+never stacked: its container query asked about itself, which matches nothing, so its second cell
+was cut off in a narrow window. It is an `auto-fit` grid now.
+
+One new token, `--icon-tone`. The sidecar's tabs were still the hairline ones of before
+2026-12-19, and its kinds eleven; both now say what ships.
+
+Left as they are: the swatches are named by their hex value; the workspace's colour on the title bar's
+field is mixed with the ground rather than held to a lightness.

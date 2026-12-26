@@ -7,7 +7,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { bindings, cell, chord, DIRECTIONS, EDGES, even, fill as fillIn, follow, MOVES, neighbour, nudge, resize as resized, placeholders, tile, tileRows, zoomed, type Filter, type Sizes } from "./lib/actions";
   import { arrange, dropPart, GROUP_ICON, groupAt, newGroup, type TabGroup } from "./lib/groups";
-  import { AGENT_DOES, broadcasts, COLORS, here, isDesktop, joinsBroadcast, MCP_TOOLS, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
+  import { AGENT_DOES, broadcasts, COLORS, here, isDesktop, joinsBroadcast, marked, MCP_TOOLS, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
   import Guide, { guideRows, type Step } from "./lib/Guide.svelte";
   import Logo from "./lib/Logo.svelte";
   import Account from "./lib/Account.svelte";
@@ -816,7 +816,7 @@
 
   /** The tab that had the keyboard stays on screen and keeps it. */
   function setLayout(l: Layout) {
-    if (l !== "single") guideDone("split");
+    if (l !== "single" && l !== "dynamic") guideDone("split");
     const was = panes[focus];
     if (l === "dynamic") {
       // It starts as the layout that was there, less the panes with nothing in them.
@@ -873,6 +873,13 @@
     if (["ssh", "shell", "telnet", "winrm", "agent"].includes(t.session.kind.type)) duplicate(t);
     else localShell();
     dropEmpty();
+  }
+
+  /** A layout's button. Dynamic looks like nothing happened with one pane: it says how to split. */
+  function pickLayout(l: Layout) {
+    setLayout(l);
+    const [right, down] = [shortcut("split-right"), shortcut("split-down")];
+    if (l === "dynamic" && panes.length < 2 && right && down) toast(_("{right} splits the pane to the right, {down} splits it down.", { right, down }));
   }
 
   /** Tiled: a tab gets a pane of its own, or gives its pane back (the last one stays). */
@@ -3000,7 +3007,7 @@
       {#each profiles.list as p (p.id)}
         {@const here = p.id === profiles.current}
         <button aria-current={here ? "true" : undefined} disabled={p.missing} title={p.missing ? _("Its folder isn't there") : undefined} onclick={() => here || openProfile(p.id)}>
-          <Icon name={here ? "check" : "identity"} color={p.color || undefined} /><span class="grow title">{p.name}</span>{#if p.open && !here}<span class="weak">{_("open")}</span>{/if}
+          <Icon name={here ? "check" : "identity"} color={marked(p.color)} /><span class="grow title">{p.name}</span>{#if p.open && !here}<span class="weak">{_("open")}</span>{/if}
         </button>
       {/each}
       <button class="sep" onclick={newProfile}><Icon name="plus" />{_("New profile…")}</button>
@@ -3306,7 +3313,7 @@
       {#if profile}
         {@const name = _("Profile: {name}", { name: profile.name })}
         <button class="flat profile" tabindex="-1" class:on={!!profilesMenu} onclick={(e) => (loadProfiles(), (profilesMenu = under(e, profilesMenu)))} title={name} aria-label={name} aria-haspopup="menu" aria-expanded={!!profilesMenu}>
-          <Icon name="identity" color={profile.color || undefined} size={18} /><span class="ws-name">{profile.name}</span><Icon name="chevron-down" size={18} />
+          <Icon name="identity" color={marked(profile.color)} size={18} /><span class="ws-name">{profile.name}</span><Icon name="chevron-down" size={18} />
         </button>
       {/if}
     {/if}
@@ -3315,7 +3322,7 @@
     {#if ready && app.locked === null && !lock.locked}
       <div class="layouts" role="group" aria-label={_("Layout")}>
         {#each LAYOUTS as [l, name] (l)}
-          <button class="flat icon-only bar-tool" tabindex="-1" class:on={layout === l} title={tip(l === "dynamic" ? `${_(name)} (${[shortcut("split-right"), shortcut("split-down")].filter(Boolean).join(", ")})`.replace(" ()", "") : _(name), `layout-${l}`)} aria-label={_(name)} onclick={() => setLayout(l)}>{@render layoutGlyph(l)}</button>
+          <button class="flat icon-only bar-tool" tabindex="-1" class:on={layout === l} title={tip(l === "dynamic" ? `${_(name)} (${[shortcut("split-right"), shortcut("split-down")].filter(Boolean).join(", ")})`.replace(" ()", "") : _(name), `layout-${l}`)} aria-label={_(name)} aria-pressed={layout === l} onclick={() => pickLayout(l)}>{@render layoutGlyph(l)}</button>
         {/each}
       </div>
     {/if}
@@ -3661,6 +3668,23 @@
   }
   .profile:not(.on, :hover) {
     color: inherit;
+  }
+  /* a narrow window: the field needs the room more than the profile's name (its tooltip and menu
+     have it) or the tools' gaps */
+  @media (max-width: 754px) {
+    .profile {
+      width: var(--control);
+      margin-inline-start: 0;
+      padding: 0;
+      justify-content: center;
+    }
+    .profile .ws-name,
+    .profile .ws-name + :global(.icon) {
+      display: none;
+    }
+    .layouts {
+      gap: 0;
+    }
   }
   .ws-name {
     min-width: 0;
@@ -4265,7 +4289,9 @@
     overflow: auto;
     container-type: inline-size;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    /* two cells side by side, one over the other where they'd be under 377px each */
+    grid-template-columns: repeat(auto-fit, minmax(min(377px, 100%), 1fr));
+    align-content: safe center;
   }
   .cell {
     min-width: 0;
@@ -4289,12 +4315,8 @@
     max-width: min(610px, 100%);
     margin-inline-start: auto;
   }
-  /* under two 377px columns the cells stack */
+  /* stacked, both start from one edge */
   @container (max-width: 754px) {
-    .dashboard {
-      grid-template-columns: minmax(0, 1fr);
-      align-content: center;
-    }
     .cell > .col {
       margin-inline-start: 0;
     }

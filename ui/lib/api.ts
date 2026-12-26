@@ -668,9 +668,21 @@ export const ICONS = [
   "rocket", "flame", "bolt", "planet", "radar", "satellite", "atom", "ghost", "gem", "skull", "coffee", "gamepad", "camera", "printer",
 ];
 
+/** What each of them is called, in order. */
+export const ICON_NAMES = [
+  N_("Server"), N_("Desktop"), N_("Laptop"), N_("Terminal"), N_("Padlock"), N_("Chip"), N_("Globe"),
+  N_("File"), N_("Robot"), N_("TV"), N_("Network"), N_("Folder"), N_("Database"), N_("Disk"),
+  N_("Router"), N_("Network switch"), N_("Access point"), N_("Firewall"), N_("VPN"), N_("Load balancer"), N_("Container"),
+  N_("Cluster"), N_("Cloud"), N_("Monitoring"), N_("Pipeline"), N_("Git branch"), N_("GitHub"), N_("Key"),
+  N_("Rocket"), N_("Flame"), N_("Lightning"), N_("Planet"), N_("Radar"), N_("Satellite"), N_("Atom"),
+  N_("Ghost"), N_("Gem"), N_("Skull"), N_("Coffee"), N_("Game controller"), N_("Camera"), N_("Printer"),
+];
+
 /** Swatches for marking a session, folder or tab (its name and tab line; the icon keeps its kind's
  *  colour), and for the broadcast outline. No amber: amber text means picked, or a link. */
 export const COLORS = ["#5c8df0", "#33b8a6", "#b5c14a", "#9c70e6", "#dd6b9c", "#4fb86a", "#ec6a6a", "#e08a3c", "#8a96a3"];
+/** A mark's colour for an icon: its lightness held so that it reads on the theme, as a marked name's is (app.css `.tinted`). */
+export const marked = (color: string) => color && `oklab(from ${color} clamp(var(--tint-lo), l, var(--tint-hi)) a b)`;
 /** The default accent, phosphor amber (`--gold` in app.css), for the few places that must name it
  *  whatever accent is picked: its own swatch, a colour field with nothing picked yet. */
 export const AMBER = "#ffb000";

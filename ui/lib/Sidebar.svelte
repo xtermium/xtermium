@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { _, N_ } from "./i18n.svelte";
-  import { COLORS, host, KVM_VENDORS, newId, newSession, openUrl, type Folder, type Session, type Workspaces } from "./api";
+  import { COLORS, host, KVM_VENDORS, marked, newId, newSession, openUrl, type Folder, type Session, type Workspaces } from "./api";
   import Appearance from "./Appearance.svelte";
   import Export from "./Export.svelte";
   import Icon from "./Icon.svelte";
@@ -640,7 +640,7 @@
     {@const icon = folderOf(p)?.icon || (isOpen(p) ? "folder-open" : "folder")}
     {@const tint = folderColor(p)}
     <!-- a folder has no kind: its icon wears its mark, its lightness held like a marked name's (app.css `.tinted`) -->
-    {@const iconTint = tint && `oklab(from ${tint} clamp(var(--tint-lo), l, var(--tint-hi)) a b)`}
+    {@const iconTint = marked(tint)}
     <button
       class="flat item"
       class:into={(drag?.folder === p && drag.row === undefined) || (fdrag?.to === p && fdrag.where === "into")}
