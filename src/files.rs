@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -160,6 +160,26 @@ pub enum Clash {
     Replace,
 }
 
+/// A name to sort by as a person counts, whatever its case: "log-2" before "log-10". Its runs of
+/// digits compare as numbers (of any length), after signs and before letters, as in ASCII.
+fn counted(name: &str) -> Vec<(usize, String)> {
+    let name = name.to_lowercase();
+    let mut parts: Vec<(usize, String)> = vec![];
+    let mut rest = name.as_str();
+    while let Some(first) = rest.chars().next() {
+        let digits = first.is_ascii_digit();
+        let (part, after) = rest.split_at(rest.find(|c: char| c.is_ascii_digit() != digits).unwrap_or(rest.len()));
+        let number = part.trim_start_matches('0');
+        parts.push(match digits {
+            true => (1 + number.len(), number.into()),
+            false if first < '0' => (0, part.into()),
+            false => (usize::MAX, part.into()),
+        });
+        rest = after;
+    }
+    parts
+}
+
 /// Where the files are.
 pub enum Fs {
     /// With the SSH connection it's on when it has one of its own (a VNC tab's), held only to
@@ -297,7 +317,7 @@ impl Fs {
         // A name with a `/` in it can't be one thing in this folder, whatever a hostile server
         // says: let through, a recursive delete or copy would work on a path outside it.
         entries.retain(|e| !e.name.is_empty() && !e.name.contains(['/', '\0']));
-        entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        entries.sort_by_cached_key(|e| (!e.dir, counted(&e.name)));
         Ok(entries)
     }
 
@@ -542,6 +562,174 @@ impl Fs {
                 w.finish().await.map_err(|e| e.to_string())
             }
         }
+    }
+
+    /// Copies the file `path` on `from` to `remote`: if one is there already, to a new file beside it
+    /// that takes its place once all of it has arrived, so a connection lost halfway leaves the old
+    /// one whole.
+    ///
+    /// The rule: only where the new file can be all the old one was (`beside`): an ordinary file on an
+    /// SFTP server, its owner, group and permissions the same. Anything else is written in place, as a
+    /// link (the link would go), another user's file, a file on a share (its access list would) or one
+    /// in a folder we can't write in. So is one the server won't have replaced (a file mounted by
+    /// itself, say).
+    /// ponytail: SFTP tells nothing of POSIX access lists, SELinux labels or hard links, so a replaced
+    /// file loses those. An editor's save, which mustn't, keeps a copy of the old text instead (`save`).
+    async fn over(&self, remote: &str, from: &Side, path: &str, mode: u32, m: &Meter<'_>) -> Result<u64, String> {
+        let Some(new) = self.beside(remote).await else { return self.take(remote, from, path, mode, m).await };
+        let n = match self.take(&new, from, path, mode, m).await {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = self.delete(&new, false, false).await;
+                return Err(e);
+            }
+        };
+        if let Ok(true) = self.rename_over(&new, remote).await {
+            return Ok(n);
+        }
+        let _ = self.delete(&new, false, false).await;
+        self.take(remote, from, path, mode, m).await
+    }
+
+    /// Writes all of the file `path` on `from` to the file `to` here. From a server it's checked to be whole.
+    async fn take(&self, to: &str, from: &Side, path: &str, mode: u32, m: &Meter<'_>) -> Result<u64, String> {
+        let Side::Remote(a) = from else { return self.upload(Path::new(path), to, m).await };
+        let (w, r) = tokio::io::duplex(1 << 20);
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        // A read that fails ends both: the writer alone would take it for the file's end.
+        let size = tokio::try_join!(a.read_into(path, w, m), self.write_from(r, to, mode, &quiet))?.0;
+        self.whole(to, size).await
+    }
+
+    /// Whether the file `to` has all `size` bytes.
+    async fn whole(&self, to: &str, size: u64) -> Result<u64, String> {
+        match self.stat(to, true).await?.map_or(0, |e| e.size) {
+            there if there == size => Ok(size),
+            there => Err(format!("only {there} of {size} bytes arrived")),
+        }
+    }
+
+    /// Makes an empty file beside `remote` that can take its place unnoticed (`over`), and says where;
+    /// None: it can't be done, or there is nothing at `remote`.
+    async fn beside(&self, remote: &str) -> Option<String> {
+        let Fs::Sftp(s, _) = self else { return None };
+        let old = s.symlink_metadata(remote).await.ok()?;
+        let mode = old.permissions?;
+        // One we may not write to stays refused, though the folder would let us replace it.
+        if mode & !0o777 != 0o100000 || mode & 0o200 == 0 || old.uid.is_none() || old.gid.is_none() {
+            return None;
+        }
+        // A Windows server (`/C:/…`) names every file's owner 0 and says nothing of its access list.
+        if s.canonicalize(remote).await.ok()?.as_bytes().get(2) == Some(&b':') {
+            return None;
+        }
+        let new = self.fresh(remote, "xtermium-new", mode).await?;
+        // The server may have taken permissions off (its umask), or given the file another group.
+        let _ = s.set_metadata(&new, permissions(mode)).await;
+        let same = s.symlink_metadata(&new).await.is_ok_and(|m| (m.permissions, m.uid, m.gid) == (old.permissions, old.uid, old.gid));
+        if !same {
+            let _ = self.delete(&new, false, false).await;
+        }
+        same.then_some(new)
+    }
+
+    /// Makes a new empty file beside `remote`, its name ending in `ext`; None where it can't.
+    async fn fresh(&self, remote: &str, ext: &str, mode: u32) -> Option<String> {
+        let Fs::Sftp(s, _) = self else { return None };
+        // Never one that's there: what a lost connection left may be all there is of a file.
+        for i in 0..10 {
+            let new = if i == 0 { format!("{remote}.{ext}") } else { format!("{remote}.{ext}{i}") };
+            match s.symlink_metadata(&new).await {
+                Ok(_) => continue,
+                Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => {}
+                Err(_) => return None,
+            }
+            let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
+            let f = s.open_with_flags_and_attributes(&new, flags, permissions(mode)).await.ok()?;
+            let _ = f.close().await;
+            return Some(new);
+        }
+        None
+    }
+
+    /// Writes an editor's text to the file `remote`, in place, so whatever the server keeps with it
+    /// stays (its owner, its access list, its links). What it held is kept beside it meanwhile, for us
+    /// alone, on an SFTP server: put back if the write fails, and left there if the connection is lost.
+    /// Where no file can be made there, or the old text is over `TEXT_MAX`, it's written without.
+    async fn save(&self, remote: &str, bytes: &[u8]) -> Result<u64, String> {
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        let old = match self {
+            Fs::Sftp(..) => self.held(remote).await.filter(|b| !b.is_empty()),
+            Fs::Smb(_) => None,
+        };
+        let kept = match &old {
+            Some(old) => self.keep(remote, old).await,
+            None => None,
+        };
+        let r = self.write_from(bytes, remote, 0, &quiet).await;
+        let (Some(old), Some(kept)) = (old, kept) else { return r };
+        // It may never have been opened (we may only read it): then there is nothing to put back.
+        let whole = r.is_ok() || self.held(remote).await.as_ref() == Some(&old) || self.write_from(&old[..], remote, 0, &quiet).await.is_ok();
+        if whole {
+            let _ = self.delete(&kept, false, false).await;
+            return r;
+        }
+        r.map_err(|e| format!("{e}. What the file held before is in {kept}"))
+    }
+
+    /// `old`, what the file `remote` holds, in a new file beside it that only we can read.
+    async fn keep(&self, remote: &str, old: &[u8]) -> Option<String> {
+        let (done, total) = Default::default();
+        let kept = self.fresh(remote, "xtermium-old", 0o600).await?;
+        if self.write_from(old, &kept, 0o600, &Meter::new(&done, &total, &|| {})).await.is_err() {
+            let _ = self.delete(&kept, false, false).await;
+            return None;
+        }
+        Some(kept)
+    }
+
+    /// What the file `remote` holds, up to `TEXT_MAX`; None when it can't be read, or is more.
+    async fn held(&self, remote: &str) -> Option<Vec<u8>> {
+        let e = self.stat(remote, true).await.ok()??;
+        if e.dir || e.special() || e.size > TEXT_MAX {
+            return None;
+        }
+        let (mut buf, done, total) = (vec![], AtomicU64::new(0), AtomicU64::new(0));
+        let (mut dst, quiet) = (Capped(&mut buf), Meter::new(&done, &total, &|| {}));
+        let read = tokio::time::timeout(Duration::from_secs(30), self.read_into(remote, &mut dst, &quiet)).await;
+        (matches!(read, Ok(Ok(_))) && buf.len() as u64 <= TEXT_MAX).then_some(buf)
+    }
+
+    /// Downloads `remote` to `local`, over a file that's there only once all of it is here: a
+    /// download that fails leaves that one as it was, and nothing of its own.
+    async fn fetch(&self, remote: &str, local: &Path, m: &Meter<'_>) -> Result<u64, String> {
+        // A link stays, and the file it leads to is the one replaced.
+        let local = std::fs::canonicalize(local).unwrap_or_else(|_| local.to_path_buf());
+        let old = std::fs::metadata(&local).ok();
+        if old.as_ref().is_some_and(|o| !o.is_file()) {
+            return self.download(remote, &local, m).await;
+        }
+        if old.as_ref().is_some_and(|o| o.permissions().readonly()) {
+            return Err(format!("{} is read-only", local.display()));
+        }
+        let mut part = local.clone().into_os_string();
+        part.push(".part");
+        let part = unique(part.into());
+        let r = async {
+            let n = self.download(remote, &part, m).await?;
+            if let Some(o) = old {
+                let _ = std::fs::set_permissions(&part, o.permissions());
+            }
+            std::fs::rename(&part, &local).map_err(|e| format!("{}: {e}", local.display()))?;
+            Ok(n)
+        }
+        .await;
+        if r.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        r
     }
 
     /// Copies a file within the server, its bytes never coming here. None: it can't.
@@ -809,7 +997,7 @@ async fn copy_tree(from: &Side, to: &Side, path: &str, target: &str, replace: bo
                 Some(_) if n.e.dir => Ok((dst, true, n.e.size)),
                 None if n.e.dir => to.mkdir(&dst, n.e.mode).await.map(|()| (dst, false, n.e.size)),
                 // Opened for writing, the source itself would be emptied before it was read.
-                Some(o) if same_file(from, to, n, &dst, o).await => Err("the same file is there already".into()),
+                Some(o) if same_file(from, to, &n.path, &n.e, &dst, o).await => Err("the same file is there already".into()),
                 _ => match copy_file(from, to, n, &dst, m).await {
                     Ok(size) => Ok((dst, false, size)),
                     Err(e) => {
@@ -839,23 +1027,23 @@ async fn copy_tree(from: &Side, to: &Side, path: &str, target: &str, replace: bo
     Ok(r)
 }
 
-/// Whether `n` is the file `there` at `dst`, reached by another path: through a link, another share
-/// or another tab on the same host. Two tabs' hosts can't be told apart, so between them a file of
-/// the same name, size and time counts as the same.
-async fn same_file(from: &Side, to: &Side, n: &Node, dst: &str, there: &Entry) -> bool {
+/// Whether the file `e` at `path` is the file `there` at `dst`, reached by another path: through a
+/// link, another share or another tab on the same host, or because the server is this computer. Two
+/// ends that can't be told apart so count a file of the same name, size and time as the same.
+async fn same_file(from: &Side, to: &Side, path: &str, e: &Entry, dst: &str, there: &Entry) -> bool {
     match (from, to) {
         (Side::Remote(a), Side::Remote(b)) if Arc::ptr_eq(a, b) => match &**a {
-            Fs::Sftp(..) => a.real(&n.path).await == a.real(dst).await,
+            Fs::Sftp(..) => a.real(path).await == a.real(dst).await,
             Fs::Smb(smb) => {
                 let id = async |path: &str| {
                     let (share, p) = in_share(path).ok()?;
                     smb.on(share, async |c, t| c.stat_with_identity(t, p).await).await.ok()?.1
                 };
-                let one = id(&n.path).await;
+                let one = id(path).await;
                 one.is_some() && one == id(dst).await
             }
         },
-        (Side::Remote(_), Side::Remote(_)) => (there.size, there.secs) == (n.e.size, n.e.secs),
+        (_, Side::Remote(_)) => (there.size, there.secs) == (e.size, e.secs),
         _ => false,
     }
 }
@@ -872,24 +1060,14 @@ async fn copy_file(from: &Side, to: &Side, n: &Node, dst: &str, m: &Meter<'_>) -
             }
             return Ok(size);
         }
-        (Side::Local, Side::Remote(b)) => return b.upload(Path::new(&n.path), dst, m).await,
+        (Side::Local, Side::Remote(b)) => return b.over(dst, from, &n.path, n.e.mode, m).await,
         (Side::Remote(a), Side::Remote(b)) => (a, b),
         (Side::Local, Side::Local) => return Err("both ends are this computer".into()),
     };
     let inside = if Arc::ptr_eq(a, b) { a.copy_inside(&n.path, dst, m).await? } else { None };
-    let size = match inside {
-        Some(size) => size,
-        None => {
-            let (w, r) = tokio::io::duplex(1 << 20);
-            let (done, total) = Default::default();
-            let quiet = Meter::new(&done, &total, &|| {});
-            // A read that fails ends both: the writer alone would take it for the file's end.
-            tokio::try_join!(a.read_into(&n.path, w, m), b.write_from(r, dst, n.e.mode, &quiet))?.0
-        }
-    };
-    match b.stat(dst, true).await?.map_or(0, |e| e.size) {
-        there if there == size => Ok(size),
-        there => Err(format!("only {there} of {size} bytes arrived")),
+    match inside {
+        Some(size) => b.whole(dst, size).await,
+        None => b.over(dst, from, &n.path, n.e.mode, m).await,
     }
 }
 
@@ -1098,8 +1276,17 @@ impl Browser {
         st.fs.is_none() && !st.error.is_empty()
     }
 
-    /// Send the current state to the UI.
+    /// Whether the tab has another file panel by now (SFTP for SMB, another account): what this one
+    /// still does, a slow sign-in or a job, isn't the panel's any more.
+    fn replaced(&self) -> bool {
+        crate::files_of(&self.app.state::<crate::App>(), self.tab).is_some_and(|b| !Arc::ptr_eq(&b.state, &self.state))
+    }
+
+    /// Send the current state to the UI. (Not with the tabs' lock held: `replaced` takes it.)
     pub fn publish(&self) {
+        if self.replaced() {
+            return;
+        }
         let st = self.state.lock().unwrap();
         let snap = Snapshot {
             tab: self.tab,
@@ -1116,6 +1303,9 @@ impl Browser {
     /// Send the transfers alone, as one moves along: up to ten times a second, so the listing
     /// (thousands of entries on a big folder) isn't serialized and redrawn each time.
     pub fn publish_progress(&self) {
+        if self.replaced() {
+            return;
+        }
         let st = self.state.lock().unwrap();
         let _ = self.app.emit("files-progress", Progress { tab: self.tab, transfers: Self::transfers(&st) });
     }
@@ -1181,10 +1371,17 @@ impl Browser {
             r if r.ends_with('/') => join(r, &name),
             r => r.to_string(),
         };
+        let (from, to) = (Side::Local, Side::Remote(fs.clone()));
+        if let (Some(e), Some(there)) = (local_entry(local, true), fs.stat(&remote, true).await?)
+            && same_file(&from, &to, &local.to_string_lossy(), &e, &remote, &there).await
+        {
+            return Err("the same file is there already".into());
+        }
         let (t, done, total) = self.transfer(What::Upload, name, size);
         t.lock().unwrap().started = true;
         let tick = || self.publish_progress();
-        let r = fs.upload(local, &remote, &Meter::new(&done, &total, &tick)).await.map(drop);
+        let m = Meter::new(&done, &total, &tick);
+        let r = fs.over(&remote, &from, &local.to_string_lossy(), 0, &m).await.map(drop);
         t.lock().unwrap().result = Some(r.clone().map(|()| format!("uploaded to {remote}")));
         self.publish();
         r.map(|()| serde_json::json!({ "uploaded": remote, "bytes": size }))
@@ -1234,8 +1431,7 @@ impl Browser {
         if matches!(fs.stat(remote, true).await?, Some(e) if e.dir) {
             return Err(format!("{remote} is a folder"));
         }
-        let (done, total) = (AtomicU64::new(0), AtomicU64::new(0));
-        let n = fs.write_from(bytes, remote, 0, &Meter::new(&done, &total, &|| {})).await?;
+        let n = fs.save(remote, bytes).await?;
         self.refresh(&fs).await;
         Ok(n)
     }
@@ -1270,11 +1466,7 @@ impl Browser {
         let (t, done, total) = self.transfer(What::Download, name.to_string(), 0);
         t.lock().unwrap().started = true;
         let tick = || self.publish_progress();
-        let r = fs.download(remote, &local, &Meter::new(&done, &total, &tick)).await.map(drop);
-        if r.is_err() {
-            // What it started writing is no file to keep (empty, when the host had none).
-            let _ = std::fs::remove_file(&local);
-        }
+        let r = fs.fetch(remote, &local, &Meter::new(&done, &total, &tick)).await.map(drop);
         t.lock().unwrap().result = Some(r.clone().map(|()| format!("saved to {}", local.display())));
         self.publish();
         r.map(|()| serde_json::json!({ "saved": local, "bytes": done.load(Relaxed) }))
@@ -1573,6 +1765,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn names_sort_as_a_person_counts() {
+        let sorted = [".bashrc", "1.txt", "2.txt", "10.txt", "a", "a1", "A2", "a10", "a10b", "ab", "log-9", "log-010", "log-99999999999999999999999", "log-100000000000000000000000", "ζ1"];
+        let mut names = sorted;
+        names.reverse();
+        names.sort_by_cached_key(|n| counted(n));
+        assert_eq!(names, sorted);
+    }
+
+    #[test]
     fn paths_and_dates() {
         assert_eq!(join("/", "etc"), "/etc");
         assert_eq!(join("/home/me", "a"), "/home/me/a");
@@ -1671,6 +1872,115 @@ mod tests {
         assert_eq!(held(&fs, "/to/src/a.txt").await, pairs(&[("", "a")]));
         assert_eq!(held(&fs, "/to/src/mine").await, pairs(&[("", "m")]), "a merge leaves the rest alone");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    async fn mem(m: crate::ssh::tests::MemFs) -> Arc<Fs> {
+        Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), None))
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_leaves_the_file_here() {
+        let mut m = crate::ssh::tests::MemFs::default();
+        m.files.insert("/new".into(), "new".into());
+        let fs = mem(m).await;
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        let dir = crate::config::dir().join("fetch-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = dir.join("notes.txt");
+        std::fs::write(&local, "mine").unwrap();
+        fs.fetch("/none", &local, &quiet).await.unwrap_err();
+        assert_eq!(std::fs::read(&local).unwrap(), b"mine");
+        fs.fetch("/none", &dir.join("other"), &quiet).await.unwrap_err();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing of a failed one stays");
+        fs.fetch("/new", &local, &quiet).await.unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The server is this computer: a file sent onto itself would be emptied before it was read.
+    #[tokio::test]
+    async fn a_file_isnt_uploaded_onto_itself() {
+        let e = |size, secs| Entry { name: "a".into(), size, secs, ..Default::default() };
+        let to = Side::Remote(tree().await);
+        assert!(same_file(&Side::Local, &to, "a", &e(4, 9), "/a", &e(4, 9)).await);
+        assert!(!same_file(&Side::Local, &to, "a", &e(4, 9), "/a", &e(4, 8)).await);
+    }
+
+    /// Lost after any number of changes, the connection leaves the old file or the new one, whole;
+    /// not lost, nothing but the new one, with the permissions the old one had.
+    #[tokio::test]
+    async fn a_lost_connection_leaves_a_whole_file() {
+        let dir = crate::config::dir().join("over-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = dir.join("f");
+        std::fs::write(&local, "new text").unwrap();
+        for save in [false, true] {
+            let mut lost = 0;
+            loop {
+                let mut m = crate::ssh::tests::MemFs::default();
+                (m.user, m.cut) = (Some(7), Some(lost));
+                m.files.insert("/f".into(), "old".into());
+                m.modes.insert("/f".into(), 0o640);
+                let left = m.left.clone();
+                let fs = mem(m).await;
+                let (done, total) = Default::default();
+                let quiet = Meter::new(&done, &total, &|| {});
+                let r = if save {
+                    fs.save("/f", b"new text").await.map(drop)
+                } else {
+                    copy_tree(&Side::Local, &Side::Remote(fs.clone()), &local.to_string_lossy(), "/f", true, &quiet).await.and_then(|r| r.verdict(String::new())).map(drop)
+                };
+                // Once more, for a connection lost right after the last change.
+                let _ = fs.stat("/f", false).await;
+                let left = std::mem::take(&mut *left.lock().unwrap());
+                if left.is_empty() {
+                    r.unwrap();
+                    let Fs::Sftp(s, _) = &*fs else { unreachable!() };
+                    let mode = s.metadata("/f").await.unwrap().permissions;
+                    assert_eq!((s.read("/f").await.unwrap(), mode), (b"new text".to_vec(), Some(0o100640)));
+                    assert_eq!(fs.list("/").await.unwrap().len(), 1, "nothing stays beside it");
+                    break;
+                }
+                assert!(left.values().any(|f| f == b"old" || f == b"new text"), "save {save}, lost after {lost}: {left:?}");
+                lost += 1;
+            }
+            assert!(lost > 3);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a new file couldn't be is written in place: through a link, and over somebody else's file.
+    #[tokio::test]
+    async fn links_and_others_files_are_written_in_place() {
+        let mut m = crate::ssh::tests::MemFs::default();
+        m.user = Some(7);
+        m.files.extend(["/f", "/theirs", "/ours", "/readonly"].map(|f| (f.into(), b"old".to_vec())));
+        m.links.insert("/link".into(), "/f".into());
+        m.owners.insert("/theirs".into(), 0);
+        m.modes.insert("/readonly".into(), 0o444);
+        let fs = mem(m).await;
+        for f in ["/link", "/theirs", "/readonly"] {
+            assert_eq!(fs.beside(f).await, None, "{f}");
+        }
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        let local = crate::config::dir().join("in-place-test");
+        std::fs::write(&local, "new").unwrap();
+        for f in ["/link", "/theirs"] {
+            fs.over(f, &Side::Local, &local.to_string_lossy(), 0, &quiet).await.unwrap();
+        }
+        std::fs::remove_file(&local).unwrap();
+        let Fs::Sftp(s, _) = &*fs else { unreachable!() };
+        assert!(s.symlink_metadata("/link").await.unwrap().is_symlink());
+        assert_eq!((s.read("/f").await.unwrap(), s.read("/theirs").await.unwrap()), (b"new".to_vec(), b"new".to_vec()));
+        assert_eq!(s.metadata("/theirs").await.unwrap().uid, Some(0));
+        // A write that fails with the connection still there leaves the old one, and nothing else.
+        fs.over("/ours", &Side::Local, &local.to_string_lossy(), 0, &quiet).await.unwrap_err();
+        assert_eq!(s.read("/ours").await.unwrap(), b"old");
+        assert_eq!(fs.list("/").await.unwrap().len(), 5);
     }
 
     /// A server that lists `..\..\x`, `C:\x` or `../x` still writes only inside the new folder,

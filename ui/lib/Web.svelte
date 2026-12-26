@@ -68,11 +68,28 @@
     if (p.title) ontitle(p.title);
   });
 
-  // ---- placement: checked every frame while shown; sent only when it changes ----
+  // ---- placement: checked every frame while things move, and sent only when it changes. Once
+  // nothing moved for `REST` frames it is checked every `NAP` ms (measuring the page costs, for as
+  // long as the tab shows), and every frame again from anything that can move or cover it: the
+  // pointer, a key, the window's size, a dialog or menu coming (they open at the end of `<body>`) ----
+  const [REST, NAP] = [30, 100];
   let frame = 0;
+  let nap = 0;
+  let unmoved = 0;
   let placed = "";
+  function rest() {
+    cancelAnimationFrame(frame);
+    clearTimeout(nap);
+  }
+  const check = () => (frame = requestAnimationFrame(place));
+  function wake() {
+    const slept = unmoved >= REST;
+    unmoved = 0;
+    if (slept) (rest(), check());
+  }
   function place() {
-    frame = requestAnimationFrame(place);
+    if (unmoved < REST) check();
+    else nap = setTimeout(check, NAP);
     if (!id) return;
     const r = area.getBoundingClientRect();
     // The page would cover the broadcast outline (2px, inside the tab's edge), and the focused pane's
@@ -90,18 +107,26 @@
     const covered = !visible || r.width < 2 || r.height < 2 || blocked;
     const rect = covered ? null : { x, y, w: right - x, h: bottom - y };
     const key = JSON.stringify(rect);
-    if (key === placed) return;
-    placed = key;
+    if (key === placed) return void unmoved++;
+    [placed, unmoved] = [key, 0];
     invoke("web_place", { id, rect }).catch((e) => (error = String(e)));
   }
   $effect(() => {
-    if (visible) {
-      cancelAnimationFrame(frame);
-      place();
-    } else {
-      cancelAnimationFrame(frame);
+    rest();
+    if (!visible) {
       if (id) invoke("web_place", { id, rect: null }).then(() => (placed = "null"));
+      return;
     }
+    unmoved = 0;
+    place();
+    const kinds = ["pointermove", "pointerdown", "pointerup", "wheel", "keydown", "resize"];
+    for (const k of kinds) addEventListener(k, wake, { capture: true, passive: true });
+    const layers = new MutationObserver(wake);
+    layers.observe(document.body, { childList: true });
+    return () => {
+      for (const k of kinds) removeEventListener(k, wake, { capture: true });
+      layers.disconnect();
+    };
   });
   $effect(() => {
     if (active && visible && id) invoke("web_go", { id, action: "focus" });
@@ -198,7 +223,7 @@
   });
   onDestroy(() => {
     gone = true;
-    cancelAnimationFrame(frame);
+    rest();
     unlisten.then((f) => f());
     unfocus.then((f) => f());
     unnotice.then((f) => f());

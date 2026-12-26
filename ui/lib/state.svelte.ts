@@ -10,6 +10,7 @@ import type { TabGroup } from "./groups";
 import { _, setLanguage } from "./i18n.svelte";
 import { shrinkIcon } from "./images";
 import { oneAtATime } from "./serial";
+import { same, takeSaved } from "./store";
 
 export const app = $state({
   store: { session: [], tunnel: [], folder: [], snippet: [], credential: [], layout: [], agent_prompt: "", id: "", color: "" } as Store,
@@ -266,13 +267,14 @@ export const saveStore = oneAtATime(async () => {
   try {
     // The backend cleans what it stores (no control characters, valid ports, tidy folders).
     const workspace = app.workspace;
-    const sent = JSON.stringify($state.snapshot(app.store));
-    const stored = filled(await invoke<Store>("save_store", { store: JSON.parse(sent), workspace }));
+    const sent = $state.snapshot(app.store) as Store;
+    const stored = filled(await invoke<Store>("save_store", { store: sent, workspace }));
     // The cleaned copy comes back, unless something changed meanwhile, which taking this older
     // copy would undo (the next save cleans it). Switched meanwhile: it was stored in the
-    // workspace it came from.
-    const now = JSON.stringify($state.snapshot(app.store));
-    if (workspace === app.workspace && now === sent && JSON.stringify(stored) !== sent) app.store = stored;
+    // workspace it came from. Usually only the sessions edited differ (dated by the backend): those
+    // alone are taken, so the rest of the sidebar isn't drawn again.
+    if (workspace !== app.workspace || takeSaved(app.store.session, sent, stored)) return;
+    if (same($state.snapshot(app.store), sent)) app.store = stored;
   } catch (e) {
     app.status = _("save failed: {error}", { error: String(e) });
   }
@@ -392,10 +394,14 @@ export function signOut(everywhere = false) {
 /** Folder paths related to `path`: itself and everything below it. */
 export const inside = (p: string, path: string) => p === path || p.startsWith(path + "/");
 
+/** The stored folders by path: looked up for every session and folder the sidebar draws or searches. */
+const folders = $derived(new Map(app.store.folder.map((f) => [f.path, f])));
+export const folderAt = (path: string) => folders.get(path);
+
 /** The colour a folder shows: its own, else the nearest parent's; "" for none. */
 export function folderColor(path: string): string {
   for (let p = path; p; p = p.split("/").slice(0, -1).join("/")) {
-    const c = app.store.folder.find((f) => f.path === p)?.color;
+    const c = folderAt(p)?.color;
     if (c) return c;
   }
   return "";
@@ -405,7 +411,7 @@ export function folderColor(path: string): string {
 export function folderTags(path: string): string[] {
   const tags: string[] = [];
   for (let p = path; p; p = p.split("/").slice(0, -1).join("/")) {
-    for (const t of app.store.folder.find((f) => f.path === p)?.tags ?? []) if (!tags.includes(t)) tags.unshift(t);
+    for (const t of folderAt(p)?.tags ?? []) if (!tags.includes(t)) tags.unshift(t);
   }
   return tags;
 }
@@ -479,10 +485,12 @@ export async function boot() {
     ciphers: b.ciphers,
     version: b.version,
     os: b.os,
-    status: b.notice,
+    status: "",
     locked: b.locked,
     recovery: b.recovery,
   });
+  // What went wrong at the start (sessions that couldn't be read) waits to be read, whole.
+  if (b.notice) toast(b.notice, { label: _("OK"), run: () => {} }, true);
   lock.locked = b.lock;
   loadLock().catch(() => {});
   if (!b.locked) {

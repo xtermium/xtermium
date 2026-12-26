@@ -27,12 +27,13 @@
   async function load() {
     if (!kind) return;
     const [tool, dir] = [kind.tool, here(kind.dir)];
+    // Another tab may be focused by the time the answer comes: it isn't about that one.
+    const still = () => kind?.tool === tool && here(kind.dir) === dir;
     try {
-      list = await invoke<Conversation[]>("agent_history", { tool, dir });
-      error = "";
+      const l = await invoke<Conversation[]>("agent_history", { tool, dir });
+      if (still()) [list, error] = [l, ""];
     } catch (e) {
-      list = [];
-      error = String(e);
+      if (still()) [list, error] = [[], String(e)];
     }
   }
   // Again whenever the tab's tool or folder changes (another agent tab focused).

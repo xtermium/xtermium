@@ -68,6 +68,8 @@ pub struct App {
     store: Mutex<Store>,
     /// The other workspaces, with an empty place for the one in use (`Store::split`).
     rest: Mutex<Store>,
+    /// The stored sessions couldn't be read, nor put aside: nothing may be saved over them, or synced.
+    unread: std::sync::atomic::AtomicBool,
     /// One-line message for the user (load errors, keychain trouble).
     notice: Mutex<String>,
     /// Some(recoverable) while the data key is missing and the stored files can't be read yet.
@@ -187,7 +189,15 @@ impl App {
     fn save_store(&self) -> Res<()> {
         static WRITING: Mutex<()> = Mutex::new(());
         let _one = WRITING.lock().unwrap();
+        self.writable()?;
         self.all().save().map_err(fail)
+    }
+
+    fn writable(&self) -> Res<()> {
+        match self.unread.load(std::sync::atomic::Ordering::Relaxed) {
+            true => Err("Your sessions couldn't be read, so nothing is saved over them. Restart xtermium to try again.".into()),
+            false => Ok(()),
+        }
     }
 
     /// Every workspace's data, as stored and synced.
@@ -253,8 +263,16 @@ impl App {
 
     /// Reads everything stored, once the data key is available.
     fn load(&self) {
-        let mut settings = Settings::load();
-        if settings.ensure_token() {
+        let (mut settings, unread_settings) = match Settings::read() {
+            Ok(s) => (s, String::new()),
+            // Out of the way of the save below and every later one.
+            Err(e) => (Settings::default(), match config::set_aside("settings") {
+                Ok(kept) => format!("Your settings couldn't be read ({e:#}), so these are the defaults. The old file is kept as {kept}."),
+                Err(_) => format!("Your settings couldn't be read ({e:#}). Restart xtermium to try again before you change any."),
+            }),
+        };
+        // Not over a file that is still there and may be readable again at the next start.
+        if settings.ensure_token() && (unread_settings.is_empty() || config::missing("settings")) {
             let _ = settings.save();
         }
         if settings.high_priority {
@@ -273,9 +291,21 @@ impl App {
                 }
                 web::sweep_sites(&profiles);
                 self.set_all(s);
-                String::new()
+                self.unread.store(false, std::sync::atomic::Ordering::Relaxed);
+                unread_settings
             }
-            Err(e) => format!("could not load sessions: {e:#}"),
+            // An empty list saved over them, or synced to the other computers, would lose them for good.
+            Err(e) => match config::set_aside("sessions") {
+                Ok(kept) => {
+                    // As a computer that never synced: the next sync asks which copy to keep.
+                    let _ = sync::State::default().save();
+                    format!("Your sessions couldn't be read ({e:#}). The file is kept as {kept}; a restore point brings back an earlier copy (Settings › Import and export). {unread_settings}")
+                }
+                Err(_) => {
+                    self.unread.store(true, std::sync::atomic::Ordering::Relaxed);
+                    format!("Your sessions couldn't be read ({e:#}). Restart xtermium to try again; nothing is saved over them until then. {unread_settings}")
+                }
+            },
         };
         settings.workspace = config::workspace();
         apply_defaults(&settings);
@@ -1000,6 +1030,8 @@ fn replace_all(app: State<App>, window: tauri::Window, text: &str) -> Res<()> {
     }
     store.sanitize();
     app.set_all(store);
+    // The person's own choice of what the file holds from here on.
+    app.unread.store(false, std::sync::atomic::Ordering::Relaxed);
     app.save_store()?;
     drop(switching);
     if let Some(k) = known {
@@ -1097,61 +1129,82 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
     let app = handle.state::<App>();
     let s = app.settings.lock().unwrap().clone();
     let api = sync::Api::new("", &s.sync_token).map_err(fail)?;
-    // Every workspace syncs; the UI gets back the one in use.
-    let before = app.all();
-    let key = config::key().map_err(fail)?;
+    app.writable()?;
     let pick = sync::Pick::of(&s);
-    let sent = sync::Extras::local(&s, pick);
-    let mut dev = sync::Device {
-        key,
-        store: before.clone(),
-        known: config::Known::with(|k| k.clone()).map_err(fail)?,
-        recovery: config::recovery_text(),
-        state: sync::State::load(),
-        changed: config::modified(),
-        pick,
-        extras: sent.clone(),
-    };
-    let r = match passphrase {
-        Some(p) => sync::join(&mut dev, &api, &p, choice).await,
-        None => sync::sync(&mut dev, &api, choice).await,
-    };
     let reply = |join, conflict, quota, trouble| SyncReply { join, conflict, pulled: false, pushed: false, quota, trouble, settings: None, data: app.in_use() };
-    let out = match r {
-        Ok(out) => out,
-        Err(e) if e.is::<sync::NeedsPassphrase>() => return Ok(reply(true, None, None, None)),
-        Err(e) => {
-            return match e.downcast::<sync::Trouble>() {
-                Ok(t) => Ok(reply(false, None, None, Some(t))),
-                Err(e) => Err(fail(e)),
-            };
+    for _ in 0..5 {
+        // Every workspace syncs; the UI gets back the one in use.
+        let before = sync::Device {
+            key: config::key().map_err(fail)?,
+            store: app.all(),
+            known: config::Known::with(|k| k.clone()).map_err(fail)?,
+            recovery: config::recovery_text(),
+            state: sync::State::load(),
+            changed: config::modified(),
+            pick,
+            extras: sync::Extras::local(&s, pick),
+        };
+        let mut dev = before.clone();
+        let r = match &passphrase {
+            Some(p) => sync::join(&mut dev, &api, p, choice).await,
+            None => sync::sync(&mut dev, &api, choice).await,
+        };
+        let out = match r {
+            Ok(out) => out,
+            Err(e) if e.is::<sync::NeedsPassphrase>() => return Ok(reply(true, None, None, None)),
+            Err(e) => {
+                return match e.downcast::<sync::Trouble>() {
+                    Ok(t) => Ok(reply(false, None, None, Some(t))),
+                    Err(e) => Err(fail(e)),
+                };
+            }
+        };
+        if out.conflict.is_some() {
+            return Ok(reply(false, out.conflict, out.quota, None));
         }
-    };
-    if out.conflict.is_some() {
-        return Ok(reply(false, out.conflict, out.quota, None));
+        // Something was edited, or a server trusted, while the cloud's copy came: taking that copy would
+        // undo it, and keeping ours as synced would undo the other device's. So the sync starts again with
+        // both sides changed, and asks.
+        let asked = choice.is_some() || passphrase.is_some();
+        if !land(&app, &before, &mut dev, out.pulled, asked)? {
+            continue;
+        }
+        let settings = apply_pulled(&app, &handle, window.label(), &before.extras, &dev.extras)?;
+        dev.state.save().map_err(fail)?;
+        if out.pulled {
+            wins::tell_others(&handle, window.label(), "workspaces", &app.in_use());
+        }
+        return Ok(SyncReply { join: false, conflict: None, pulled: out.pulled, pushed: out.pushed, quota: out.quota, trouble: None, settings, data: app.in_use() });
     }
+    Err("Your sessions kept changing during the sync; try again.".into())
+}
 
-    if dev.key != key {
+/// Puts what a sync brought in place: its key, its recovery key and, when it pulled, its sessions and
+/// trusted servers. False, with nothing done, when those here are no longer what the sync started
+/// from. No save or workspace switch lands in between (`SWITCHING`). A pull the person `asked` for over data
+/// of this device's own (a conflict, joining an account) keeps a restore point of that first.
+fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool, asked: bool) -> Res<bool> {
+    let _switching = SWITCHING.lock().unwrap();
+    let text = |s: &Store, k: &config::Known| (toml::to_string(s).ok(), toml::to_string(k).ok());
+    let known = config::Known::with(|k| k.clone()).map_err(fail)?;
+    if pulled && text(&app.all(), &known) != text(&before.store, &before.known) {
+        return Ok(false);
+    }
+    if pulled && asked && before.has_data() {
+        app.snapshot("before-cloud")?;
+    }
+    if dev.key != before.key {
         config::rekey(dev.key).map_err(fail)?;
     }
     if dev.recovery.is_some() && dev.recovery != config::recovery_text() {
         config::set_recovery_text(dev.recovery.as_deref().unwrap_or_default()).map_err(fail)?;
     }
-    // Sessions edited during the sync stay as edited; the next sync takes them up.
-    let now = app.all();
-    if toml::to_string(&now).ok() != toml::to_string(&before).ok() {
-        dev.store = now;
-        dev.state.synced.clear();
+    if pulled {
+        app.set_all(std::mem::take(&mut dev.store));
+        app.save_store()?;
+        config::Known::with(|k| *k = std::mem::take(&mut dev.known)).map_err(fail)?;
     }
-    app.set_all(std::mem::take(&mut dev.store));
-    app.save_store()?;
-    config::Known::with(|k| *k = std::mem::take(&mut dev.known)).map_err(fail)?;
-    let settings = apply_pulled(&app, &handle, window.label(), &sent, &dev.extras)?;
-    dev.state.save().map_err(fail)?;
-    if out.pulled {
-        wins::tell_others(&handle, window.label(), "workspaces", &app.in_use());
-    }
-    Ok(SyncReply { join: false, conflict: None, pulled: out.pulled, pushed: out.pushed, quota: out.quota, trouble: None, settings, data: app.in_use() })
+    Ok(true)
 }
 
 /// Puts the optional files a sync brought in place: those in `now` that differ from what this
@@ -1239,6 +1292,7 @@ async fn lock_info() -> lock::Info {
 fn lock_now(handle: AppHandle) -> bool {
     let locked = lock::lock();
     if locked {
+        coop::locked();
         agent_log::flush();
         let _ = handle.emit("lock", true);
     }
@@ -1991,6 +2045,32 @@ fn own_bar(b: tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>) -> tauri::
     b.decorations(false)
 }
 
+/// The menu bar on macOS. Tauri's own takes ⌘W, which closes a tab here, and its Quit ends xtermium without a
+/// question about unsaved files. Edit stays: ⌘C, ⌘V and the like reach text fields only through it.
+/// Built on every system so that each one's compiler checks it.
+fn menu_bar(h: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as Item, Submenu, WINDOW_SUBMENU_ID};
+    let line = || Item::separator(h);
+    let name = &h.package_info().name;
+    // Its id is the tray's Exit: that handler hears every menu (tray.rs).
+    let quit = MenuItem::with_id(h, "exit", format!("Quit {name}"), true, Some("Cmd+Q"))?;
+    let about = Item::about(h, None, Some(Default::default()))?;
+    Menu::with_items(
+        h,
+        &[
+            &Submenu::with_items(h, name, true, &[&about, &line()?, &Item::services(h, None)?, &line()?, &Item::hide(h, None)?, &Item::hide_others(h, None)?, &line()?, &quit])?,
+            &Submenu::with_items(
+                h,
+                "Edit",
+                true,
+                &[&Item::undo(h, None)?, &Item::redo(h, None)?, &line()?, &Item::cut(h, None)?, &Item::copy(h, None)?, &Item::paste(h, None)?, &Item::select_all(h, None)?],
+            )?,
+            &Submenu::with_items(h, "View", true, &[&Item::fullscreen(h, None)?])?,
+            &Submenu::with_id_and_items(h, WINDOW_SUBMENU_ID, "Window", true, &[&Item::minimize(h, None)?, &Item::maximize(h, None)?])?,
+        ],
+    )
+}
+
 /// The window a terminal tab was detached to.
 fn detached_label(id: u32) -> String {
     format!("tab-{id}")
@@ -2092,6 +2172,14 @@ fn term_resize(app: State<App>, id: u32, cols: usize, rows: usize, cw: f32, ch: 
     coop::resized(id, cols, rows);
 }
 
+/// Whether a terminal's view is on screen: one nobody sees gets few frames (term.rs `frames`).
+#[tauri::command]
+fn term_visible(app: State<App>, id: u32, on: bool) {
+    if let Some(Tab::Term(t)) = app.tabs.lock().unwrap().get(&id) {
+        t.set_seen(on);
+    }
+}
+
 /// The scroll bar: shows the screen `back` rows up from the bottom of a terminal's output.
 #[tauri::command]
 fn term_scroll(app: State<App>, id: u32, back: usize) {
@@ -2110,13 +2198,15 @@ fn tab_info(app: State<App>, id: u32) -> Option<term::Info> {
     }
 }
 
-/// The find bar: (matches, current one 1-based). See term::Tab::find.
+/// The find bar: (matches, current one 1-based), or None when a newer search took over. See
+/// term::Finder. Off the main thread, and without the tabs' lock: a long scrollback takes a while.
 #[tauri::command]
-fn term_find(app: State<App>, id: u32, query: String, case: bool, step: i32) -> (usize, usize) {
-    match app.tabs.lock().unwrap().get(&id) {
-        Some(Tab::Term(t)) => t.find(&query, case, step),
-        _ => (0, 0),
-    }
+async fn term_find(app: State<'_, App>, id: u32, query: String, case: bool, step: i32) -> Res<Option<(usize, usize)>> {
+    let finder = match app.tabs.lock().unwrap().get(&id) {
+        Some(Tab::Term(t)) => t.finder(),
+        _ => return Ok(Some((0, 0))),
+    };
+    tauri::async_runtime::spawn_blocking(move || finder.find(&query, case, step)).await.map_err(|e| e.to_string())
 }
 
 /// The tabs broadcast types into, all of them at once (none: it's off). The UI sends the whole
@@ -2478,6 +2568,7 @@ fn main() {
     let app = App {
         store: Mutex::new(Store::default()),
         rest: Mutex::new(Store::default()),
+        unread: Default::default(),
         notice: Mutex::new(notice),
         locked: Mutex::new(match key {
             config::KeyState::Ready => None,
@@ -2504,7 +2595,11 @@ fn main() {
     }
     let replies = app.replies.clone();
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if cfg!(target_os = "macos") {
+        builder = builder.menu(menu_bar);
+    }
+    builder
         // No raw device events (xtermium uses none). On Windows, tao's raw-input registration
         // keeps Windows from calling our low-level keyboard hook while our window is in front,
         // and that hook is what hands Win+…, Alt+Tab and Ctrl+Esc to a remote desktop
@@ -2516,6 +2611,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(app)
+        .on_page_load(wins::page_loads)
         .setup(move |a| {
             // The main window (tauri.conf.json), made here so its browser data is in the data
             // folder too: Tauri's default is the OS's local app data.
@@ -2540,6 +2636,7 @@ fn main() {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                     if lock::idle_check() {
+                        coop::locked();
                         agent_log::flush();
                         let _ = handle.emit("lock", true);
                     }
@@ -2711,6 +2808,7 @@ fn main() {
             term_text,
             term_mouse,
             term_resize,
+            term_visible,
             term_scroll,
             set_broadcast,
             rdp_input,
@@ -2774,6 +2872,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("starting xtermium")
         .run(|h, e| {
+            // The Dock icon was clicked, or xtermium opened again, with every window hidden (Keep running):
+            // macOS starts no second process that would ask for one (instance.rs).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = e {
+                wins::show(h);
+            }
             if let tauri::RunEvent::Exit = e {
                 coop::quitting();
                 agent_log::flush();

@@ -5,7 +5,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { bindings, cell, chord, DIRECTIONS, EDGES, even, fill as fillIn, follow, MOVES, neighbour, nudge, resize as resized, placeholders, tile, tileRows, zoomed, type Filter, type Sizes } from "./lib/actions";
+  import { bindings, cell, chord, DIRECTIONS, EDGES, even, fill as fillIn, follow, MOVES, neighbour, nudge, resize as resized, placeholders, stays, tile, tileRows, zoomed, type Filter, type Sizes, altGr } from "./lib/actions";
   import { arrange, dropPart, GROUP_ICON, groupAt, newGroup, type TabGroup } from "./lib/groups";
   import { AGENT_DOES, broadcasts, COLORS, here, isDesktop, joinsBroadcast, marked, MCP_TOOLS, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
   import Guide, { guideRows, type Step } from "./lib/Guide.svelte";
@@ -145,8 +145,17 @@
   });
   /** A tab waiting for "close it anyway?". */
   let closing = $state<Tab | null>(null);
-  /** A Local file tab with unsaved changes that was asked to close. */
-  let discarding = $state<Tab | null>(null);
+  /** Local file tabs with unsaved changes that were asked to close (or to open their file again): asked
+   *  about one after the other, the first here. */
+  let discarding = $state<Tab[]>([]);
+  const askDiscard = (t: Tab) => void (discarding.some((x) => x.key === t.key) || discarding.push(t));
+  /** The answer for one: saved and closed, closed without saving, or kept. */
+  async function discard(t: Tab, how: "save" | "lose" | "keep") {
+    if (how === "lose" || (how === "save" && (await files[t.key]?.save()))) close(t.key, true);
+    else if (how === "save") show(t.key); // its bar says why it couldn't be saved
+    discarding = discarding.filter((x) => x.key !== t.key);
+    if (how === "keep") refocus();
+  }
   /** This window was asked to close, or xtermium to quit (`exit`), with unsaved editor tabs in it
    *  (src/wins.rs, `quit`): asked about before they'd be lost. `error`: a save that failed. */
   let leaving = $state<{ exit: boolean; error: string } | null>(null);
@@ -167,6 +176,12 @@
     }
     leaving = null;
     invoke("unsaved_go", { exit: l.exit });
+  }
+  /** Not after all, by the button or by Escape: what other windows answered to the same quit is void too. */
+  function keepEditing() {
+    leaving = null;
+    invoke("unsaved_keep");
+    refocus();
   }
   /** Local file tabs' editors, by tab key (`save` before a close). */
   const files: Record<number, TextFile> = $state({});
@@ -192,8 +207,9 @@
   }
   function filePath(t: Tab, path: string) {
     if (t.session.kind.type !== "file") return;
-    // A server's file saved under another name is a file of this computer from then on.
-    t.session.kind = { type: "file", path };
+    // A server's file saved under another name is a file of this computer from then on. The tab gets a
+    // session object of its own: it can share the saved one's, which is compared and stored below.
+    t.session = { ...$state.snapshot(t.session), kind: { type: "file", path } };
     if (!t.session.name) t.title = path.split(/[\\/]/).pop() ?? path;
     const saved = t.workspace === app.store.id ? app.store.session.find((s) => s.id === t.session.id) : undefined;
     // (A file on a server saved as a copy here leaves its saved session as it is.)
@@ -639,8 +655,7 @@
     const el = e.target as HTMLElement;
     // A field takes its own typing, and the session list's goes to its search (Sidebar.svelte).
     if (el.closest?.("input, textarea, select, [contenteditable], .sessions")) return;
-    const altGr = e.getModifierState("AltGraph") || (e.ctrlKey && e.altKey && e.key.length === 1);
-    const chord = (e.ctrlKey || e.altKey || e.metaKey) && !altGr;
+    const chord = (e.ctrlKey || e.altKey || e.metaKey) && !altGr(e);
     if (e.key.length === 1 && !chord) {
       // Space presses the button or row that has the keyboard.
       if (e.key === " " && draft === null && el !== document.body) return;
@@ -725,6 +740,10 @@
   function started(key: number, id: number) {
     update(key, { id });
     const t = tabs.find((t) => t.key === key);
+    // Connected again, it has a new number: the editor tabs whose file is read over it follow.
+    const old = renumbered.get(key);
+    renumbered.delete(key);
+    if (old) for (const { session } of tabs) if (session.kind.type === "file" && session.kind.on === old) session.kind.on = id;
     // Its first run has the handoff note: opened again or duplicated, the tab starts without.
     if (t?.session.kind.type === "agent") delete t.session.kind.handoff;
     if (t?.share) {
@@ -928,7 +947,7 @@
     const t = tabs.find((t) => t.key === key);
     const heir = nextTo(key);
     // Changes that aren't saved are asked about whatever the setting: closing would lose them.
-    if (!force && t?.unsaved) return void (discarding = t);
+    if (!force && t?.unsaved) return askDiscard(t);
     if (!force && t?.alive && app.settings?.confirm_close && !coopTab(t) && t.session.kind.type !== "file") return void (closing = t);
     const grace = t && isDesktop(t.session.kind) ? 0 : (app.settings?.close_grace ?? 0) * 1000;
     if (t && !now && !grace && app.settings?.close_grace && !t.closed && !t.detached && !coopTab(t)) sayClosed(_("Closed {name}.", { name: titleOf(t) }), () => void open(t.session));
@@ -944,11 +963,14 @@
       return;
     }
     clearTimeout(t?.closeTimer);
+    // Off the strip (closed a while ago, in the background, in its own window) it left the panes long
+    // ago: the keyboard stays where it is by now.
+    const away = !!t && !!(t.closed || t.background || t.detached);
     // Its view isn't here to end it: this does, and closes its window.
     if (t?.detached) invoke("close_tab", { id: t.id });
     if (t && coopTab(t)) hidden.add(coopTab(t));
     tabs = tabs.filter((t) => t.key !== key);
-    unpane(key, heir);
+    if (!away) unpane(key, heir);
   }
 
   /** The tab that takes a leaving one's place: the next in the strip, else the one before it, of those
@@ -964,11 +986,12 @@
    *  too (the last one stays, empty), and so it does in the dynamic layout. With one tab left, or none, the split ends: there is nothing
    *  to put beside it, and the layout buttons only show with two tabs. */
   function unpane(key: number, heir: number | null = null) {
+    const was = panes[focus];
     const to = tiling || !strip.some((t) => t.key === heir) ? null : heir;
     if (layout === "dynamic" && panes.length > 1) {
       if (panes.includes(key)) dropPane(panes.indexOf(key));
     } else panes = layout === "tiles" && strip.length ? panes.filter((p) => p !== key) : panes.map((p) => (p === key ? to : p));
-    focus = Math.min(focus, panes.length - 1);
+    focus = stays(panes, was, focus);
     if (strip.length <= 1 && layout !== "single") return setLayout("single");
     homeward();
     fill();
@@ -983,6 +1006,9 @@
 
   /** Closes these tabs, picked by name from a menu. */
   function closeAll(gone: Tab[]) {
+    // Changes that aren't saved are asked about here too: closing would lose them.
+    const unsaved = gone.filter((t) => t.unsaved);
+    gone = gone.filter((t) => !t.unsaved);
     // Asked for by name from the menu: no "close it anyway?" for each one. What was still
     // connected is named afterwards, with a way to connect again.
     const live = gone.filter((t) => t.alive);
@@ -993,6 +1019,7 @@
         live.length === 1 ? _("Closed {name}, which was still connected.", { name: titleOf(live[0]) }) : _("Closed {n} tabs that were still connected.", { n: live.length }),
         () => live.forEach((t) => (tabs.includes(t) && t.closed ? reopen(t.key) : open(t.session))),
       );
+    unsaved.forEach(askDiscard);
   }
 
   // ---- more tabs than the strip shows: it scrolls (the wheel, Ctrl+Tab, Alt+1–9), fades at an end
@@ -1106,7 +1133,8 @@
   function reattach(key: number, zoom?: number) {
     const t = tabs.find((t) => t.key === key);
     if (!t?.detached) return;
-    Object.assign(t, { detached: false, background: false }, zoom === undefined ? {} : { zoom });
+    // It joins the workspace in use, like a tab back from Tasks: the strip may keep to that one.
+    Object.assign(t, { detached: false, background: false, workspace: app.store.id }, zoom === undefined ? {} : { zoom });
     toPane(key);
   }
   listen<{ id: number; zoom?: number }>("reattach", (e) => {
@@ -1494,12 +1522,14 @@
   }
   let trayTimer = 0;
   $effect(() => {
+    // The icons are drawn only for a tray that shows; the list goes either way (automation's too, src/wins.rs).
+    const shows = !!app.settings?.keep_running;
     const list = tabs.map((t) => ({ key: t.key, id: t.id, name: titleOf(t), background: !!t.background, look: lookOf(t.session) }));
     const labels = { open: _("Open"), window: _("New window"), tasks: _("Tasks"), none: _("No tasks"), background: _("background"), exit: _("Exit") };
     clearTimeout(trayTimer);
     trayTimer = setTimeout(async () => {
       // the icon in its kind's colour, as in the tab strip
-      const tasks = await Promise.all(list.map(async ({ look, ...t }) => ({ ...t, icon: await trayIcon(look.icon, look.color) })));
+      const tasks = await Promise.all(list.map(async ({ look, ...t }) => ({ ...t, icon: shows ? await trayIcon(look.icon, look.color) : "" })));
       invoke("tray_tasks", { tasks, labels }).catch(failed);
     }, 400);
   });
@@ -1514,11 +1544,18 @@
     if (g && key !== undefined) setGroup(key, g);
   }
 
+  /** The number a tab had before it was connected again, by its new key, until it has another (`started`). */
+  const renumbered = new Map<number, number>();
   /** Connect again: a new key remounts the tab's view, which drops the old connection. */
   function reconnect(key: number) {
     const t = tabs.find((t) => t.key === key);
     if (!t) return;
+    // An editor tab would read its file again, over what was typed.
+    if (t.unsaved) return askDiscard(t);
     const k = nextKey++;
+    const old = t.id || renumbered.get(key);
+    if (old) renumbered.set(k, old);
+    renumbered.delete(key);
     panes = panes.map((p) => (p === key ? k : p));
     if (pin?.key === key) pin.key = k;
     Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined });
@@ -1820,19 +1857,23 @@
       const back = app.settings?.tabs_by_workspace ? left.get(here) : undefined;
       if (back) [layout, tree, panes, focus] = [back.layout, back.tree, back.panes, back.focus];
     }
+    const was = panes[focus];
     const keys = new Set(strip.map((t) => t.key));
     const kept = panes.map((p) => (p !== null && keys.has(p) ? p : null));
     panes = layout === "tiles" ? kept.filter((p) => p !== null) : kept;
     if (layout === "dynamic") dropEmpty();
     if (!panes.length) panes = [null];
-    focus = Math.min(focus, panes.length - 1);
+    focus = stays(panes, was, focus);
     if (strip.length <= 1 && layout !== "single") return setLayout("single");
     homeward();
     fill();
     tick().then(refocus);
   }
+  /** The workspace in use, by itself: `app.store` is another object after a save, or a change made in
+   *  another window or by an assistant, and none of those is a switch. */
+  const storeId = $derived(app.store.id);
   $effect(() => {
-    void [app.store.id, app.settings?.tabs_by_workspace];
+    void [storeId, app.settings?.tabs_by_workspace];
     if (ready) untrack(settle);
   });
   // A tab of a workspace that's gone (deleted) joins the one in use, or no strip would show it.
@@ -2097,7 +2138,7 @@
   });
   // Another workspace: the sessions counted aren't the ones on show.
   $effect(() => {
-    void app.store.id;
+    void storeId;
     untrack(() => ([unseen, waiting, arrived] = [0, [], []]));
   });
   /** A new session was saved (SessionEditor `onadded`). With the sidebar showing, its row pulses
@@ -3138,7 +3179,7 @@
         <button onclick={() => resolve("remote")}>{_("Use the cloud copy")}</button>
         <button class="flat" onclick={() => (app.sync.conflict = null)}>{_("Decide later")}</button>
       </div>
-      <p class="weak">{_("Deciding later leaves both as they are; the next sync asks again.")}</p>
+      <p class="weak">{_("Deciding later leaves both as they are; the next sync asks again.")} {_("Using the cloud copy keeps a restore point of this device's first.")}</p>
     </Modal>
   {/if}
   {#if showPalette}
@@ -3211,25 +3252,28 @@
   {/if}
   {#if leaving}
     {@const l = leaving}
-    <Modal title={l.exit ? _("Quit xtermium?") : _("Close this window?")} width={377} onclose={() => ((leaving = null), refocus())}>
+    <Modal title={l.exit ? _("Quit xtermium?") : _("Close this window?")} width={377} onclose={keepEditing}>
       <p>{_("These files have changes that aren't saved: {names}", { names: unsavedTabs.map(titleOf).join(", ") })}</p>
       {#if l.error}<p class="error" role="alert">{l.error}</p>{/if}
       <div class="row wrap">
         <button class="primary" onclick={() => leave(true)}>{l.exit ? _("Save all and quit") : _("Save all and close")}</button>
         <button class="danger" onclick={() => leave(false)}>{l.exit ? _("Quit without saving") : _("Close without saving")}</button>
-        <button {@attach (el) => el.focus()} onclick={() => ((leaving = null), invoke("unsaved_keep"), refocus())}>{_("Keep editing")}</button>
+        <button {@attach (el) => el.focus()} onclick={keepEditing}>{_("Keep editing")}</button>
       </div>
     </Modal>
   {/if}
-  {#if discarding}
-    {@const t = discarding}
-    <Modal title={_("Close {name}?", { name: titleOf(t) })} width={377} onclose={() => ((discarding = null), refocus())}>
+  {#if discarding.length}
+    {@const t = discarding[0]}
+    <Modal title={_("Close {name}?", { name: titleOf(t) })} width={377} onclose={() => discard(t, "keep")}>
       <p>{_("Its changes aren't saved. Closing the tab loses them.")}</p>
-      <div class="row">
-        <button class="primary" onclick={async () => ((await files[t.key]?.save()) && close(t.key, true), (discarding = null))}>{_("Save and close")}</button>
-        <button class="danger" onclick={() => (close(t.key, true), (discarding = null))}>{_("Close without saving")}</button>
-        <button {@attach (el) => el.focus()} onclick={() => ((discarding = null), refocus())}>{_("Keep editing")}</button>
-      </div>
+      <!-- Drawn anew for each tab, so the keyboard starts on Keep editing every time. -->
+      {#key t.key}
+        <div class="row">
+          <button class="primary" onclick={() => discard(t, "save")}>{_("Save and close")}</button>
+          <button class="danger" onclick={() => discard(t, "lose")}>{_("Close without saving")}</button>
+          <button data-enter {@attach (el) => el.focus()} onclick={() => discard(t, "keep")}>{_("Keep editing")}</button>
+        </div>
+      {/key}
     </Modal>
   {/if}
   {#if closing}
@@ -3270,6 +3314,8 @@
     <!-- The backend's questions are in English; their titles are known words. -->
     <!-- Escape (or ×) answers no: Cancel, or Reject for a host key. -->
     <Modal title={_(p.title)} width={377} onclose={() => answer(false)}>
+      <!-- Drawn anew for each question, so its field or button takes the keyboard, and nothing typed for one answers the next. -->
+      {#key p.id}
       <!-- A fingerprint is compared character by character: in the mono, on a line of its own. -->
       {@const lines = p.text.split("\n")}
       <div class="prompt">
@@ -3290,6 +3336,7 @@
              the new fingerprint to compare first (ssh.rs, rdp.rs, kvm). -->
         <div class="row"><button class="primary" data-enter {@attach (el) => el.focus()} onclick={() => answer(true)}>{_("Trust")}</button><button onclick={() => answer(false)}>{_("Reject")}</button></div>
       {/if}
+      {/key}
     </Modal>
   {/if}
 {/if}
@@ -4280,6 +4327,7 @@
     pointer-events: none;
   }
   .toast {
+    max-width: min(610px, 100% - 34px);
     padding: 5px 13px;
     border: 1px solid var(--line);
     border-radius: var(--r-menu);

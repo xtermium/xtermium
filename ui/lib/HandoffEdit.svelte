@@ -2,9 +2,14 @@
   // Editing a handoff note. The dialog is the window's, not the panel's: that one goes as soon as
   // another kind of tab has the focus (an assistant may open one), and what was typed with it.
   import type { Handoff } from "./handoffs";
-  let editing = $state<{ id: string; title: string; text: string; to: string; error: string } | null>(null);
+  type Edit = { id: string; title: string; text: string; to: string; error: string };
+  let editing = $state<Edit | null>(null);
+  /** The note as it was when its form opened. */
+  let was = "";
+  const typed = (e: Edit) => JSON.stringify([e.title, e.text, e.to]);
   export function editHandoff(h: Handoff) {
     editing = { id: h.id, title: h.title, text: h.text, to: h.to, error: "" };
+    was = typed(editing);
   }
 </script>
 
@@ -12,7 +17,13 @@
   import { invoke } from "@tauri-apps/api/core";
   import { _ } from "./i18n.svelte";
   import { AGENTS } from "./api";
+  import Discard from "./Discard.svelte";
   import Modal from "./Modal.svelte";
+
+  let discarding = $state(false);
+  const drop = () => ([editing, discarding] = [null, false]);
+  /** Closing with changes asks first. */
+  const close = () => (editing && typed(editing) !== was ? (discarding = true) : drop());
 
   async function save() {
     if (!editing) return;
@@ -28,7 +39,7 @@
 
 {#if editing}
   {@const e = editing}
-  <Modal title={_("Edit the handoff")} width={610} onclose={() => (editing = null)}>
+  <Modal title={_("Edit the handoff")} width={610} onclose={close}>
     <label class="col">{_("Title")}<input bind:value={e.title} maxlength="200" {@attach (el) => el.focus()} /></label>
     <label class="col">{_("Text")}<textarea class="mono" rows="13" bind:value={e.text}></textarea></label>
     <label class="col"
@@ -42,9 +53,10 @@
     {#if e.error}<p class="error" role="alert">{e.error}</p>{/if}
     <div class="row">
       <button class="primary" disabled={!e.title.trim() || !e.text.trim()} onclick={save}>{_("Save")}</button>
-      <button onclick={() => (editing = null)}>{_("Cancel")}</button>
+      <button onclick={close}>{_("Cancel")}</button>
     </div>
   </Modal>
+  {#if discarding}<Discard ondiscard={drop} onkeep={() => (discarding = false)} />{/if}
 {/if}
 
 <style>

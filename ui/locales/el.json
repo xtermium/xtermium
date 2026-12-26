@@ -1763,5 +1763,8 @@
   "Mark as reviewed": "Σήμανση ως ελεγμένης",
   "Delete this handoff?": "Διαγραφή αυτής της παράδοσης;",
   "{title} can't be brought back.": "Δεν υπάρχει τρόπος να επανέλθει: {title}.",
-  "Notes from one agent to the next: handoff_save, handoffs.": "Σημειώσεις από τον έναν πράκτορα στον επόμενο: handoff_save, handoffs."
+  "Notes from one agent to the next: handoff_save, handoffs.": "Σημειώσεις από τον έναν πράκτορα στον επόμενο: handoff_save, handoffs.",
+  "Using the cloud copy keeps a restore point of this device's first.": "Η χρήση του αντιγράφου του cloud κρατά πρώτα ένα σημείο επαναφοράς αυτής της συσκευής.",
+  "What you changed isn't saved.": "Οι αλλαγές σας δεν έχουν αποθηκευτεί.",
+  "Before the cloud copy": "Πριν από το αντίγραφο του cloud"
 }

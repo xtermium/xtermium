@@ -37,6 +37,9 @@ pub struct Link {
     pub compression: bool,
     /// The last ping's round trip in milliseconds; None until one came back.
     pub rtt_ms: Option<u32>,
+    /// When the status bar last asked: only then is the round trip kept fresh (`shell`).
+    #[serde(skip)]
+    pub asked: Option<std::time::Instant>,
 }
 
 /// Aborts a background task when dropped (the session ended, however it ended).
@@ -333,6 +336,8 @@ struct Login {
     notes: Vec<String>,
     /// A security key was asked for its touch.
     touched: bool,
+    /// A key was accepted, and the server wants something more.
+    more: bool,
 }
 
 impl Login {
@@ -407,15 +412,23 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
         }
     }
 
-    // A shared login's password (Credentials) comes before a saved one and asking.
-    if let Some(p) = &ep.password
-        && password_auth(h, &user, p).await?
-    {
-        return Ok(());
-    }
     let id = format!("{user}@{}:{}", ep.host, ep.port);
     let mut stored = crate::config::login(&id);
     let mut default = Some(d.password).filter(|p| !p.is_empty());
+    // A key was taken and more is wanted, as a rule a one-time code: the server's own questions come
+    // first, or the person would be asked for a password that nobody wants.
+    if login.more {
+        let known = ep.password.clone().or_else(|| stored.clone()).or_else(|| default.clone());
+        if interactive(h, &user, ep, known, false, prompt).await? == Took::In {
+            return Ok(());
+        }
+    }
+    // A shared login's password (Credentials) comes before a saved one and asking.
+    if let Some(p) = &ep.password
+        && password_auth(h, &user, ep, p, prompt).await? == Took::In
+    {
+        return Ok(());
+    }
     for _ in 0..4 {
         let (pass, remember, from_store) = match (stored.take(), default.take()) {
             (Some(p), d) => {
@@ -431,13 +444,15 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
                 }
             }
         };
-        if password_auth(h, &user, &pass).await? {
+        let took = password_auth(h, &user, ep, &pass, prompt).await?;
+        if took == Took::In {
             if remember {
                 let _ = crate::config::remember(&id, &pass);
             }
             return Ok(());
         }
-        if from_store {
+        // Where a code was asked for too, that may be what was wrong: the password stays.
+        if from_store && took == Took::Refused {
             crate::config::forget(&id);
         }
     }
@@ -485,7 +500,10 @@ async fn key_auth(
         match (r, cert) {
             (AuthResult::Success, _) => return Ok(true),
             // Accepted, and the server wants something more (a password): the next steps give it.
-            (AuthResult::Failure { partial_success: true, .. }, _) => return Ok(false),
+            (AuthResult::Failure { partial_success: true, .. }, _) => {
+                login.more = true;
+                return Ok(false);
+            }
             (_, Some(c)) => login.notes.push(certs::refused(&name, &c, user)),
             _ => {}
         }
@@ -510,22 +528,71 @@ pub fn missing_keys(ssh: &config::Ssh) -> String {
     out
 }
 
-async fn password_auth(h: &mut Handle<Client>, user: &str, pass: &str) -> Result<bool> {
-    if h.authenticate_password(user, pass).await?.success() {
-        return Ok(true);
-    }
+/// What came of a password.
+#[derive(PartialEq, Debug)]
+enum Took {
+    In,
+    Refused,
+    /// The login failed, but the password was taken, or more than it was asked for (a code): it may
+    /// well be right.
+    Unsure,
+}
+
+/// Tries `pass`: as a password, then for the server's own questions.
+async fn password_auth(h: &mut Handle<Client>, user: &str, ep: &Endpoint, pass: &str, prompt: &Prompter) -> Result<Took> {
+    let taken = match h.authenticate_password(user, pass).await? {
+        AuthResult::Success => return Ok(Took::In),
+        AuthResult::Failure { partial_success, .. } => partial_success,
+    };
+    interactive(h, user, ep, Some(pass.to_string()), taken, prompt).await
+}
+
+/// Whether a server's question is for a one-time code, not the password.
+/// ponytail: by the English words PAM modules use; the password still goes to one in another language
+/// that comes before the password's own question.
+fn wants_code(question: &str) -> bool {
+    let q = question.to_lowercase();
+    ["code", "otp", "token", "verification"].iter().any(|w| q.contains(w))
+}
+
+/// Keyboard-interactive: the server's own questions. The first hidden one that isn't for a code gets
+/// the password (asked for if there is none), unless the server has `taken` it already; the person
+/// answers every other, in the server's words, hidden unless the server says to show it.
+async fn interactive(h: &mut Handle<Client>, user: &str, ep: &Endpoint, mut pass: Option<String>, taken: bool, prompt: &Prompter) -> Result<Took> {
     use client::KeyboardInteractiveAuthResponse as K;
+    let (mut given, mut unsure, mut keep) = (taken, taken, None::<String>);
     let mut resp = h.authenticate_keyboard_interactive_start(user, None).await?;
-    for _ in 0..5 {
-        match resp {
-            K::Success => return Ok(true),
-            K::Failure { .. } => return Ok(false),
-            K::InfoRequest { prompts, .. } => {
-                resp = h.authenticate_keyboard_interactive_respond(vec![pass.to_string(); prompts.len()]).await?;
+    for _ in 0..10 {
+        let (name, instructions, prompts) = match resp {
+            K::Success => {
+                if let Some(p) = keep {
+                    let _ = crate::config::remember(&format!("{user}@{}:{}", ep.host, ep.port), &p);
+                }
+                return Ok(Took::In);
             }
+            K::Failure { .. } => break,
+            K::InfoRequest { name, instructions, prompts } => (name, instructions, prompts),
+        };
+        let mut answers = vec![];
+        for q in prompts {
+            if !q.echo && !given && !wants_code(&q.prompt) {
+                given = true;
+                if pass.is_none() {
+                    let (p, remember) = prompt.ask("Password", format!("Password for {user}@{}:", ep.host), true).await.ok_or_else(|| anyhow!("cancelled"))?;
+                    keep = remember.then(|| p.clone());
+                    pass = Some(p);
+                }
+                answers.extend(pass.clone());
+                continue;
+            }
+            unsure = true;
+            let lines = [format!("{user}@{} asks:", ep.host), name.clone(), instructions.clone(), q.prompt];
+            let text = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+            answers.push(prompt.ask("The server asks", text, !q.echo).await.ok_or_else(|| anyhow!("cancelled"))?.0);
         }
+        resp = h.authenticate_keyboard_interactive_respond(answers).await?;
     }
-    Ok(false)
+    Ok(if unsure { Took::Unsure } else { Took::Refused })
 }
 
 /// The local SSH agent that holds keys, as a raw stream: SSH_AUTH_SOCK on Unix; on Windows
@@ -594,7 +661,7 @@ async fn agent_auth<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let r = fido::offer(h, user, id, hash, &mut signer).await;
         match (r, cert) {
             (Ok(AuthResult::Success), _) => return true,
-            (Ok(AuthResult::Failure { partial_success: true, .. }), _) => {}
+            (Ok(AuthResult::Failure { partial_success: true, .. }), _) => login.more = true,
             (Ok(_), Some(c)) => login.notes.push(certs::refused(&name, &c, user)),
             // Its answer may still come, so the agent can't be asked anything else.
             (Err(e), _) if fido::is_sk(&algorithm) => {
@@ -708,7 +775,8 @@ pub async fn shell(
             },
         }
     };
-    // Pings on the side: waiting for the answer here would hold up typing.
+    // Pings on the side: waiting for the answer here would hold up typing. Every few seconds while
+    // the status bar shows this tab's round trip, seldom while nobody looks.
     let _pinger = {
         let conn = conn.clone();
         Task(tokio::spawn(async move {
@@ -716,11 +784,17 @@ pub async fn shell(
                 let t = std::time::Instant::now();
                 let ok = tokio::time::timeout(Duration::from_secs(10), conn.handle.send_ping()).await;
                 link.lock().unwrap().rtt_ms = matches!(ok, Ok(Ok(()))).then(|| t.elapsed().as_millis() as u32);
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    let looked = link.lock().unwrap().asked.is_some_and(|a| a.elapsed() < Duration::from_secs(10));
+                    if looked || t.elapsed() >= Duration::from_secs(30) {
+                        break;
+                    }
+                }
             }
         }))
     };
-    let mut ch = conn.handle.channel_open_session().await?;
+    let ch = conn.handle.channel_open_session().await?;
     ch.request_pty(false, term, size.0 as u32, size.1 as u32, 0, 0, &[]).await?;
     if ssh.agent_forward {
         ch.agent_forward(false).await?;
@@ -729,17 +803,42 @@ pub async fn shell(
     if !ssh.command.is_empty() {
         ch.data_bytes(format!("{}\n", ssh.command)).await?;
     }
+    // Nothing may hold up the loop below: output it doesn't take fills the channel's queue, and russh
+    // then stops reading the whole connection, the answer being waited for with it. So the typing
+    // goes out in a task of its own (a long paste waits for the server), and so does anything asked
+    // of the server.
+    let (mut output, input) = ch.split();
+    let (keys, mut queued) = tokio::sync::mpsc::unbounded_channel();
+    let mut typing = Task(tokio::spawn(async move {
+        while let Some(c) = queued.recv().await {
+            let sent = match c {
+                Ctl::Input(b) => input.data_bytes(b).await,
+                Ctl::Resize(c, r) => input.window_change(c as u32, r as u32, 0, 0).await,
+                _ => Ok(()),
+            };
+            if sent.is_err() {
+                return; // the connection is gone: the output ends as well
+            }
+        }
+    }));
+    let control = |c: Ctl| match c {
+        Ctl::Sftp(reply) => {
+            let conn = conn.clone();
+            tokio::spawn(async move { reply.send(open_sftp(&conn.handle).await) });
+        }
+        Ctl::Cwd(reply) => {
+            let conn = conn.clone();
+            tokio::spawn(async move { reply.send(shell_dir(&conn.handle).await) });
+        }
+        c => drop(keys.send(c)),
+    };
+    // What came while connecting goes first, in order.
+    early.into_iter().for_each(&control);
     // The shell ended (logout, Ctrl+D) rather than the connection dropping.
     let mut exited = false;
-    let mut early = early.into_iter();
     loop {
-        // What came while connecting goes first, in order.
-        if let Some(c) = early.next() {
-            control(&mut ch, &conn, c).await?;
-            continue;
-        }
         tokio::select! {
-            msg = ch.wait() => match msg {
+            msg = output.wait() => match msg {
                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => sink(&data),
                 Some(ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. } | ChannelMsg::Close) => {
                     exited = true;
@@ -753,32 +852,17 @@ pub async fn shell(
             },
             ctl = rx.recv() => match ctl {
                 Some(Ctl::Close) | None => break, // tab closed
-                Some(c) => control(&mut ch, &conn, c).await?,
+                Some(c) => control(c),
             },
         }
     }
+    // What was typed just before the close still goes out, if the server takes it.
+    drop(keys);
+    let _ = tokio::time::timeout(Duration::from_millis(500), &mut typing.0).await;
     // An open SFTP panel holds channels on this connection too: end it outright.
     // Politely, but a server that doesn't answer gets dropped anyway.
     let bye = conn.handle.disconnect(russh::Disconnect::ByApplication, "", "en");
     let _ = tokio::time::timeout(std::time::Duration::from_secs(3), bye).await;
-    Ok(())
-}
-
-/// Typing, a resize or the file panel's request, for an interactive shell's channel.
-async fn control(ch: &mut russh::Channel<client::Msg>, conn: &Arc<Conn>, c: Ctl) -> Result<()> {
-    match c {
-        Ctl::Input(b) => ch.data_bytes(b).await.map_err(|_| Lost)?,
-        Ctl::Resize(c, r) => ch.window_change(c as u32, r as u32, 0, 0).await.map_err(|_| Lost)?,
-        Ctl::Sftp(reply) => {
-            let _ = reply.send(open_sftp(&conn.handle).await);
-        }
-        // On the side: the answer takes a round trip or two, and typing goes on meanwhile.
-        Ctl::Cwd(reply) => {
-            let conn = conn.clone();
-            tokio::spawn(async move { reply.send(shell_dir(&conn.handle).await) });
-        }
-        Ctl::Close => {} // the caller ends the session
-    }
     Ok(())
 }
 
@@ -849,12 +933,27 @@ pub async fn tunnel(
     let jump = jump.as_ref();
     let mut conn = connect(&t.ssh, jump, &Options::carrier(), &prompt, fwd.clone()).await?;
     if t.kind == TunnelKind::Remote {
+        // The server gave the port once: refused after a drop, it's still held by the connection that
+        // dropped, which the server may take a while to give up on.
+        let (mut given, mut wait) = (false, 1);
         loop {
-            conn.handle.tcpip_forward(t.bind.clone(), t.listen_port as u32).await?;
-            status(format!("server {}:{} forwards to {}:{}", t.bind, t.listen_port, t.dest_host, t.dest_port));
-            // Forwarded connections arrive via Client::server_channel_open_forwarded_tcpip.
-            while !conn.handle.is_closed() {
-                tokio::time::sleep(Duration::from_secs(1)).await;
+            match conn.handle.tcpip_forward(t.bind.clone(), t.listen_port as u32).await {
+                Ok(_) => {
+                    (given, wait) = (true, 1);
+                    status(format!("server {}:{} forwards to {}:{}", t.bind, t.listen_port, t.dest_host, t.dest_port));
+                    // Forwarded connections arrive via Client::server_channel_open_forwarded_tcpip.
+                    while !conn.handle.is_closed() {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+                Err(e) if !given => return Err(e.into()),
+                Err(_) if !conn.handle.is_closed() => {
+                    status(format!("the server hasn't freed port {} yet; asking again in {wait} s…", t.listen_port));
+                    tokio::time::sleep(Duration::from_secs(wait)).await;
+                    wait = (wait * 2).min(30);
+                    continue;
+                }
+                Err(_) => {}
             }
             conn = reconnect(&t.ssh, jump, &prompt, fwd.clone(), &status).await?;
         }
@@ -1527,6 +1626,133 @@ pub(crate) mod tests {
         let _ = tx.send(Ctl::Close);
     }
 
+    /// Opening the file panel while the shell prints without a pause: the panel opens, and the
+    /// output, the typing and the close still work.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_open_while_output_floods() {
+        let _home = test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), ..Default::default() };
+        let ssh = config::Ssh { target, ..Default::default() };
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let seen = Arc::new(AtomicU64::new(0));
+        let s2 = seen.clone();
+        let sh = tokio::spawn(async move { shell(&ssh, "xterm", (80, 24), &yes_prompter(), Default::default(), rx, move |b| _ = s2.fetch_add(b.len() as u64, Relaxed)).await });
+        tx.send(Ctl::Input(b"\x06".to_vec())).unwrap();
+        while seen.load(Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        for _ in 0..5 {
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            tx.send(Ctl::Sftp(reply)).unwrap();
+            tokio::time::timeout(Duration::from_secs(8), answer).await.expect("the panel opens").unwrap().unwrap();
+        }
+        tx.send(Ctl::Close).unwrap();
+        tokio::time::timeout(Duration::from_secs(8), sh).await.expect("the tab closes").unwrap().unwrap();
+    }
+
+    /// A paste the server takes slower than it comes doesn't stop the output from being read, which
+    /// would stop the whole connection, the paste with it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_large_paste_goes_out_while_output_comes() {
+        const N: u64 = 12 << 20;
+        let _home = test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), ..Default::default() };
+        let ssh = config::Ssh { target, ..Default::default() };
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let sh = tokio::spawn(async move { shell(&ssh, "xterm", (80, 24), &yes_prompter(), Default::default(), rx, |_| {}).await });
+        tx.send(Ctl::Input(b"\x0e".to_vec())).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (from, start) = (PASTED.load(Relaxed), std::time::Instant::now());
+        tx.send(Ctl::Input(vec![b'\x0f'; N as usize])).unwrap();
+        while PASTED.load(Relaxed) - from < N {
+            assert!(start.elapsed().as_secs() < 30, "stuck after {} bytes", PASTED.load(Relaxed) - from);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tx.send(Ctl::Close).unwrap();
+        sh.await.unwrap().unwrap();
+    }
+
+    /// A remote tunnel whose connection dropped comes back even while the server still holds the port
+    /// for the dead one; a port refused from the start ends it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_remote_tunnel_waits_for_its_port() {
+        let _home = test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let run = |listen_port: u16| {
+            let ssh = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), password: Some("pw".into()), ..Default::default() };
+            let t = Tunnel { name: "back".into(), kind: TunnelKind::Remote, ssh, bind: "127.0.0.1".into(), listen_port, dest_host: "127.0.0.1".into(), dest_port: 9, autostart: false };
+            tokio::spawn(tunnel(t, None, yes_prompter(), Default::default(), |_| {}))
+        };
+        let refused = tokio::time::timeout(Duration::from_secs(10), run(REFUSED)).await.expect("it ends").unwrap();
+        assert!(refused.is_err());
+        let up = run(HELD);
+        for _ in 0..200 {
+            if HELD_ASKED.load(Relaxed) >= 3 {
+                break;
+            }
+            assert!(!up.is_finished(), "the tunnel gave up: {:?}", up.await);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(HELD_ASKED.load(Relaxed) >= 3 && !up.is_finished());
+        up.abort();
+    }
+
+    /// Hosts that want a one-time code beside the password: the password goes where it is asked for,
+    /// the code is asked for in the server's words, and a wrong code doesn't cost the saved password.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn asks_for_a_one_time_code() {
+        let _home = test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let go = async |user: &str, code: &'static str| {
+            let (prompter, rx) = Prompter::new();
+            let asked = Arc::new(Mutex::new(vec![]));
+            let a = asked.clone();
+            std::thread::spawn(move || {
+                for req in rx {
+                    if req.title != "Unknown host key" {
+                        a.lock().unwrap().push((req.text.clone(), req.input));
+                    }
+                    let _ = req.reply.send(match req.title.as_str() {
+                        "Unknown host key" => Some(Default::default()),
+                        _ if req.text.contains("Verification code") => Some((code.into(), false)),
+                        _ => None,
+                    });
+                }
+            });
+            let target = Endpoint { host: "127.0.0.1".into(), port, user: user.into(), ..Default::default() };
+            let ok = connect(&target, None, &Options::of(None), &prompter, None).await.is_ok();
+            let asked = asked.lock().unwrap().clone();
+            (ok, asked)
+        };
+        // The password method, then a code (shown as it's typed); and both asked for in turn.
+        for (user, hidden) in [("password-code", false), ("pam-code", true)] {
+            let id = format!("{user}@127.0.0.1:{port}");
+            config::remember(&id, "pw").unwrap();
+            let (ok, asked) = go(user, "123456").await;
+            assert!(ok, "{user}: {asked:?}");
+            assert_eq!(asked.len(), 1, "{user}: only the code is asked for: {asked:?}");
+            assert!(asked[0].0.contains("Verification code:") && asked[0].1 == Some(hidden), "{user}: {asked:?}");
+            let (ok, _) = go(user, "000000").await;
+            assert!(!ok);
+            assert_eq!(config::login(&id).as_deref(), Some("pw"), "{user}: a wrong code keeps the saved password");
+        }
+        // A plainly wrong password is still forgotten.
+        let id = format!("tester@127.0.0.1:{port}");
+        config::remember(&id, "old").unwrap();
+        assert!(!go("tester", "").await.0);
+        assert_eq!(config::login(&id), None);
+    }
+
+    /// Remote ports the echo server treats in its own way: always refused, and one that a dropped
+    /// connection still holds (given, the connection cut, refused once, given again).
+    const REFUSED: u16 = 7001;
+    const HELD: u16 = 7002;
+    static HELD_ASKED: AtomicU64 = AtomicU64::new(0);
+    /// Bytes of a paste (0x0f) the echo server has taken, and not echoed.
+    static PASTED: AtomicU64 = AtomicU64::new(0);
+
     /// Bytes the echo server has received, for the benchmark.
     static SUNK: AtomicU64 = AtomicU64::new(0);
 
@@ -1562,11 +1788,47 @@ pub(crate) mod tests {
             }
             Ok(())
         }
+        /// A shell's data comes to `data`: its handle is dropped, as an unread one stalls the server.
+        async fn shell_request(&mut self, id: russh::ChannelId, _: &mut russh::server::Session) -> Result<()> {
+            self.channels.remove(&id);
+            Ok(())
+        }
         async fn agent_request(&mut self, _: russh::ChannelId, _: &mut russh::server::Session) -> Result<bool> {
             AGENT_ASKED.store(true, Relaxed);
             Ok(true)
         }
-        async fn auth_password(&mut self, _: &str, pw: &str) -> Result<russh::server::Auth> {
+        async fn tcpip_forward(&mut self, _: &str, port: &mut u32, s: &mut russh::server::Session) -> Result<bool> {
+            if *port != HELD as u32 {
+                return Ok(false);
+            }
+            let n = HELD_ASKED.fetch_add(1, Relaxed);
+            if n == 0 {
+                let h = s.handle();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let _ = h.disconnect(russh::Disconnect::ByApplication, "gone".into(), "en".into()).await;
+                });
+            }
+            Ok(n != 1)
+        }
+        /// "password-code" wants a code after the password method; "pam-code" asks for both here.
+        async fn auth_keyboard_interactive<'a>(&'a mut self, user: &str, _: &str, response: Option<russh::server::Response<'a>>) -> Result<russh::server::Auth> {
+            use russh::server::Auth;
+            let ask = |what: &'static str, echo| Auth::Partial { name: "".into(), instructions: "".into(), prompts: vec![(what.into(), echo)].into() };
+            let said = response.and_then(|mut r| r.next());
+            Ok(match (user, said.as_deref()) {
+                ("password-code", None) => ask("Verification code: ", true),
+                ("pam-code", None) => ask("Password: ", false),
+                ("pam-code", Some(b"pw")) => ask("Verification code: ", false),
+                ("password-code" | "pam-code", Some(b"123456")) => Auth::Accept,
+                _ => Auth::reject(),
+            })
+        }
+        async fn auth_password(&mut self, user: &str, pw: &str) -> Result<russh::server::Auth> {
+            if user.ends_with("-code") {
+                let partial_success = user == "password-code" && pw == "pw";
+                return Ok(russh::server::Auth::Reject { proceed_with_methods: None, partial_success });
+            }
             Ok(if pw == "pw" { russh::server::Auth::Accept } else { russh::server::Auth::reject() })
         }
         /// The user "touch" logs in with a security key's signature alone (russh has checked it).
@@ -1624,6 +1886,27 @@ pub(crate) mod tests {
                 });
                 return Ok(());
             }
+            if data[0] == b'\x0f' {
+                PASTED.fetch_add(data.len() as u64, Relaxed);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                return Ok(());
+            }
+            if data == b"\x0e" {
+                // Ctrl+N: output that keeps coming, a few lines at a time.
+                let h = s.handle();
+                tokio::spawn(async move {
+                    while h.data(ch, b"a line\r\n".to_vec()).await.is_ok() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                });
+                return Ok(());
+            }
+            if data == b"\x06" {
+                // Ctrl+F: small pieces of output without a pause, until the client is gone.
+                let h = s.handle();
+                tokio::spawn(async move { while h.data(ch, b"a line of output\r\n".to_vec()).await.is_ok() {} });
+                return Ok(());
+            }
             if data == b"\x05" {
                 // Ctrl+E: the server goes away mid-session, like a dropped network.
                 s.disconnect(russh::Disconnect::ByApplication, "gone", "en")?;
@@ -1645,6 +1928,14 @@ pub(crate) mod tests {
         /// Names a hostile server adds to a folder's listing: the folder, the name.
         pub lies: Vec<(String, String)>,
         listed: bool,
+        /// The user the server runs as, who owns what's made; None: it tells no owners.
+        pub user: Option<u32>,
+        /// Files owned by somebody else, and permissions other than 0644.
+        pub owners: std::collections::BTreeMap<String, u32>,
+        pub modes: std::collections::BTreeMap<String, u32>,
+        /// The connection is lost after this many more changes; the files as they were then are in `left`.
+        pub cut: Option<usize>,
+        pub left: Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
     }
 
     impl MemFs {
@@ -1660,13 +1951,31 @@ pub(crate) mod tests {
         }
 
         fn attrs(&self, path: &str) -> Result<russh_sftp::protocol::FileAttributes, russh_sftp::protocol::StatusCode> {
+            self.up()?;
             let (size, mode) = match self.files.get(path) {
-                Some(f) => (f.len(), 0o100644),
+                Some(f) => (f.len(), 0o100000 | self.modes.get(path).unwrap_or(&0o644)),
                 None if path == "/" || self.dirs.contains(path) => (0, 0o040755),
                 None if self.links.contains_key(path) => (0, 0o120777),
                 None => return Err(russh_sftp::protocol::StatusCode::NoSuchFile),
             };
-            Ok(russh_sftp::protocol::FileAttributes { size: Some(size as u64), permissions: Some(mode), ..Default::default() })
+            let uid = self.user.map(|u| *self.owners.get(path).unwrap_or(&u));
+            Ok(russh_sftp::protocol::FileAttributes { size: Some(size as u64), permissions: Some(mode), uid, gid: self.user, ..Default::default() })
+        }
+
+        /// Refuses everything once the connection is gone (`cut`), and notes what was left.
+        fn up(&self) -> Result<(), russh_sftp::protocol::StatusCode> {
+            if self.cut != Some(0) {
+                return Ok(());
+            }
+            *self.left.lock().unwrap() = self.files.clone();
+            Err(russh_sftp::protocol::StatusCode::ConnectionLost)
+        }
+
+        /// Counts a change to the files.
+        fn change(&mut self) -> Result<(), russh_sftp::protocol::StatusCode> {
+            self.up()?;
+            self.cut = self.cut.map(|n| n - 1);
+            Ok(())
         }
     }
 
@@ -1695,9 +2004,13 @@ pub(crate) mod tests {
         async fn setstat(
             &mut self,
             id: u32,
-            _: String,
-            _: russh_sftp::protocol::FileAttributes,
+            path: String,
+            attrs: russh_sftp::protocol::FileAttributes,
         ) -> Result<russh_sftp::protocol::Status, Self::Error> {
+            self.change()?;
+            if let Some(m) = attrs.permissions {
+                self.modes.insert(self.real(&path, true), m & 0o7777);
+            }
             Ok(ok(id))
         }
         async fn mkdir(
@@ -1723,6 +2036,7 @@ pub(crate) mod tests {
             Ok(ok(id))
         }
         async fn rename(&mut self, id: u32, from: String, to: String) -> Result<russh_sftp::protocol::Status, Self::Error> {
+            self.change()?;
             let (from, to) = (self.real(&from, false), self.real(&to, false));
             if self.attrs(&to).is_ok() || from.starts_with("/mnt") != to.starts_with("/mnt") {
                 return Err(russh_sftp::protocol::StatusCode::Failure);
@@ -1730,6 +2044,8 @@ pub(crate) mod tests {
             self.attrs(&from)?;
             let moved = |p: &String| p.strip_prefix(&from).filter(|r| r.is_empty() || r.starts_with('/')).map(|r| format!("{to}{r}"));
             self.files = std::mem::take(&mut self.files).into_iter().map(|(p, f)| (moved(&p).unwrap_or(p), f)).collect();
+            self.modes = std::mem::take(&mut self.modes).into_iter().map(|(p, m)| (moved(&p).unwrap_or(p), m)).collect();
+            self.owners = std::mem::take(&mut self.owners).into_iter().map(|(p, o)| (moved(&p).unwrap_or(p), o)).collect();
             self.links = std::mem::take(&mut self.links).into_iter().map(|(p, t)| (moved(&p).unwrap_or(p), t)).collect();
             self.dirs = std::mem::take(&mut self.dirs).into_iter().map(|p| moved(&p).unwrap_or(p)).collect();
             Ok(ok(id))
@@ -1739,10 +2055,16 @@ pub(crate) mod tests {
             id: u32,
             path: String,
             flags: russh_sftp::protocol::OpenFlags,
-            _: russh_sftp::protocol::FileAttributes,
+            attrs: russh_sftp::protocol::FileAttributes,
         ) -> Result<russh_sftp::protocol::Handle, Self::Error> {
             let path = self.real(&path, true);
             if flags.contains(russh_sftp::protocol::OpenFlags::CREATE) {
+                self.change()?;
+                if !self.files.contains_key(&path) {
+                    self.modes.extend(attrs.permissions.map(|m| (path.clone(), m & 0o7777)));
+                } else if flags.contains(russh_sftp::protocol::OpenFlags::EXCLUDE) {
+                    return Err(russh_sftp::protocol::StatusCode::Failure);
+                }
                 self.files.insert(path.clone(), vec![]);
             } else if !self.files.contains_key(&path) {
                 return Err(russh_sftp::protocol::StatusCode::NoSuchFile);
@@ -1756,6 +2078,7 @@ pub(crate) mod tests {
             offset: u64,
             data: Vec<u8>,
         ) -> Result<russh_sftp::protocol::Status, Self::Error> {
+            self.change()?;
             let f = self.files.get_mut(&name(&h)).ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
             let end = offset as usize + data.len();
             if f.len() < end {
@@ -1810,7 +2133,9 @@ pub(crate) mod tests {
             Ok(russh_sftp::protocol::Name { id, files })
         }
         async fn remove(&mut self, id: u32, path: String) -> Result<russh_sftp::protocol::Status, Self::Error> {
+            self.change()?;
             let path = self.real(&path, false);
+            self.modes.remove(&path);
             let gone = self.links.remove(&path).is_some() || self.files.remove(&path).is_some();
             if gone { Ok(ok(id)) } else { Err(russh_sftp::protocol::StatusCode::NoSuchFile) }
         }

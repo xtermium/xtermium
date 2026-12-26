@@ -7,7 +7,7 @@
   import { _ } from "./i18n.svelte";
   import { portal } from "./menu";
   import { openSettings } from "./Settings.svelte";
-  import { COLORS } from "./api";
+  import { byName, COLORS } from "./api";
   import { app, saveStore, workspaceOp } from "./state.svelte";
 
   /** `x`, `y`: where it hangs (the field's start, in a right-to-left language its end); `width`: the field's. */
@@ -31,7 +31,7 @@
   /** Every workspace: the backend lists the others only (api.ts `Workspaces`), the default one is "". */
   const every = $derived(["", ...app.workspaces.filter(Boolean)]);
   /** Those that match the search, by name, the one in use among them (the default sorts by its name too). */
-  const matches = $derived(every.filter((w) => nameOf(w).toLocaleLowerCase().includes(q)).sort((a, b) => nameOf(a).localeCompare(nameOf(b))));
+  const matches = $derived(every.filter((w) => nameOf(w).toLocaleLowerCase().includes(q)).sort((a, b) => byName(nameOf(a), nameOf(b))));
   const pages = $derived(Math.max(1, Math.ceil(matches.length / PAGE)));
   /** A name typed that no workspace has yet (24 characters at most, as Settings › Workspaces takes). */
   const fresh = $derived(q && !every.some((w) => nameOf(w).toLocaleLowerCase() === q) ? query.trim().slice(0, 24) : "");

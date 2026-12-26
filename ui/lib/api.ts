@@ -450,6 +450,8 @@ export type Meta = {
   cwd?: string;
   /** The output is being saved to a file (terminals). */
   log?: boolean;
+  /** Something is selected here (terminals). */
+  selected?: boolean;
   /** Ctrl is over a link. */
   link: boolean;
   scrolled: boolean;
@@ -661,6 +663,10 @@ export const newSession = (kind: KindName = "ssh", folder = "", name = ""): Sess
   icon: "",
   notes: "",
 });
+
+/** Names in the order a person counts: "web-2" before "web-10", whatever their case. */
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const byName = (a: string, b: string) => names.compare(a, b);
 
 /** File formats for import and export (src/formats). */
 export type Format = "xtermium" | "mobaxterm" | "mremoteng" | "openssh";

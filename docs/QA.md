@@ -90,12 +90,18 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 - More tabs than fit: the trackpad's sideways scroll and the mouse wheel over the tab strip, the
   arrows over its faded ends and the All tabs list.
 
+- Since 2026-12-26, written without a Mac at hand: our own menu bar (⌘W closes the tab, ⌘Q asks about unsaved files,
+  ⌘C and ⌘V in a terminal), the Dock icon bringing a hidden window back, Option typing @ [ ] { } | \ on a
+  German or French keyboard (a remote desktop too), and é in a local shell started from the Dock.
+
 ## Linux
 
-- The app's own title bar (no system decorations): dragging, resizing from the edges,
-  maximising, and the polish pass's sizes; the window menu (Minimize, Maximize, Close) a
+- The app's own title bar (no system decorations): dragging, maximising, resizing from the edges (seen under
+  Xvfb with xfwm4 on 2026-12-26, not on GNOME, KDE or Wayland), and the polish pass's sizes; the window menu (Minimize, Maximize, Close) a
   right-click on the bar's free space opens.
-- The clipboard on X11 and Wayland, in terminals and in Co-op.
+- The clipboard on X11 and Wayland, in terminals and in Co-op (pasting from a Wayland program seen in headless
+  sway on 2026-12-26; not copying to one, nor KDE).
+- A real AppImage starting Python and GTK programs from a tab (its variables were set by hand, 2026-12-26).
 - Getting started away from the start screen, as under macOS: the pill, its popover and where
   the keyboard goes, on X11 and Wayland.
 - More tabs than fit, as under macOS: the strip's fades (CSS masks on WebKitGTK), its arrows and
@@ -284,6 +290,21 @@ Still to see:
 - Known gaps: a server's file is limited to 1 MB and isn't reopened with the tabs unless it is a
   saved File session; two people typing in a shared editor tab at once overwrite each other; no
   undo across a reload; no line numbers or syntax colours.
+
+## Bug hunt of 2026-12-26
+
+About 60 fixes, most with a test of their own. Seen in the app on Windows: a sync that meets an edit asks, the cloud copy
+keeps a restore point, damaged files are kept and said, a login with a one-time code, the file list during a flood
+of output, files written over SFTP to OpenSSH (permissions and links kept), hidden terminals' processor use. Not run:
+
+- In a real ring: a kick, Watch only and End the ring while the sync server is away; a computer locked while it's
+  reached; Ctrl held by a guest who loses control (RDP, a website, a Supermicro console).
+- A remote desktop playing video in a hidden tab, and an RDP tab closed while its gateway connects.
+- A shader through a graphics driver restart, and behind the lock screen.
+- A real serial console: a long paste, then Enter. A remote tunnel after a network change.
+- A window's page that crashes and loads again: its old tabs should end, those in windows of their own stay.
+- Quitting with unsaved files in two windows, and Escape in the second one's question.
+- A one-time-code question in another language than English: the password is sent to it first.
 
 ## Audit of 2026-12-20
 

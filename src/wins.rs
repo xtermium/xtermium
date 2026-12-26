@@ -148,6 +148,35 @@ pub fn windows_focused(handle: AppHandle) -> bool {
     handle.windows().values().any(|w| ours(w.label()) && w.is_focused().unwrap_or(false))
 }
 
+/// A window's page starts, for the first time or again (its web process crashed and was reloaded):
+/// the page before it is gone without a word, so what ran in its tabs ends here, or it would run on
+/// unseen while the new page opens the same sessions once more. A tab in a window of its own stays.
+pub fn page_loads(w: &tauri::Webview, p: &tauri::webview::PageLoadPayload) {
+    let label = w.label().to_string();
+    if p.event() != tauri::webview::PageLoadEvent::Started || !has_tabs(&label) {
+        return;
+    }
+    let left = {
+        let mut k = KNOWN.lock().unwrap();
+        k.ready.remove(&label);
+        k.tabs.remove(&label).unwrap_or_default()
+    };
+    let h = w.app_handle().clone();
+    h.state::<App>().texts.lock().unwrap().retain(|_, t| t.window != label);
+    if left.is_empty() {
+        return;
+    }
+    // Not from inside the webview's own event: closing a website's view there can hang.
+    tauri::async_runtime::spawn(async move {
+        for id in left.into_iter().filter(|&id| h.get_window(&crate::detached_label(id)).is_none()) {
+            match h.get_window(&label) {
+                Some(w) if crate::web::console(id).is_some() => crate::web::web_close(w, id),
+                _ => crate::close_tab(h.state(), h.clone(), id),
+            }
+        }
+    });
+}
+
 /// The tabs window `label` has now, by id.
 pub fn holds(label: &str, ids: Vec<u32>) {
     KNOWN.lock().unwrap().tabs.insert(label.into(), ids);

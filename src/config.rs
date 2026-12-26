@@ -1141,15 +1141,17 @@ pub fn rekey(new: Key) -> Result<()> {
     let old = key()?;
     let mut plain = vec![];
     for f in files().into_iter().filter(|f| path(f).exists()) {
-        let text = vault::open(&old, &f, &std::fs::read(path(&f))?)?;
+        let text = std::fs::read(path(&f)).map_err(Into::into).and_then(|b| vault::open(&old, &f, &b)).map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
         plain.push((f, text));
     }
     set_key(new);
     for (f, p) in plain {
         write_plain(&path(&f), &vault::seal(&new, &f, &p))?;
     }
-    crate::snapshot::rekey(&old, &new)?;
+    // Kept as soon as the files need it, whatever becomes of the restore points: without it they'd open
+    // no more after a restart.
     keep_key(&new);
+    crate::snapshot::rekey(&old, &new);
     Ok(())
 }
 
@@ -1166,11 +1168,20 @@ pub fn set_recovery(passphrase: &str, current: &str) -> Result<()> {
     write_plain(&dir().join(RECOVERY), toml::to_string_pretty(&r)?.as_bytes())
 }
 
+/// Puts `<name>.xtm`, which can't be read, out of the way of the next save, beside where it was and
+/// over none put there before. Returns its new name.
+pub fn set_aside(name: &str) -> Result<String> {
+    let free = |n: &String| !dir().join(n).exists();
+    let to = std::iter::once(format!("{name}.xtm.unreadable")).chain((2..).map(|i| format!("{name}.xtm.unreadable-{i}"))).find(free).unwrap_or_default();
+    std::fs::rename(path(name), dir().join(&to))?;
+    Ok(to)
+}
+
 /// Locked with no way back: set the unreadable files aside and start over with a new key.
 pub fn start_over() -> Result<()> {
     for f in files() {
         if path(&f).exists() {
-            std::fs::rename(path(&f), dir().join(format!("{f}.xtm.unreadable")))?;
+            set_aside(&f)?;
         }
     }
     let _ = std::fs::remove_file(dir().join(RECOVERY));
@@ -1191,6 +1202,10 @@ pub fn write_plain(path: &Path, data: &[u8]) -> Result<()> {
     drop(f);
     std::fs::rename(tmp, path)?;
     Ok(())
+}
+
+pub fn missing(name: &str) -> bool {
+    !path(name).exists()
 }
 
 /// Takes `<name>.xtm` away (a workspace's own background, once it shows nothing).
@@ -1261,7 +1276,8 @@ impl Store {
     pub fn merge(&mut self, other: Store) -> (usize, usize) {
         let before = (self.sessions.len(), self.tunnels.len());
         for s in other.sessions {
-            if !self.sessions.iter().any(|e| e.name == s.name && e.folder == s.folder) {
+            // Only what was here before counts: two of one name in the file itself both come.
+            if !self.sessions[..before.0].iter().any(|e| e.name == s.name && e.folder == s.folder) {
                 self.sessions.push(s);
             }
         }
@@ -1733,6 +1749,23 @@ pub fn forget(id: &str) {
 mod tests {
     use super::*;
 
+    /// A file that can't be read is kept beside the new one, and the next such one beside both.
+    #[test]
+    fn unreadable_files_are_kept() {
+        for n in ["test-aside.xtm.unreadable", "test-aside.xtm.unreadable-2"] {
+            let _ = std::fs::remove_file(dir().join(n));
+        }
+        for (text, name) in [("one", "test-aside.xtm.unreadable"), ("two", "test-aside.xtm.unreadable-2")] {
+            write_plain(&path("test-aside"), text.as_bytes()).unwrap();
+            assert!(read("test-aside").is_err());
+            assert_eq!(set_aside("test-aside").unwrap(), name);
+            assert!(missing("test-aside"));
+            assert_eq!(std::fs::read_to_string(dir().join(name)).unwrap(), text);
+            assert_eq!(read("test-aside").unwrap(), "");
+        }
+        assert!(set_aside("test-aside").is_err(), "nothing there to keep");
+    }
+
     /// A moved folder's key is found by the folder's id, and never one that opens nothing there.
     #[test]
     fn a_moved_folder_finds_its_key() {
@@ -1915,8 +1948,12 @@ mod tests {
         let mut incoming = sub.clone();
         incoming.sessions.push(s("d", "Prod"));
         incoming.folders[0].tags.push("critical".into());
-        assert_eq!(store.merge(incoming), (1, 0));
+        assert_eq!(store.merge(incoming.clone()), (1, 0));
         assert_eq!(store.folders[0].tags, ["eu", "critical"]);
+        // Two of one name in the file (a server's RDP and its SSH) both come; again, neither does.
+        incoming.sessions = vec![s("twin", "Prod"), s("twin", "Prod")];
+        assert_eq!(store.merge(incoming.clone()), (2, 0));
+        assert_eq!(store.merge(incoming), (0, 0));
     }
 
     /// The rule for assistants: left out while it's the default; a value this version doesn't know

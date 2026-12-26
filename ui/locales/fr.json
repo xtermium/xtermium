@@ -1763,5 +1763,8 @@
   "Mark as reviewed": "Marquer comme relue",
   "Delete this handoff?": "Supprimer cette passation ?",
   "{title} can't be brought back.": "{title} ne pourra pas être récupérée.",
-  "Notes from one agent to the next: handoff_save, handoffs.": "Notes d'un agent au suivant : handoff_save, handoffs."
+  "Notes from one agent to the next: handoff_save, handoffs.": "Notes d'un agent au suivant : handoff_save, handoffs.",
+  "Using the cloud copy keeps a restore point of this device's first.": "Utiliser la copie du cloud garde d'abord un point de restauration de cet appareil.",
+  "What you changed isn't saved.": "Vos modifications ne sont pas enregistrées.",
+  "Before the cloud copy": "Avant la copie du cloud"
 }

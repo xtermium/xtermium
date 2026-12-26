@@ -60,7 +60,12 @@ struct Find {
     hits: Vec<(Cell, Cell)>,
     /// The one shown and highlighted strongest.
     current: Option<usize>,
+    /// What was searched for, whether by case, and the terminal's change number then: the same again
+    /// (the next match) needs no new search.
+    of: Sought,
 }
+
+type Sought = (String, bool, wezterm_surface::SequenceNo);
 
 /// More are not counted or highlighted (a one-letter search in a long scrollback).
 const MAX_HITS: usize = 10_000;
@@ -145,54 +150,60 @@ fn link_at(term: &Terminal, at: Cell) -> Option<(String, (Cell, Cell))> {
     })
 }
 
-/// Every place `query` occurs in the scrollback and screen. Lines wrapped by the terminal are
-/// searched as one, so a match may span rows. `case`: match case exactly.
-fn search(term: &Terminal, query: &str, case: bool) -> Vec<(Cell, Cell)> {
-    if query.is_empty() {
-        return vec![];
+/// Looks for every place `query` occurs, given the rows a slice at a time. Lines wrapped by the
+/// terminal are searched as one, so a match may span rows. `case`: match case exactly.
+struct Search {
+    query: String,
+    case: bool,
+    /// One logical line: its text, and where each cell starts in it (offset, row, column, width).
+    text: String,
+    cells: Vec<(usize, StableRowIndex, usize, usize)>,
+    hits: Vec<(Cell, Cell)>,
+}
+
+impl Search {
+    /// Rows a slice has: the scrollback can hold hundreds of thousands.
+    const SLICE: usize = 1024;
+
+    fn new(query: &str, case: bool) -> Self {
+        let query = if case { query.to_string() } else { query.to_lowercase() };
+        Self { query, case, text: String::new(), cells: vec![], hits: vec![] }
     }
-    let query = if case { query.to_string() } else { query.to_lowercase() };
-    let screen = term.screen();
-    let total = screen.scrollback_rows();
-    let mut hits = vec![];
-    // One logical line: its text, and where each cell starts in it (offset, row, column, width).
-    let mut text = String::new();
-    let mut cells: Vec<(usize, StableRowIndex, usize, usize)> = vec![];
-    let flush = |text: &mut String, cells: &mut Vec<(usize, StableRowIndex, usize, usize)>, hits: &mut Vec<_>| {
-        let at = |offset: usize| cells[cells.partition_point(|c| c.0 <= offset).saturating_sub(1)];
-        for (start, m) in text.match_indices(&query) {
-            let (a, b) = (at(start), at(start + m.len() - 1));
-            if hits.len() < MAX_HITS {
-                hits.push(((a.1, a.2), (b.1, b.2 + b.3.max(1) - 1)));
-            }
-        }
-        text.clear();
-        cells.clear();
-    };
-    // In slices: the scrollback can hold hundreds of thousands of rows.
-    for chunk in (0..total).step_by(1024) {
-        for (p, line) in screen.lines_in_phys_range(chunk..(chunk + 1024).min(total)).iter().enumerate() {
-            let row = screen.phys_to_stable_row_index(chunk + p);
+
+    /// The next rows, the first of them `row`.
+    fn add(&mut self, row: StableRowIndex, lines: &[wezterm_term::Line]) {
+        for (row, line) in (row..).zip(lines) {
             for cell in line.visible_cells() {
-                cells.push((text.len(), row, cell.cell_index(), cell.width()));
+                self.cells.push((self.text.len(), row, cell.cell_index(), cell.width()));
                 // No allocation per cell: the scrollback has millions of them.
-                let (s, from) = (cell.str(), text.len());
-                if case || s.is_ascii() {
-                    text.push_str(s);
-                    if !case {
-                        text[from..].make_ascii_lowercase();
+                let (s, from) = (cell.str(), self.text.len());
+                if self.case || s.is_ascii() {
+                    self.text.push_str(s);
+                    if !self.case {
+                        self.text[from..].make_ascii_lowercase();
                     }
                 } else {
-                    text.push_str(&s.to_lowercase());
+                    self.text.push_str(&s.to_lowercase());
                 }
             }
             if !line.last_cell_was_wrapped() {
-                flush(&mut text, &mut cells, &mut hits);
+                self.flush();
             }
         }
     }
-    flush(&mut text, &mut cells, &mut hits);
-    hits
+
+    /// The logical line ends here.
+    fn flush(&mut self) {
+        let at = |offset: usize| self.cells[self.cells.partition_point(|c| c.0 <= offset).saturating_sub(1)];
+        for (start, m) in self.text.match_indices(&self.query) {
+            let (a, b) = (at(start), at(start + m.len() - 1));
+            if self.hits.len() < MAX_HITS {
+                self.hits.push(((a.1, a.2), (b.1, b.2 + b.3.max(1) - 1)));
+            }
+        }
+        self.text.clear();
+        self.cells.clear();
+    }
 }
 
 /// How a tab looks and behaves; derived from settings (and the session's own style).
@@ -382,6 +393,9 @@ struct Meta {
     /// The output is being saved to a file: the tab shows a mark.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     log: bool,
+    /// Something is selected here, so there is something to copy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    selected: bool,
     /// Ctrl is over a link: the pointer becomes a hand.
     link: bool,
     scrolled: bool,
@@ -461,6 +475,10 @@ struct Inner {
     block: bool,
     /// The find bar's matches, highlighted while it's open.
     find: Option<Find>,
+    /// Counts the searches: one that a newer one overtook stops.
+    finding: u64,
+    /// Someone sees the tab: else its frames come seldom (`frames`).
+    seen: bool,
     /// The link under the pointer while Ctrl is held: underlined, opened by a click.
     hover: Option<(Cell, Cell)>,
     /// Some(moved) while the left button is selecting.
@@ -877,14 +895,13 @@ impl Log {
 }
 
 impl Inner {
-    /// The find bar: searches for `query` again (output may have arrived), then moves `step`
-    /// matches (negative: older, up) and scrolls the current one into view. Returns the number
-    /// of matches and the current one's position (1-based, 0 if none). An empty query clears.
-    fn find(&mut self, query: &str, case: bool, step: i32) -> (usize, usize) {
+    /// Shows the `hits` of a search `of` that: moves `step` matches (negative: older, up) and scrolls
+    /// the current one into view. Returns the number of matches and the current one's position
+    /// (1-based, 0 if none).
+    fn show_hits(&mut self, hits: Vec<(Cell, Cell)>, of: Sought, step: i32) -> (usize, usize) {
         let i = self;
-        let hits = search(&i.term, query, case);
         if hits.is_empty() {
-            i.find = (!query.is_empty()).then_some(Find { hits, current: None });
+            i.find = Some(Find { hits, current: None, of });
             return (0, 0);
         }
         let (cols, rows) = i.size;
@@ -908,7 +925,7 @@ impl Inner {
             }
         }
         let n = hits.len();
-        i.find = Some(Find { hits, current: Some(current) });
+        i.find = Some(Find { hits, current: Some(current), of });
         (n, current + 1)
     }
 
@@ -985,11 +1002,77 @@ impl Inner {
     }
 }
 
+/// The find bar's way to a tab's terminal: it holds the terminal for a slice of rows at a time, so
+/// output, typing and the other tabs go on during a long search.
+pub struct Finder {
+    inner: Arc<Mutex<Inner>>,
+    notify: Arc<Notify>,
+}
+
+impl Finder {
+    /// Searches for `query` again unless nothing changed since, then moves `step` matches
+    /// (`Inner::show_hits`). An empty query clears. None: a newer search took over.
+    pub fn find(&self, query: &str, case: bool, step: i32) -> Option<(usize, usize)> {
+        let (turn, of, mut row, end) = {
+            let mut i = self.inner.lock().unwrap();
+            i.finding += 1;
+            if query.is_empty() {
+                i.find = None;
+                self.notify.notify_one();
+                return Some((0, 0));
+            }
+            let of = (query.to_string(), case, i.term.current_seqno());
+            if let Some(hits) = i.find.as_ref().filter(|f| f.of == of).map(|f| f.hits.clone()) {
+                let r = i.show_hits(hits, of, step);
+                self.notify.notify_one();
+                return Some(r);
+            }
+            let s = i.term.screen();
+            (i.finding, of, s.phys_to_stable_row_index(0), s.phys_to_stable_row_index(s.scrollback_rows()))
+        };
+        let mut search = Search::new(query, case);
+        loop {
+            let lines = {
+                let i = self.inner.lock().unwrap();
+                if i.finding != turn || i.closed {
+                    return None;
+                }
+                let s = i.term.screen();
+                let first = s.phys_to_stable_row_index(0);
+                let last = s.phys_to_stable_row_index(s.scrollback_rows()).min(end);
+                if row < first {
+                    // Rolled out of the scrollback meanwhile.
+                    search.text.clear();
+                    search.cells.clear();
+                    row = first;
+                }
+                if row >= last {
+                    break;
+                }
+                let from = (row - first) as usize;
+                s.lines_in_phys_range(from..(from + Search::SLICE).min((last - first) as usize))
+            };
+            search.add(row, &lines);
+            row += lines.len() as StableRowIndex;
+        }
+        search.flush();
+        let mut i = self.inner.lock().unwrap();
+        if i.finding != turn {
+            return None;
+        }
+        let r = i.show_hits(search.hits, of, step);
+        self.notify.notify_one();
+        Some(r)
+    }
+}
+
 pub struct Tab {
     pub session: Session,
     inner: Arc<Mutex<Inner>>,
     tx: UnboundedSender<Ctl>,
     notify: Arc<Notify>,
+    /// The tab came on screen: the wait between a hidden one's frames ends (`frames`).
+    shown: Arc<Notify>,
     /// Where frames go: the window showing the tab (it can move to another, `attach`).
     out: Arc<Mutex<Channel>>,
     prompt: Prompter,
@@ -1047,6 +1130,8 @@ impl Inner {
             lost: false,
             refused: false,
             find: None,
+            finding: 0,
+            seen: true,
             hover: None,
             closed: false,
             look,
@@ -1085,6 +1170,7 @@ impl Tab {
             inner: Arc::new(Mutex::new(inner)),
             tx,
             notify: Arc::new(Notify::new()),
+            shown: Arc::new(Notify::new()),
             out: Arc::new(Mutex::new(out)),
             prompt,
             files: None,
@@ -1092,7 +1178,7 @@ impl Tab {
             since: std::time::SystemTime::now(),
         };
         tab.start(rx, 0);
-        tauri::async_runtime::spawn(frames(tab.inner.clone(), tab.notify.clone(), tab.out.clone()));
+        tauri::async_runtime::spawn(frames(tab.inner.clone(), tab.notify.clone(), tab.shown.clone(), tab.out.clone()));
         tab.notify.notify_one(); // the UI needs the font before it can size the grid
         tab
     }
@@ -1155,7 +1241,7 @@ impl Tab {
                 );
             }
             Kind::Shell { program, dir } => {
-                std::thread::spawn(move || done(run_pty(program.here(), dir.here(), &style_term, rx, feed)));
+                std::thread::spawn(move || done(run_pty(program.here(), dir.here(), &style_term, size, rx, feed)));
             }
             Kind::Agent { tool, args, dir, mode, effort, model, mut mcp_off, mut skills_off, mcp_known, skills_known, env, resume, handoff, prompt } => {
                 std::thread::spawn(move || {
@@ -1168,7 +1254,7 @@ impl Tab {
                         Ok(note) => note,
                         Err(e) => return done(Err(anyhow::anyhow!(e))),
                     };
-                    let ended = run_argv(argv, env, dir.here(), &style_term, rx, feed);
+                    let ended = run_argv(argv, env, dir.here(), &style_term, size, rx, feed);
                     if let Some(f) = note {
                         let _ = std::fs::remove_file(f);
                     }
@@ -1186,14 +1272,14 @@ impl Tab {
                 std::thread::spawn(move || {
                     let argv = winrm_argv(&host, port, &user, https, insecure);
                     if user.is_empty() {
-                        return done(run_argv(argv, vec![], "", &style_term, rx, feed));
+                        return done(run_argv(argv, vec![], "", &style_term, size, rx, feed));
                     }
                     let id = format!("winrm:{user}@{host}:{port}");
                     let (pass, saved) = match winrm_password(&id, &user, &host, password, &prompt) {
                         Ok(p) => p,
                         Err(e) => return done(Err(e)),
                     };
-                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), pass)], "", &style_term, rx, feed);
+                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), pass)], "", &style_term, size, rx, feed);
                     // A saved password the host refuses is forgotten: the next try asks again.
                     if saved && r.as_ref().err().and_then(|e| e.downcast_ref::<Exited>()).is_some_and(|e| e.0 == WINRM_REFUSED) {
                         crate::config::forget(&id);
@@ -1223,6 +1309,7 @@ impl Tab {
             i.lost = false;
             i.refused = false;
             (i.scroll, i.sel, i.drag, i.find, i.hover) = (0, None, None, None, None);
+            i.finding += 1;
             i.resend();
             i.generation
         };
@@ -1241,8 +1328,18 @@ impl Tab {
         let mut i = self.inner.lock().unwrap();
         i.meta = None;
         i.images.clear();
+        i.seen = true; // until the new view says otherwise
         drop(i);
         self.notify.notify_one();
+        self.shown.notify_one();
+    }
+
+    /// The tab's view came on screen, or left it.
+    pub fn set_seen(&self, on: bool) {
+        self.inner.lock().unwrap().seen = on;
+        if on {
+            self.shown.notify_one();
+        }
     }
 
     /// Terminal Co-op: from now on the frames go to `sink` as well (None stops it): the window's
@@ -1298,7 +1395,11 @@ impl Tab {
             alive: i.alive,
             cols: i.size.0,
             rows: i.size.1,
-            link: self.is_ssh().then(|| self.link.lock().unwrap().clone()),
+            link: self.is_ssh().then(|| {
+                let mut l = self.link.lock().unwrap();
+                l.asked = Some(std::time::Instant::now());
+                l.clone()
+            }),
         }
     }
 
@@ -1355,11 +1456,9 @@ impl Tab {
         }
     }
 
-    /// The find bar; see `Inner::find`.
-    pub fn find(&self, query: &str, case: bool, step: i32) -> (usize, usize) {
-        let r = self.inner.lock().unwrap().find(query, case, step);
-        self.notify.notify_one();
-        r
+    /// The find bar's search, which runs without this tab held.
+    pub fn finder(&self) -> Finder {
+        Finder { inner: self.inner.clone(), notify: self.notify.clone() }
     }
 
     pub fn tx(&self) -> &UnboundedSender<Ctl> {
@@ -1663,16 +1762,33 @@ fn contained<R>(what: &str, f: impl FnOnce() -> R) -> Option<R> {
         .ok()
 }
 
-/// Sends a frame whenever the terminal changed, at most every few milliseconds.
-async fn frames(inner: Arc<Mutex<Inner>>, notify: Arc<Notify>, out: Arc<Mutex<Channel>>) {
+/// The pause after a frame: what comes meanwhile goes together in the next one.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(8);
+/// The same while output keeps coming: about as often as a screen shows a new picture. Windows' timer
+/// rounds up to its 15.6 ms ticks (measured), so 8 is one there, and 16 would be two: half the frames.
+const PAUSE_BUSY: std::time::Duration = std::time::Duration::from_millis(if cfg!(windows) { 8 } else { 16 });
+/// The same while nobody sees the tab: often enough for its title and its end.
+const PAUSE_HIDDEN: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Sends a frame whenever the terminal changed: at once after a quiet moment, else after a pause.
+async fn frames(inner: Arc<Mutex<Inner>>, notify: Arc<Notify>, shown: Arc<Notify>, out: Arc<Mutex<Channel>>) {
     loop {
-        notify.notified().await;
-        let msgs = {
+        // Changed again during the pause: output keeps coming.
+        let busy = tokio::select! {
+            biased;
+            _ = notify.notified() => true,
+            _ = std::future::ready(()) => false,
+        };
+        if !busy {
+            notify.notified().await;
+        }
+        let (msgs, hidden) = {
             let mut i = inner.lock().unwrap();
             if i.closed {
                 return;
             }
-            i.next_frames()
+            // (Shared in a ring, others may be looking.)
+            (i.next_frames(), !i.seen && i.share.is_none())
         };
         // A window gone (the tab moving to another) drops frames until `attach`, which sends all.
         let out = out.lock().unwrap().clone();
@@ -1681,8 +1797,11 @@ async fn frames(inner: Arc<Mutex<Inner>>, notify: Arc<Notify>, out: Arc<Mutex<Ch
                 break;
             }
         }
-        // Coalesce bursts of output into one frame.
-        tokio::time::sleep(std::time::Duration::from_millis(8)).await;
+        if hidden {
+            let _ = tokio::time::timeout(PAUSE_HIDDEN, shown.notified()).await;
+        } else {
+            tokio::time::sleep(if busy { PAUSE_BUSY } else { PAUSE }).await;
+        }
     }
 }
 
@@ -1920,6 +2039,7 @@ impl Inner {
             refused: self.refused,
             cwd: self.term.get_current_dir().map(|u| percent_decode(u.path())).unwrap_or_default(),
             log: self.log.is_some(),
+            selected: sel.is_some(),
             link: self.hover.is_some(),
             scrolled: self.scroll > 0,
             scrollback: (self.scroll, total.saturating_sub(rows)),
@@ -2248,8 +2368,8 @@ fn keycode(k: &Key) -> Option<KeyCode> {
             KeyCode::Function(f[1..].parse().ok()?)
         }
         " " if k.ctrl => KeyCode::Char(' '),
-        // Ctrl+Alt is AltGr on Windows layouts: that arrives as text, so don't double-send.
-        s if (k.ctrl || k.alt) && !(k.ctrl && k.alt) => {
+        // The view sends AltGr's characters as text (ui/lib/actions.ts `altGr`), so Ctrl+Alt here is meant.
+        s if k.ctrl || k.alt => {
             let mut chars = s.chars();
             match (chars.next(), chars.next()) {
                 (Some(c), None) => KeyCode::Char(c.to_ascii_lowercase()),
@@ -2429,10 +2549,11 @@ fn run_pty(
     program: &str,
     dir: &str,
     term: &str,
+    size: (u16, u16),
     rx: UnboundedReceiver<Ctl>,
     feed: impl FnMut(&[u8]),
 ) -> anyhow::Result<()> {
-    run_argv(program.split_whitespace().map(String::from).collect(), vec![], dir, term, rx, feed)
+    run_argv(program.split_whitespace().map(String::from).collect(), vec![], dir, term, size, rx, feed)
 }
 
 /// Runs a program (`argv` empty: the default shell) with extra environment variables.
@@ -2441,6 +2562,7 @@ fn run_argv(
     env: Vec<(String, String)>,
     dir: &str,
     term: &str,
+    size: (u16, u16),
     rx: UnboundedReceiver<Ctl>,
     feed: impl FnMut(&[u8]),
 ) -> anyhow::Result<()> {
@@ -2468,13 +2590,19 @@ fn run_argv(
     if let Some(home) = std::env::var_os("XTERMIUM_HOME") {
         cmd.env("XTERMIUM_HOME", home);
     }
-    if let Some(k) = crate::support::not_for_children() {
-        cmd.env_remove(k);
+    for (k, v) in crate::support::not_for_children() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
     }
     // The shell's environment first (the PATH the program is looked up on included), then the
     // session's own, so it wins.
     for (k, v) in crate::support::shell_env() {
         cmd.env(k, v);
+    }
+    if cfg!(target_os = "macos") {
+        say_utf8(&mut cmd);
     }
     for (k, v) in env {
         cmd.env(k, v);
@@ -2507,11 +2635,19 @@ fn run_argv(
             || said.contains(" because it doesn't exist")
             || e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     };
-    run_cmd(cmd, rx, feed).map_err(|e| match name {
+    run_cmd(cmd, size, rx, feed).map_err(|e| match name {
         Some(p) if missing(&e) => anyhow::anyhow!("{p} wasn't found: install it, or check that it's on your PATH"),
         Some(p) if script(&e) => anyhow::anyhow!("{p} on your PATH is a script Windows can't start: there is no {p}.exe or {p}.cmd beside it. Install it again, or give its full path as a custom command"),
         _ => e,
     })
+}
+
+/// Gives a program a UTF-8 language when nothing names one. An app started from the Dock has none, and
+/// macOS leaves it to the terminal to say: without it zsh and others show é as codes.
+fn say_utf8(cmd: &mut portable_pty::CommandBuilder) {
+    if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|k| cmd.get_env(k).is_some_and(|v| !v.is_empty())) {
+        cmd.env("LANG", "en_US.UTF-8");
+    }
 }
 
 /// On Windows, finds a program named without a path on `path` the way the system does, so the
@@ -2549,11 +2685,12 @@ pub fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command 
 
 fn run_cmd(
     cmd: portable_pty::CommandBuilder,
+    (cols, rows): (u16, u16),
     mut rx: UnboundedReceiver<Ctl>,
     mut feed: impl FnMut(&[u8]),
 ) -> anyhow::Result<()> {
     use portable_pty::{PtySize, native_pty_system};
-    let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })?;
+    let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
     let mut child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
     let mut killer = child.clone_killer();
@@ -2630,6 +2767,33 @@ impl std::fmt::Display for Exited {
 
 impl std::error::Error for Exited {}
 
+/// Sends what's typed to a serial line until the tab closes (Ok) or the line fails. A slow line whose
+/// buffer is full (a paste still going out) only takes longer; the close is seen meanwhile.
+fn type_out(rx: &mut UnboundedReceiver<Ctl>, line: &mut impl Write) -> std::io::Result<()> {
+    let mut left: Vec<u8> = vec![];
+    let mut closing = false;
+    while !closing {
+        let mut next = if left.is_empty() { Some(rx.blocking_recv().unwrap_or(Ctl::Close)) } else { rx.try_recv().ok() };
+        while let Some(c) = next {
+            match c {
+                Ctl::Input(b) => left.extend(b),
+                Ctl::Close => closing = true,
+                Ctl::Resize(..) | Ctl::Sftp(_) | Ctl::Cwd(_) => {}
+            }
+            next = rx.try_recv().ok().filter(|_| !closing);
+        }
+        while !left.is_empty() {
+            match line.write(&left) {
+                Ok(n) if n > 0 => drop(left.drain(..n)),
+                Err(e) if !matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => return Err(e),
+                // Full: nothing went out in the port's timeout.
+                _ => break,
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_serial(
     port: &str,
     baud: u32,
@@ -2648,19 +2812,10 @@ fn run_serial(
     let mut writer = port.try_clone()?;
     let closed = Arc::new(AtomicBool::new(false));
     let closed2 = closed.clone();
-    std::thread::spawn(move || {
-        while let Some(c) = rx.blocking_recv() {
-            match c {
-                Ctl::Input(b) => {
-                    if writer.write_all(&b).is_err() {
-                        break;
-                    }
-                }
-                Ctl::Resize(..) | Ctl::Sftp(_) | Ctl::Cwd(_) => {}
-                Ctl::Close => break,
-            }
-        }
+    let typing = std::thread::spawn(move || {
+        let r = type_out(&mut rx, &mut writer);
         closed2.store(true, Ordering::Relaxed);
+        r
     });
     let mut buf = [0u8; 4096];
     while !closed.load(Ordering::Relaxed) {
@@ -2670,6 +2825,8 @@ fn run_serial(
             Err(e) => return Err(e.into()),
         }
     }
+    // The tab closed, or the line failed, which is said in the tab.
+    typing.join().map_err(|_| anyhow::anyhow!("writing to the port failed"))??;
     Ok(())
 }
 
@@ -2706,6 +2863,31 @@ mod tests {
         assert_eq!(rows_text(s, at(from + 1), 50), "marker\n$");
         assert_eq!(rows_text(s, at(from), 2), "marker\n$");
         assert_eq!(rows_text(s, 0, 1), "$");
+    }
+
+    /// Ctrl+Alt and a letter is a chord (Emacs's C-M-f).
+    #[test]
+    fn ctrl_alt_is_a_chord() {
+        let key = |key: &str, ctrl, alt| keycode(&Key { key: key.into(), ctrl, alt, shift: false, meta: false });
+        assert_eq!(key("f", true, true), Some(KeyCode::Char('f')));
+        assert_eq!(key("f", false, true), Some(KeyCode::Char('f')));
+        assert_eq!(key("f", false, false), None, "comes as text");
+    }
+
+    /// A program gets a UTF-8 language only where none is named.
+    #[test]
+    fn a_language_only_where_there_is_none() {
+        let lang = |set: &[(&str, &str)]| {
+            let mut cmd = portable_pty::CommandBuilder::new("sh");
+            cmd.env_clear();
+            set.iter().for_each(|(k, v)| cmd.env(k, v));
+            say_utf8(&mut cmd);
+            cmd.get_env("LANG").map(|v| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(lang(&[]).as_deref(), Some("en_US.UTF-8"));
+        assert_eq!(lang(&[("LANG", "")]).as_deref(), Some("en_US.UTF-8"));
+        assert_eq!(lang(&[("LANG", "el_GR.UTF-8")]).as_deref(), Some("el_GR.UTF-8"));
+        assert_eq!(lang(&[("LC_ALL", "C")]), None, "the person's choice");
     }
 
     /// Host and user stay PowerShell string literals, whatever quotes they hold.
@@ -2750,7 +2932,7 @@ mod tests {
     fn closing_ends_a_busy_program() {
         let (tx, rx) = unbounded_channel();
         let prog = if cfg!(windows) { "ping -n 60 127.0.0.1" } else { "sleep 60" };
-        let run = std::thread::spawn(move || run_pty(prog, "", "xterm-256color", rx, |_| {}));
+        let run = std::thread::spawn(move || run_pty(prog, "", "xterm-256color", (80, 24), rx, |_| {}));
         std::thread::sleep(std::time::Duration::from_millis(500));
         let start = std::time::Instant::now();
         // Typing it can't read, then the close.
@@ -2794,6 +2976,203 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A program starts in a terminal of the tab's size: one started again (R) hears of no resize.
+    #[test]
+    fn starts_at_the_tabs_size() {
+        let (tx, rx) = unbounded_channel();
+        let mut out = vec![];
+        let argv: &[&str] = if cfg!(windows) { &["cmd", "/c", "mode", "con"] } else { &["sh", "-c", "stty size"] };
+        let _ = run_argv(argv.iter().map(|s| s.to_string()).collect(), vec![], "", "xterm-256color", (133, 47), rx, |b| {
+            if b.windows(4).any(|w| w == b"\x1b[6n") {
+                let _ = tx.send(Ctl::Input(b"\x1b[1;1R".to_vec()));
+            }
+            out.extend_from_slice(b);
+        });
+        let out = String::from_utf8_lossy(&out).into_owned();
+        assert!(out.contains("133") && out.contains("47"), "{out}");
+    }
+
+    /// A serial line that takes a few bytes at a time, and none for a while, still gets all that was
+    /// typed; one that fails says so; and a full one doesn't keep the tab from closing.
+    #[test]
+    fn a_slow_serial_line_gets_everything() {
+        struct Line(Vec<u8>, usize, Option<std::io::ErrorKind>);
+        impl Write for Line {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.1 += 1;
+                if let Some(k) = self.2 {
+                    return Err(k.into());
+                }
+                if !self.1.is_multiple_of(3) {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                let n = b.len().min(7);
+                self.0.extend(&b[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (tx, mut rx) = unbounded_channel();
+        tx.send(Ctl::Input(b"interface eth0\r description uplink".to_vec())).unwrap();
+        tx.send(Ctl::Input(b"\r".to_vec())).unwrap();
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = tx.send(Ctl::Close);
+        });
+        let mut line = Line(vec![], 0, None);
+        type_out(&mut rx, &mut line).unwrap();
+        assert_eq!(line.0, b"interface eth0\r description uplink\r");
+        later.join().unwrap();
+        let typed = |k| {
+            let (tx, mut rx) = unbounded_channel();
+            tx.send(Ctl::Input(b"x".to_vec())).unwrap();
+            tx.send(Ctl::Close).unwrap();
+            type_out(&mut rx, &mut Line(vec![], 0, Some(k)))
+        };
+        assert!(typed(std::io::ErrorKind::BrokenPipe).is_err());
+        assert!(typed(std::io::ErrorKind::TimedOut).is_ok(), "stuck, and the tab closed");
+    }
+
+    /// A terminal whose `frames` run (with what changed, and what shows it), and how many messages
+    /// its window has got.
+    struct Framed {
+        inner: Arc<Mutex<Inner>>,
+        notify: Arc<Notify>,
+        shown: Arc<Notify>,
+        sent: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Framed {
+        fn new() -> Self {
+            let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let s = sent.clone();
+            let out = Channel::new(move |_| {
+                s.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            });
+            let (inner, notify, shown) = (Arc::new(Mutex::new(inner(200, 60, None))), Arc::new(Notify::new()), Arc::new(Notify::new()));
+            tokio::spawn(frames(inner.clone(), notify.clone(), shown.clone(), Arc::new(Mutex::new(out))));
+            Self { inner, notify, shown, sent }
+        }
+
+        fn output(&self, b: &[u8]) {
+            self.inner.lock().unwrap().output(b);
+            self.notify.notify_one();
+        }
+
+        fn sent(&self) -> usize {
+            self.sent.load(Ordering::Relaxed)
+        }
+
+        /// Messages sent in `ms` of output that keeps coming.
+        async fn flood(&self, ms: u64) -> usize {
+            let (from, start, mut n) = (self.sent(), std::time::Instant::now(), 0);
+            while start.elapsed().as_millis() < ms as u128 {
+                self.output(format!("\x1b[32mINFO\x1b[0m worker[{n}] GET /api/v4/jobs/{n} 200 user=root ok\r\n").as_bytes());
+                n += 1;
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            self.sent() - from
+        }
+    }
+
+    /// Frames of a tab nobody sees come seldom, and at full speed again once it's shown, or while a
+    /// Co-op ring shares it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hidden_tab_gets_few_frames() {
+        let tab = Framed::new();
+        assert!(tab.flood(500).await > 10, "on screen");
+        tab.inner.lock().unwrap().seen = false;
+        tab.flood(50).await;
+        let hidden = tab.flood(750).await;
+        assert!((1..=5).contains(&hidden), "hidden: {hidden}");
+        // Shown while it waits: what it missed comes at once.
+        tab.output(b"last words");
+        let from = tab.sent();
+        tab.inner.lock().unwrap().seen = true;
+        tab.shown.notify_one();
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        assert!(tab.sent() > from, "the wait is cut short");
+        tab.inner.lock().unwrap().seen = false;
+        let (tx, _rx) = unbounded_channel();
+        tab.inner.lock().unwrap().set_share(Some(tx));
+        tab.flood(300).await;
+        assert!(tab.flood(500).await > 10, "shared");
+    }
+
+    /// Frames a second a flood makes, on screen and hidden, and how late a typed key's echo comes:
+    /// `cargo test --release bench_frames -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn bench_frames() {
+        use std::time::{Duration, Instant};
+        let tab = Framed::new();
+        for seen in [true, false] {
+            tab.inner.lock().unwrap().seen = seen;
+            tab.flood(500).await;
+            println!("seen {seen}: {:.0} frames/s", tab.flood(3000).await as f64 / 3.0);
+        }
+        tab.inner.lock().unwrap().seen = true;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let mut worst = Duration::ZERO;
+        for _ in 0..30 {
+            let (from, t) = (tab.sent(), Instant::now());
+            tab.output(b"x");
+            while tab.sent() == from {
+                std::hint::spin_loop();
+            }
+            worst = worst.max(t.elapsed());
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        println!("a typed key's echo: {worst:?} at worst");
+        for ms in [8, 12, 16] {
+            let t = Instant::now();
+            for _ in 0..50 {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+            }
+            println!("a pause of {ms} ms takes {:?}", t.elapsed() / 50);
+        }
+    }
+
+    /// How long a search of the longest scrollback takes, and holds the terminal at most:
+    /// `cargo test --release bench_find -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_find() {
+        use std::time::{Duration, Instant};
+        let mut i = inner(120, 50, None);
+        i.look.scrollback = 200_000;
+        i.term = new_term(&i.look, i.writer.clone());
+        let size = terminal_size(&i);
+        i.term.resize(size);
+        for n in 0..200_000 {
+            i.term.advance_bytes(format!("2026-10-13T12:00:00Z INFO worker[{n}] GET /api/v4/jobs/{n} 200 user=root took {}ms ok\r\n", n % 977));
+        }
+        let t = Instant::now();
+        println!("{} rows in one go: {} hits, {:?}", i.term.screen().scrollback_rows(), search(&i.term, "jobs/77 ", false).len(), t.elapsed());
+        let f = Finder { inner: Arc::new(Mutex::new(i)), notify: Arc::new(Notify::new()) };
+        let (inner, done) = (f.inner.clone(), Arc::new(AtomicBool::new(false)));
+        let d = done.clone();
+        let waits = std::thread::spawn(move || {
+            let mut worst = Duration::ZERO;
+            while !d.load(Ordering::Relaxed) {
+                let t = Instant::now();
+                drop(inner.lock().unwrap());
+                worst = worst.max(t.elapsed());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            worst
+        });
+        for step in [0, -1] {
+            let t = Instant::now();
+            println!("in slices, step {step}: {:?}, {:?}", f.find("jobs/77 ", false, step), t.elapsed());
+        }
+        done.store(true, Ordering::Relaxed);
+        println!("longest wait for the terminal meanwhile: {:?}", waits.join().unwrap());
+    }
+
     /// A program's error code reaches the caller: WinRM forgets a refused password by it.
     #[test]
     fn exit_code_is_kept() {
@@ -2805,7 +3184,7 @@ mod tests {
             }
         };
         let argv: &[&str] = if cfg!(windows) { &["cmd", "/c", "exit", "2"] } else { &["sh", "-c", "exit 2"] };
-        let e = run_argv(argv.iter().map(|s| s.to_string()).collect(), vec![], "", "xterm-256color", rx, feed).unwrap_err();
+        let e = run_argv(argv.iter().map(|s| s.to_string()).collect(), vec![], "", "xterm-256color", (80, 24), rx, feed).unwrap_err();
         assert_eq!(e.downcast_ref::<Exited>().map(|e| e.0), Some(WINRM_REFUSED), "{e:#}");
     }
 
@@ -2814,7 +3193,7 @@ mod tests {
     fn missing_program_or_folder_says_so() {
         let run = |prog: &str, dir: &str| {
             let (_tx, rx) = unbounded_channel();
-            run_pty(prog, dir, "xterm-256color", rx, |_| {}).unwrap_err().to_string()
+            run_pty(prog, dir, "xterm-256color", (80, 24), rx, |_| {}).unwrap_err().to_string()
         };
         assert_eq!(run("no-such-agent --x", ""), "no-such-agent wasn't found: install it, or check that it's on your PATH");
         assert!(run("no-such-agent", "/no/such/folder").contains("doesn't exist"));
@@ -2834,7 +3213,7 @@ mod tests {
         let (tx, rx) = unbounded_channel();
         let mut out = Vec::new();
         let prog = dir.join("agent.cmd").to_string_lossy().into_owned();
-        let _ = run_pty(&prog, &dir.to_string_lossy(), "xterm-256color", rx, |b| {
+        let _ = run_pty(&prog, &dir.to_string_lossy(), "xterm-256color", (80, 24), rx, |b| {
             // ConPTY asks where the cursor is and waits for the terminal's answer.
             if b.windows(4).any(|w| w == b"\x1b[6n") {
                 let _ = tx.send(Ctl::Input(b"\x1b[1;1R".to_vec()));
@@ -3224,6 +3603,10 @@ mod tests {
     /// next to wide characters; the current match is highlighted strongest.
     #[test]
     fn finds_text() {
+        let find = |i: &mut Inner, query: &str, case: bool, step: i32| {
+            let (hits, of) = (search(&i.term, query, case), (query.to_string(), case, i.term.current_seqno()));
+            i.show_hits(hits, of, step)
+        };
         let mut i = inner(20, 3, None);
         i.term.advance_bytes("Error one\r\n世界 error two\r\n0123456789abcdefgERROR wraps\r\nlast\r\n");
         let rows = |hits: &[(Cell, Cell)]| -> Vec<(usize, usize, usize, usize)> {
@@ -3239,17 +3622,46 @@ mod tests {
 
         // Starts at the newest match at or above the view's bottom; steps wrap around, and an
         // off-screen match is scrolled into view.
-        assert_eq!(i.find("error", false, 0), (3, 3));
-        assert_eq!(i.find("error", false, 1), (3, 1));
+        assert_eq!(find(&mut i, "error", false, 0), (3, 3));
+        assert_eq!(find(&mut i, "error", false, 1), (3, 1));
         assert!(i.scroll > 0, "scrolled back to the first match");
-        assert_eq!(i.find("error", false, -1), (3, 3));
-        assert_eq!(i.find("ERROR", true, 0), (1, 1));
-        assert_eq!(i.find("absent", false, 0), (0, 0));
-        assert_eq!(i.find("error", false, 1), (3, 1));
+        assert_eq!(find(&mut i, "error", false, -1), (3, 3));
+        assert_eq!(find(&mut i, "ERROR", true, 0), (1, 1));
+        assert_eq!(find(&mut i, "absent", false, 0), (0, 0));
+        assert_eq!(find(&mut i, "error", false, 1), (3, 1));
         i.scroll = 3; // the first rows on screen
         let f = String::from_utf8(i.frame(true).pop().unwrap()[1..].to_vec()).unwrap();
         assert!(f.contains(&format!(",{HIT_FG},{HIT_NOW_BG},")), "current match highlighted: {f}");
         assert!(f.contains(&format!(",{HIT_FG},{HIT_BG},")), "other matches highlighted: {f}");
+    }
+
+    /// Every match in the whole terminal, found in one go.
+    fn search(term: &Terminal, query: &str, case: bool) -> Vec<(Cell, Cell)> {
+        let (s, mut all) = (term.screen(), Search::new(query, case));
+        all.add(s.phys_to_stable_row_index(0), &s.lines_in_phys_range(0..s.scrollback_rows()));
+        all.flush();
+        all.hits
+    }
+
+    /// The find bar's search of a full scrollback, a slice at a time, gives what one in a single go
+    /// gives; new output is searched as well, and an empty text clears.
+    #[test]
+    fn finds_in_slices() {
+        let mut i = inner(80, 24, None);
+        for n in 0..12_000 {
+            i.term.advance_bytes(format!("line {n} {}\r\n", if n % 500 == 0 { "needle" } else { "hay" }));
+        }
+        let whole = search(&i.term, "needle", false);
+        assert!(whole.len() >= 20, "{}", whole.len());
+        let n = whole.len();
+        let f = Finder { inner: Arc::new(Mutex::new(i)), notify: Arc::new(Notify::new()) };
+        assert_eq!(f.find("Needle", false, 0), Some((n, n)));
+        assert_eq!(f.inner.lock().unwrap().find.as_ref().unwrap().hits, whole);
+        assert_eq!(f.find("Needle", false, -1), Some((n, n - 1)));
+        f.inner.lock().unwrap().term.advance_bytes("one more needle\r\n");
+        assert_eq!(f.find("needle", true, 0).map(|r| r.0), Some(n + 1));
+        assert_eq!(f.find("", false, 0), Some((0, 0)));
+        assert!(f.inner.lock().unwrap().find.is_none());
     }
 
     /// Highlight rules colour matches in plain text, and leave text a program coloured alone.

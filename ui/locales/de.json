@@ -1763,5 +1763,8 @@
   "Mark as reviewed": "Als geprüft markieren",
   "Delete this handoff?": "Diese Übergabe löschen?",
   "{title} can't be brought back.": "{title} lässt sich nicht wiederherstellen.",
-  "Notes from one agent to the next: handoff_save, handoffs.": "Notizen von einem Agent an den nächsten: handoff_save, handoffs."
+  "Notes from one agent to the next: handoff_save, handoffs.": "Notizen von einem Agent an den nächsten: handoff_save, handoffs.",
+  "Using the cloud copy keeps a restore point of this device's first.": "Beim Verwenden der Cloud-Kopie wird zuerst ein Wiederherstellungspunkt dieses Geräts angelegt.",
+  "What you changed isn't saved.": "Ihre Änderungen sind nicht gespeichert.",
+  "Before the cloud copy": "Vor der Cloud-Kopie"
 }

@@ -1763,5 +1763,8 @@
   "Mark as reviewed": "जाँचा हुआ चिह्नित करें",
   "Delete this handoff?": "यह हैंडऑफ़ हटाएँ?",
   "{title} can't be brought back.": "{title} को वापस नहीं लाया जा सकता।",
-  "Notes from one agent to the next: handoff_save, handoffs.": "एक एजेंट से अगले के लिए नोट: handoff_save, handoffs."
+  "Notes from one agent to the next: handoff_save, handoffs.": "एक एजेंट से अगले के लिए नोट: handoff_save, handoffs.",
+  "Using the cloud copy keeps a restore point of this device's first.": "क्लाउड की कॉपी इस्तेमाल करने पर पहले इस डिवाइस का रिस्टोर पॉइंट रखा जाता है।",
+  "What you changed isn't saved.": "आपके बदलाव सहेजे नहीं गए हैं।",
+  "Before the cloud copy": "क्लाउड की कॉपी से पहले"
 }

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 const KEEP: usize = 10;
 
 /// Why a restore point was taken (the end of its file name).
-pub const REASONS: [&str; 5] = ["manual", "daily", "before-restore", "before-sync", "before-share"];
+pub const REASONS: [&str; 6] = ["manual", "daily", "before-restore", "before-sync", "before-share", "before-cloud"];
 
 /// A restore point, as Settings lists it.
 #[derive(Serialize, Debug, PartialEq)]
@@ -113,14 +113,14 @@ pub fn delete(id: &str) -> Result<()> {
 }
 
 /// Encrypts the restore points again under a new data key (config.rs `rekey`), so they still
-/// open after joining a synced account.
-pub fn rekey(old: &Key, new: &Key) -> Result<()> {
+/// open after joining a synced account. One that doesn't open now (damaged, or left under a key that
+/// is gone) stays as it is: it was no use before either, and mustn't stop the rest.
+pub fn rekey(old: &Key, new: &Key) {
     for id in ids() {
         let path = folder().join(format!("{id}.xtm"));
-        let plain = vault::open(old, "restore-point", &std::fs::read(&path)?)?;
-        config::write_plain(&path, &vault::seal(new, "restore-point", &plain))?;
+        let Some(plain) = std::fs::read(&path).ok().and_then(|b| vault::open(old, "restore-point", &b).ok()) else { continue };
+        let _ = config::write_plain(&path, &vault::seal(new, "restore-point", &plain));
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -150,10 +150,14 @@ mod tests {
         assert_eq!((newest.sessions, newest.workspaces, newest.reason.as_str()), (1, 1, "before-restore"));
         assert_eq!(read(&newest.id).unwrap(), text);
         let (key, new) = (config::key().unwrap(), vault::random::<32>());
-        rekey(&key, &new).unwrap();
+        // One left under a key that is gone (after Start over) stops nothing.
+        let lost = folder().join("1-manual.xtm");
+        config::write_plain(&lost, b"not ours").unwrap();
+        rekey(&key, &new);
+        std::fs::remove_file(lost).unwrap();
         let sealed = std::fs::read(folder().join(format!("{}.xtm", newest.id))).unwrap();
         assert_eq!(vault::open(&new, "restore-point", &sealed).unwrap(), text.as_bytes(), "opens under the new key");
-        rekey(&new, &key).unwrap();
+        rekey(&new, &key);
         assert!(read("../sessions").is_err() && delete("1-other").is_err() && take("", "x").is_err());
         delete(&newest.id).unwrap();
         assert_eq!(list().len(), KEEP - 1);

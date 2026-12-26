@@ -3,7 +3,7 @@
   // ("me@host:2222", "rdp 192.0.2.19") offers to connect to it directly. One of the filters above
   // the list (Sessions, Snippets, Tunnels…) narrows the search to its own items. A tunnel's and a
   // snippet's row has buttons of its own at its end: start or stop, and edit.
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { ACTIONS, OS, type Filter, find, isWheel, keysOf, quickConnect, shown as keysShown } from "./actions";
@@ -176,6 +176,8 @@
       if ((e.ctrlKey || e.metaKey) && last) act(last);
       else pick(shown[sel]);
     } else if (e.key === "Escape") {
+      // This one key closes the palette alone, not the dialog it was opened over too.
+      e.stopPropagation();
       onclose();
     }
   }
@@ -187,8 +189,9 @@
   <div class="palette" role="dialog" aria-label={_("Command palette")} tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <label class="query">
       <Icon name="search" size={16} />
-      <!-- Focused outright: Svelte's autofocus leaves focus alone while the terminal has it. -->
-      <input bind:value={query} oninput={() => (sel = 0)} onkeydown={keydown} {@attach (el) => el.focus()} placeholder={_("Type a command, a session, or user@host to connect")} />
+      <!-- Focused outright: Svelte's autofocus leaves focus alone while the terminal has it. A moment
+           later, once the palette is at the page's end (`portal`): a dialog under it takes the keyboard back till then. -->
+      <input bind:value={query} oninput={() => (sel = 0)} onkeydown={keydown} {@attach (el) => void tick().then(() => el.focus())} placeholder={_("Type a command, a session, or user@host to connect")} />
     </label>
     <div class="filters" role="group" aria-label={_("Filters")}>
       {#each FILTERS as [f, name] (f)}

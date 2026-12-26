@@ -362,6 +362,20 @@ pub struct RdpTab {
     dropped: Arc<Mutex<Option<std::sync::mpsc::Sender<bool>>>>,
     /// The last pointer message, sent again to a window the tab moves to.
     pointer: Arc<Mutex<Vec<u8>>>,
+    /// Told once the tab closes: whatever it was still doing to connect stops.
+    closed: tokio::sync::watch::Sender<bool>,
+}
+
+/// What `f` gives, or None once the tab has closed (`closed`): a question it was asking goes away then.
+fn unless_closed<T>(closed: &tokio::sync::watch::Receiver<bool>, f: impl Future<Output = T>) -> Option<T> {
+    let mut closed = closed.clone();
+    tauri::async_runtime::block_on(async {
+        tokio::select! {
+            biased;
+            _ = closed.wait_for(|c| *c) => None,
+            r = f => Some(r),
+        }
+    })
 }
 
 impl RdpTab {
@@ -395,7 +409,9 @@ impl RdpTab {
             clipped: Default::default(),
             dropped: Default::default(),
             pointer: Default::default(),
+            closed: tokio::sync::watch::Sender::new(false),
         };
+        let closed = tab.closed.subscribe();
         let config::Kind::Rdp { host, port, user, folder, microphone, kdc, rd_gateway, .. } = tab.session.kind.clone() else { unreachable!("not RDP") };
         let (stdin, child, login, picture) = (tab.stdin.clone(), tab.child.clone(), tab.login.clone(), tab.picture.clone());
         let (out, last_status, sink, clipped) = (tab.out.clone(), tab.status.clone(), tab.sink.clone(), tab.clipped.clone());
@@ -416,7 +432,7 @@ impl RdpTab {
                 ui(m);
             };
             let ask = |title: &str, text: String, secret: bool| {
-                tauri::async_runtime::block_on(prompt.ask(title, text, secret))
+                unless_closed(&closed, prompt.ask(title, text, secret)).flatten()
             };
             let raw_user = if user.is_empty() {
                 match ask("User", format!("User name for {host} (user, DOMAIN\\user or user@domain):"), false) {
@@ -444,9 +460,10 @@ impl RdpTab {
             let fwd = match &gateway {
                 Some(gw) => {
                     status(&format!("connecting to SSH gateway {}…", gw.label()), false);
-                    match tauri::async_runtime::block_on(crate::ssh::forward(gw, Some((host.clone(), port)), &prompt)) {
-                        Ok(f) => Some(f),
-                        Err(e) => return status(&format!("{e:#}"), true),
+                    match unless_closed(&closed, crate::ssh::forward(gw, Some((host.clone(), port)), &prompt)) {
+                        Some(Ok(f)) => Some(f),
+                        Some(Err(e)) => return status(&format!("{e:#}"), true),
+                        None => return,
                     }
                 }
                 None => None,
@@ -463,8 +480,18 @@ impl RdpTab {
                 Err(e) => return status(&format!("cannot start xtermium-rdp helper: {e}"), true),
             };
             let helper_out = c.stdout.take().unwrap();
-            *stdin.lock().unwrap() = c.stdin.take().map(BufWriter::new);
-            *child.lock().unwrap() = Some(c);
+            {
+                // Closed while the helper started: `drop` found none to end, so it ends here. (It says
+                // the tab is closed before it looks, so one of the two always sees the other.)
+                let mut slot = child.lock().unwrap();
+                if *closed.borrow() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                    return;
+                }
+                *stdin.lock().unwrap() = c.stdin.take().map(BufWriter::new);
+                *slot = Some(c);
+            }
             let send = |m: ToHelper| {
                 if let Some(w) = stdin.lock().unwrap().as_mut() {
                     let _ = m.write(w);
@@ -743,6 +770,7 @@ fn typing(text: &str) -> Vec<ToHelper> {
 
 impl Drop for RdpTab {
     fn drop(&mut self) {
+        self.closed.send_replace(true);
         self.send(ToHelper::Close);
         if let Some(mut c) = self.child.lock().unwrap().take() {
             // Give the helper a moment to say goodbye to the server, then make sure it is gone.
@@ -1291,6 +1319,25 @@ fn code_of(sc: u16) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A tab closed while its SSH gateway still connects lets go of it, and no desktop comes up after.
+    #[test]
+    fn closing_stops_a_connection_on_its_way() {
+        use std::io::Read as _;
+        let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); // takes the connection, says nothing
+        let session: super::Session = serde_json::from_str(r#"{"name":"d","kind":{"type":"rdp","host":"192.0.2.1","user":"u"}}"#).unwrap();
+        let via = crate::config::Endpoint { host: "127.0.0.1".into(), port: gateway.local_addr().unwrap().port(), user: "u".into(), ..Default::default() };
+        let (prompt, _asked) = crate::prompt::Prompter::new();
+        let out = tauri::ipc::Channel::new(|_| Ok(()));
+        let tab = super::RdpTab::open(session, prompt, out, [800, 600, 100], 0, 2, 0, Some("p".into()), Some(via));
+        let (mut conn, _) = gateway.accept().unwrap();
+        conn.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+        drop(tab);
+        let mut hello = vec![];
+        let end = conn.read_to_end(&mut hello);
+        let gone = |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted);
+        assert!(end.is_ok() || end.as_ref().is_err_and(gone), "still connecting: {end:?}");
+    }
+
     /// Frames paint their changed areas into the picture screenshots are taken from; areas
     /// reaching past the edge are cut.
     #[test]

@@ -599,7 +599,7 @@
 
 {#if mkdir !== null}
   <Modal title={_("New folder")} onclose={() => (mkdir = null)}>
-    <input bind:value={mkdir} {@attach (el) => el.focus()} onkeydown={(e) => e.key === "Enter" && mkdir && (cmd({ op: "mkdir", name: mkdir }), (mkdir = null))} />
+    <input bind:value={mkdir} {@attach (el) => el.focus()} onkeydown={(e) => e.key === "Enter" && mkdir && (e.preventDefault(), cmd({ op: "mkdir", name: mkdir }), (mkdir = null))} />
     <div class="row">
       <button class="primary" disabled={!mkdir} onclick={() => (cmd({ op: "mkdir", name: mkdir }), (mkdir = null))}>{_("Create")}</button>
       <button onclick={() => (mkdir = null)}>{_("Cancel")}</button>
