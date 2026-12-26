@@ -32,7 +32,7 @@ Four commands cover the app: `npm run check` (types), `npm test` (UI and script 
 | `ui/lib/scale.test.ts` | spacing (padding, margin, gap, inset, `top`/`left`/`right`/`bottom`, border-radius) in `ui/app.css`, `ui/App.svelte` or a `ui/lib/*.svelte` style block is off the Fibonacci scale, or a `font-size` (or the `font` shorthand's size) is raw px or a variable other than the type tokens; only a value's `calc(…)` parts are skipped |
 | `ui/lib/actions.test.ts` | shortcut chords, default-shortcut collisions, fuzzy matching, quick connect, snippet placeholders, tiling and pane focus or resize break |
 | `ui/lib/schemes.test.ts` | terminal.sexy or Windows Terminal scheme import breaks |
-| `ui/lib/dashicons.test.ts` | Dashboard Icons lookup breaks |
+| `ui/lib/icons.test.ts` | a session icon has no drawing, no moving part, or a colour of its own |
 | `ui/lib/serial.test.ts` | the one-run-at-a-time helper breaks |
 | `ui/lib/pick.test.ts` | picking rows in a file panel (click, Ctrl, Shift, keys, a refresh) breaks |
 | `scripts/changelog.test.mjs` | commit bodies stop turning into release-note items |

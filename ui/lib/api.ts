@@ -657,14 +657,14 @@ export const FORMATS: { id: Format; name: string; note: string }[] = [
   { id: "openssh", name: N_("OpenSSH config"), note: N_("SSH sessions as Host entries, with jump hosts and port forwards. Paste into ~/.ssh/config.") },
 ];
 
-/** Built-in icons a session or folder can use instead of its kind's (assets/icons). */
+/** Built-in icons a session or folder can use instead of its kind's (assets/icons/session). One picked
+ *  before a name left this list keeps its old drawing (Icon.svelte `sessionIcon`). */
 export const ICONS = [
-  "server", "desktop", "laptop", "terminal", "lock-alt", "chip", "globe", "world", "folder", "target-lock",
-  "transfer-alt", "broadcast", "cog", "file", "grid-alt", "palette", "radio-circle-marked", "github", "bot",
-  // infrastructure and devops; their moving parts play on hover (app.css `.a-*`)
-  "storage", "database", "router", "switch", "access-point", "firewall", "waf", "proxy", "load-balancer", "network", "vpn",
-  "directory", "identity", "key", "container", "cluster", "layers", "cloud", "monitor", "pipeline", "git", "backup", "queue",
-  "power", "tv",
+  "server", "desktop", "laptop", "terminal", "lock-alt", "chip", "globe", "file", "bot", "tv", "network", "folder",
+  // infrastructure and devops
+  "database", "storage", "router", "switch", "access-point", "firewall", "vpn", "load-balancer", "container", "cluster", "cloud", "monitor", "pipeline", "git", "github", "key",
+  // to tell things apart at a glance
+  "rocket", "flame", "bolt", "planet", "radar", "satellite", "atom", "ghost", "gem", "skull", "coffee", "gamepad", "camera", "printer",
 ];
 
 /** Swatches for marking a session, folder or tab (its name and tab line; the icon keeps its kind's

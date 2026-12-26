@@ -86,7 +86,7 @@ Rules from those sections that bite most often:
 - Terminals and RDP refuse keys while any dialog or the palette is open (`dialogTakesKeys`) and get the keyboard back only after it is gone (`refocus` waits a tick).
 - Enter does the obvious thing: a filter field acts on its first hit; a yes/no question focuses yes (`{@attach (el) => el.focus()}`), except when yes can't be undone (delete folders or sessions, restore, a new automation token, discard an edit): those focus Cancel. Trusting a host, RDP server or BMC seen for the first time focuses Trust, as ssh's yes; a changed key is asked about with both fingerprints and focuses Trust too (the owner's call, 2026-12-02). A handler that moves the keyboard to a terminal calls `e.preventDefault()`.
 - Text that names another place links to it: `openSettings(page)`, `button.link` or `button.link.quiet`; status messages naming a page use `tell(text, page)`; a moment's confirmation is `toast(text)` (`copyText` copies and says so).
-- Icons: Boxicons SVGs in `assets/icons` through `Icon.svelte`; only session and folder icons (`SessionIcon.svelte`) animate, on hover.
+- Icons: Boxicons SVGs in `assets/icons` through `Icon.svelte`; session and folder icons (`SessionIcon.svelte`) are our own in `assets/icons/session`, and only they animate, on hover. A new one goes in `ICONS` in `ui/lib/api.ts` and in `src/automation.rs`.
 
 ### Adding a Store or Settings field
 

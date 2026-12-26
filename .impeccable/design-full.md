@@ -289,7 +289,7 @@ end names the exceptions).
   white stay inside it.
 - Fibonacci spacing (1 2 3 5 8 13 21 34px) and five type sizes, both enforced by a test.
 - Rounded panels on a window of the work's own colour, the activity bar on the window itself. Flat at rest; shadows only on floating layers.
-- Icon-only tool buttons with tooltips. Boxicons SVGs. Session and folder icons move on hover; interface icons only spin or pulse while something waits.
+- Icon-only tool buttons with tooltips. Boxicons SVGs. Session and folder icons are duotone, in their kind's hue, and move on hover; interface icons only spin or pulse while something waits.
 - Right-to-left ready: logical properties throughout, with flips for chevrons, menus and carets.
 
 ## Colors
@@ -1153,9 +1153,10 @@ see-through over a background like the panels.
 Interface icons are Boxicons SVGs through `Icon.svelte`: 16–18px in controls, 13–15 in tabs and
 the status bar, 21 in the title bar, 34 on the lock. They stand still, except a loader that spins
 (in amber) or a live dot that pulses while something is in progress. Session and folder icons
-(`SessionIcon.svelte`) are a Boxicon, or the user's own picture, or a Dashboard Icon picked from
-the catalogue (`dashicons.ts`). A Boxicon has small moving parts (blink, flow, spin, bob…) that
-play only while the pointer is over that session's row or tab, never on the interface's own
+(`SessionIcon.svelte`) are one of 42 duotone drawings of xtermium's own (`assets/icons/session`)
+or the user's own picture. A drawing takes one hue, its kind's: 1.7px lines, a 26% wash inside, and a
+bright part that is the hue mixed with white (`.d-fill`, `.d-line`; on light the hue itself). It has small
+moving parts (blink, flow, spin, bob…) that play only while the pointer is over that session's row or tab, never on the interface's own
 buttons, and never under reduced motion.
 
 ## Do's and Don'ts
