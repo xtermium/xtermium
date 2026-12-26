@@ -255,7 +255,7 @@
       <span></span>
       <p class="weak">
         {_("Runs the tool in a local terminal. Install it first: its command has to be on your PATH.")}
-        {_("Nothing here changes the tool's own settings: every choice holds for this session only.")}
+        {_("These choices apply to this session only. The tool's own settings don't change.")}
         {#if a.tool === "codex"}{_("Codex runs without its shared background server, so the session's servers and settings stay its own.")}{/if}
         {#if a.tool === "omp"}{_("omp takes MCP servers only from its own mcp.json: add xtermium's there yourself, with the token from Settings › MCP.")}{/if}
       </p>
@@ -277,7 +277,7 @@
         <button class:selected={!!f.session} aria-pressed={!!f.session} disabled={!hosts.length} title={hosts.length ? "" : _("Save an SSH, RDP or VNC session first")} onclick={() => (f.session ||= hosts[0]?.id ?? "")}>{_("On a server")}</button>
       </div>
       {#if f.session}
-        <span title={_("The file is reached through this session's file browser (SFTP or SMB, as that session goes): opening the file opens it too.")}>{_("Server")}</span>
+        <span title={_("The file is reached through this session's file browser (SFTP or SMB). Opening the file opens the session too.")}>{_("Server")}</span>
         <select bind:value={f.session}>
           {#each hosts as h (h.id)}<option value={h.id}>{h.folder ? `${h.folder}/` : ""}{h.name}</option>{/each}
         </select>
@@ -352,7 +352,7 @@
           <input type="checkbox" checked={!!k.tls} onchange={(e) => (k.tls = e.currentTarget.checked)} />{_("Encrypt with TLS")}
         </label>
         <span></span>
-        <label class="check" title={_("Photos and video come as JPEG, a little soft until the picture rests. Text stays sharper and lighter without it.")}>
+        <label class="check" title={_("Photos and video come as JPEG, a little soft until the picture stops moving. Leave it off for text, which is sharper and uses less data without it.")}>
           <input type="checkbox" checked={!!k.jpeg} onchange={(e) => (k.jpeg = e.currentTarget.checked)} />{_("JPEG for slow links")}
         </label>
       {/if}
@@ -369,8 +369,8 @@
     <!-- Assistants and scripts never see AI agents' sessions; and with the server off there are none to rule. -->
     {#if s.kind.type === "ssh" || s.kind.type === "rdp" || s.kind.type === "vnc"}
       {@const own = s.kind.type === "rdp" ? "SMB" : "SFTP"}
-      <span title={_("How the file browser reaches this session's files. Its switch can still go the other way for an open tab, unless this says Off.")}>{_("File transfer")}</span>
-      <div class="seg" title={_("How the file browser reaches this session's files. Its switch can still go the other way for an open tab, unless this says Off.")}>
+      <span title={_("How the file browser reaches this session's files. You can still switch an open tab to the other one, unless this is Off.")}>{_("File transfer")}</span>
+      <div class="seg" title={_("How the file browser reaches this session's files. You can still switch an open tab to the other one, unless this is Off.")}>
         <button class:selected={!s.files} aria-pressed={!s.files} onclick={() => (s.files = "")}>{_("Default ({how})", { how: own })}</button>
         {#if s.kind.type !== "vnc"}
           <button class:selected={s.files === "sftp"} aria-pressed={s.files === "sftp"} onclick={() => (s.files = "sftp")}>SFTP</button>
@@ -381,8 +381,8 @@
     {/if}
     {#if broadcasts(s.kind)}
       {@const usual = app.settings?.log_to_file ? _("On") : _("Off")}
-      <span title={_("Whether what its terminal shows is saved to a text file in the logs folder. A tab's menu starts and stops it too.")}>{_("Logging")}</span>
-      <div class="seg" title={_("Whether what its terminal shows is saved to a text file in the logs folder. A tab's menu starts and stops it too.")}>
+      <span title={_("Whether to save what this session's terminal shows to a text file in the logs folder. You can also start and stop this from a tab's menu.")}>{_("Logging")}</span>
+      <div class="seg" title={_("Whether to save what this session's terminal shows to a text file in the logs folder. You can also start and stop this from a tab's menu.")}>
         <button class:selected={!s.log} aria-pressed={!s.log} onclick={() => (s.log = "")}>{_("Default ({how})", { how: usual })}</button>
         <button class:selected={s.log === "on"} aria-pressed={s.log === "on"} onclick={() => (s.log = "on")}>{_("On")}</button>
         <button class:selected={s.log === "off"} aria-pressed={s.log === "off"} onclick={() => (s.log = "off")}>{_("Off")}</button>

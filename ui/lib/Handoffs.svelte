@@ -83,8 +83,8 @@
   <div class="row head">{@render head()}</div>
   <p class="weak">
     {everywhere
-      ? _("Notes from one agent to the next, in every folder. Open one to read it and go on from it.")
-      : _("Notes from one agent to the next in {dir}. Open one to read it and go on from it.", { dir: dir || _("your home folder") })}
+      ? _("Notes from one agent to the next, in every folder. Open one to read it or continue from it.")
+      : _("Notes from one agent to the next in {dir}. Open one to read it or continue from it.", { dir: dir || _("your home folder") })}
   </p>
   <label class="check"><input type="checkbox" bind:checked={everywhere} />{_("All folders")}</label>
   {#if error}<div class="error" role="alert">{error}</div>{/if}
@@ -94,7 +94,7 @@
     <p class="weak">
       {_("Nothing yet. Tell an agent: “hand this off to Claude”.")}
       {#if !app.settings?.automation}
-        {_("Agents can save notes once they may use xtermium's tools:")}
+        {_("To save notes, agents need access to xtermium's tools:")}
         <button class="link" onclick={() => openSettings("automation")}>{_("Settings › MCP")}</button>
       {/if}
     </p>

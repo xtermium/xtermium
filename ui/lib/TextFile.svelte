@@ -380,7 +380,7 @@
   <div class="bar">
     <!-- Words, not glyphs: the icon set has no disk, and "Save" is read faster than one is found. -->
     <button class="flat" title="Ctrl+S" disabled={!unsaved || busy} onclick={() => save()}>{_("Save")}</button>
-    <button class="flat" title={far ? _("Save a copy on this computer, and go on editing that") : _("Save under another name")} disabled={!stamp || busy} onclick={saveAs}>{_("Save as…")}</button>
+    <button class="flat" title={far ? _("Save a copy on this computer and continue editing the copy") : _("Save under another name")} disabled={!stamp || busy} onclick={saveAs}>{_("Save as…")}</button>
     {#if !far}<button class="flat" title={unsaved ? _("Save or reload first") : _("Open another file in this tab")} disabled={busy || unsaved} onclick={() => choose()}>{_("Open…")}</button>{/if}
     <span class="path grow" title={path}>{#if far}<span class="where">{where || needs}</span>{/if}{path || _("No file chosen")}</span>
     {#if unsaved}<span class="weak">{gone ? _("deleted on disk, not saved") : _("not saved")}</span>{/if}

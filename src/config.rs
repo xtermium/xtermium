@@ -1038,7 +1038,7 @@ pub fn new_recovery(dir: &Path, passphrase: &str) -> Result<()> {
     let k = vault::random::<32>();
     let r = vault::wrap(passphrase, &k)?;
     if !keep_key_in(dir, &k) {
-        anyhow::bail!("The OS keychain isn't available: make the profile without a passphrase, then set one in its Settings > Security.");
+        anyhow::bail!("The OS keychain isn't available: make the profile without a passphrase, then set one in its Settings › Security.");
     }
     write_plain(&dir.join(RECOVERY), toml::to_string_pretty(&r)?.as_bytes())
 }
@@ -1096,7 +1096,7 @@ pub fn init_key() -> (KeyState, String) {
     }
     (
         KeyState::Ready,
-        "The OS keychain isn't available. Set a recovery passphrase in Settings > Security: you'll need it to open your sessions next time.".into(),
+        "The OS keychain isn't available. Set a recovery passphrase in Settings › Security: you'll need it to open your sessions next time.".into(),
     )
 }
 

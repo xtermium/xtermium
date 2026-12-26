@@ -47,7 +47,7 @@
     ["once", _("This time")],
     ...(q.tab ? [["tab", q.targets.length > 1 ? _("Until these tabs close") : _("Until this tab closes")] as [typeof scope, string]] : []),
     ...(q.what ? [["same", _("Always, for exactly this")] as [typeof scope, string]] : []),
-    ["always", _("Always, for “{what}” there, whatever it is", { what: does })],
+    ["always", _("Always, for any “{what}” there", { what: does })],
   ]);
 </script>
 
@@ -57,7 +57,7 @@
   {#snippet foot()}
     <button class="primary" disabled={!ready} onclick={() => onanswer(scope)}>{scope === "once" ? _("Allow once") : scope === "tab" ? _("Allow") : _("Always allow")}</button>
     <button bind:this={deny} data-enter {@attach (el) => el.focus()} onclick={() => onanswer("deny")}>{_("Deny")}</button>
-    <span class="weak left">{_("Denied by itself in {n} s", { n: left })}</span>
+    <span class="weak left">{_("Denied automatically in {n} s", { n: left })}</span>
   {/snippet}
   <div class="form">
     <span>{_("Who")}</span><b>{_(q.who)}</b>
@@ -83,9 +83,9 @@
     {/each}
   </fieldset>
   {#if scope === "same" || scope === "always"}
-    <p class="weak">{_("It won't ask again, whichever assistant it is. Settings › Permissions lists it, to take back any time.")}</p>
+    <p class="weak">{_("xtermium won't ask about this again, for any assistant. You can undo it in Settings › Permissions.")}</p>
   {:else}
-    <p class="weak">{_("The name is what it calls itself: xtermium can't check it. Settings › Permissions says what asks.")}</p>
+    <p class="weak">{_("The assistant gives this name itself, and xtermium can't check it. Settings › Permissions sets what needs your answer.")}</p>
   {/if}
 </Modal>
 

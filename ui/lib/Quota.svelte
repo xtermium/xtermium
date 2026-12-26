@@ -28,7 +28,7 @@
     <div class="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100"><i class={state} style:width="{pct}%"></i></div>
     <span class="weak">{_("{used} of {total} of sync storage used", { used: human(q.used), total: human(q.total) })}</span>
     {#if state === "full"}
-      <span class="row error"><Icon name="x-circle" size={14} /><span>{_("Full: nothing more syncs until it shrinks.")} {advice}</span></span>
+      <span class="row error"><Icon name="x-circle" size={14} /><span>{_("Full: nothing more syncs until you free some space.")} {advice}</span></span>
     {:else if state === "nearly"}
       <span class="row warn"><Icon name="error" size={14} /><span>{_("Nearly full: past 100% nothing more syncs.")} {advice}</span></span>
     {/if}
