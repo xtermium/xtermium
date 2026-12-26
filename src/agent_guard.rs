@@ -43,6 +43,7 @@ pub const ACTING: &[&str] = &[
     "file_read", "file_write", "file_manage",
     "tab_edit", "panes",
     "snippet_save", "snippet_delete", "tunnel_save", "tunnel_start", "tunnel_stop", "tunnel_delete",
+    "handoff_save",
 ];
 
 /// Tools whose `tab` is what they work on.

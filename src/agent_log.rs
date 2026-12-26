@@ -117,6 +117,12 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "move_to_workspace" => format!("{} → {}", [list("sessions"), list("folders")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "), text("to")),
         "workspace_sync" => format!("{} → {}", text("from"), text("to")),
         "tunnel_save" => named(&args["tunnel"]),
+        // (A title that looks like a secret is refused, after this.)
+        "handoff_save" if crate::term::secret_line(text("title")).is_some() => return (String::new(), long("text")),
+        "handoff_save" => return (text("title").into(), long("text")),
+        "handoffs" if !text("id").is_empty() => text("id").into(),
+        "handoffs" if !text("query").is_empty() => return (String::new(), long("query")),
+        "handoffs" => text("dir").into(),
         "workspace_switch" | "workspace_clone" | "layout_open" | "snippet_save" | "snippet_delete" | "tunnel_start" | "tunnel_stop" | "tunnel_delete" => text("name").into(),
         _ => String::new(),
     };
@@ -266,6 +272,12 @@ mod tests {
             assert!(!what.contains("hunter2"), "{}: {what}", t["name"]);
         }
         assert!(!summary("snippet_save", &json!({ "name": "n", "text": "hunter2" })).0.contains("hunter2"));
+        // A handoff: its title, unless that looks like a secret; never its text, or what was searched.
+        assert_eq!(summary("handoff_save", &json!({ "title": "Review", "text": "hunter2" })), ("Review".into(), Some(7)));
+        assert_eq!(summary("handoff_save", &json!({ "title": "API_TOKEN=hunter2hunter2", "text": "x" })), (String::new(), Some(1)));
+        assert_eq!(summary("handoffs", &json!({ "dir": "/w", "query": "hunter2" })), (String::new(), Some(7)));
+        assert_eq!(summary("handoffs", &json!({ "id": "abc" })), ("abc".into(), None));
+        assert_eq!(summary("handoffs", &json!({ "dir": "/w" })), ("/w".into(), None));
         let long = Entry::new(true, "x", "run", &json!({ "command": "x".repeat(9000) })).0.take().unwrap();
         assert_eq!((long.what.chars().count(), long.what.ends_with('…')), (LONGEST, true));
         assert!(Entry::new(false, "x", "run", &json!({})).0.is_none(), "turned off");

@@ -154,6 +154,7 @@ export const AGENT_DOES: Record<string, string> = {
   tunnel_start: N_("Start a tunnel"),
   tunnel_stop: N_("Stop a tunnel"),
   tunnel_delete: N_("Delete a tunnel"),
+  handoff_save: N_("Save a handoff note"),
 };
 /** A row of the activity log (src/agent_log.rs): `count` calls alike from `at` to `last`; `chars`: how long the text was that isn't kept. */
 export type AgentRow = { at: number; last: number; who: string; tool: string; place: string; what: string; chars?: number; outcome: string; count: number };
