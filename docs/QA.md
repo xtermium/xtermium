@@ -371,7 +371,8 @@ Seen working on Windows 11 over the webview's DevTools. Still to see:
   100%, right to left.
 - Shaders moving with sound: the hit detector is unit-tested with made-up drums; real music
   hasn't been played through it.
-- The interface text translated on 2026-12-20 (435 lines in each of the 12 languages) was
+- The interface text translated on 2026-12-20 (435 lines in each of the 12 languages) and the
+  Handoffs text on 2026-12-26 (25 lines) was
   machine-translated and checked only for its placeholders: no native speaker has read it.
 
 ## Automation

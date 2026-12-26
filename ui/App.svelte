@@ -28,6 +28,7 @@
   import Files from "./lib/Files.svelte";
   import HandoffEdit from "./lib/HandoffEdit.svelte";
   import Handoffs from "./lib/Handoffs.svelte";
+  import Keys from "./lib/Keys.svelte";
   import History from "./lib/History.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import SignIn from "./lib/SignIn.svelte";
@@ -2633,7 +2634,7 @@
               </p>
               {/if}
               <p class="weak">
-                {#if app.settings?.quick_shell !== false}{_("Type a command and press Enter to run it in a shell.")}{/if}
+                {#if app.settings?.quick_shell !== false}<Keys bare text={_("Type a command and press Enter to run it in a shell.")} />{/if}
                 {_("Keyboard shortcuts are listed, and can be changed, in")}
                 <button class="link" onclick={() => openSettings("shortcuts")}>{_("Settings › Shortcuts")}</button>
               </p>
@@ -3351,7 +3352,7 @@
   <!-- gone a little faster than it came -->
   {#each toasts as t (t.id)}
     <div class="toast" out:fade={{ duration: still() ? 0 : 100 }}>
-      {t.text}
+      <span><Keys text={t.text} /></span>
       {#if t.action}{@const act = t.action}<button class="link" onclick={() => (dismiss(t.id), act.run())}>{act.label}</button>{/if}
     </div>
   {/each}

@@ -4,8 +4,10 @@
   import { untrack } from "svelte";
   import { _ } from "./i18n.svelte";
   import { placeholders, score } from "./actions";
+  import { keyParts } from "./keys";
   import type { Snippet } from "./api";
   import Icon from "./Icon.svelte";
+  import Keys from "./Keys.svelte";
   import Modal from "./Modal.svelte";
   import { putBack } from "./pick";
   import { app, saveStore, toast } from "./state.svelte";
@@ -77,10 +79,10 @@
       <span>{_("Command")}</span>
       <textarea class="code" rows="5" bind:value={editing.s.text} placeholder={"df -h\nsudo journalctl -u {{service}} -n 50"} spellcheck="false"></textarea>
       <span></span>
-      <label class="check"><input type="checkbox" bind:checked={editing.s.run} />{_("Press Enter at the end (runs it)")}</label>
+      <label class="check"><input type="checkbox" bind:checked={editing.s.run} /><span><Keys bare text={_("Press Enter at the end (runs it)")} /></span></label>
     </div>
     <!-- Markup in translated text: the locale files ship with the app. -->
-    <p class="weak">{@html _("Each line is typed and ends with Enter. Write <code>{{name}}</code> for a value to ask for when it runs.")}</p>
+    <p class="weak">{@html keyParts(_("Each line is typed and ends with Enter. Write <code>{{name}}</code> for a value to ask for when it runs."), true).map((p, i) => (i % 2 ? `<kbd>${p}</kbd>` : p)).join("")}</p>
     <div class="row">
       <button class="primary" disabled={!!problem} onclick={save}>{_("Save")}</button>
       <button onclick={() => (editing = null)}>{_("Cancel")}</button>

@@ -2,16 +2,17 @@
 // pointer has rested on it for a second and a half, each one anew: they are for someone who
 // stops to wonder, and stay out of the way of someone who knows where they are going. A title
 // ending in a shortcut, as `tip()` writes them ("Snippets (Ctrl+Shift+S)"), or in several with commas
-// between, shows it in key caps.
+// between, shows it in key caps, as does a shortcut within the text (keys.ts). `data-keys` on the
+// element says its title names keys alone too ("press Enter").
 // The title is taken off the element while the pointer is on it, so the system's own tooltip
 // doesn't show as well. Over a website or BMC console the system's shows instead: those pages are
 // native views laid over the window, and would cover ours.
 
+import { keyParts, tipParts } from "./keys";
+
 /** How long the pointer rests on an element before its tooltip shows. */
 const DELAY = 1500;
-/** The shortcut at the end of a title: "(Ctrl+Shift+S)", "(⇧⌘S)" (macOS), "(F6)", "(Esc)". */
-const KEY = /(?:(?:Ctrl|Alt|Shift|Meta)\+)+[^\s,]+|[⌃⌥⇧⌘]+[^\s,]+|F\d{1,2}|Esc/.source;
-const KEYS = new RegExp(` \\(((?:${KEY})(?:, (?:${KEY}))*)\\)$`);
+const cap = (key: string) => Object.assign(document.createElement("kbd"), { textContent: key });
 
 let on: HTMLElement | null = null;
 let text = "";
@@ -33,12 +34,14 @@ function leave() {
 
 function show() {
   if (!on?.isConnected) return leave();
-  const keys = text.match(KEYS);
+  const [words, keys] = tipParts(text);
   box = document.createElement("div");
   box.className = "tooltip";
   box.setAttribute("aria-hidden", "true");
-  box.append(keys ? text.slice(0, keys.index) : text);
-  for (const key of keys?.[1].split(", ") ?? []) box.append(Object.assign(document.createElement("kbd"), { textContent: key }));
+  // One child for the words, however many keys are among them: the box sets its children apart.
+  const said = document.createElement("span");
+  said.append(...keyParts(words, "keys" in on.dataset).map((p, i) => (i % 2 ? cap(p) : p)));
+  box.append(said, ...keys.map(cap));
   document.body.append(box);
 
   // Under the element, centred; above it when there's no room. A tall one (a splitter, a row of

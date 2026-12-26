@@ -12,6 +12,7 @@
   import type { AgentWork } from "./agents.svelte";
   import CoopCursors from "./CoopCursors.svelte";
   import Icon from "./Icon.svelte";
+  import Keys from "./Keys.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
   import { app, failed } from "./state.svelte";
   import { retype } from "./ime";
@@ -536,7 +537,7 @@
     <div class="status" class:over={size}>
       {#if !closed}<Icon name="loader-alt" size={32} spin />{/if}
       <div>{status}</div>
-      {#if closed}<div class="weak">{_("R reconnects; Return, Esc, Backspace or Ctrl+C close the tab")}</div>{/if}
+      {#if closed}<div class="weak"><Keys bare text={_("R reconnects; Return, Esc, Backspace or Ctrl+C close the tab")} /></div>{/if}
     </div>
   {/if}
   {#if insecure && !closed && session.kind.type === "vnc"}

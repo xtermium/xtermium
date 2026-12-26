@@ -1023,6 +1023,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
 - **Tag:** amber text on the amber wash, 3px corners, `0 5px`, label size, at most 80px wide.
 - **Key cap (`kbd`):** an inset well with a hairline and a 2px bottom border so it reads as a
   key, in the mono at label size, without ligatures (the two pluses of `Ctrl+Shift++` stay two).
+  A sentence that names keys shows them as caps too, in dialogs, toasts and tooltips: write it plainly and
+  pass it through `Keys.svelte` (`ui/lib/keys.ts` finds the keys, in every language).
 - **Toast:** panel, hairline, 5px corners, `5px 13px`, Menu shadow, 34px above the bottom edge.
   It arrives with `float-in` and leaves faster than it came, fading out in 0.1s. One with an
   action (Undo after a delete, Reopen after Close other tabs) carries an amber link button,
