@@ -227,8 +227,9 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   focus; `besidePin` and `homeward` do it.
 - Form fields get their names for screen readers from the label beside them (`ui/lib/names.ts`,
   attached by Modal); a field outside a dialog needs its own `aria-label`.
-- Icons are Boxicons SVGs in `assets/icons` via `Icon.svelte`; session/folder icons go through
-  `SessionIcon.svelte` and only those animate on hover (`.session-icon .a-*` in app.css).
+- Icons are Boxicons SVGs in `assets/icons` via `Icon.svelte`; session/folder icons are our own duotone
+  drawings in `assets/icons/session`, go through `SessionIcon.svelte`, and only those animate on hover
+  (`.session-icon .a-*` in app.css). A name dropped from `ICONS` keeps its plain drawing for old sessions.
 - Menus: `.menu` + `{@attach menu(close, x, y)}` (keyboard-driven, kept on screen); items without
   an icon are indented to line up. Dialogs: `Modal.svelte` (takes the keyboard, Tab stays inside,
   Escape closes the top one, the last opened). Both move to `<body>` while open (`portal` in

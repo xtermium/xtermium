@@ -125,6 +125,7 @@
   --ok: #4fc08d;
   --warn: #e0b04a;
   /* cable colours, one per kind of connection */
+  --icon-tone: 45%;
   --k-ssh: #5c8df0;
   --k-shell: #33b8a6;
   --k-serial: #b5c14a;
@@ -206,6 +207,7 @@
      outline as it is, and the status bar's marker as an amber chip, since amber text doesn't read
      on white (StatusBar.svelte) */
   --broadcast: var(--gold-fill);
+  --icon-tone: 100%;
   --k-ssh: #2f62d0;
   --k-shell: #138a7b;
   --k-serial: #5a7d14;
@@ -1170,7 +1172,7 @@ progress:indeterminate {
   display: none;
 }
 
-/* Built-in icons' moving parts (assets/icons, classes a-*): they play while the pointer is over
+/* Built-in icons' moving parts (assets/icons/session, classes a-*): they play while the pointer is over
    a session's or folder's row or tab (SessionIcon.svelte), never on the interface's own buttons,
    and not when the system asks for less motion. */
 .icon [class^="a-"] {
@@ -1179,6 +1181,14 @@ progress:indeterminate {
 }
 .icon .a-flicker {
   transform-origin: 50% 100%;
+}
+/* The bright tone of a session's or folder's icon, over its own colour (assets/icons/session). On the
+   light theme paler would fade into the ground, so it is the colour itself. */
+.icon .d-fill {
+  fill: color-mix(in oklab, currentColor var(--icon-tone), white);
+}
+.icon .d-line {
+  stroke: color-mix(in oklab, currentColor var(--icon-tone), white);
 }
 @media (prefers-reduced-motion: no-preference) {
   :hover > .session-icon:not(.still) .a-blink {

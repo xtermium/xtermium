@@ -15,7 +15,7 @@
   import { backgroundOf } from "./lib/backdrop";
   import Coop from "./lib/Coop.svelte";
   import Export from "./lib/Export.svelte";
-  import Icon, { iconFile } from "./lib/Icon.svelte";
+  import Icon, { iconFile, sessionIcon } from "./lib/Icon.svelte";
   import Import from "./lib/Import.svelte";
   import Modal from "./lib/Modal.svelte";
   import { menu } from "./lib/menu";
@@ -1408,7 +1408,7 @@
         k,
         (async () => {
           const img = new Image();
-          img.src = icon.startsWith("data:") ? icon : "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconFile(icon, c || "#8a96a3", 32));
+          img.src = icon.startsWith("data:") ? icon : "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconFile(sessionIcon(icon), c || "#8a96a3", 32));
           await img.decode();
           const canvas = document.createElement("canvas");
           canvas.width = canvas.height = 32;

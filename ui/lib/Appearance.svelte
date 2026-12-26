@@ -2,13 +2,10 @@
   // Colour and icon for a session or folder, as rows of a `.form` grid. The icon is a built-in
   // one, an image file, or an image from a link; images are kept inside the session (as a
   // `data:` URL) so they show offline. Photos are shrunk to icon size; GIFs and SVGs stay as they are.
-  // Images are also kept in the settings, under Custom, to pick again and rename. Dashboard Icons
-  // (dashicons.ts) are searched here and fetched when picked; a thing named after one gets it by itself.
+  // Images are also kept in the settings, under Custom, to pick again and rename.
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { score } from "./actions";
   import { AMBER, COLORS, ICONS } from "./api";
-  import type { DashIcon } from "./dashicons";
   import Icon from "./Icon.svelte";
   import { shrinkIcon } from "./images";
   import SessionIcon from "./SessionIcon.svelte";
@@ -16,8 +13,7 @@
 
   /** `site`: a website session's address, offering its icon. `still`: a built-in icon stays still on hover.
    *  `iconColor`: the icons' own colour when the picked one goes elsewhere (a session's name and
-   *  tab line: its icon keeps its kind's colour); `label` names the colour row then. `name`: what
-   *  the thing is called; one called after a Dashboard Icon ("gitlab.example.com") gets it as it's typed. */
+   *  tab line: its icon keeps its kind's colour); `label` names the colour row then. */
   let {
     color = $bindable(),
     icon = $bindable(),
@@ -27,61 +23,9 @@
     iconColor = "",
     label = _("Colour"),
     site = "",
-    name = "",
-  }: { color: string; icon: string; still?: boolean; fallbackIcon: string; fallbackColor: string; iconColor?: string; label?: string; site?: string; name?: string } = $props();
+  }: { color: string; icon: string; still?: boolean; fallbackIcon: string; fallbackColor: string; iconColor?: string; label?: string; site?: string } = $props();
   // the colour it has without one of its own: its folder's, else the text's (a fresh session has neither)
   const autoColor = $derived(fallbackColor || "var(--fg)");
-
-  // Dashboard Icons: the catalogue is its own chunk, loaded when the picker opens.
-  let dash = $state<typeof import("./dashicons") | null>(null);
-  import("./dashicons").then((m) => (dash = m));
-  const dark = document.documentElement.dataset.theme !== "light";
-  const DASH_PAGE = 48; // 16 to a row, 3 rows
-  let dashQuery = $state("");
-  /** `dashQuery` once typing pauses: each search shows 48 new pictures, fetched from the CDN. */
-  let dashSearch = $state("");
-  $effect(() => {
-    const q = dashQuery.trim();
-    const t = setTimeout(() => (dashSearch = q), 150);
-    return () => clearTimeout(t);
-  });
-  let dashPage = $state(0);
-  /** Searched: the whole catalogue; otherwise the icons for sysadmins, network and devops people. */
-  const dashList = $derived.by((): DashIcon[] => {
-    if (!dash) return [];
-    const q = dashSearch;
-    if (!q) return dash.DASH.filter((i) => i.ops);
-    return dash.DASH.map((i) => [i, score(q, `${i.name} ${i.aliases.join(" ")}`)] as const)
-      .filter(([, s]) => s >= 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([i]) => i);
-  });
-  const dashPages = $derived(Math.max(1, Math.ceil(dashList.length / DASH_PAGE)));
-  $effect(() => {
-    if (dashPage >= dashPages) dashPage = dashPages - 1;
-  });
-  const useDash = (i: DashIcon) => set(() => invoke<string>("fetch_icon", { url: dash!.dashUrl(i, dark) }), null);
-
-  /** The name changed and there's no icon: the Dashboard Icon it names, if any, half a second later. */
-  let seenName: string | null = null;
-  $effect(() => {
-    const n = name.trim();
-    if (seenName === n) return;
-    const opening = seenName === null;
-    seenName = n;
-    if (opening || icon || !n) return;
-    const t = setTimeout(async () => {
-      const m = dash ?? (await import("./dashicons"));
-      const hit = m.dashFind(n);
-      if (!hit || icon || name.trim() !== n) return;
-      try {
-        icon = await shrinkIcon(await invoke<string>("fetch_icon", { url: m.dashUrl(hit, dark) }));
-      } catch {
-        // offline, or the picture is gone: the picker is still there
-      }
-    }, 500);
-    return () => clearTimeout(t);
-  });
 
   let url = $state("");
   let busy = $state(false);
@@ -175,19 +119,6 @@
       <button onclick={forget} title={_("Remove it from Custom; sessions using it keep it")}><Icon name="trash" />{_("Remove")}</button>
     </div>
   {/if}
-  <input type="search" bind:value={dashQuery} oninput={() => (dashPage = 0)} placeholder={_("Search Dashboard Icons: servers, network gear, tools…")} aria-label={_("Search Dashboard Icons")} />
-  <div class="dash">
-    {#each dashList.slice(dashPage * DASH_PAGE, (dashPage + 1) * DASH_PAGE) as i (i.name)}
-      <button class="flat icon-only" title={i.name} disabled={busy} onclick={() => useDash(i)}><img src={dash!.dashUrl(i, dark)} alt="" width="18" height="18" loading="lazy" /></button>
-    {:else}
-      <p class="weak none">{dash ? _("No icon matches.") : _("Loading…")}</p>
-    {/each}
-  </div>
-  <div class="row pager">
-    <button class="flat" disabled={dashPage === 0} onclick={() => dashPage--}>{_("Previous")}</button>
-    <span class="weak">{_("Page {n} of {total} · {icons} icons from dashboardicons.com", { n: dashPage + 1, total: dashPages, icons: dashList.length })}</span>
-    <button class="flat" disabled={dashPage >= dashPages - 1} onclick={() => dashPage++}>{_("Next")}</button>
-  </div>
   <div class="row wrap">
     {#if site}
       <button disabled={busy} title={_("Download the icon the website shows in browser tabs")} onclick={() => set(() => invoke<string>("fetch_favicon", { url: site }), null)}>
@@ -242,30 +173,21 @@
     opacity: 0;
     cursor: pointer;
   }
+  /* side by side: the 42 make three rows of fourteen in the session editor */
   .icons {
-    gap: 2px;
+    gap: 0;
+  }
+  /* an icon keeps its own colour, so on dark nothing else would say which is picked */
+  .icons .selected {
+    background: var(--picked);
+    border-color: var(--picked-line);
   }
   .link {
     min-width: 144px;
   }
-  .icons button,
-  .dash button {
+  .icons button {
     min-height: var(--control);
     padding: 5px;
     border: 1px solid transparent;
-  }
-  /* three rows of sixteen, the height held while a page fills */
-  .dash {
-    display: grid;
-    grid-template-columns: repeat(16, minmax(0, 1fr));
-    gap: 2px;
-    min-height: calc(3 * var(--control) + 2 * 2px);
-  }
-  .dash .none {
-    grid-column: 1 / -1;
-    margin: 0;
-  }
-  .pager {
-    justify-content: space-between;
   }
 </style>

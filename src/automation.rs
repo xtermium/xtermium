@@ -314,7 +314,7 @@ pub fn tools() -> Value {
 
 /// What an `icon` may be, for sessions and folders (`icon_arg`).
 /// The built-in icons (ui/lib/api.ts `ICONS`; `icons_match_the_ui` keeps them in step).
-const ICONS: &[&str] = &["server", "desktop", "laptop", "terminal", "lock-alt", "chip", "globe", "world", "folder", "target-lock", "transfer-alt", "broadcast", "cog", "file", "grid-alt", "palette", "radio-circle-marked", "github", "bot", "storage", "database", "router", "switch", "access-point", "firewall", "waf", "proxy", "load-balancer", "network", "vpn", "directory", "identity", "key", "container", "cluster", "layers", "cloud", "monitor", "pipeline", "git", "backup", "queue", "power", "tv"];
+const ICONS: &[&str] = &["server", "desktop", "laptop", "terminal", "lock-alt", "chip", "globe", "file", "bot", "tv", "network", "folder", "database", "storage", "router", "switch", "access-point", "firewall", "vpn", "load-balancer", "container", "cluster", "cloud", "monitor", "pipeline", "git", "github", "key", "rocket", "flame", "bolt", "planet", "radar", "satellite", "atom", "ghost", "gem", "skull", "coffee", "gamepad", "camera", "printer"];
 
 /// What an `icon` may be, for sessions and folders (`icon_arg`). The names aren't all listed: a
 /// wrong one is answered with the list.

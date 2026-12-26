@@ -77,10 +77,6 @@ const js = sorted(packages).map((dir) => {
 // What neither finds: [what, licence file or null].
 const OTHERS = [
   ["Boxicons (https://boxicons.com): the interface's icons, in assets/icons.", "assets/icons/LICENSE-boxicons"],
-  [
-    "Dashboard Icons (https://github.com/homarr-labs/dashboard-icons), Apache License 2.0, whose text is in LICENSE: the icon picker's catalogue of names and aliases, ui/lib/dashicons.json. The pictures load from its CDN when shown.",
-    null,
-  ],
   ["The built-in colour schemes take their colours from the Dracula, Solarized, Gruvbox, Nord, One Dark, Tokyo Night and Catppuccin themes, by their authors.", null],
 ];
 const others = OTHERS.map(([what, file]) => (file ? `${wrap(what)}\n\n${clean(readFileSync(file, "utf8"))}` : wrap(what)));

@@ -6,9 +6,9 @@
   import Ciphers from "./Ciphers.svelte";
   import Endpoint from "./Endpoint.svelte";
   import Hint from "./Hint.svelte";
-  import Icon from "./Icon.svelte";
   import Login from "./Login.svelte";
   import Modal from "./Modal.svelte";
+  import SessionIcon from "./SessionIcon.svelte";
   import PathInput from "./PathInput.svelte";
   import QualityBar from "./QualityBar.svelte";
   import { untrack } from "svelte";
@@ -208,7 +208,7 @@
   <div class="kinds" role="group" aria-label={_("Type")}>
     {#each KINDS as [k, label] (k)}
       <button class:selected={s.kind.type === k} aria-pressed={s.kind.type === k} title={_(label)} style:--kind={KIND_COLOR[k]} onclick={() => s.kind.type !== k && setKind(k)}>
-        <span class="glyph"><Icon name={KIND_ICON[k]} size={16} /></span><span class="name">{_(label)}</span>
+        <span class="glyph"><SessionIcon icon={KIND_ICON[k]} size={16} /></span><span class="name">{_(label)}</span>
       </button>
     {/each}
   </div>
@@ -527,7 +527,6 @@
         fallbackColor={folderColor(s.folder)}
         iconColor={KIND_COLOR[s.kind.type]}
         label={_("Name colour")}
-        name={s.name.trim() || fallback}
         site={s.kind.type === "browser" && /^https?:\/\/[^\s/]+/.test(s.kind.url.trim()) ? s.kind.url.trim() : ""}
       />
       <span>{_("Notes")}</span>

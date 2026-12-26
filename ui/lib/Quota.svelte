@@ -18,7 +18,7 @@
 
   const q = $derived(app.sync.quota);
   const state = $derived(level(q));
-  const advice = _("Pictures used as session and folder icons take most of the room: pick built-in or Dashboard icons, or smaller pictures.");
+  const advice = _("Pictures used as session and folder icons take most of the room: pick built-in icons, or smaller pictures.");
 </script>
 
 {#if q?.total}

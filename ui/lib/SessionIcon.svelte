@@ -1,7 +1,7 @@
 <script lang="ts">
   // A session's or folder's icon: a built-in one in its colour, or the user's own image. Images
   // go in <img>, where an SVG's scripts can't run.
-  import Icon from "./Icon.svelte";
+  import Icon, { sessionIcon } from "./Icon.svelte";
 
   /** `still`: a built-in icon that doesn't move on hover. */
   let { icon, color = "", size = 18, still = false }: { icon: string; color?: string; size?: number; still?: boolean } = $props();
@@ -12,7 +12,7 @@
   {#if icon.startsWith("data:")}
     <img src={icon} alt="" width={size} height={size} />
   {:else}
-    <Icon name={icon} {size} {color} />
+    <Icon name={sessionIcon(icon)} {size} {color} />
   {/if}
 </span>
 
