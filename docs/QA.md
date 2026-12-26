@@ -69,7 +69,7 @@ Still to see:
 - Profiles: seen on Windows, two and three open at once (sessions, terminals, the command line and MCP tokens
   apart, making, renaming, deleting, a missing folder, 0.11.0 running Default beside a newer Work), and on Linux from the AppImage two open at once (2026-12-26).
   Not seen: macOS at all (does a second process start from the .app, does its window come forward), the rest on Linux, a
-  real update on Windows and macOS with another profile open (Linux: refused, then installed, 2026-12-26), start at sign-in opening the profile
+  real update on macOS with another profile open (Linux and Windows, setup and MSI: refused, then installed, 2026-12-26), start at sign-in opening the profile
   set to open, two profiles of one account reaching each other's computers ("OFFICE-PC (Work)"), a
   profile on a USB drive that is pulled out while it runs.
 
@@ -359,7 +359,9 @@ Seen working on Windows 11 over the webview's DevTools. Still to see:
 - xtermium updating itself: check, download and signature were seen working against a local server,
   with good, changed and mislabelled files. Putting the new version in place was seen on Linux on
   2026-12-26 (Ubuntu 24.04 in a container): the AppImage found the published nightly, checked it, replaced
-  itself with the very file and started again. Not run: the Windows setup and MSI, the macOS app.
+  itself with the very file and started again. The same day the Windows setup and MSI each went from an older
+  build to the published nightly on GitHub's Windows machines, and xtermium came back by itself in the same
+  profile. Not run: the macOS app.
 - The package manager's command in Settings › About on a Scoop, Chocolatey, Homebrew and AUR copy
   (the detection is unit-tested only).
 - The interface as reworked on 2026-12-19 and 20 (tabs and groups, solid dialogs, the two-cell
