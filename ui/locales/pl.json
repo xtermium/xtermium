@@ -614,7 +614,6 @@
   "Shared with the ring": "Udostępniono w pierścieniu",
   "Getting started: {n} of {total} done": "Pierwsze kroki: {n} z {total}",
   "Tasks: tabs running in the background": "Zadania: karty działające w tle",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "Historia sesji: dawne rozmowy tego agenta w jego folderze, do kontynuowania, zmiany nazwy lub usunięcia",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "Przeglądarka plików: pliki sesji SSH i VNC (SFTP) oraz RDP (foldery udostępnione) widocznych na ekranie",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "Przeglądarka plików: wyświetl połączoną kartę SSH, RDP lub VNC, aby przeglądać jej pliki, albo kartę agenta AI, aby zobaczyć historię sesji",
   "Session history": "Historia sesji",

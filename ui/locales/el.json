@@ -614,7 +614,6 @@
   "Shared with the ring": "Μοιρασμένο με τον δακτύλιο",
   "Getting started: {n} of {total} done": "Ξεκινώντας: {n} από {total} ολοκληρώθηκαν",
   "Tasks: tabs running in the background": "Εργασίες: καρτέλες που τρέχουν στο παρασκήνιο",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "Ιστορικό συνεδριών: οι προηγούμενες συζητήσεις αυτού του πράκτορα στον φάκελό του, για συνέχιση, μετονομασία ή διαγραφή",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "Πρόγραμμα περιήγησης αρχείων: αρχεία των συνεδριών SSH και VNC (SFTP) και RDP (κοινόχρηστοι φάκελοι) που εμφανίζονται",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "Πρόγραμμα περιήγησης αρχείων: εμφανίστε μια συνδεδεμένη καρτέλα SSH, RDP ή VNC για τα αρχεία της ή μια καρτέλα πράκτορα AI για το ιστορικό συνεδριών της",
   "Session history": "Ιστορικό συνεδριών",

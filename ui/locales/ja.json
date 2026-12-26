@@ -614,7 +614,6 @@
   "Shared with the ring": "リングと共有中",
   "Getting started: {n} of {total} done": "はじめに: {total} 件中 {n} 件完了",
   "Tasks: tabs running in the background": "タスク: バックグラウンドで動作中のタブ",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "セッション履歴: このエージェントのフォルダー内の過去の会話。続き、名前変更、削除ができます",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "ファイルブラウザー: 画面上の SSH と VNC (SFTP)、RDP (共有フォルダー) セッションのファイル",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "ファイルブラウザー: 接続中の SSH、RDP、VNC タブを表示するとファイルを参照でき、AI エージェントのタブではセッション履歴を参照できます",
   "Session history": "セッション履歴",

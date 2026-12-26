@@ -43,6 +43,7 @@ pub const ACTING: &[&str] = &[
     "file_read", "file_write", "file_manage",
     "tab_edit", "panes",
     "snippet_save", "snippet_delete", "tunnel_save", "tunnel_start", "tunnel_stop", "tunnel_delete",
+    "handoff_save",
 ];
 
 /// Tools whose `tab` is what they work on.
@@ -298,6 +299,10 @@ impl World<'_> {
                 let mut t = self.itself();
                 t.rule = t.rule.max(AgentRule::Ask);
                 vec![t]
+            }
+            "handoff_save" => {
+                crate::handoff::checked(text("title"), text("text"), text("dir"), text("to"))?;
+                vec![self.itself()]
             }
             _ => vec![self.itself()],
         };
@@ -852,6 +857,10 @@ mod tests {
         // A tab named to a tool that takes none lends it nothing.
         let w = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none };
         assert!(w.targets("snippet_save", &json!({ "name": "x", "tab": 3 })).is_err());
+        // A handoff that would be refused isn't asked about first.
+        let _one = crate::handoff::tests::alone();
+        let handoff = |text: &str| w.targets("handoff_save", &json!({ "title": "t", "text": text, "dir": "/w" }));
+        assert!(handoff("done").is_ok() && handoff("API_TOKEN=abcdef123456").is_err());
     }
 
     /// Syncing over a guarded session, a layout with it, and a snippet that may run in it.

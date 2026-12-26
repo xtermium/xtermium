@@ -614,7 +614,6 @@
   "Shared with the ring": "रिंग के साथ साझा",
   "Getting started: {n} of {total} done": "शुरू करें: {total} में से {n} पूरे",
   "Tasks: tabs running in the background": "कार्य: बैकग्राउंड में चल रहे टैब",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "सत्र इतिहास: इस एजेंट की उसके फ़ोल्डर में पिछली बातचीतें, जिन्हें जारी रखा, नाम बदला या हटाया जा सकता है",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "फ़ाइल ब्राउज़र: स्क्रीन पर मौजूद SSH और VNC (SFTP) तथा RDP (साझा फ़ोल्डर) सत्रों की फ़ाइलें",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "फ़ाइल ब्राउज़र: किसी कनेक्टेड SSH, RDP या VNC टैब को दिखाएँ तो उसकी फ़ाइलें ब्राउज़ करें, या AI एजेंट टैब का सत्र इतिहास देखें",
   "Session history": "सत्र इतिहास",

@@ -614,7 +614,6 @@
   "Shared with the ring": "Partagé avec l'anneau",
   "Getting started: {n} of {total} done": "Prise en main : {n} sur {total} faits",
   "Tasks: tabs running in the background": "Tâches : onglets en arrière-plan",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "Historique des sessions : les conversations passées de cet agent dans son dossier, pour les reprendre, les renommer ou les supprimer",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "Explorateur de fichiers : fichiers des sessions SSH et VNC (SFTP) et RDP (dossiers partagés) à l'écran",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "Explorateur de fichiers : affichez un onglet SSH, RDP ou VNC connecté pour parcourir ses fichiers, ou un onglet d'agent IA pour son historique de sessions",
   "Session history": "Historique des sessions",

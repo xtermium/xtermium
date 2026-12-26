@@ -786,6 +786,16 @@ fn redact(row: &mut String, in_key: &mut bool, own: &[regex::Regex]) {
     }
 }
 
+/// The first line of `text`, from 1, that holds what a log would leave out (`redact`).
+pub fn secret_line(text: &str) -> Option<usize> {
+    let mut in_key = false;
+    text.lines().position(|line| {
+        let mut row = line.to_string();
+        redact(&mut row, &mut in_key, &[]);
+        in_key || row != line
+    }).map(|i| i + 1)
+}
+
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
 /// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
 /// a piece each quiet moment or 64 KB.
@@ -1147,14 +1157,22 @@ impl Tab {
             Kind::Shell { program, dir } => {
                 std::thread::spawn(move || done(run_pty(program.here(), dir.here(), &style_term, rx, feed)));
             }
-            Kind::Agent { tool, args, dir, mode, effort, model, mut mcp_off, mut skills_off, mcp_known, skills_known, env, resume, prompt } => {
+            Kind::Agent { tool, args, dir, mode, effort, model, mut mcp_off, mut skills_off, mcp_known, skills_known, env, resume, handoff, prompt } => {
                 std::thread::spawn(move || {
                     // On this thread: Codex takes a few seconds to say what it has.
                     let (servers, skills) = crate::agent_mcp::unseen(&tool, dir.here(), mcp_known.as_deref(), skills_known.as_deref());
                     mcp_off.extend(servers);
                     skills_off.extend(skills);
-                    let (argv, env) = crate::automation::agent_launch(&tool, Kind::agent_argv(&tool, &args, &mode, &effort, &model, &resume), &mcp_off, &skills_off, dir.here(), &env, &prompt);
-                    done(run_argv(argv, env, dir.here(), &style_term, rx, feed))
+                    let (mut argv, env) = crate::automation::agent_launch(&tool, Kind::agent_argv(&tool, &args, &mode, &effort, &model, &resume), &mcp_off, &skills_off, dir.here(), &env, &prompt);
+                    let note = match crate::automation::with_handoff(&tool, &handoff, crate::automation::has_own_server(&tool, &mcp_off), &mut argv) {
+                        Ok(note) => note,
+                        Err(e) => return done(Err(anyhow::anyhow!(e))),
+                    };
+                    let ended = run_argv(argv, env, dir.here(), &style_term, rx, feed);
+                    if let Some(f) = note {
+                        let _ = std::fs::remove_file(f);
+                    }
+                    done(ended)
                 });
             }
             Kind::Serial { port, baud } => {
@@ -1212,6 +1230,7 @@ impl Tab {
         self.files = None;
         self.since = std::time::SystemTime::now();
         *self.link.lock().unwrap() = Default::default();
+        self.session.kind.forget_handoff();
         self.start(rx, generation);
         self.notify.notify_one();
     }

@@ -90,6 +90,13 @@ For the person at the screen
 Snippets
   xtermium snippets                      saved snippets
 
+Handoffs: notes from one AI agent to the next, by project folder (default: this one)
+  xtermium handoffs [words] [--for <agent>] [--dir <folder>]
+                                         a folder's notes, those with these words
+  xtermium handoff <id>                  read one
+  xtermium handoff-save <title> [--for <agent>] [--dir <folder>] [--text <text>]
+                                         save one; without --text it's read from standard input
+
 Tunnels
   xtermium tunnels                       tunnels and whether they run
   xtermium tunnel start|stop <name>      start or stop a tunnel
@@ -116,13 +123,23 @@ Restore points (full copies of xtermium's data on this computer; restore in Sett
 pub fn run(args: &[String]) -> Option<i32> {
     let parsed = parse(args)?;
     attach_console();
-    let (tool, arguments) = match parsed {
+    let (tool, mut arguments) = match parsed {
         Ok(call) => call,
         Err(msg) => {
             eprintln!("{msg}\n\n{USAGE}");
             return Some(2);
         }
     };
+    if tool == "handoff_save" && arguments.get("text").is_none() {
+        use std::io::{IsTerminal, Read};
+        let mut text = String::new();
+        let read = !std::io::stdin().is_terminal() && std::io::stdin().read_to_string(&mut text).is_ok();
+        if !read || text.trim().is_empty() {
+            eprintln!("give --text, or pipe the text in (UTF-8)");
+            return Some(2);
+        }
+        arguments["text"] = json!(text);
+    }
     match call((tool, arguments)) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
@@ -138,11 +155,12 @@ pub fn run(args: &[String]) -> Option<i32> {
 type Call = (&'static str, Value);
 
 const COMMANDS: &[&str] = &[
+    "handoffs", "handoff", "handoff-save",
     "sessions", "tabs", "tunnels", "open", "close", "run", "read", "wait", "type", "key", "screenshot", "click", "move",
     "drag", "scroll", "tunnel", "workspaces", "workspace", "clone-workspace", "sync-workspace", "layouts", "layout", "logins", "detach", "attach", "move-to", "restore-points", "restore-point", "web-read", "web-click", "web-fill", "web-go", "web-eval", "focus", "reconnect", "files", "upload", "download", "file-read", "file-write", "mkdir", "rename", "delete", "edit-tab", "panes", "note", "snippets", "help", "--help", "-h",
 ];
 /// Flags that take a value; every other `--flag` is on or off.
-const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color"];
+const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color", "--for"];
 
 fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let cmd = args.first()?.as_str();
@@ -201,6 +219,21 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                 ("sessions", a)
             }
             "snippets" => ("snippets", json!({})),
+            "handoff" => ("handoffs", json!({ "id": words(0, "a handoff's id (see `xtermium handoffs`)")? })),
+            "handoffs" | "handoff-save" => {
+                let dir = value("--dir")?.unwrap_or(".");
+                let dir = std::path::absolute(dir).map_err(|e| format!("{dir}: {e}"))?;
+                let to = value("--for")?.unwrap_or_default();
+                if cmd == "handoffs" {
+                    ("handoffs", json!({ "dir": dir, "to": to, "query": plain.join(" ") }))
+                } else {
+                    let mut a = json!({ "title": words(0, "a title")?, "dir": dir, "to": to });
+                    if let Some(t) = value("--text")? {
+                        a["text"] = json!(t);
+                    }
+                    ("handoff_save", a)
+                }
+            }
             "focus" => ("focus", json!({ "tab": tab()? })),
             "reconnect" => ("reconnect", json!({ "tab": tab()? })),
             "files" => {
@@ -506,6 +539,13 @@ mod tests {
         assert!(std::path::Path::new(a["local"].as_str().unwrap()).is_absolute());
         assert!(p("download 3").unwrap().is_err());
         assert_eq!(p("reconnect 3").unwrap().unwrap(), ("reconnect", json!({ "tab": 3 })));
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(p("handoffs css grid --for claude").unwrap().unwrap(), ("handoffs", json!({ "dir": here, "to": "claude", "query": "css grid" })));
+        assert_eq!(p("handoffs --dir sub").unwrap().unwrap(), ("handoffs", json!({ "dir": here.join("sub"), "to": "", "query": "" })));
+        assert_eq!(p("handoff abc").unwrap().unwrap(), ("handoffs", json!({ "id": "abc" })));
+        assert!(p("handoff").unwrap().is_err() && p("handoff-save --text x").unwrap().is_err());
+        assert_eq!(p("handoff-save Site review --for claude --text x").unwrap().unwrap(), ("handoff_save", json!({ "title": "Site review", "dir": here, "to": "claude", "text": "x" })));
+        assert_eq!(p("handoff-save Review").unwrap().unwrap().1.get("text"), None, "`run` reads it from standard input");
         assert_eq!(p("tunnel stop db").unwrap().unwrap(), ("tunnel_stop", json!({ "name": "db" })));
         assert!(p("run x ls").unwrap().is_err());
         assert!(p("run 3 --wait nope").unwrap().is_err());

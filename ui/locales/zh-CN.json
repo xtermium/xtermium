@@ -614,7 +614,6 @@
   "Shared with the ring": "已与环共享",
   "Getting started: {n} of {total} done": "入门指南：已完成 {n}/{total}",
   "Tasks: tabs running in the background": "任务：在后台运行的标签页",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "会话历史：此智能体在其文件夹中的过往对话，可继续、重命名或删除",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "文件浏览器：屏幕上 SSH 和 VNC (SFTP) 以及 RDP（共享文件夹）会话的文件",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "文件浏览器：显示已连接的 SSH、RDP 或 VNC 标签页以浏览其文件，或显示 AI 智能体标签页查看其会话历史",
   "Session history": "会话历史",

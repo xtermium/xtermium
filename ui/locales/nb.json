@@ -757,7 +757,6 @@
   "Include in broadcast": "Ta med i kringkasting",
   "Shared with the ring": "Delt med ringen",
   "Getting started: {n} of {total} done": "Kom i gang: {n} av {total} ferdig",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "Øktlogg: tidligere samtaler med denne agenten i mappen, som du kan fortsette, gi nytt navn eller slette",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "Filutforsker: filene til SSH- og VNC-øktene (SFTP) og RDP-øktene (delte mapper) som vises på skjermen",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "Filutforsker: vis en tilkoblet SSH-, RDP- eller VNC-fane for å bla i filene, eller en AI-agentfane for øktloggen",
   "Session history": "Øktlogg",

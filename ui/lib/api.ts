@@ -4,7 +4,7 @@ import { alphas } from "./backdrop";
 import { invoke } from "@tauri-apps/api/core";
 import type { TabGroup } from "./groups";
 import type { Split } from "./split";
-import { N_ } from "./i18n.svelte";
+import { _, N_ } from "./i18n.svelte";
 
 /** A program or path stored with a session or login (src/config.rs `Portable`): the same on every
  *  system, or one for each, since sessions sync between Windows, macOS and Linux computers. */
@@ -58,8 +58,9 @@ export type Kind =
    *  (AGENT_MODES), `effort` (AGENT_EFFORTS) and `model` ("" = the tool's default) and then `args`; "custom": `args` is the command.
    *  `mcp_off` and `skills_off` name what stays off in the session, `mcp_known` and `skills_known` what there
    *  was to choose from then: one that came since is off too; `env` is its variables, one NAME=value a line;
-   *  `resume` (a tab's session only) a past conversation to go on with, by the tool's id for it. */
-  | { type: "agent"; tool: string; args: string; dir: Portable; mode: string; effort: string; model: string; mcp_off: string[]; skills_off: string[]; mcp_known?: string[]; skills_known?: string[]; env: string; resume?: string }
+   *  `resume` (a tab's session only) a past conversation to go on with, by the tool's id for it;
+   *  `handoff` (likewise) the handoff note its first run starts from. */
+  | { type: "agent"; tool: string; args: string; dir: Portable; mode: string; effort: string; model: string; mcp_off: string[]; skills_off: string[]; mcp_known?: string[]; skills_known?: string[]; env: string; resume?: string; handoff?: string }
   /** A tab someone in your Terminal Co-op ring shares with you (App.svelte `openRemote`): `tab` is its
    *  number at the owner, `picture` a remote desktop rather than a terminal. Never stored or saved. */
   | { type: "coop"; tab: number; picture: boolean; /** An editor tab's text, to read (TextFile.svelte). */ file?: boolean; owner: string }
@@ -154,6 +155,7 @@ export const AGENT_DOES: Record<string, string> = {
   tunnel_start: N_("Start a tunnel"),
   tunnel_stop: N_("Stop a tunnel"),
   tunnel_delete: N_("Delete a tunnel"),
+  handoff_save: N_("Save a handoff note"),
 };
 /** A row of the activity log (src/agent_log.rs): `count` calls alike from `at` to `last`; `chars`: how long the text was that isn't kept. */
 export type AgentRow = { at: number; last: number; who: string; tool: string; place: string; what: string; chars?: number; outcome: string; count: number };
@@ -631,6 +633,17 @@ export function bytes(m: unknown): Uint8Array {
   if (m instanceof ArrayBuffer) return new Uint8Array(m);
   if (m instanceof Uint8Array) return m;
   return Uint8Array.from(m as number[]);
+}
+
+/** A moment as "2 h ago", "3 d ago", or the date once it is far. */
+export function ago(ms: number): string {
+  if (!ms) return "";
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return _("just now");
+  if (s < 3600) return _("{n} min ago", { n: Math.floor(s / 60) });
+  if (s < 86400) return _("{n} h ago", { n: Math.floor(s / 3600) });
+  if (s < 7 * 86400) return _("{n} d ago", { n: Math.floor(s / 86400) });
+  return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
 export const openUrl = (url: string) => invoke("open_url", { url });

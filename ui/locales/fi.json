@@ -757,7 +757,6 @@
   "Include in broadcast": "Sisällytä yleislähetykseen",
   "Shared with the ring": "Jaettu renkaan kanssa",
   "Getting started: {n} of {total} done": "Aloitus: {n}/{total} tehty",
-  "Session history: the past conversations of this agent in its folder, to go on with, rename or delete": "Istuntohistoria: tämän agentin aiemmat keskustelut sen kansiossa, jatkettavaksi, nimettäväksi uudelleen tai poistettavaksi",
   "File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen": "Tiedostoselain: näytöllä olevien SSH- ja VNC-istuntojen (SFTP) ja RDP-istuntojen (jaetut kansiot) tiedostot",
   "File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history": "Tiedostoselain: näytä yhdistetty SSH-, RDP- tai VNC-välilehti selataksesi sen tiedostoja tai AI-agenttivälilehti nähdäksesi sen istuntohistorian",
   "Session history": "Istuntohistoria",
