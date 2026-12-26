@@ -16,6 +16,7 @@ mod coop;
 mod explorer;
 mod files;
 mod flow;
+mod handoff;
 mod formats;
 mod instance;
 mod kvm;

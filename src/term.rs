@@ -786,6 +786,16 @@ fn redact(row: &mut String, in_key: &mut bool, own: &[regex::Regex]) {
     }
 }
 
+/// The first line of `text`, from 1, that holds what a log would leave out (`redact`).
+pub fn secret_line(text: &str) -> Option<usize> {
+    let mut in_key = false;
+    text.lines().position(|line| {
+        let mut row = line.to_string();
+        redact(&mut row, &mut in_key, &[]);
+        in_key || row != line
+    }).map(|i| i + 1)
+}
+
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
 /// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
 /// a piece each quiet moment or 64 KB.
