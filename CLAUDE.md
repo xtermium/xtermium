@@ -265,7 +265,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   `ui/locales/<code>.json`: ar (right to left), de, el, es, fi, fr, hi, ja, nb, pl, sv, zh-CN;
   English is built in and the default (`no`/`nn` systems get nb). New text may stay untranslated (shows English). `npm test` fails on
   locale keys whose English no longer exists: when changing or removing text, delete those keys
-  from every locale (keep the files' 2-space JSON format).
+  from every locale (keep the files' 2-space JSON format). A count is written `{n} sessions`: English says
+  one in the singular by itself (`ui/lib/plural.ts`); a translation is worded to fit any number.
 - Copy style: short plain sentences, second person, "Settings › Page" for places, no jargon in
   labels. Comments read the same way: full sentences saying why, `///` / `/** */` on most items,
   `ponytail:` notes on deliberate shortcuts with their ceiling.

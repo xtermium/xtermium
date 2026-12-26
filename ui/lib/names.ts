@@ -4,8 +4,8 @@
 const FIELDS = "input:not([type=hidden]), select, textarea";
 let last = 0;
 
-/** A field says what it is already: its own words, or a <label> around it. */
-const named = (el: Element) => el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby") || !!el.closest("label") || (el as HTMLInputElement).type === "button";
+/** A field says what it is already: its own words, or a <label> with words around it. */
+const named = (el: Element) => el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby") || !!el.closest("label")?.textContent?.trim() || (el as HTMLInputElement).type === "button";
 const idOf = (el: Element) => (el.id ||= `name-${++last}`);
 
 function name(root: Element) {

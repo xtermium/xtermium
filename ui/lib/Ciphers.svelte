@@ -32,4 +32,8 @@
     grid-template-columns: repeat(auto-fill, minmax(233px, 1fr));
     gap: 3px 13px;
   }
+  /* a row each, with its note or without */
+  .check {
+    min-height: calc(var(--row) - 3px);
+  }
 </style>

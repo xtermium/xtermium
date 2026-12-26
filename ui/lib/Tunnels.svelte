@@ -126,7 +126,7 @@
         {#if s}
           <!-- "connecting…", and "connection lost; connecting again…" while it reconnects -->
           {#if s.live && s.status.startsWith("connect")}<Icon name="loader-alt" spin />{/if}
-          <span class="weak status">{s.status}</span>
+          <span class="weak status" title={s.status}>{s.status}</span>
         {/if}
         {#if s?.live}
           <button onclick={() => stop(t.name)}><Icon name="stop" />{_("Stop")}</button>

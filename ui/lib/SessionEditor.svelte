@@ -7,6 +7,7 @@
   import Endpoint from "./Endpoint.svelte";
   import Hint from "./Hint.svelte";
   import Login from "./Login.svelte";
+  import Discard from "./Discard.svelte";
   import Modal from "./Modal.svelte";
   import SessionIcon from "./SessionIcon.svelte";
   import PathInput from "./PathInput.svelte";
@@ -389,7 +390,7 @@
       </div>
       {#if s.log !== "off"}
         <span title={_("This session's own log file. {date}, {time}, {session}, {host} and {folder} are filled in for you.", { date: "{date}", time: "{time}", session: "{session}", host: "{host}", folder: "{folder}" })}>{_("Log file")}</span>
-        <input class="mono" bind:value={() => s.log_path ?? "", (v) => (s.log_path = v)} maxlength="400" spellcheck="false" placeholder={app.settings?.log_path ? _("Default ({how})", { how: app.settings.log_path }) : _("As Settings › Terminal says")} />
+        <input class:mono={!!s.log_path || !!app.settings?.log_path} bind:value={() => s.log_path ?? "", (v) => (s.log_path = v)} maxlength="400" spellcheck="false" placeholder={app.settings?.log_path ? _("Default ({how})", { how: app.settings.log_path }) : _("As Settings › Terminal says")} />
       {/if}
     {/if}
     {#if s.kind.type !== "agent" && (app.settings?.automation || s.agent_rule)}
@@ -535,19 +536,10 @@
   </details>
 </Modal>
 
-{#if discarding}
-  <!-- Escape (or ×) keeps editing; so does Enter, which lands on Keep editing. -->
-  <Modal title={_("Discard changes?")} width={377} onclose={() => (discarding = false)}>
-    <p>{_("What you changed in this session isn't saved.")}</p>
-    <div class="row">
-      <button class="primary danger" onclick={onclose}>{_("Discard")}</button>
-      <button {@attach (el) => el.focus()} onclick={() => (discarding = false)}>{_("Keep editing")}</button>
-    </div>
-  </Modal>
-{/if}
+{#if discarding}<Discard ondiscard={onclose} onkeep={() => (discarding = false)} />{/if}
 
 <style>
-  /* two even rows of five, whatever the language: the names end in … rather than reflowing */
+  /* rows of six, whatever the language: the names end in … rather than reflowing */
   .kinds {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));

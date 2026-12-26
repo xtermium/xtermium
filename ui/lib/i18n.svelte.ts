@@ -2,6 +2,8 @@
 // translated yet shows in English. ui/locales/<code>.json maps English → the language; only the
 // chosen one is loaded. `npm test` checks every file against the text in the code.
 
+import { one } from "./plural";
+
 const files = import.meta.glob<Record<string, string>>("../locales/*.json", { import: "default" });
 
 /** Every language there is a file for, and English. */
@@ -45,7 +47,7 @@ export async function setLanguage(want: string) {
 
 /** `text` in the interface language; `{name}` in it takes `vars.name`. Named like gettext's. */
 export function _(text: string, vars?: Record<string, string | number>): string {
-  const s = dict[text] || text;
+  const s = dict[text] || one(text, vars);
   return vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s;
 }
 

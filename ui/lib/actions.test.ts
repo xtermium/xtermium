@@ -92,6 +92,7 @@ test("chords are written the macOS way there, as stored elsewhere", () => {
   assert.equal(shown("F6", "macos"), "F6");
   assert.equal(shown("", "macos"), "");
   assert.equal(shown("Ctrl+Shift+P", "windows"), "Ctrl+Shift+P");
+  assert.equal(shown("Alt+ArrowDown", "linux"), "Alt+↓");
 });
 
 test("fuzzy matching", () => {
