@@ -2440,6 +2440,7 @@ fn main() {
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);
     }
+    support::keep_frames_coming();
     // "Open in xtermium" on a folder in File Explorer (explorer.rs).
     let here = explorer::here(&args);
     // One xtermium per data folder: a second start shows the running one's window instead (with
