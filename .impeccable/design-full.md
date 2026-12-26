@@ -347,6 +347,7 @@ The connection hues, one per kind of session (`--k-*`), keyed like cable colours
   an agent tab is told by its icon and connector, a failed one by the `error` dot and title, never
   by the hue alone.
 - **Champagne** (`k-coop`): tabs shared with you in a Terminal Co-op ring.
+- **Paper** (`k-file`): local and server files in an editor tab.
 
 They colour a session's icon (always), its tab's icon (unless the tab carries a mark), and the
 tile behind a kind glyph (15% of the hue). Components read them through

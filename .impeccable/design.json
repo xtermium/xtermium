@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-26T02:05:45.000Z",
+  "generatedAt": "2026-12-26T02:09:26.000Z",
   "title": "Design System: xtermium",
   "extensions": {
     "colorMeta": {
@@ -446,6 +446,13 @@
         "canonical": "#c9b48a",
         "light": "#7a5f52",
         "purpose": "Tabs shared with you in a Terminal Co-op ring."
+      },
+      "k-file": {
+        "role": "secondary",
+        "displayName": "Paper",
+        "canonical": "#d8d2bc",
+        "light": "#6f6a55",
+        "purpose": "Local and server files in an editor tab."
       }
     },
     "typographyMeta": {
