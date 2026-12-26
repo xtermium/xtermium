@@ -179,7 +179,6 @@
       N_("Pane padding"),
       N_("Behaviour"),
       N_("Scrollback"),
-      N_("Clipboard"),
       N_("Copy on select"),
       N_("Right-click pastes"),
       N_("Strip whitespace from the start and end of what you paste"),
@@ -1013,7 +1012,7 @@
     </div>
     {#if s.quick_shell}
       <div class="form">
-        <span>{_("Shell for it")}</span>
+        <span>{_("Start screen shell")}</span>
         <PathInput bind:value={s.start_shell} single exec placeholder={_("Local shell's program (Settings › Defaults)")} />
       </div>
     {/if}
@@ -1047,7 +1046,7 @@
     {/if}
   {:else if page === "shortcuts"}
     {@const changed = Object.keys(s.shortcuts).length}
-    {@const list = ACTIONS.filter((a) => (keyShow === "all" || a.id in s.shortcuts === (keyShow === "changed")) && (!chordQuery.trim() || score(chordQuery, _(a.label)) >= 0 || shown(keysOf(a.id, s.shortcuts)).toLowerCase().includes(chordQuery.trim().toLowerCase())))}
+    {@const list = ACTIONS.filter((a) => (keyShow === "all" || a.id in s.shortcuts === (keyShow === "changed")) && (!chordQuery.trim() || score(chordQuery, _(a.label)) >= 0 || [shown(keysOf(a.id, s.shortcuts)), keysOf(a.id, s.shortcuts)].some((k) => k.toLowerCase().includes(chordQuery.trim().toLowerCase()))))}
     <div class="row keys-bar" data-keys title={_("Click a shortcut, then press the new keys. Backspace removes it, Escape keeps it as it was.")}>
       <input class="grow" type="search" bind:value={chordQuery} placeholder={_("Search shortcuts")} aria-label={_("Search shortcuts")} />
       <div class="seg" role="group" aria-label={_("Show")}>
@@ -1062,6 +1061,7 @@
       {#each list as a (a.id)}
         {@const keys = keysOf(a.id, s.shortcuts)}
         {@const why = clash(a.id, keys)}
+        {@const reset = _("Reset to {keys}", { keys: shown(defaultKeys(a)) || _("none") })}
         <div class="row shortcut">
           <span class="grow">{_(a.label)}{#if why}<span class="warn note">{why}</span>{/if}{#if recording === a.id && isWheel(a.id)}<span class="weak note"><Keys bare text={OS === "macos" ? _("Hold ⌘, ⌃, ⌥ or ⇧ and turn the mouse wheel.") : _("Hold Ctrl, Alt, Shift or Meta and turn the mouse wheel.")} /></span>{/if}</span>
           <button
@@ -1075,7 +1075,7 @@
           >
             {#if recording === a.id}{isWheel(a.id) ? _("Turn the wheel…") : _("Press keys…")}{:else if keys}<kbd>{shown(keys)}</kbd>{:else}<span class="weak">{_("none")}</span>{/if}
           </button>
-          <button class="flat icon-only" title={_("Reset to {keys}", { keys: shown(defaultKeys(a)) || _("none") })} disabled={!(a.id in s.shortcuts)} onclick={() => delete s.shortcuts[a.id]}><Icon name="refresh" /></button>
+          <button class="flat icon-only" class:same={!(a.id in s.shortcuts)} title={reset} aria-label={`${_(a.label)}: ${reset}`} disabled={!(a.id in s.shortcuts)} onclick={() => delete s.shortcuts[a.id]}><Icon name="refresh" /></button>
         </div>
       {/each}
     </div>
@@ -1089,7 +1089,7 @@
         {_("Anything that has the token can open your sessions, type into your terminals and start tunnels, as you. xtermium only listens on this computer (127.0.0.1), and refuses web pages.")}
       {/if}
     </p>
-    <p class="weak"><button class="link quiet" onclick={() => (page = "security")}>{_("Locking xtermium (Security) also locks the MCP server and the command line until you unlock it.")}</button></p>
+    <p class="weak"><button class="link quiet" onclick={() => (page = "security")}>{_("Locking xtermium (Settings › Security) also locks the MCP server and the command line until you unlock it.")}</button></p>
     {#if s.automation}
       <div class="form">
         <span>{_("Listen on")}</span>
@@ -1241,7 +1241,7 @@ xtermium close 3`}</pre>
         {/if}
       </div>
       {#if !app.recovery && !app.sync.join}
-        <p class="row warn"><Icon name="error" /><button class="link quiet" onclick={() => (page = "security")}>{_("Set a recovery passphrase first (Security): your other devices join with it.")}</button></p>
+        <p class="row warn"><Icon name="error" /><button class="link quiet" onclick={() => (page = "security")}>{_("Set a recovery passphrase first (Settings › Security): your other devices join with it.")}</button></p>
       {/if}
       {#if app.sync.join}
         <h3>{_("Join your account's data")}</h3>
@@ -1402,7 +1402,7 @@ xtermium close 3`}</pre>
             <select bind:value={s.broadcast_outline} aria-label={_("Broadcast outline")}>
               {#each OUTLINES as [id, name] (id)}<option value={id}>{_(name)}</option>{/each}
             </select>
-            <div class="outline preview" data-outline={s.broadcast_outline} style:--oc={s.broadcast_outline_color || null} {@attach offscreenStill}>$ uptime</div>
+            <div class="outline preview" dir="ltr" data-outline={s.broadcast_outline} style:--oc={s.broadcast_outline_color || null} {@attach offscreenStill}>$ uptime</div>
             {@render back(["broadcast_outline"], (d) => _(OUTLINES.find(([id]) => id === d.broadcast_outline)?.[1] ?? d.broadcast_outline))}
           </div>
           <span class:weak={s.broadcast_outline === "rainbow"}>{_("Outline colour")}</span>
@@ -1453,27 +1453,23 @@ xtermium close 3`}</pre>
       <label class="check" title={_("all sessions (ignore per-session colours and fonts)")}><input type="checkbox" bind:checked={s.override_sessions} />{_("All sessions")}</label>
     </div>
     <h3>{_("Behaviour")}</h3>
-    <div class="form">
+    <div class="form pairs">
       <span>{_("Scrollback")}</span>
       <div class="row"><input type="number" min="500" max="200000" step="500" bind:value={s.scrollback} /> {_("lines")}{@render back(["scrollback"], (d) => `${d.scrollback} ${_("lines")}`)}</div>
-      <span></span>
-      <label class="row">
-        {_("Making a pane bigger or smaller with the keyboard changes it by")}
+      <span>{_("Pane resize step")}</span>
+      <label class="row" title={_("Making a pane bigger or smaller with the keyboard changes it by")}>
         <input type="number" min="1" max="500" step="1" bind:value={s.pane_step} aria-label={_("Pixels a pane grows or shrinks by")} />{_("pixels")}
         {@render back(["pane_step"], (d) => `${d.pane_step} ${_("pixels")}`)}
       </label>
-      <span></span>
+    </div>
+    <div class="checks">
       <label class="check"><input type="checkbox" bind:checked={s.scrollbar} disabled={!s.scrollbars} />{_("Show a scroll bar")}</label>
-      <span></span>
       <label class="check" title={_("When off, new output doesn't move the text you've scrolled back to")}>
         <input type="checkbox" bind:checked={s.scroll_on_output} />{_("Scroll to the bottom on output")}
       </label>
-      <span>{_("Clipboard")}</span>
-      <div class="col">
-        <label class="check"><input type="checkbox" bind:checked={s.copy_on_select} />{_("Copy on select")}</label>
-        <label class="check"><input type="checkbox" bind:checked={s.right_click_paste} />{_("Right-click pastes")}</label>
-        <label class="check"><input type="checkbox" bind:checked={s.strip_paste} />{_("Strip whitespace from the start and end of what you paste")}</label>
-      </div>
+      <label class="check"><input type="checkbox" bind:checked={s.copy_on_select} />{_("Copy on select")}</label>
+      <label class="check"><input type="checkbox" bind:checked={s.right_click_paste} />{_("Right-click pastes")}</label>
+      <label class="check" title={_("Strip whitespace from the start and end of what you paste")}><input type="checkbox" bind:checked={s.strip_paste} />{_("Trim what you paste")}</label>
     </div>
     <h3>{_("Highlight rules")}</h3>
     <label class="check"><input type="checkbox" bind:checked={s.highlight} />{_("Colour words and addresses in terminal output")}</label>
@@ -1491,7 +1487,7 @@ xtermium close 3`}</pre>
           {#if ruleErrors[i]}<p class="error rule-error">{ruleErrors[i]}</p>{/if}
         {/each}
       </div>
-      <div class="row">
+      <div class="row wrap">
         <button onclick={() => s.highlights.push({ pattern: "", color: "#e6c472" })}><Icon name="plus" />{_("Add a rule")}</button>
         <button class="flat" onclick={resetRules}>{_("Back to the default rules")}</button>
       </div>
@@ -1559,7 +1555,7 @@ xtermium close 3`}</pre>
     </div>
   {:else if page === "workspaces"}
     <p class="weak">
-      {_("Each workspace keeps its own sessions and folders. Switch between them at the top of the sidebar; open tabs stay open. Everything else is the same in all of them: shared and saved logins, tunnels, snippets, layouts, trusted keys and settings.")}
+      {_("Each workspace keeps its own sessions and folders. Switch between them in the title bar; open tabs stay open. Everything else is the same in all of them: shared and saved logins, tunnels, snippets, layouts, trusted keys and settings.")}
     </p>
     {#if app.workspaces.length >= WS_PER}
       <input type="search" placeholder={_("Search workspaces")} aria-label={_("Search workspaces")} bind:value={wsQuery} oninput={() => (wsPage = 0)} />
@@ -1926,7 +1922,7 @@ xtermium close 3`}</pre>
     {#if backup.done}<p class="row ok"><Icon name="check-circle" />{backup.done}</p>{/if}
   {:else if page === "security"}
     <h3>{_("Encryption")}</h3>
-    <p>
+    <p class="weak">
       {_("Everything xtermium stores (sessions, folders, tunnels, settings and trusted server keys) is encrypted on this computer. The key is random and kept in your system's keychain. (XChaCha20-Poly1305 with a 256-bit key, which stays safe even against quantum computers.)")}
     </p>
     <h3>{_("Recovery passphrase")}</h3>
@@ -2099,7 +2095,6 @@ xtermium close 3`}</pre>
   {:else if page === "activity"}
     <AgentLog />
   {:else if page === "troubleshoot"}
-    <h3>{_("Troubleshoot")}</h3>
     <p>
       {_("Something isn't working? Make a bundle: a .zip of plain-text files about this installation (version, system, settings, counts of what's stored and what's open), then send it to support@xtermium.com with what you saw.")}
     </p>
@@ -2162,6 +2157,7 @@ xtermium close 3`}</pre>
   }
   /* a slider's number: as wide as its widest, so the slider doesn't move as it changes */
   .num {
+    direction: ltr; /* "1.00×", not "×1.00", in right-to-left languages */
     min-width: 5ch;
     font-variant-numeric: tabular-nums;
   }
@@ -2275,6 +2271,12 @@ xtermium close 3`}</pre>
     margin: 0;
     max-width: 70ch;
   }
+  /* a folder's path beside its button gives way to it: the whole of it is its tooltip */
+  code.grow {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .foot {
     margin-top: 8px;
   }
@@ -2282,7 +2284,7 @@ xtermium close 3`}</pre>
   .back {
     margin-block: calc((var(--row) - var(--control)) / 2);
   }
-  .back.same {
+  .same {
     visibility: hidden;
   }
   .col {

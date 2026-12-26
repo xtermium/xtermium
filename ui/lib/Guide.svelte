@@ -111,6 +111,7 @@
   }
   header {
     display: flex;
+    flex-wrap: wrap; /* some languages' words don't fit a narrow window's one line */
     align-items: center;
     gap: 8px;
     padding: 5px;
@@ -207,9 +208,6 @@
   }
   .open kbd {
     color: var(--fg);
-  }
-  .done kbd {
-    opacity: var(--dim);
   }
   /* under the open row, lined up with its title: what the step is, then Try it */
   .more {

@@ -467,6 +467,7 @@
       openUrl(session.kind.url).catch(failed);
       return;
     }
+    if (session.kind.type === "shell") guideDone("shell"); // a saved one counts too
     const key = nextKey++;
     const share = !!from?.id && !!app.coop.ring?.owner && !standingBy() && app.coop.shared.includes(from.id);
     tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share });
@@ -1645,7 +1646,7 @@
 
   // ---- dialogs ----
   const createSession = () => (editor = { session: newSession(), index: null });
-  const localShell = () => (guideDone("shell"), open(newSession("shell", "", "local")));
+  const localShell = () => open(newSession("shell", "", "local"));
 
   function answer(ok: boolean) {
     const p = prompts.shift()!;
@@ -2651,7 +2652,7 @@
             <div class="cell intro">
               <!-- one column, its parts starting on one line: the prompt, the logo, the words -->
               <div class="col">
-              <p class="prompt" aria-hidden={draft === null}>~/xtermium <b>$</b> {#if draft}<span class="typed">{draft}</span>{/if}<i class="cursor"></i></p>
+              <p class="prompt" dir="ltr" aria-hidden={draft === null}>~/xtermium <b>$</b> {#if draft}<span class="typed">{draft}</span>{/if}<i class="cursor"></i></p>
               {#if link}
                 <button class="flat logo" title={link} aria-label={_("Open {url}", { url: link })} onclick={() => openUrl(link).catch(failed)}><Logo /></button>
               {:else}
@@ -4395,6 +4396,7 @@
   /* the website's prompt, waiting for you: the amber sigil and a block cursor (only the start
      screen's: a host-key question is a `.prompt` too, and must read as text, not as muted mono) */
   .intro .prompt {
+    align-self: start; /* a shell reads left to right in every language: its line keeps to the start side */
     font-family: var(--mono);
     color: var(--weak);
   }

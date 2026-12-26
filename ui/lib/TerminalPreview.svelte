@@ -49,7 +49,7 @@
   const LOG = ["14:02:10 INFO  server ready, listening on 10.0.4.12:8080", "14:02:11 WARN  slow query, 812 ms", "14:02:12 ERROR disk full on /dev/sda1"];
 </script>
 
-<div class="term" aria-hidden="true" style:background={css(sc.bg)} style:color={css(sc.fg)} style:font-family={s.font ? `"${s.font}", var(--mono)` : "var(--mono)"} style:font-size="{s.font_size}px" style:line-height={s.line_height} style:padding="{s.pane_padding}px">
+<div class="term" dir="ltr" aria-hidden="true" style:background={css(sc.bg)} style:color={css(sc.fg)} style:font-family={s.font ? `"${s.font}", var(--mono)` : "var(--mono)"} style:font-size="{s.font_size}px" style:line-height={s.line_height} style:padding="{s.pane_padding}px">
   <div><b style:color={css(sc.ansi[4])}>~/app</b> <b style:color={css(sc.ansi[2])}>$</b> ls</div>
   <div><b style:color={css(sc.ansi[4])}>src</b>{"  "}<b style:color={css(sc.ansi[2])}>run.sh</b>{"  "}<b style:color={css(sc.ansi[1])}>old.tar.gz</b>{"  "}notes.txt</div>
   <div><b style:color={css(sc.ansi[4])}>~/app</b> <b style:color={css(sc.ansi[2])}>$</b> tail -f app.log</div>

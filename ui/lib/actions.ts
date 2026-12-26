@@ -163,10 +163,11 @@ export const keysOf = (id: string, overrides: Record<string, string>, os: Os = O
 /** Apple's signs for the modifiers (in its order, ⌃⌥⇧⌘, which chord() keeps too) and the arrows. */
 const SIGNS: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Meta: "⌘", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
 
-/** A chord as this system writes it: "⇧⌘P" on macOS, as stored ("Ctrl+Shift+P") elsewhere. */
+/** A chord as this system writes it: "⇧⌘P" on macOS, as stored ("Ctrl+Shift+P") elsewhere, bar the arrows,
+ *  which are signs everywhere ("Alt+↓"). */
 export function shown(keys: string, os: Os = OS): string {
   const m = /^((?:(?:Ctrl|Alt|Shift|Meta)\+)*)(.+)$/.exec(keys);
-  if (os !== "macos" || !m) return keys;
+  if (os !== "macos" || !m) return keys.replace(/Arrow\w+$/, (k) => SIGNS[k] ?? k);
   return [...m[1].split("+").filter(Boolean), m[2]].map((p) => SIGNS[p] ?? p).join("");
 }
 

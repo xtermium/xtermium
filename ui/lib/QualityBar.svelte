@@ -34,6 +34,10 @@
     font-size: var(--t);
     color: var(--weak);
   }
+  .names span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .names .on {
     color: var(--gold);
     font-weight: 600;

@@ -14,7 +14,7 @@
 </script>
 
 <div class="win" style:--alpha={chrome} aria-hidden="true">
-  <div class="bar"><span class="mark"><Logo mark /></span><span class="find">~/xtermium</span><span class="dots"><i></i><i></i><i></i></span></div>
+  <div class="bar"><span class="mark"><Logo mark /></span><span class="find" dir="ltr">~/xtermium</span><span class="dots"><i></i><i></i><i></i></span></div>
   <div class="body">
     {#if s.sidebars}
       <div class="panel side" style:font-size="{s.sidebar_font_size}px">
@@ -22,7 +22,7 @@
       </div>
     {/if}
     <div class="panel main">
-      <span class="prompt">~/xtermium <b>$</b></span>
+      <span class="prompt" dir="ltr">~/xtermium <b>$</b></span>
       <span class="logo"><Logo /></span>
     </div>
   </div>

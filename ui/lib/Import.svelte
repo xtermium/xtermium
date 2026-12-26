@@ -56,7 +56,7 @@
 </script>
 
 <Modal title={_("Import sessions")} width={610} {onclose}>
-  <p>{_("Sessions, folders and tunnels come across; passwords don't. Sessions you already have (same name and folder) are kept as they are.")}</p>
+  <p class="weak">{_("Sessions, folders and tunnels come across; passwords don't. Sessions you already have (same name and folder) are kept as they are.")}</p>
 
   <h3>{_("Found on this computer")}</h3>
   {#if sources === null}
@@ -91,9 +91,6 @@
 </Modal>
 
 <style>
-  p {
-    margin: 0;
-  }
   .sources {
     display: flex;
     flex-direction: column;

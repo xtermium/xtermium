@@ -50,14 +50,14 @@
 
 <p class="weak">{_("What AI assistants and scripts may do through xtermium's tools. They can always list and read. These rules cover everything else.")}</p>
 {#if !s.automation}
-  <p class="weak"><button class="link quiet" onclick={() => ongoto("automation")}>{_("None can reach xtermium now: the MCP server is off (MCP).")}</button></p>
+  <p class="weak"><button class="link quiet" onclick={() => ongoto("automation")}>{_("None can reach xtermium now: the MCP server is off (Settings › MCP).")}</button></p>
 {/if}
 
 <div class="form">
   <span>{_("Unless a session says")}</span>
-  <select bind:value={app.settings!.agent_rule} aria-label={_("What assistants and scripts may do")}>
-    {#each AGENT_RULES as [id, name] (id)}<option value={id}>{_(name)}</option>{/each}
-  </select>
+  <div class="seg" role="group" aria-label={_("What assistants and scripts may do")}>
+    {#each AGENT_RULES as [id, name] (id)}<button class:selected={s.agent_rule === id} aria-pressed={s.agent_rule === id} onclick={() => (s.agent_rule = id)}>{_(name)}</button>{/each}
+  </div>
 </div>
 <p class="weak">
   {#if s.agent_rule === "read"}

@@ -685,7 +685,8 @@ its place while hidden, so rows never move, and a reset offers Undo.
 Settings pages are compact: short settings go two to a row (`.form.pairs`: label, control, label,
 control; labels as wide as their words, 144px at most), one to a row under 987px, and a setting
 that needs the row takes it (`.wide`). A choice between a few named things is always the same
-control, a segment (`.seg`: joined buttons in a `deep` well, the picked one on the amber wash),
+control, a segment (`.seg`: joined buttons in a `deep` well, the picked one on the amber wash; where
+its choices don't fit one line they take another, inside the same well),
 never a select for two or three options or a row of loose buttons. Check boxes that belong
 together stand two to a row (`.checks`, `3px 21px`), each a short name with the rest in its
 tooltip. A page that shows what its settings do keeps that on top: Appearance a small window
@@ -725,7 +726,8 @@ that do reflow do it at a width off the same scale: the start screen's cells sta
 (two 377px columns, `auto-fit`), the title bar tightens under 754px, and Settings' paired rows and check boxes go one to a row
 under 987px. Long names truncate with an ellipsis; Settings page names wrap to two lines instead.
 Layout uses logical properties (`inset-inline`, `margin-inline-start`, `padding-inline-end`) so
-right-to-left languages mirror for free.
+right-to-left languages mirror for free. What a shell or a machine wrote doesn't mirror: the prompt,
+the terminal preview, code, keys, fingerprints and a slider's number are `ltr`, at the start side.
 
 ### Named Rules
 **The Fibonacci Rule.** Padding, margin, gap, inset, offsets and border-radius values are Fibonacci
@@ -801,7 +803,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   label is in the system face at 400, as all text is.
 - **Default:** a `raised` face with no visible border (a transparent 1px keeps sizes equal when a
   state adds one). Hover moves to `hover`. Disabled is 45% opacity; something merely stepped back
-  (a lifted tab, the bar of a window without the keyboard, a done step's key, a tab's close glyph,
+  (a lifted tab, the bar of a window without the keyboard, a tab's close glyph,
   the quality bar when off) is `--dim`, 0.5; 0.75 on light, where half of a grey falls under 3:1
   (the inactive window's title bar icons are 3.1:1 there).
 - **Primary:** amber fill (`gold-fill`) with `gold-fill-ink` text; hover mixes in 14% white (on light, 8%
@@ -854,12 +856,17 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   `gold-fill` up to the knob (`--f`, from `ui/lib/slider.ts`), and a 13px `gold-fill` knob with a
   2px white rim (with a 13% black hairline on light); disabled, the fill and the knob turn grey (`weak`), as a native slider's do.
 - **Too long:** a value, placeholder or choice that doesn't fit ends in `…`; fields never widen
-  their dialog. In a `.form` the labels take what the longest needs, from 120 to 233px, and end
-  in `…` past that; the fields take the rest. Boxes of text don't resize.
+  their dialog. In a `.form` the labels take what the longest needs, from 120 to 233px (144px in
+  Settings' paired rows), and past that take a second line, never a cut: a label is the field's
+  only name. The fields take the rest. Boxes of text don't resize.
+- **File fields:** the engine's button is drawn as ours (a `raised` face, 3px corners, `hover` under
+  the pointer) inside the well, the chosen file's name in `weak` beside it.
+- **Right to left:** a field keeps to its start side but runs the way its own text does
+  (`unicode-bidi: plaintext`), so an address reads `https://`.
 
 ### Menus
 - **Style:** panel at `--float-alpha`, hairline, 5px corners, 3px padding, at least 190px wide, Menu shadow.
-- **Items:** 26px, `3px 8px`, transparent; `raised` on hover. In a menu with icons, items
+- **Items:** 26px with a shortcut's key cap or without, `3px 8px`, transparent; `raised` on hover. In a menu with icons, items
   without one are indented to line up with the others' text.
 - **Groups:** `.sep` starts a group with a hairline 8px in from each side.
 - **Destructive:** comes last, as `.danger`, and turns red on a 14% red wash when pointed at.
@@ -982,7 +989,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   title stands on a bar of its own, 47px (`--bar` + 13px) over a hairline: `--t-xl`, 600, starting
   13px in where the body's content does, a long one ending in …, the close button 8px from the
   end. A 13px
-  body with 8px between blocks. It holds the keyboard: Tab stays
+  body with 8px between blocks, and only that: a paragraph in a dialog has no margin of its own
+  (`app.css`), and a heading in a row stands level with what's beside it. It holds the keyboard: Tab stays
   inside and Escape closes the top one. Widths: 377 / 610 / 987. A dialog whose body can run
   long puts its buttons in `foot`, a fixed footer under a hairline (`8px 13px`), so Save never
   scrolls out of reach. A dialog whose fields come and go while it's used (the session editor)
@@ -1002,7 +1010,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   parts: a 34px lock icon in amber, a 600 title at `--t-xl`, a password or PIN well with the
   primary Unlock beside it (Password / PIN switch as flat buttons, the picked one amber), then
   passkey and Windows Hello as plain buttons, and "Your sessions keep running." in `weak`.
-- **Session editor:** 610 wide whatever it holds. The types in two even rows of five (a name
+- **Session editor:** 610 wide whatever it holds. The types in rows of six (a name
   that doesn't fit ends in `…`, the whole one in its tooltip), then where it connects (one
   "Host / port" row for every type that has a host), then the login, then Name and Folder; Advanced and "Icon, colour and notes"
   closed unless used; Save in the fixed footer.
@@ -1022,7 +1030,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
 ### Tags, Keys and Toasts
 - **Tag:** amber text on the amber wash, 3px corners, `0 5px`, label size, at most 80px wide.
 - **Key cap (`kbd`):** an inset well with a hairline and a 2px bottom border so it reads as a
-  key, in the mono at label size, without ligatures (the two pluses of `Ctrl+Shift++` stay two).
+  key, in the mono at label size, without ligatures (the two pluses of `Ctrl+Shift++` stay two). The
+  arrows are signs on every system (`Alt+↓`); macOS writes the modifiers as signs too.
   A sentence that names keys shows them as caps too, in dialogs, toasts and tooltips: write it plainly and
   pass it through `Keys.svelte` (`ui/lib/keys.ts` finds the keys, in every language).
 - **Toast:** panel, hairline, 5px corners, `5px 13px`, Menu shadow, 34px above the bottom edge.
@@ -1259,6 +1268,10 @@ whether it's picked.
 - **Don't** stretch a control to fill a grid cell or a row for symmetry: a segment, a button, a
   swatch row stays as wide as what it holds (`.seg` is `fit-content`), and the room left is left.
 - **Don't** offer the same kind of choice two ways: a few named options are a segment, on every page.
+- **Don't** say "1 sessions": a count goes through `_()` as `{n} sessions`, which says one in the
+  singular in English (`ui/lib/plural.ts`); word other languages so any number fits.
+- **Don't** let a page scroll sideways: a segment, a link and a label wrap, a path ends in `…`
+  with the whole of it in its tooltip.
 - **Don't** stand a card inside a panel to hold a few settings or an explanation: a heading, a
   hairline and the grid are enough, and a sentence that only explains a label is that label's tooltip.
 - **Don't** set a title, button, tag, status line, menu or list in the mono, or bring back a
@@ -1436,3 +1449,28 @@ One new token, `--icon-tone`. The sidecar's tabs were still the hairline ones of
 
 Left as they are: the swatches are named by their hex value; the workspace's colour on the title bar's
 field is mixed with the ground rather than held to a lightness.
+
+## Audit (2026-12-26, evening)
+
+Every Settings page, the dialogs, the session editor's eleven types, the menus and a live SSH tab with
+its files, looked at in the app at 640, 760, 1000 and 1280px and at 1.5 scale, dark and light, in
+English, German, Greek and Arabic, at 0 and 21 corners and spacing, with a probe over each for contrast,
+cut text, sideways scrolling and names.
+
+Fixed at the shared place: paragraphs in dialogs carried the engine's margins on top of the body's
+gap (21px where 8 was meant); segments, links and long labels ran out of a narrow Settings page or
+were cut without a tooltip; the file field wore the engine's grey button; a menu's rows with a
+shortcut were taller than the others; a heading beside buttons sat 5px low; in Arabic the prompt, the terminal
+preview and addresses were scrambled; English said "1 sessions".
+
+Fixed on their own: Permissions' rule is a segment (it was a select across the page); Terminal ›
+Behaviour took the compact recipe; a shortcut's reset hides until there is something to reset, as every
+other reset does, and names its shortcut; a done step's keys in Getting started are `weak`, no longer
+dimmed to 2.6:1; opening a saved shell counts as its first step; a failed tunnel's reason has a tooltip; the session editor
+asks about unsaved changes with `Discard.svelte`, as the other forms do. Words that no longer matched the app: workspaces
+are switched in the title bar, places are written "Settings › Page", "Shell for it" is "Start screen shell".
+
+Left as they are: Settings' check boxes stand 21px apart, under the 24px WCAG 2.5.8 asks of a target
+(their whole label is the target, and the density is the house style); the title bar of a window without
+the keyboard is 2.6:1 on dark, as inactive as it says; the palette finds commands by their name in the
+interface's language only.

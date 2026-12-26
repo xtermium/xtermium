@@ -39,7 +39,7 @@
       if (r) {
         const [where, skipped] = r;
         const done = _("Exported to {path}.", { path: where });
-        app.status = skipped ? `${done} ${_("{n} sessions were left out: this format can't hold their type.", { n: skipped })}` : done;
+        app.status = skipped ? `${done} ${_("Left out {n} sessions: this format can't hold their type.", { n: skipped })}` : done;
         onclose();
       }
     } catch (e) {

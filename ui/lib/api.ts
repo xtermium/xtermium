@@ -549,7 +549,7 @@ export function host(k: Kind): string {
     case "vnc":
       return `vnc ${k.host}:${k.port}`;
     case "kvm":
-      return `kvm ${k.host}:${k.port}`;
+      return `bmc ${k.host}:${k.port}`;
     case "agent":
       return (k.tool === "custom" ? k.args : `${k.tool} ${k.args}`).trim();
     case "coop":

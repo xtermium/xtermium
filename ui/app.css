@@ -379,6 +379,8 @@ button.link {
   color: var(--gold);
   font: inherit;
   text-align: inherit;
+  /* text, so it wraps as text does */
+  white-space: normal;
 }
 button.link:hover:not(:disabled) {
   background: none;
@@ -419,9 +421,29 @@ select {
 p {
   line-height: var(--phi);
 }
+/* A dialog's body sets the room between its parts: the engine's own margins came on top of it. */
+:where([role="dialog"]) p {
+  margin: 0;
+}
 
+/* a file field's own button, as ours are drawn */
 input[type="file"] {
-  padding: 5px 0;
+  color: var(--weak);
+}
+input[type="file"]::file-selector-button {
+  min-height: var(--control);
+  margin: 0;
+  margin-inline-end: 8px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: var(--raised);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+input[type="file"]:hover:not(:disabled)::file-selector-button {
+  background: var(--hover);
 }
 
 button {
@@ -490,8 +512,13 @@ button.selected {
   align-self: center;
   width: fit-content;
   max-width: 100%;
+  /* in a narrow window or a language with long words, its choices take a second line */
+  flex-wrap: wrap;
 }
 .seg button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
   min-height: calc(var(--control) - 2px);
   border-radius: calc(var(--r-control) - 1px);
 }
@@ -772,6 +799,10 @@ h3 {
   font-weight: 600;
   margin: 5px 0 0;
 }
+/* in a row it stands level with what's beside it */
+.row > h3 {
+  margin: 0;
+}
 
 /* label | field grid used by forms. Labels take what the longest needs, up to 233px; fields
    the rest, and no more: a long option in a list can't push the dialog wider than it is. */
@@ -786,13 +817,11 @@ h3 {
 }
 
 /* labels: every other child, not counting a field's (invisible) list of suggestions; a long one
-   ends in … */
+   takes a second line, never a cut */
 .form > span:nth-child(odd of :not(datalist)) {
   color: var(--weak);
   min-width: 120px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 /* a label beside a column of things (or a box of text) reads with its first line, not its middle */
@@ -861,6 +890,13 @@ kbd {
   unicode-bidi: isolate;
 }
 
+/* right to left, a field runs the way its own text does: an address stays "https://", not "//:https" */
+[dir="rtl"] :is(input, textarea),
+[dir="rtl"] :is(input, textarea)::placeholder {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+
 /* right to left, menus open leftwards from the pointer */
 [dir="rtl"] .menu {
   translate: -100% 0;
@@ -900,6 +936,11 @@ kbd {
 /* In a menu with icons, an item without one lines its text up with the others (icon + gap). */
 .menu:has(> button > .icon) > button:not(:has(.icon)) {
   padding-inline-start: calc(8px + var(--icon) + var(--gap));
+}
+
+/* An item with a shortcut is no taller than one without: the cap keeps inside the row. */
+.menu button kbd {
+  margin-block: -3px;
 }
 
 /* An item's shortcut, at its end. */
