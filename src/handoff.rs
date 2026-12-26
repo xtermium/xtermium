@@ -117,7 +117,15 @@ pub fn checked(title: &str, text: &str, dir: &str, to: &str) -> Result<(String, 
     if let Some(n) = crate::term::secret_line(&text) {
         return Err(format!("line {n} of the text looks like it holds a password or key: leave it out, and say where it's kept instead"));
     }
+    with(|notes| room(notes))?;
     Ok((title, text, to, dir))
+}
+
+fn room(notes: &[Handoff]) -> Result<(), String> {
+    if notes.len() >= NOTES_KEPT {
+        return Err(format!("there are {NOTES_KEPT} handoffs already: the person has to delete some first (the Handoffs panel, All folders)"));
+    }
+    Ok(())
 }
 
 /// Saves a note of an agent, script or command line that calls itself `from`.
@@ -127,9 +135,7 @@ pub fn add(from: &str, title: &str, text: &str, dir: &str, to: &str) -> Result<H
     let id = crate::vault::hex(&crate::vault::random::<16>());
     let note = Handoff { id, title, text, dir, from: crate::clean::text(from), to, reviewed: false, created: now, changed: now };
     with(|notes| {
-        if notes.len() >= NOTES_KEPT {
-            return Err(format!("there are {NOTES_KEPT} handoffs already: the person has to delete some first"));
-        }
+        room(notes)?; // again: others may have saved since
         notes.push(note.clone());
         Ok(note)
     })
@@ -147,6 +153,11 @@ pub fn list(dir: &str, to: &str, query: &str) -> Result<Vec<Handoff>, String> {
         crate::agent_mcp::same_dir(Path::new(&h.dir), Path::new(dir.trim())) && (to.is_empty() || h.to.is_empty() || h.to == to) && holds()
     };
     with(|notes| Ok(notes.iter().rev().filter(|h| wanted(h)).cloned().collect()))
+}
+
+/// Every folder's, newest first.
+pub fn all() -> Result<Vec<Handoff>, String> {
+    with(|notes| Ok(notes.iter().rev().cloned().collect()))
 }
 
 pub fn get(id: &str) -> Result<Handoff, String> {
@@ -212,6 +223,7 @@ pub(crate) mod tests {
         let _one = alone();
         add("codex", "one", "x", "/work/site/", "").unwrap();
         assert_eq!(titles("/work/site", "", ""), ["one"]);
+        assert_eq!(all().unwrap().len(), 1, "whatever the folder: it may be gone, or another system's");
         assert!(titles("/work", "", "").is_empty() && titles("/work/site/docs", "", "").is_empty());
         add("codex", "win", "x", r"C:\Work\Site", "").unwrap();
         if cfg!(windows) {
@@ -248,6 +260,7 @@ pub(crate) mod tests {
         add("x", &"t".repeat(200), &"x".repeat(32_768), "/w", "").unwrap();
         *NOTES.lock().unwrap() = Some(vec![Handoff { dir: "/w".into(), ..Default::default() }; 200]);
         assert!(add("x", "t", "x", "/w", "").unwrap_err().contains("200"));
+        assert!(checked("t", "x", "/w", "").unwrap_err().contains("200"), "said before the person is asked");
         assert_eq!(list("/w", "", "").unwrap().len(), 200);
     }
 

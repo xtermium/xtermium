@@ -858,6 +858,7 @@ mod tests {
         let w = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none };
         assert!(w.targets("snippet_save", &json!({ "name": "x", "tab": 3 })).is_err());
         // A handoff that would be refused isn't asked about first.
+        let _one = crate::handoff::tests::alone();
         let handoff = |text: &str| w.targets("handoff_save", &json!({ "title": "t", "text": text, "dir": "/w" }));
         assert!(handoff("done").is_ok() && handoff("API_TOKEN=abcdef123456").is_err());
     }

@@ -26,6 +26,7 @@
   import Settings, { openSettings } from "./lib/Settings.svelte";
   import LockScreen from "./lib/LockScreen.svelte";
   import Files from "./lib/Files.svelte";
+  import HandoffEdit from "./lib/HandoffEdit.svelte";
   import Handoffs from "./lib/Handoffs.svelte";
   import History from "./lib/History.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
@@ -3094,6 +3095,7 @@
   {/if}
   {#if editor}<SessionEditor session={editor.session} index={editor.index} onclose={() => (editor = null)} onconnect={open} onadded={added} />{/if}
   {#if showTunnels}<Tunnels start={editTunnel} onclose={() => ([showTunnels, editTunnel] = [false, null])} />{/if}
+  <HandoffEdit />
   {#if app.showSettings}<Settings onclose={() => (app.showSettings = false)} onrun={runInShell} />{/if}
   {#if customCss}
     <Modal title={_("custom.css changed")} width={377} onclose={() => keepCustomCss(false)}>

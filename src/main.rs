@@ -1518,12 +1518,15 @@ fn agent_history_delete(tool: String, path: String) -> Res<()> {
     agent_history::delete(&tool, &path).map_err(fail)
 }
 
-/// The handoff notes of an agent tab's folder ("" the home folder), for the panel beside it
-/// (handoff.rs, ui/lib/Handoffs.svelte).
+/// The handoff notes of an agent tab's folder ("" the home folder), or of every folder (None), for
+/// the panel beside it (handoff.rs, ui/lib/Handoffs.svelte).
 #[tauri::command]
-async fn handoffs(dir: String) -> Res<Vec<handoff::Seen>> {
-    let dir = paths::expand(if dir.trim().is_empty() { "~" } else { &dir }).display().to_string();
-    Ok(handoff::list(&dir, "", "")?.into_iter().map(Into::into).collect())
+async fn handoffs(dir: Option<String>) -> Res<Vec<handoff::Seen>> {
+    let list = match dir.as_deref().map(str::trim) {
+        None => handoff::all()?,
+        Some(d) => handoff::list(&paths::expand(if d.is_empty() { "~" } else { d }).display().to_string(), "", "")?,
+    };
+    Ok(list.into_iter().map(Into::into).collect())
 }
 
 /// A handoff note as the person changed it.

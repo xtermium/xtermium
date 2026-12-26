@@ -10,32 +10,36 @@
   import { menu as menuAt } from "./menu";
   import { openSettings } from "./Settings.svelte";
   import { app, toast } from "./state.svelte";
+  import { editHandoff } from "./HandoffEdit.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
   let { session, head, onopen }: { session: Session; /** The panel's switch. */ head: Snippet; onopen: (s: Session) => void } = $props();
   const dir = $derived(session.kind.type === "agent" ? here(session.kind.dir) : "");
 
+  /** Every note, not the folder's alone: one whose folder is gone, or is another system's (WSL, the
+   *  network), has no tab to show it. */
+  let everywhere = $state(false);
+  const where = $derived(everywhere ? null : dir);
   let list = $state<Handoff[] | null>(null);
   let error = $state("");
   /** The open note, by id: it stays open while the list loads again. */
   let picked = $state("");
   let menu = $state<{ x: number; y: number; note: Handoff } | null>(null);
-  let editing = $state<{ id: string; title: string; text: string; to: string; error: string } | null>(null);
   let deleting = $state<Handoff | null>(null);
 
-  async function load(of = dir) {
+  async function load(of = where) {
     try {
       const l = await invoke<Handoff[]>("handoffs", { dir: of });
-      if (of !== dir) return; // another tab was focused meanwhile
+      if (of !== where) return; // another tab was focused meanwhile
       [list, error] = [l, ""];
     } catch (e) {
-      if (of === dir) [list, error] = [[], String(e)];
+      if (of === where) [list, error] = [[], String(e)];
     }
   }
   $effect(() => {
     list = null;
-    load(dir);
+    load(where);
   });
   $effect(() => {
     const off = listen("handoffs-changed", () => load());
@@ -61,17 +65,6 @@
     }
   }
 
-  async function save() {
-    if (!editing) return;
-    const { id, title, text, to } = editing;
-    try {
-      await invoke("handoff_edit", { id, title, text, to });
-      editing = null;
-    } catch (e) {
-      if (editing) editing.error = String(e);
-    }
-  }
-
   async function remove() {
     if (!deleting) return;
     const { id } = deleting;
@@ -88,7 +81,12 @@
 
 <section>
   <div class="row head">{@render head()}</div>
-  <p class="weak">{_("Notes from one agent to the next in {dir}. Open one to read it and go on from it.", { dir: dir || _("your home folder") })}</p>
+  <p class="weak">
+    {everywhere
+      ? _("Notes from one agent to the next, in every folder. Open one to read it and go on from it.")
+      : _("Notes from one agent to the next in {dir}. Open one to read it and go on from it.", { dir: dir || _("your home folder") })}
+  </p>
+  <label class="check"><input type="checkbox" bind:checked={everywhere} />{_("All folders")}</label>
   {#if error}<div class="error" role="alert">{error}</div>{/if}
   {#if list === null}
     <div class="row weak"><Icon name="loader-alt" spin /> {_("Looking…")}</div>
@@ -109,6 +107,7 @@
             <span class="who"><bdi>{from(h)}</bdi> <span class="to" aria-hidden="true">→</span><span class="sr">{_("for")}</span> <bdi>{to(h)}</bdi> · {ago(h.created)}</span>
             <span class:warn={!h.reviewed}>{h.reviewed ? _("Reviewed") : _("Unreviewed")}</span>
           </span>
+          {#if everywhere}<bdi class="folder" title={h.dir}>{h.dir}</bdi>{/if}
           {#if picked === h.id}
             <!-- As it is, never as HTML or drawn Markdown: nothing in it can hide. -->
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -125,7 +124,7 @@
               >
               <button onclick={() => change("handoff_review", { id: h.id, reviewed: !h.reviewed })}>{h.reviewed ? _("Mark as unreviewed") : _("Mark as reviewed")}</button>
               <span class="tools">
-                <button class="flat icon-only" title={_("Edit")} aria-label={_("Edit {name}", { name: h.name })} onclick={() => (editing = { id: h.id, title: h.title, text: h.text, to: h.to, error: "" })}><Icon name="edit" /></button>
+                <button class="flat icon-only" title={_("Edit")} aria-label={_("Edit {name}", { name: h.name })} onclick={() => editHandoff(h)}><Icon name="edit" /></button>
                 <button class="flat icon-only danger" title={_("Delete")} aria-label={_("Delete {name}", { name: h.name })} onclick={() => (deleting = h)}><Icon name="trash" /></button>
               </span>
             </div>
@@ -144,27 +143,6 @@
       <button title={s.kind.type === "agent" && saved ? agentName(s.kind.tool) : undefined} onclick={() => go(note, s)}><Icon name="bot" />{s.name}</button>
     {/each}
   </div>
-{/if}
-
-{#if editing}
-  {@const e = editing}
-  <Modal title={_("Edit the handoff")} width={610} onclose={() => (editing = null)}>
-    <label class="col">{_("Title")}<input bind:value={e.title} maxlength="200" {@attach (el) => el.focus()} /></label>
-    <label class="col">{_("Text")}<textarea class="mono" rows="13" bind:value={e.text}></textarea></label>
-    <label class="col"
-      >{_("For")}
-      <select bind:value={e.to}>
-        <option value="">{_("Anyone")}</option>
-        {#each AGENTS.filter(([t]) => t !== "custom") as [t, name] (t)}<option value={t}>{name}</option>{/each}
-        {#if e.to && !AGENTS.some(([t]) => t === e.to)}<option value={e.to}>{e.to}</option>{/if}
-      </select>
-    </label>
-    {#if e.error}<p class="error" role="alert">{e.error}</p>{/if}
-    <div class="row">
-      <button class="primary" disabled={!e.title.trim() || !e.text.trim()} onclick={save}>{_("Save")}</button>
-      <button onclick={() => (editing = null)}>{_("Cancel")}</button>
-    </div>
-  </Modal>
 {/if}
 
 {#if deleting}
@@ -232,6 +210,11 @@
     color: var(--weak);
     font-size: var(--t-s);
   }
+  .folder {
+    color: var(--weak);
+    font-size: var(--t-s);
+    overflow-wrap: anywhere;
+  }
   .meta .warn {
     color: var(--warn);
   }
@@ -241,15 +224,6 @@
   }
   .tools {
     display: flex;
-  }
-  .col {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 3px;
-  }
-  .col select {
-    align-self: flex-start;
   }
   .sr {
     position: absolute;

@@ -82,6 +82,7 @@ The panel beside an AI agent tab (Ctrl+Shift+E) gets two views, **Session histor
    [ Continue in… v ]  [ Mark as reviewed ]  [ Edit ]  [ Delete ]
 ```
 
+- **All folders** lists every note with its folder, so one whose folder is gone, or is another system's, can still be read and deleted.
 - The list shows the notes of the tab's folder; a new one appears without a refresh.
 - **Continue is on the opened note only**, so its text has been on screen first. An unreviewed note can be continued: opening it is the look, the mark is for later.
 - **Continue in…** lists the saved agent sessions of the workspace, those of the note's `to` first, then Claude Code, Codex and omp with their defaults. It opens a new tab in the note's folder. Custom commands aren't listed: there's no known way to give them a first prompt.
