@@ -1680,7 +1680,7 @@
   "Find it…": "探す…",
   "Rename or colour": "名前または色を変更",
   "Rename or colour {name}": "{name} の名前または色を変更",
-  "Close it first to delete it": "削除するには先に閉じてください",
+  "To delete it, first choose Exit in its tray menu": "削除するには、先にトレイメニューで「終了」を選んでください",
   "Delete it with everything in it": "中身ごと削除",
   "Takes it off this list. Its folder stays: {folder}": "この一覧から外します。フォルダーは残ります: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "このコンピューターに保存しているセッション、設定、その他すべてを削除します。元に戻せません。同期したデータはアカウントに残ります。",

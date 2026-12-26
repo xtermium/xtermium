@@ -1680,7 +1680,7 @@
   "Find it…": "Finn den…",
   "Rename or colour": "Endre navn eller farge",
   "Rename or colour {name}": "Endre navn eller farge på {name}",
-  "Close it first to delete it": "Lukk den først for å slette den",
+  "To delete it, first choose Exit in its tray menu": "For å slette den, velg først «Avslutt» i menyen dens i systemkurven",
   "Delete it with everything in it": "Slett den med alt innhold",
   "Takes it off this list. Its folder stays: {folder}": "Tar den av denne listen. Mappen blir værende: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "Sletter øktene, innstillingene og alt annet den lagrer på denne datamaskinen. Dette kan ikke angres. Det som er synkronisert, blir i kontoen.",

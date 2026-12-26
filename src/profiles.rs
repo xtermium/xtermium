@@ -328,7 +328,7 @@ fn delete(base: &Path, id: &str, files: bool) -> Res<()> {
         let p = list.by_id(id).ok_or(GONE)?.clone();
         let dir = dir_of(base, &p);
         if crate::instance::running(&dir) {
-            return Err(format!("{} is open: close it first.", p.name));
+            return Err(format!("{} is still running: choose Exit in its tray menu first.", p.name));
         }
         let still = |e: std::io::Error| format!("{} can't be deleted, something still uses it: {e}", dir.display());
         if dir.is_dir() && (p.folder.is_none() || files) {
@@ -620,7 +620,7 @@ mod tests {
         let dir = dir_of(&b, &work);
         change(&b, |l| { l.start = work.id.clone(); Ok(()) }).unwrap();
         let open = crate::instance::claim_in(&dir, None).unwrap();
-        assert!(delete(&b, &work.id, false).unwrap_err().contains("open"));
+        assert!(delete(&b, &work.id, false).unwrap_err().contains("running"));
         assert!(dir.is_dir());
         drop(open);
         delete(&b, &work.id, false).unwrap();

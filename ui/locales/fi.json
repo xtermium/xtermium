@@ -1680,7 +1680,7 @@
   "Find it…": "Etsi…",
   "Rename or colour": "Vaihda nimi tai väri",
   "Rename or colour {name}": "Vaihda nimi tai väri: {name}",
-  "Close it first to delete it": "Sulje se ensin, jotta voit poistaa sen",
+  "To delete it, first choose Exit in its tray menu": "Jos haluat poistaa sen, valitse ensin ”Lopeta” sen ilmoitusalueen valikosta",
   "Delete it with everything in it": "Poista se ja kaikki sen sisältö",
   "Takes it off this list. Its folder stays: {folder}": "Poistaa sen tästä luettelosta. Kansio jää: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "Poistaa sen istunnot, asetukset ja kaiken muun, mitä se säilyttää tällä tietokoneella. Tätä ei voi kumota. Synkronoidut tiedot jäävät sen tilille.",

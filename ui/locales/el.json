@@ -1680,7 +1680,7 @@
   "Find it…": "Εύρεση…",
   "Rename or colour": "Μετονομασία ή χρώμα",
   "Rename or colour {name}": "Μετονομασία ή χρώμα για {name}",
-  "Close it first to delete it": "Κλείστε το πρώτα για να το διαγράψετε",
+  "To delete it, first choose Exit in its tray menu": "Για να το διαγράψετε, επιλέξτε πρώτα «Έξοδος» στο μενού του στην περιοχή ειδοποιήσεων",
   "Delete it with everything in it": "Διαγραφή με όλα όσα περιέχει",
   "Takes it off this list. Its folder stays: {folder}": "Το αφαιρεί από αυτή τη λίστα. Ο φάκελός του μένει: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "Διαγράφει τις συνεδρίες, τις ρυθμίσεις και όλα όσα κρατά σε αυτόν τον υπολογιστή. Δεν αναιρείται. Ό,τι συγχρόνισε μένει στον λογαριασμό του.",

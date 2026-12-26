@@ -1680,7 +1680,7 @@
   "Find it…": "Buscarla…",
   "Rename or colour": "Cambiar nombre o color",
   "Rename or colour {name}": "Cambiar el nombre o el color de {name}",
-  "Close it first to delete it": "Ciérralo primero para eliminarlo",
+  "To delete it, first choose Exit in its tray menu": "Para eliminarlo, elige primero «Salir» en su menú de la bandeja",
   "Delete it with everything in it": "Eliminarlo con todo lo que contiene",
   "Takes it off this list. Its folder stays: {folder}": "Lo quita de esta lista. Su carpeta se queda: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "Elimina sus sesiones, ajustes y todo lo demás que guarda en este equipo. No se puede deshacer. Lo que sincronizó sigue en su cuenta.",

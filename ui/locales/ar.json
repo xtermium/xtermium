@@ -1680,7 +1680,7 @@
   "Find it…": "البحث عنه…",
   "Rename or colour": "إعادة التسمية أو تغيير اللون",
   "Rename or colour {name}": "إعادة تسمية {name} أو تغيير لونه",
-  "Close it first to delete it": "أغلقه أولًا لحذفه",
+  "To delete it, first choose Exit in its tray menu": "لحذفه، اختر أولًا «خروج» من قائمته في صينية النظام",
   "Delete it with everything in it": "حذفه مع كل ما فيه",
   "Takes it off this list. Its folder stays: {folder}": "يزيله من هذه القائمة. يبقى مجلده: {folder}",
   "Deletes its sessions, settings and everything else it keeps on this computer. This can't be undone. What it synced stays in its account.": "يحذف جلساته وإعداداته وكل ما يحتفظ به على هذا الحاسوب. لا يمكن التراجع عن ذلك. ما زامنه يبقى في حسابه.",
