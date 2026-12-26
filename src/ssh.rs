@@ -690,10 +690,54 @@ pub enum Ctl {
     Input(Vec<u8>),
     Resize(u16, u16),
     /// Open an SFTP session on the existing SSH connection (SSH tabs only).
-    Sftp(tokio::sync::oneshot::Sender<Result<russh_sftp::client::SftpSession>>),
+    Sftp(tokio::sync::oneshot::Sender<Result<(russh_sftp::client::SftpSession, Shell)>>),
     /// The shell's folder on the host, for a shell that doesn't report it (`shell_dir`).
     Cwd(tokio::sync::oneshot::Sender<Result<String>>),
     Close,
+}
+
+/// Commands of our own on the connection an SFTP session runs on (files.rs `Fs::Sftp`).
+#[derive(Default)]
+pub struct Shell {
+    conn: std::sync::Weak<Conn>,
+    /// The connection itself, where it's there for the files alone (`sftp_alone`): it lives as long as they do.
+    _own: Option<Arc<Conn>>,
+}
+
+impl Shell {
+    /// Writes the contents of the server's file `from` over those of its file `to`, which stays the same
+    /// file: its owner, access lists, labels and links stay. True only when the server said it did all of
+    /// it. An account for SFTP alone runs no commands, and may answer with something else entirely: hence
+    /// the word that has to come back. `from` is opened first, so when it isn't there `to` isn't touched.
+    pub async fn copy_over(&self, from: &str, to: &str) -> bool {
+        const DONE: &str = "xtermium-copied";
+        let Some(conn) = self.conn.upgrade() else { return false };
+        // In `sh`, whatever the login shell is.
+        let cmd = format!("exec sh -c 'cat <\"$1\" >\"$2\" && echo {DONE}' sh {} {}", quoted(from), quoted(to));
+        said(&conn.handle, &cmd).await.is_ok_and(|out| String::from_utf8_lossy(&out).lines().any(|l| l == DONE))
+    }
+}
+
+/// `s` as one word for a shell.
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// What the server prints when it runs `cmd`, on a channel of its own.
+async fn said(h: &Handle<Client>, cmd: &str) -> Result<Vec<u8>> {
+    let mut ch = h.channel_open_session().await?;
+    ch.exec(true, cmd).await?;
+    // Nothing to read here: a program that waits for some ends.
+    ch.eof().await?;
+    let mut out = vec![];
+    while let Some(msg) = ch.wait().await {
+        match msg {
+            ChannelMsg::Data { data } => out.extend_from_slice(&data),
+            ChannelMsg::Close | ChannelMsg::Failure => break,
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 async fn open_sftp(h: &Handle<Client>) -> Result<russh_sftp::client::SftpSession> {
@@ -712,19 +756,7 @@ const SHELL_DIR: &str = r#"exec sh -c 'for d in /proc/[0-9]*; do read -r s < $d/
 /// The folder the shell on `h` is in, asked on a channel of its own ([`SHELL_DIR`]); its home
 /// folder, over SFTP, when that finds none.
 async fn shell_dir(h: &Handle<Client>) -> Result<String> {
-    let ask = async {
-        let mut ch = h.channel_open_session().await?;
-        ch.exec(true, SHELL_DIR).await?;
-        let mut out = vec![];
-        while let Some(msg) = ch.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => out.extend_from_slice(&data),
-                ChannelMsg::Close | ChannelMsg::Failure => break,
-                _ => {}
-            }
-        }
-        anyhow::Ok(String::from_utf8_lossy(&out).lines().next().unwrap_or_default().to_string())
-    };
+    let ask = async { anyhow::Ok(String::from_utf8_lossy(&said(h, SHELL_DIR).await?).lines().next().unwrap_or_default().to_string()) };
     match tokio::time::timeout(Duration::from_secs(5), ask).await {
         Ok(Ok(dir)) if dir.starts_with('/') => Ok(dir),
         _ => Ok(open_sftp(h).await?.canonicalize(".").await?),
@@ -733,10 +765,11 @@ async fn shell_dir(h: &Handle<Client>) -> Result<String> {
 
 /// SFTP on a connection of its own to `target`, through `jump`: a VNC tab's file panel, on the
 /// desktop's host. The connection has to live as long as the SFTP session (files.rs `Fs::Sftp`).
-pub async fn sftp_alone(target: &Endpoint, jump: Option<&Endpoint>, prompt: &Prompter) -> Result<(russh_sftp::client::SftpSession, Conn)> {
+pub async fn sftp_alone(target: &Endpoint, jump: Option<&Endpoint>, prompt: &Prompter) -> Result<(russh_sftp::client::SftpSession, Shell)> {
     let conn = connect(target, jump, &Options::carrier(), prompt, None).await.with_context(|| format!("SSH to {}", target.label()))?;
     let s = open_sftp(&conn.handle).await?;
-    Ok((s, conn))
+    let conn = Arc::new(conn);
+    Ok((s, Shell { conn: Arc::downgrade(&conn), _own: Some(conn) }))
 }
 
 /// SSH tabs signing in at once (a folder's Open all); the others wait their turn. OpenSSH's default
@@ -824,7 +857,10 @@ pub async fn shell(
     let control = |c: Ctl| match c {
         Ctl::Sftp(reply) => {
             let conn = conn.clone();
-            tokio::spawn(async move { reply.send(open_sftp(&conn.handle).await) });
+            tokio::spawn(async move {
+                let shell = Shell { conn: Arc::downgrade(&conn), _own: None };
+                reply.send(open_sftp(&conn.handle).await.map(|s| (s, shell)))
+            });
         }
         Ctl::Cwd(reply) => {
             let conn = conn.clone();
@@ -1626,6 +1662,11 @@ pub(crate) mod tests {
         let _ = tx.send(Ctl::Close);
     }
 
+    #[test]
+    fn a_name_is_one_word_for_the_shell() {
+        assert_eq!(quoted("/srv/it's $(here) \"x\""), r#"'/srv/it'\''s $(here) "x"'"#);
+    }
+
     /// Opening the file panel while the shell prints without a pause: the panel opens, and the
     /// output, the typing and the close still work.
     #[tokio::test(flavor = "multi_thread")]
@@ -2234,7 +2275,7 @@ pub(crate) mod tests {
         // SFTP on the same connection: upload, list, download, delete.
         let (reply, sftp) = tokio::sync::oneshot::channel();
         tx.send(Ctl::Sftp(reply)).unwrap();
-        let sftp = sftp.await.unwrap().unwrap();
+        let sftp = sftp.await.unwrap().unwrap().0;
         assert_eq!(sftp.canonicalize(".").await.unwrap(), "/");
         let payload: Vec<u8> = (0..100_000u32).map(|i| i as u8).collect();
         let mut f = sftp.create("/big.bin").await.unwrap();

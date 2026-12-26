@@ -492,7 +492,7 @@ impl Api {
         match status {
             // a refused request says why (docs/sync.md): show the server's sentence, not a bare status
             400 if said(&body).is_some() => bail!("{}", said(&body).unwrap_or_default()),
-            413 => bail!("{}", said(&body).unwrap_or_else(|| "The sync account's storage is full: nothing more syncs until it shrinks.".into())),
+            413 => bail!("{}", said(&body).unwrap_or_else(|| "The sync account's storage is full: nothing more syncs until you free some space.".into())),
             _ => Ok((status, body)),
         }
     }
@@ -709,7 +709,7 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
             None => {
                 // The first device: its recovery key is how the others will join.
                 if dev.recovery.is_none() {
-                    bail!("Set a recovery passphrase first (Settings > Security): your other devices need it to join.");
+                    bail!("Set a recovery passphrase first (Settings › Security): your other devices need it to join.");
                 }
                 0
             }

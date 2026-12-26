@@ -40,9 +40,9 @@
 
 <label class="check"><input type="checkbox" bind:checked={s.agent_log} />{_("Keep a record of what AI assistants and scripts do through xtermium")}</label>
 <p class="weak">
-  {_("Every use of the MCP server and the command line, the refused ones too. Commands are written down as they were sent, so they may hold secrets: the record is encrypted, stays on this computer, and no assistant can read it. Of typed text, keys, scripts and filled-in fields only the length is kept. The newest 2,000 entries stay.")}
+  {_("Every use of the MCP server and the command line, including refused ones. Commands are saved as they were sent, so they may contain secrets: the record is encrypted, stays on this computer, and no assistant can read it. For typed text, keys, scripts and filled-in fields, only the length is saved. The newest 2,000 entries are kept.")}
 </p>
-<p class="weak"><button class="link quiet" onclick={() => openSettings("permissions")}>{_("Settings › Permissions says what they may do.")}</button></p>
+<p class="weak"><button class="link quiet" onclick={() => openSettings("permissions")}>{_("Settings › Permissions sets what they may do.")}</button></p>
 {#if rows === null}
   <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>
 {:else if !rows.length}
@@ -54,7 +54,7 @@
   </div>
   {#if clearing}
     <div class="row">
-      <span class="weak grow">{_("The whole record goes, for good.")}</span>
+      <span class="weak grow">{_("This deletes the whole record. It can't be undone.")}</span>
       <button class="primary danger" onclick={clear}>{_("Clear the record")}</button>
       <button {@attach (el) => el.focus()} onclick={() => (clearing = false)}>{_("Cancel")}</button>
     </div>

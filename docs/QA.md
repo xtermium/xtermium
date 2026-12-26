@@ -303,6 +303,8 @@ of output, files written over SFTP to OpenSSH (permissions and links kept), hidd
 - A shader through a graphics driver restart, and behind the lock screen.
 - A real serial console: a long paste, then Enter. A remote tunnel after a network change.
 - A window's page that crashes and loads again: its old tabs should end, those in windows of their own stay.
+- Replacing a server's file: seen against OpenSSH on Debian (its access list, hard links, mode and owner stay, and a cut
+  connection leaves the old text). Not on a server with SELinux, nor on BSD, macOS or a NAS.
 - Quitting with unsaved files in two windows, and Escape in the second one's question.
 - A one-time-code question in another language than English: the password is sent to it first.
 

@@ -182,9 +182,8 @@ fn counted(name: &str) -> Vec<(usize, String)> {
 
 /// Where the files are.
 pub enum Fs {
-    /// With the SSH connection it's on when it has one of its own (a VNC tab's), held only to
-    /// keep it open.
-    Sftp(Arc<SftpSession>, #[allow(dead_code)] Option<crate::ssh::Conn>),
+    /// With a way to run commands on the same connection.
+    Sftp(Arc<SftpSession>, crate::ssh::Shell),
     Smb(Box<Smb>),
 }
 
@@ -564,31 +563,31 @@ impl Fs {
         }
     }
 
-    /// Copies the file `path` on `from` to `remote`: if one is there already, to a new file beside it
-    /// that takes its place once all of it has arrived, so a connection lost halfway leaves the old
-    /// one whole.
+    /// Copies the file `path` on `from` to `remote`. If one is there already, all of the new one goes to a
+    /// file beside it first (`beside`), and only then into the old one: a connection lost on the way leaves
+    /// the old text or a whole copy of the new one there. The old file is written, never replaced by another,
+    /// so what the server keeps with it stays: its owner, permissions, access lists, labels and links.
     ///
-    /// The rule: only where the new file can be all the old one was (`beside`): an ordinary file on an
-    /// SFTP server, its owner, group and permissions the same. Anything else is written in place, as a
-    /// link (the link would go), another user's file, a file on a share (its access list would) or one
-    /// in a folder we can't write in. So is one the server won't have replaced (a file mounted by
-    /// itself, say).
-    /// ponytail: SFTP tells nothing of POSIX access lists, SELinux labels or hard links, so a replaced
-    /// file loses those. An editor's save, which mustn't, keeps a copy of the old text instead (`save`).
+    /// The server copies it itself, where the account may run commands; else it is sent a second time.
+    /// ponytail: on a share (SMB), a Windows server, and where nothing can be made beside it, it's written
+    /// straight away, as before: a connection lost then costs the old text.
     async fn over(&self, remote: &str, from: &Side, path: &str, mode: u32, m: &Meter<'_>) -> Result<u64, String> {
-        let Some(new) = self.beside(remote).await else { return self.take(remote, from, path, mode, m).await };
-        let n = match self.take(&new, from, path, mode, m).await {
+        let (Fs::Sftp(_, shell), Some(new)) = (self, self.beside(remote).await) else { return self.take(remote, from, path, mode, m).await };
+        let n = match self.take(&new, from, path, 0o600, m).await {
             Ok(n) => n,
             Err(e) => {
                 let _ = self.delete(&new, false, false).await;
                 return Err(e);
             }
         };
-        if let Ok(true) = self.rename_over(&new, remote).await {
-            return Ok(n);
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        let copied = shell.copy_over(&new, remote).await && self.whole(remote, n).await.is_ok();
+        if !copied && let Err(e) = self.take(remote, from, path, mode, &quiet).await {
+            return Err(format!("{e}. All of the new file is in {new}"));
         }
         let _ = self.delete(&new, false, false).await;
-        self.take(remote, from, path, mode, m).await
+        Ok(n)
     }
 
     /// Writes all of the file `path` on `from` to the file `to` here. From a server it's checked to be whole.
@@ -610,28 +609,21 @@ impl Fs {
         }
     }
 
-    /// Makes an empty file beside `remote` that can take its place unnoticed (`over`), and says where;
-    /// None: it can't be done, or there is nothing at `remote`.
+    /// Makes an empty file beside `remote`, for us alone, to hold the new contents until the old ones are
+    /// written over (`over`), and says where; None: it can't be made, or there is nothing to lose.
     async fn beside(&self, remote: &str) -> Option<String> {
         let Fs::Sftp(s, _) = self else { return None };
-        let old = s.symlink_metadata(remote).await.ok()?;
-        let mode = old.permissions?;
-        // One we may not write to stays refused, though the folder would let us replace it.
-        if mode & !0o777 != 0o100000 || mode & 0o200 == 0 || old.uid.is_none() || old.gid.is_none() {
+        let old = s.metadata(remote).await.ok()?;
+        if old.permissions? & 0o170000 != 0o100000 || old.size == Some(0) {
             return None;
         }
-        // A Windows server (`/C:/…`) names every file's owner 0 and says nothing of its access list.
+        // A Windows server (`/C:/…`).
         if s.canonicalize(remote).await.ok()?.as_bytes().get(2) == Some(&b':') {
             return None;
         }
-        let new = self.fresh(remote, "xtermium-new", mode).await?;
-        // The server may have taken permissions off (its umask), or given the file another group.
-        let _ = s.set_metadata(&new, permissions(mode)).await;
-        let same = s.symlink_metadata(&new).await.is_ok_and(|m| (m.permissions, m.uid, m.gid) == (old.permissions, old.uid, old.gid));
-        if !same {
-            let _ = self.delete(&new, false, false).await;
-        }
-        same.then_some(new)
+        // One we may not write is refused now, not after all of the new one was sent.
+        let _ = s.open_with_flags(remote, OpenFlags::WRITE).await.ok()?.close().await;
+        self.fresh(remote, "xtermium-new", 0o600).await
     }
 
     /// Makes a new empty file beside `remote`, its name ending in `ext`; None where it can't.
@@ -1251,7 +1243,7 @@ impl Browser {
         let ok = tx.send(Ctl::Sftp(reply)).is_ok();
         let fs = async move {
             match rx.await {
-                Ok(Ok(s)) => Ok(Fs::Sftp(Arc::new(s), None)),
+                Ok(Ok((s, shell))) => Ok(Fs::Sftp(Arc::new(s), shell)),
                 Ok(Err(e)) => Err(format!("SFTP: {e:#}")),
                 Err(_) if !ok => Err("session is not connected".into()),
                 Err(_) => Err("SSH session not ready yet; reopen the panel once logged in".into()),
@@ -1264,8 +1256,8 @@ impl Browser {
     /// shared login's user), through `jump` (the login's gateway).
     pub fn sftp_alone(target: Endpoint, jump: Option<Endpoint>, prompt: Prompter, app: AppHandle, tab: u32) -> Self {
         let fs = async move {
-            let (s, conn) = crate::ssh::sftp_alone(&target, jump.as_ref(), &prompt).await.map_err(|e| format!("SFTP: {e:#}"))?;
-            Ok(Fs::Sftp(Arc::new(s), Some(conn)))
+            let (s, shell) = crate::ssh::sftp_alone(&target, jump.as_ref(), &prompt).await.map_err(|e| format!("SFTP: {e:#}"))?;
+            Ok(Fs::Sftp(Arc::new(s), shell))
         };
         Self::new(fs, app, tab)
     }
@@ -1821,7 +1813,7 @@ mod tests {
         for (l, to) in [("/src/out", "/else"), ("/src/loop", "/src"), ("/src/file", "/else/keep")] {
             m.links.insert(l.into(), to.into());
         }
-        Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), None))
+        Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()))
     }
 
     /// Every file under `path` (links not gone into), with what's in it.
@@ -1875,7 +1867,7 @@ mod tests {
     }
 
     async fn mem(m: crate::ssh::tests::MemFs) -> Arc<Fs> {
-        Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), None))
+        Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()))
     }
 
     #[tokio::test]
@@ -1952,19 +1944,15 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// What a new file couldn't be is written in place: through a link, and over somebody else's file.
+    /// The old file is written, not replaced by another: a link stays one, and somebody else's file theirs.
     #[tokio::test]
-    async fn links_and_others_files_are_written_in_place() {
+    async fn an_overwritten_file_stays_the_same_file() {
         let mut m = crate::ssh::tests::MemFs::default();
         m.user = Some(7);
-        m.files.extend(["/f", "/theirs", "/ours", "/readonly"].map(|f| (f.into(), b"old".to_vec())));
+        m.files.extend(["/f", "/theirs", "/ours"].map(|f| (f.into(), b"old".to_vec())));
         m.links.insert("/link".into(), "/f".into());
         m.owners.insert("/theirs".into(), 0);
-        m.modes.insert("/readonly".into(), 0o444);
         let fs = mem(m).await;
-        for f in ["/link", "/theirs", "/readonly"] {
-            assert_eq!(fs.beside(f).await, None, "{f}");
-        }
         let (done, total) = Default::default();
         let quiet = Meter::new(&done, &total, &|| {});
         let local = crate::config::dir().join("in-place-test");
@@ -1980,7 +1968,7 @@ mod tests {
         // A write that fails with the connection still there leaves the old one, and nothing else.
         fs.over("/ours", &Side::Local, &local.to_string_lossy(), 0, &quiet).await.unwrap_err();
         assert_eq!(s.read("/ours").await.unwrap(), b"old");
-        assert_eq!(fs.list("/").await.unwrap().len(), 5);
+        assert_eq!(fs.list("/").await.unwrap().len(), 4);
     }
 
     /// A server that lists `..\..\x`, `C:\x` or `../x` still writes only inside the new folder,
@@ -1992,7 +1980,7 @@ mod tests {
         m.files.extend([("/lie".into(), vec![1]), ("/up".into(), vec![2]), ("/src/sub/good".into(), vec![3])]);
         let lies = ["../up", r"..\..\evil.bat", r"C:\evil.dll", "/up", "..", "nul"];
         m.lies = lies.iter().flat_map(|n| [("/src".to_string(), n.to_string()), ("/src/sub".to_string(), n.to_string())]).collect();
-        let fs = Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), None));
+        let fs = Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()));
         let (done, total) = Default::default();
         let quiet = Meter::new(&done, &total, &|| {});
         let dir = crate::config::dir().join("hostile-test");

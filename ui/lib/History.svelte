@@ -85,7 +85,7 @@
     <span class="grow"></span>
     <button class="icon-only" title={_("Refresh")} onclick={load}><Icon name={list === null ? "loader-alt" : "refresh"} spin={list === null} /></button>
   </div>
-  <p class="weak">{_("Past conversations of {title} in {dir}. Click one to go on with it in a new tab.", { title, dir: (kind && here(kind.dir)) || _("your home folder") })}</p>
+  <p class="weak">{_("Past conversations of {title} in {dir}. Click one to continue it in a new tab.", { title, dir: (kind && here(kind.dir)) || _("your home folder") })}</p>
   {#if (list?.length ?? 0) > 8}
     <input bind:value={filter} placeholder={_("Find a conversation")} />
   {/if}
@@ -112,7 +112,7 @@
             {when(c.created)} · {ago(c.used)} · {human(c.bytes)}
           </span>
           <span class="tools">
-            <button class="icon-only" title={_("Go on with it in a new tab")} onclick={() => resume(c)}><Icon name="play" /></button>
+            <button class="icon-only" title={_("Continue it in a new tab")} onclick={() => resume(c)}><Icon name="play" /></button>
             <button class="icon-only" title={_("Rename")} onclick={() => ((newTitle = c.title), (renaming = c))}><Icon name="edit" /></button>
             <button class="icon-only danger" title={_("Delete")} onclick={() => (deleting = c)}><Icon name="trash" /></button>
           </span>
@@ -124,7 +124,7 @@
 
 {#if deleting}
   <Modal title={_("Delete this conversation?")} onclose={() => (deleting = null)}>
-    <p>{_("{title} goes from the tool's own files; this can't be undone.", { title: deleting.title || deleting.id })}</p>
+    <p>{_("This removes {title} from the tool's own files. It can't be undone.", { title: deleting.title || deleting.id })}</p>
     <div class="row">
       <button class="danger" onclick={remove}>{_("Delete")}</button>
       <button onclick={() => (deleting = null)} {@attach (el) => el.focus()}>{_("Cancel")}</button>

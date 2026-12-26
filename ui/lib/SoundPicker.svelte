@@ -45,11 +45,11 @@
 {#if !shader}
   <p class="weak">{_("Only shaders move: pick one for the background first.")}</p>
 {:else if !heed.on}
-  <p class="weak">{_("Only how loud it is gets measured: nothing is recorded or sent, and the microphone isn't used.")}</p>
+  <p class="weak">{_("xtermium only measures how loud it is. Nothing is recorded or sent, and the microphone isn't used.")}</p>
 {:else}
   {#if trouble.why && !hears}<p class="error">{trouble.why}</p>{/if}
   <!-- by doublings, a quarter to four times: the middle is as made -->
-  <label class="sense"><span>{_("Sensitivity")}</span><input type="range" min="-2" max="2" step="0.1" value={Math.log2(heed.sense)} oninput={(e) => (heed.sense = +(2 ** +e.currentTarget.value).toFixed(2))} {@attach filled(heed.sense)} title={_("How small a sound still moves it")} /><span class="weak">{heed.sense.toFixed(2)}×</span></label>
+  <label class="sense"><span>{_("Sensitivity")}</span><input type="range" min="-2" max="2" step="0.1" value={Math.log2(heed.sense)} oninput={(e) => (heed.sense = +(2 ** +e.currentTarget.value).toFixed(2))} {@attach filled(heed.sense)} title={_("How quiet a sound can be and still move it")} /><span class="weak">{heed.sense.toFixed(2)}×</span></label>
   {#if OS === "macos" && hears === false}<p class="weak">{_("Music is playing, but nothing moves? Allow xtermium in System Settings › Privacy & Security › Screen & System Audio Recording.")}</p>{/if}
   <div class="effects">
     {#each EFFECTS as [id, name, what] (id)}

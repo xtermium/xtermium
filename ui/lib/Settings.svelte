@@ -207,7 +207,7 @@
       N_("Ciphers"),
       N_("Keepalive"),
       N_("Compression"),
-      N_("Reconnect by itself when a connection drops (up to 8 tries, waiting longer each time)"),
+      N_("Reconnect automatically when a connection drops (up to 8 tries, waiting longer each time)"),
       N_("Remote desktop"),
       N_("Picture"),
       N_("Processor threads"),
@@ -780,7 +780,7 @@
   /** Why a certificate isn't offered: its badge and tooltip. */
   const CERT_PROBLEM: Record<string, [string, string]> = {
     expired: [N_("Expired"), N_("Servers refuse it: ask for a new one. Until then, the key is tried without the certificate.")],
-    early: [N_("Not valid yet"), N_("It starts later. Check this computer's clock if that's a surprise.")],
+    early: [N_("Not valid yet"), N_("It isn't valid yet. If you didn't expect that, check this computer's clock.")],
     host: [N_("Server certificate"), N_("It names a server, not a person, so it can't log you in.")],
     other: [N_("Another key's"), N_("It was made for another key than the one beside it.")],
     unreadable: [N_("Unreadable"), N_("The file isn't an OpenSSH certificate.")],
@@ -789,7 +789,7 @@
   /** Each key strength's badge: its text, colour class and tooltip. */
   const STRENGTH: Record<string, [string, string, string]> = {
     quantum: [N_("Post-quantum"), "ok", N_("A post-quantum hybrid key: safe against attacks by quantum computers as well.")],
-    hardware: [N_("Security key"), "ok", N_("The private key never leaves a FIDO2 security key: every login wants its touch.")],
+    hardware: [N_("Security key"), "ok", N_("The private key never leaves the FIDO2 security key. You touch it at every login.")],
     broken: [N_("Crackable"), "bad", N_("DSA, or RSA under 2048 bits: can be broken today, and current OpenSSH servers refuse it. Make a new key and replace this one.")],
     weak: [N_("Weak"), "warn", N_("RSA under 3072 bits: still accepted, but below current guidance for keys used past 2030.")],
   };
@@ -1127,7 +1127,7 @@
           <span class="row weak"><Icon name="loader-alt" spin />{_("Starting…")}</span>
         {/if}
       </div>
-      <p class="weak"><button class="link quiet" onclick={() => (page = "permissions")}>{_("What they may do, and what asks you first, is in Settings › Permissions.")}</button></p>
+      <p class="weak"><button class="link quiet" onclick={() => (page = "permissions")}>{_("Settings › Permissions sets what they may do and when they have to ask you.")}</button></p>
       <h3>{_("AI assistants (MCP)")}</h3>
       {#if s.automation_network}
         <p class="weak">
@@ -1282,8 +1282,8 @@ xtermium close 3`}</pre>
           <button class:selected={s.coop_quality === v} aria-pressed={s.coop_quality === v} onclick={() => (s.coop_quality = v as typeof s.coop_quality)}>{_(name)}</button>
         {/each}
       </div>
-      <span title={_("A ring you started ends by itself once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.") + " " + _("A ring lasts a week at most.")}>{_("End the ring when away")}</span>
-      <select bind:value={s.coop_idle} title={_("A ring you started ends by itself once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.") + " " + _("A ring lasts a week at most.")}>
+      <span title={_("A ring you started ends automatically once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.") + " " + _("A ring lasts a week at most.")}>{_("End the ring when away")}</span>
+      <select bind:value={s.coop_idle} title={_("A ring you started ends automatically once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.") + " " + _("A ring lasts a week at most.")}>
         <option value={60}>{_("After 1 hour")}</option>
         <option value={120}>{_("After {n} hours", { n: 2 })}</option>
         <option value={480}>{_("After {n} hours", { n: 8 })}</option>
@@ -1385,7 +1385,7 @@ xtermium close 3`}</pre>
             <input bind:this={iconFile} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon" hidden onchange={pickAppIcon} />
           </div>
           <span>{_("Logo link")}</span>
-          <input type="url" bind:value={s.logo_link} placeholder="https://" spellcheck="false" aria-label={_("Logo link")} title={_("A click on the start screen's logo opens this address in your browser. Empty, the logo is just a picture.")} />
+          <input type="url" bind:value={s.logo_link} placeholder="https://" spellcheck="false" aria-label={_("Logo link")} title={_("Clicking the start screen's logo opens this address in your browser. Leave it empty and the logo is just a picture.")} />
           <span>{_("Focused pane")}</span>
           <div class="seg" role="group" aria-label={_("Focused pane")} title={_("The ring around the pane you type in, when the focus moves to another pane.")}>
             <button class:selected={s.focus_animated} aria-pressed={s.focus_animated} onclick={() => (s.focus_animated = true)} title={_("The ring glides to the next pane")}>{_("Animated")}</button>
@@ -1506,15 +1506,15 @@ xtermium close 3`}</pre>
       <input class="mono" bind:value={s.log_path} maxlength="400" spellcheck="false" placeholder={"{date} {time} {session}.log.txt"} />
     </div>
     <p class="weak">
-      {_("Empty: a new file per tab. Or name the file yourself, with {date}, {time}, {session}, {host} and {folder} filled in for you; a path that doesn't start at a drive or the root is in the logs folder. A session can name its own.", { date: "{date}", time: "{time}", session: "{session}", host: "{host}", folder: "{folder}" })}
+      {_("Leave it empty for a new file per tab, or name the file yourself: {date}, {time}, {session}, {host} and {folder} are filled in for you. A path that doesn't start at a drive or the root goes in the logs folder. A session can have a file name of its own.", { date: "{date}", time: "{time}", session: "{session}", host: "{host}", folder: "{folder}" })}
     </p>
     {#if s.log_path.trim()}
       <label class="check"><input type="checkbox" bind:checked={s.log_append} />{_("Add to a log file that is already there")}</label>
-      <p class="weak">{_("Off, a file with the same name is started again each time.")}</p>
+      <p class="weak">{_("When this is off, a file with the same name is overwritten each time.")}</p>
     {/if}
     <label class="check"><input type="checkbox" bind:checked={s.log_encrypt} />{_("Encrypt logs")}</label>
     <p class="weak">
-      {_("Off, a log is plain text any program can read. On, only xtermium on this computer opens it. Either way, what is typed after a password prompt is left out, and a hidden password is never shown, so never saved.")}
+      {_("When this is off, a log is plain text that any program can read. When it's on, only xtermium on this computer can open it. Either way, what is typed after a password prompt is left out, and a hidden password is never shown, so it's never saved.")}
     </p>
     <div class="form">
       <span>{_("Also leave out of logs")}</span>
@@ -1644,7 +1644,7 @@ xtermium close 3`}</pre>
     </p>
   {:else if page === "logins"}
     <p class="weak">
-      {_("Passwords you asked xtermium to remember when it asked for them, for every workspace. They stay on this device, encrypted with the rest of your data. A password that stops working is forgotten by itself.")}
+      {_("Passwords you told xtermium to remember when it asked for them, for every workspace. They stay on this device, encrypted with the rest of your data. A password that stops working is forgotten automatically.")}
     </p>
     {#if !logins}
       <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>
@@ -1796,9 +1796,9 @@ xtermium close 3`}</pre>
       <span>{_("Keepalive")}</span>
       <div class="row" title={_("How often xtermium checks that an SSH connection is still up; after three missed checks it counts as lost. Applies to new connections.")}><input type="number" min="0" max="3600" bind:value={s.ssh_keepalive} />{_("seconds; 0 turns it off")}</div>
       <span>{_("Reconnect")}</span>
-      <label class="check" title={_("Reconnect by itself when a connection drops (up to 8 tries, waiting longer each time)")}><input type="checkbox" bind:checked={s.auto_reconnect} />{_("By itself when a connection drops")}</label>
+      <label class="check" title={_("Reconnect automatically when a connection drops (up to 8 tries, waiting longer each time)")}><input type="checkbox" bind:checked={s.auto_reconnect} />{_("Automatically when a connection drops")}</label>
       <span>{_("Compression")}</span>
-      <label class="check" title={_("Squeezes the traffic: helps on slow links, costs CPU on fast ones")}><input type="checkbox" bind:checked={s.ssh_compression} />{_("Squeeze the traffic")}</label>
+      <label class="check" title={_("Compresses the traffic. This helps on slow links and costs CPU on fast ones.")}><input type="checkbox" bind:checked={s.ssh_compression} />{_("Compress the traffic")}</label>
       <span></span><span></span>
       <span>{_("Ciphers")}</span>
       <div class="wide col"><Ciphers bind:value={s.ssh_ciphers} /></div>
@@ -1809,8 +1809,8 @@ xtermium close 3`}</pre>
       <span>{_("Picture")}</span>
       <QualityBar bind:value={s.rdp_quality} />
       <span>{_("Processor threads")}</span>
-      <div class="row wrap" title={_("How many decode an RDP desktop's picture when the server doesn't send H.264. Fewer use less power, but video may play slower. Applies the next time a session connects, on this device only.")}>
-        <input type="number" min="0" max="256" aria-label={_("Processor threads")} bind:value={s.rdp_threads} />{_("0 uses all {n} of this computer", { n: navigator.hardwareConcurrency })}
+      <div class="row wrap" title={_("How many processor threads decode an RDP desktop's picture when the server doesn't send H.264. Fewer use less power, but video may play slower. Applies the next time a session connects, on this device only.")}>
+        <input type="number" min="0" max="256" aria-label={_("Processor threads")} bind:value={s.rdp_threads} />{_("0 uses all {n} threads of this computer", { n: navigator.hardwareConcurrency })}
       </div>
       <span>{_("Shared clipboard")}</span>
       <div
@@ -1844,14 +1844,14 @@ xtermium close 3`}</pre>
           : _("The Windows key and system shortcuts (Win+E, Alt+Tab) go to the remote desktop while it has the keyboard")) +
           ". " +
           (app.os === "windows"
-            ? _("Off: they act on this computer. Ctrl+Alt+Del and Win+L always do.")
+            ? _("When this is off, they act on this computer. Ctrl+Alt+Del and Win+L always do.")
             : app.os === "macos"
-              ? _("Off: they act on this Mac.")
-              : _("Off: they act on this computer. On Wayland your desktop may ask whether to allow it; in GNOME, Super+Esc takes them back."))}
+              ? _("When this is off, they act on this Mac.")
+              : _("When this is off, they act on this computer. On Wayland your desktop may ask whether to allow it; in GNOME, Super+Esc takes them back."))}
       >
         <input type="checkbox" bind:checked={s.rdp_keyboard} />{_("System shortcuts go to the remote desktop")}
       </label>
-      <label class="check" title={_("An RDP desktop draws its text and buttons at this screen's scaling (150% on a dense screen), sharp and as large as here. Off: at 100%, with more room and smaller text. Servers that can't (xrdp) stay at 100%. Applies the next time a session connects.")}>
+      <label class="check" title={_("An RDP desktop draws its text and buttons at this screen's scaling (150% on a dense screen), sharp and as large as here. When this is off, they're drawn at 100%, with more room and smaller text. Servers that can't scale (xrdp) stay at 100%. Applies the next time a session connects.")}>
         <input type="checkbox" bind:checked={s.rdp_scale} />{_("Match this screen's scaling")}
       </label>
       <label class="check" title={_("The file panel opens the host's shared folders (SMB) with the desktop's login, without asking")}><input type="checkbox" bind:checked={s.smb_auto_login} />{_("Shared folders with the desktop's login")}</label>

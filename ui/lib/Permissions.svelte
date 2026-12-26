@@ -43,12 +43,12 @@
   );
   const take = (list: AgentGrant[]) =>
     invoke("agent_grants_remove", { ids: list.map((g) => g.id) })
-      .then(() => toast(_("It asks again from now on.")))
+      .then(() => toast(_("xtermium will ask about this again.")))
       .catch(failed);
   const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" });
 </script>
 
-<p class="weak">{_("What AI assistants and scripts may do through xtermium's tools. They can always list and read; this is about what acts.")}</p>
+<p class="weak">{_("What AI assistants and scripts may do through xtermium's tools. They can always list and read. These rules cover everything else.")}</p>
 {#if !s.automation}
   <p class="weak"><button class="link quiet" onclick={() => ongoto("automation")}>{_("None can reach xtermium now: the MCP server is off (MCP).")}</button></p>
 {/if}
@@ -63,15 +63,15 @@
   {#if s.agent_rule === "read"}
     {_("They can list and read, but can't change anything on your hosts, this computer or xtermium.")}
   {:else if s.agent_rule === "ask"}
-    {_("They can list and read. Anything that acts waits until you allow it here; no answer in 2 minutes is a no.")}
+    {_("They can list and read. Anything else waits until you allow it here, and is denied if you don't answer within 2 minutes.")}
   {:else}
     {_("They can do anything their tools can, without asking.")}
   {/if}
-  {_("It holds for sessions left on Default, local shells, typed addresses and xtermium itself.")}
+  {_("This applies to sessions left on Default, local shells, typed addresses and xtermium itself.")}
 </p>
 
 <h3>{_("Sessions with a rule of their own")}</h3>
-<p class="weak">{_("It also holds for anything else that reaches the same host and port.")}</p>
+<p class="weak">{_("A session's rule also applies to anything else that reaches the same host and port.")}</p>
 {#if ruled.length}
   <div class="list">
     {#each ruled as x (x.id)}
@@ -97,7 +97,7 @@
 
 <h3>{_("Always allowed")}</h3>
 {#if places.length}
-  <p class="weak">{_("These don't ask any more, whichever assistant it is. “Read only” still stops them.")}</p>
+  <p class="weak">{_("xtermium no longer asks about these, for any assistant. “Read only” still blocks them.")}</p>
   {#if s.agent_grants.length > PER}
     <input type="search" placeholder={_("Search what's allowed")} aria-label={_("Search what's allowed")} bind:value={query} oninput={() => (page = 0)} />
     {#if !found.length}<p class="weak">{_("Nothing matches.")}</p>{/if}
@@ -124,10 +124,10 @@
   <Pager bind:page count={found.length} per={PER} />
   <div><button onclick={() => take(s.agent_grants)}>{_("Ask again for all of them")}</button></div>
 {:else}
-  <p class="weak">{_("Nothing yet. When an assistant asks, answer with “Always” and it is listed here, to take back any time.")}</p>
+  <p class="weak">{_("Nothing yet. When you answer an assistant with “Always”, it's listed here, and you can undo it any time.")}</p>
 {/if}
 
-<p class="weak">{_("These rules hold for xtermium's tools, not for the computer: an assistant that has a terminal of its own can run ssh there.")}</p>
+<p class="weak">{_("These rules cover only xtermium's tools: an assistant with a terminal of its own can still run ssh there.")}</p>
 <p class="weak"><button class="link quiet" onclick={() => ongoto("activity")}>{_("What they did is in Settings › Agent activity.")}</button></p>
 
 <style>
