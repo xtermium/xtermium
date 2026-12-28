@@ -464,8 +464,10 @@ impl Settings {
             *much = finite(*much, 0.0, 2.0, 1.0);
         }
         sound.sense = finite(sound.sense, 0.25, 4.0, 1.0);
-        self.shell = text(&self.shell);
-        self.start_shell = text(&self.start_shell);
+        for shell in [&mut self.shell, &mut self.start_shell] {
+            shell.clean();
+            shell.to_its_system();
+        }
         self.logo_link = text(&self.logo_link);
         self.ssh_user = text(&self.ssh_user);
         self.ssh_key = text(&self.ssh_key);

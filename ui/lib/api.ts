@@ -279,7 +279,8 @@ export type Settings = {
   /** Seal screenshots of tabs with the data key; off, plain PNG files. */
   shot_encrypt: boolean;
   web: "External" | "Embedded";
-  shell: string;
+  /** Local shell's program, for each system; empty: the system's own. */
+  shell: Portable;
   ssh_user: string;
   ssh_key: string;
   ssh_password: string;
@@ -344,7 +345,7 @@ export type Settings = {
   /** With no tabs open, typing on the start screen opens a local shell with what was typed. */
   quick_shell: boolean;
   /** The program the start screen's prompt runs commands in; "" = `shell`. */
-  start_shell: string;
+  start_shell: Portable;
   /** Seconds a closed tab runs on out of sight, to be reopened, before it ends; 0 = at once. */
   close_grace: number;
   /** The sidebar's open folders come back next time (`open_in`, by workspace id). */

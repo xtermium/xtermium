@@ -1,5 +1,6 @@
 //! User settings (settings.toml) and terminal colour schemes. The Settings window is in the UI.
 
+use crate::config::Portable;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -148,8 +149,8 @@ pub struct Settings {
     /// Seal screenshots of tabs with the data key. Off: plain PNG files.
     pub shot_encrypt: bool,
     pub web: Web,
-    /// Program for "Local shell"; empty = the system default.
-    pub shell: String,
+    /// Program for "Local shell", for each system; empty = the system default.
+    pub shell: Portable,
     /// Used when a session leaves them empty.
     pub ssh_user: String,
     pub ssh_key: String,
@@ -243,8 +244,8 @@ pub struct Settings {
     /// With no tabs open, what is typed on the start screen shows at its prompt, and Enter runs it
     /// in a shell.
     pub quick_shell: bool,
-    /// The program that shell runs (arguments allowed); empty = `shell`, Local shell's.
-    pub start_shell: String,
+    /// The program that shell runs (arguments allowed), for each system; empty = `shell`, Local shell's.
+    pub start_shell: Portable,
     /// How long a closed tab runs on out of sight, to be reopened (Tasks, "Reopen closed tab"),
     /// before it ends, in seconds; 0 = it ends at once.
     pub close_grace: u32,
@@ -575,7 +576,7 @@ impl Default for Settings {
             log_leave_out: vec![],
             shot_encrypt: false,
             web: Web::External,
-            shell: String::new(),
+            shell: Portable::default(),
             ssh_user: String::new(),
             ssh_key: String::new(),
             ssh_keys_dir: String::new(),
@@ -618,7 +619,7 @@ impl Default for Settings {
             status_bar: true,
             single_click_open: false,
             quick_shell: true,
-            start_shell: String::new(),
+            start_shell: Portable::default(),
             close_grace: 15,
             remember_folders: true,
             open_in: BTreeMap::new(),

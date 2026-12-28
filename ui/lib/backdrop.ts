@@ -2,13 +2,25 @@
 // apply them). Nothing here touches the page, so `npm test` runs it.
 import type { Background, Fit, Settings } from "./api";
 
-/** A picture's position, size and repeat for each way it fits (src/settings.rs `FITS`). */
-export const LAID: Record<Fit, string> = {
-  fill: "center / cover no-repeat",
-  stretch: "0 0 / 100% 100% no-repeat",
-  fit: "center / contain no-repeat",
-  tile: "0 0 / auto repeat",
-  center: "center / auto no-repeat",
+/** The `object-fit` of a picture for each way it fits (src/settings.rs `FITS`); tiles are a CSS background. */
+const LAID: Record<Exclude<Fit, "tile">, string> = { fill: "cover", stretch: "fill", fit: "contain", center: "none" };
+
+/** Shows a picture (a `data:` address) all over an element, for `{@attach}`. An `<img>`, as WebKitGTK
+ *  drawing with GPU buffers doesn't repaint a CSS background when a GIF's next frame is due (2.54, X11):
+ *  it moved a frame per click. Tiles can only be a background, so there a GIF's element is made to repaint. */
+export const picture = (data: string, fit: Fit) => (el: HTMLElement) => {
+  if (fit !== "tile") {
+    const img = new Image();
+    img.alt = "";
+    img.style.cssText = `display: block; width: 100%; height: 100%; object-fit: ${LAID[fit]}`;
+    img.src = data;
+    el.append(img);
+    return () => img.remove();
+  }
+  el.style.background = `url("${data}") 0 0 / auto repeat`;
+  // ponytail: ten frames a second at most, and on every system; the GIF's own pace would need it decoded.
+  const nudge = data.startsWith("data:image/gif") ? setInterval(() => (el.style.outline = el.style.outline ? "" : "1px solid transparent"), 100) : 0;
+  return () => (clearInterval(nudge), (el.style.background = el.style.outline = ""));
 };
 
 /** How much of the see-through the window's ground takes: it lets through (1 - opacity) to this

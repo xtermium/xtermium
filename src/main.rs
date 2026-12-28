@@ -2073,7 +2073,7 @@ fn open_term(app: State<App>, mut session: Session, out: Channel) -> u32 {
     if let Kind::Shell { program, .. } = &mut session.kind
         && program.is_empty()
     {
-        *program = app.settings.lock().unwrap().shell.clone().into();
+        *program = app.settings.lock().unwrap().shell.clone();
     }
     let look = app.look(&session);
     let tab = term::Tab::open(session, look, app.prompter.clone(), out);
@@ -2845,7 +2845,8 @@ fn main() {
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);
     }
-    support::keep_frames_coming();
+    #[cfg(target_os = "linux")]
+    support::quiet_the_tray();
     // "Open in xtermium" on a folder in File Explorer (explorer.rs).
     let here = explorer::here(&args);
     // One xtermium per data folder: a second start shows the running one's window instead (with

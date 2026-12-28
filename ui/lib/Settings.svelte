@@ -1048,7 +1048,7 @@
     {#if s.quick_shell}
       <div class="form">
         <span>{_("Start screen shell")}</span>
-        <PathInput bind:value={s.start_shell} single exec placeholder={_("Local shell's program (Settings › Defaults)")} />
+        <PathInput bind:value={s.start_shell} every exec placeholder={_("Local shell's program (Settings › Defaults)")} />
       </div>
     {/if}
     <h3>{_("This computer")}</h3>
@@ -1801,10 +1801,8 @@ xtermium close 3`}</pre>
   {:else if page === "defaults"}
     <h3>{_("Local shell")}</h3>
     <div class="form">
-      <span>{_("Program")}</span>
-      <div title={_("Used by Local shell, and by shell sessions that don't name a program. Arguments are allowed, e.g. <code>wsl.exe -d Debian</code>.").replace(/<\/?code>/g, "")}>
-        <PathInput bind:value={s.shell} single exec placeholder={_("System default ({shell})", { shell: app.os === "windows" ? "cmd.exe" : "$SHELL" })} />
-      </div>
+      <span title={_("Used by Local shell, and by shell sessions that don't name a program. Arguments are allowed, e.g. <code>wsl.exe -d Debian</code>.").replace(/<\/?code>/g, "")}>{_("Program")}</span>
+      <PathInput bind:value={s.shell} every exec placeholder={(os) => _("System default ({shell})", { shell: os === "windows" ? "cmd.exe" : "$SHELL" })} />
     </div>
     <h3 title={_("Used when a session leaves these empty.")}>{_("SSH")}</h3>
     <div class="form pairs">
