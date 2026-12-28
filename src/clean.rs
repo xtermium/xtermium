@@ -535,6 +535,10 @@ impl Settings {
             self.broadcast_focus = d.broadcast_focus;
         }
         self.broadcast_focus_color = color(&self.broadcast_focus_color);
+        if !crate::settings::OUTLINES.contains(&self.focus_outline.as_str()) {
+            self.focus_outline = d.focus_outline;
+        }
+        self.focus_color = color(&self.focus_color);
         self.accent = color(&self.accent);
         // Imported schemes: named, one per name, none hiding a built-in one; colours are 24-bit.
         let mut names: Vec<String> = crate::settings::SCHEMES.iter().map(|s| s.name.to_string()).collect();
@@ -861,14 +865,14 @@ mod tests {
         assert_eq!((sound.rush, sound.zoom, sound.glow, sound.speed, sound.sense), (2.0, 0.0, 1.0, 0.5, 4.0));
     }
 
-    /// The broadcast outline's colour is a picked one, or "" for the accent. Anything else follows
+    /// The broadcast outline's colour and the focused pane's are a picked one, or "" for the accent. Anything else follows
     /// the accent too, because a terminal that gets your keys must never lose its outline.
     #[test]
     fn outline_colour_follows_the_accent_unless_picked() {
         for (saved, kept) in [("#ABCDEF", "#abcdef"), ("", ""), ("red", "")] {
-            let mut st = Settings { broadcast_outline_color: saved.into(), ..Default::default() };
+            let mut st = Settings { broadcast_outline_color: saved.into(), focus_color: saved.into(), ..Default::default() };
             st.sanitize();
-            assert_eq!(st.broadcast_outline_color, kept);
+            assert_eq!((st.broadcast_outline_color.as_str(), st.focus_color.as_str()), (kept, kept));
         }
     }
 
@@ -892,14 +896,17 @@ mod tests {
         }
     }
 
-    /// The focused pane's ring in broadcast keeps a style there is, "off" too, and otherwise goes
-    /// back to the dashed one.
+    /// The focused pane's ring keeps a style there is, "off" too, and otherwise goes back to its
+    /// default: the plain one, the dashed one in broadcast.
     #[test]
-    fn focus_ring_in_broadcast_keeps_a_known_style() {
+    fn focus_ring_keeps_a_known_style() {
         for (saved, kept) in [("off", "off"), ("march", "march"), ("dashed", "dashed"), ("", "dashed"), ("wavy", "dashed")] {
             let mut st = Settings { broadcast_focus: saved.into(), broadcast_focus_color: "red".into(), ..Default::default() };
             st.sanitize();
             assert_eq!((st.broadcast_focus.as_str(), st.broadcast_focus_color.as_str()), (kept, ""));
+            let mut st = Settings { focus_outline: saved.into(), ..Default::default() };
+            st.sanitize();
+            assert_eq!(st.focus_outline, if kept == saved { kept } else { "static" });
         }
     }
 }

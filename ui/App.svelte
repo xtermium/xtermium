@@ -406,7 +406,7 @@
   // Broadcast outlines animate as one: every outline animation starts at the same moment, so
   // panes lit at different times still pulse together.
   $effect(() => {
-    void [broadcasting, app.settings?.broadcast_outline, app.settings?.broadcast_focus, ringed, tabs.map((t) => t.broadcast), panes.slice()];
+    void [broadcasting, app.settings?.broadcast_outline, app.settings?.broadcast_focus, app.settings?.focus_outline, ringed, tabs.map((t) => t.broadcast), panes.slice()];
     tick().then(() => {
       for (const a of document.getAnimations())
         if (a instanceof CSSAnimation && a.animationName.startsWith("outline-")) a.startTime = 0;
@@ -1762,9 +1762,10 @@
     tick().then(() => document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }));
   });
 
-  /** Whether the focused pane has a ring (Settings › Appearance): broadcast has a choice of its own, and
-   *  a pane alone needs none. */
-  const ringed = $derived(panes.length > 1 && (broadcasting ? app.settings?.broadcast_focus !== "off" : app.settings?.focus_ring !== false));
+  /** The style of the focused pane's ring (Settings › Appearance; broadcast has a choice of its own),
+   *  and whether it has one: a pane alone needs none. */
+  const ring = $derived((broadcasting ? app.settings?.broadcast_focus : app.settings?.focus_outline) ?? "static");
+  const ringed = $derived(panes.length > 1 && ring !== "off");
   const place = (pane: number) => {
     const [l, t, w, h] = rect(pane);
     // Half the panels' gap on every side (`--half`, `.panes`): a whole one between two panes.
@@ -2854,11 +2855,10 @@
           {/each}
           {#if ringed && focus < panes.length}
             <div
-              class="ring"
-              class:outline={broadcasting}
-              data-outline={broadcasting ? app.settings?.broadcast_focus : null}
+              class="ring outline"
+              data-outline={ring}
               style={place(focus)}
-              style:--oc={app.settings?.broadcast_focus_color || null}
+              style:--oc={(broadcasting ? app.settings?.broadcast_focus_color : app.settings?.focus_color) || null}
             ></div>
           {/if}
         {/if}
@@ -4362,21 +4362,27 @@
   }
   /* The focused pane's ring, outside the tile, in the gap: clear of the broadcast outline drawn
      inside terminals, and of desktops and website views, which draw over the tile itself. One
-     ring for every pane, so moving the focus glides it over and shows which way it went. */
+     ring for every pane, so moving the focus glides it over and shows which way it went. It is drawn
+     as the broadcast outlines are, in the style and colour picked for it (app.css `.outline`). */
   .ring {
+    --oc: var(--gold-fill);
     position: absolute;
     z-index: 2;
     pointer-events: none;
     border-radius: var(--r-window);
-    outline: 2px solid var(--gold-fill);
     transition-property: left, top, width, height;
     transition-duration: var(--glide);
     transition-timing-function: var(--ease-out);
   }
+  .ring::after {
+    inset: calc(-1 * 2px);
+    border-radius: calc(min(2 * var(--r-window), var(--r-window) + 2px)); /* square stays square */
+  }
   /* panels this near leave it no room outside: it goes just inside the pane's edge (website views
      step in from it, Web.svelte `place`) */
-  :global(:root[data-snug]) .ring {
-    outline-offset: -2px;
+  :global(:root[data-snug]) .ring::after {
+    inset: 0;
+    border-radius: var(--r-window);
   }
   /* it follows a dragged edge at once, and never glides when set to Static (Settings › Appearance) */
   :is(.sizing, .steady) .ring {
@@ -4385,16 +4391,10 @@
   /* Broadcast outlines the terminals too, in a colour that may be the ring's, right inside the
      tile's edge: next to it the ring read as one thick band. The ring is dashed instead, in the
      window's own foreground colour, so the pane with the keyboard stands apart from the outlined
-     ones, unless another style or colour was picked (Settings › Appearance). It is drawn as those
-     outlines are (app.css `.outline`), where the ring is: stepped out further, the window's edge
-     cut it off at the sides and the bottom. */
+     ones, unless another style or colour was picked (Settings › Appearance). It stays where the ring
+     is: stepped out further, the window's edge cut it off at the sides and the bottom. */
   .broadcasting .ring {
     --oc: var(--broadcast-focus);
-    outline: none;
-  }
-  .broadcasting .ring::after {
-    inset: calc(-1 * 2px);
-    border-radius: calc(min(2 * var(--r-window), var(--r-window) + 2px)); /* square stays square */
   }
   :global(:root[data-snug]) .broadcasting .ring::after {
     inset: 3px;

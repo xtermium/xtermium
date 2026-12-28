@@ -400,8 +400,9 @@ export type Settings = {
   focus_animated: boolean;
   /** The layout after a closed tab leaves side by side, stacked or the grid with too few (actions.ts `layoutAfterClose`). */
   layout_fallback: "single" | "tiles" | "dynamic";
-  /** Whether the focused pane has a ring at all while broadcast is off. */
-  focus_ring: boolean;
+  /** The focused pane's ring while broadcast is off (`OUTLINES`) and its colour, `#rrggbb`; "" = the accent. */
+  focus_outline: string;
+  focus_color: string;
   /** The focused pane's ring while broadcast is on (`OUTLINES`) and its colour, `#rrggbb`; "" = the text's. */
   broadcast_focus: string;
   broadcast_focus_color: string;
@@ -437,7 +438,7 @@ export type Background = { kind: "" | "image" | "shader"; name: string; show: nu
 export type Fit = "fill" | "stretch" | "fit" | "tile" | "center";
 export const FITS: [Fit, string][] = [["fill", N_("Fill")], ["stretch", N_("Stretch")], ["fit", N_("Fit")], ["tile", N_("Tile")], ["center", N_("Centre")]];
 
-/** Styles of the broadcast outline and of the focused pane's ring in broadcast (src/settings.rs `OUTLINES`). */
+/** Styles of the broadcast outline and of the focused pane's ring (src/settings.rs `OUTLINES`). */
 export const OUTLINES: [string, string][] = [
   ["ring", N_("Ring")],
   ["breathe", N_("Breathing")],

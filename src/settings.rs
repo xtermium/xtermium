@@ -318,8 +318,10 @@ pub struct Settings {
     /// The layout that takes over when a closed tab leaves side by side, stacked or the grid with
     /// fewer tabs than panes: one of `FALLBACKS`.
     pub layout_fallback: String,
-    /// Whether the focused pane has a ring at all while broadcast is off.
-    pub focus_ring: bool,
+    /// The focused pane's ring while broadcast is off: a style from `OUTLINES` and its colour,
+    /// `#rrggbb` or "" for the accent.
+    pub focus_outline: String,
+    pub focus_color: String,
     /// The focused pane's ring while broadcast is on: a style from `OUTLINES` and its colour,
     /// `#rrggbb` or "" for the text's.
     pub broadcast_focus: String,
@@ -651,7 +653,8 @@ impl Default for Settings {
             broadcast_outline_color: String::new(),
             focus_animated: true,
             layout_fallback: "single".into(),
-            focus_ring: true,
+            focus_outline: "static".into(),
+            focus_color: String::new(),
             broadcast_focus: "dashed".into(),
             broadcast_focus_color: String::new(),
             accent: String::new(),
