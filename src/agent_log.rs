@@ -62,13 +62,20 @@ fn cut(s: &str, n: usize) -> String {
     if s.chars().count() > n { s.chars().take(n - 1).chain(['…']).collect() } else { s }
 }
 
-/// An address without what may be secret in it: a login, the query, the fragment.
-fn bare(url: &str) -> String {
-    let Ok(mut u) = url.trim().parse::<tauri::Url>() else { return String::new() };
+/// An address without what may be secret in it (a login, the query, the fragment), and whether
+/// a query or fragment was left out; empty when it isn't an address.
+pub(crate) fn stripped(url: &str) -> (String, bool) {
+    let Ok(mut u) = url.trim().parse::<tauri::Url>() else { return (String::new(), false) };
     let more = u.query().is_some() || u.fragment().is_some();
     let _ = (u.set_username(""), u.set_password(None));
     u.set_query(None);
     u.set_fragment(None);
+    (u.to_string(), more)
+}
+
+/// `stripped`, with "?…" where something was left out, for a log row.
+fn bare(url: &str) -> String {
+    let (u, more) = stripped(url);
     format!("{u}{}", if more { "?…" } else { "" })
 }
 
@@ -95,6 +102,7 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "web_go" if matches!(text("to").trim(), "back" | "forward" | "reload") => text("to").trim().into(),
         "web_go" => bare(text("to")),
         "open" if args.get("session").is_some() => text("session").into(),
+        "open" if args.get("sessions").is_some() => list("sessions"),
         "open" if args.get("shell").is_some() => text("shell").into(),
         "open" if args.get("url").is_some() => bare(text("url")),
         "open" => crate::automation::address_for_log(text("address")),
@@ -268,6 +276,8 @@ mod tests {
             assert!(!summary("open", &json!({ "address": address })).0.contains("hunter2"), "{address}");
         }
         assert_eq!(summary("open", &json!({ "address": "ftp://me@files.lan" })).0, "ftp://me@files.lan");
+        assert_eq!(summary("open", &json!({ "sessions": ["a", "Prod/b"] })).0, "a, Prod/b");
+        assert_eq!(stripped(" https://me:pw@h.lan/a?q=1#f "), ("https://h.lan/a".into(), true));
         let url = "https://me:hunter2@pve.lan:8006/ui?token=hunter2#hunter2";
         for (tool, args) in [("web_go", json!({ "to": url })), ("open", json!({ "url": url }))] {
             assert_eq!(summary(tool, &args), ("https://pve.lan:8006/ui?…".into(), None));

@@ -184,7 +184,7 @@ fn own_program(old: Option<&Kind>, new: &Kind) -> bool {
 }
 
 /// "Prod/db1".
-fn full_name(s: &Session) -> String {
+pub(crate) fn full_name(s: &Session) -> String {
     if s.folder.is_empty() { s.name.clone() } else { format!("{}/{}", s.folder, s.name) }
 }
 
@@ -267,6 +267,17 @@ impl World<'_> {
         all
     }
 
+    /// `places`, and the jump host or gateway the connection goes through: the rule on that host holds too.
+    fn reach(&self, kind: &Kind) -> Vec<Place> {
+        let via = match kind {
+            Kind::Ssh(s) => s.jump.clone().or_else(|| self.store.endpoint_gateway(&s.target)),
+            _ => self.store.gateway(kind),
+        };
+        let mut all = self.places(kind);
+        all.extend(via.map(|j| (norm(&j.host), j.port)));
+        all
+    }
+
     /// `address`, but a place on a server shows the server.
     fn address(&self, kind: &Kind) -> String {
         match kind {
@@ -309,13 +320,13 @@ impl World<'_> {
     /// A session, or what would be one (a typed address, a new session): then `own` is None, and
     /// it starts from the default.
     fn session(&self, own: Option<&Session>, s: &Session) -> Target {
-        Target { name: full_name(s), host: self.address(&s.kind), rule: self.rule(own, &self.places(&s.kind)), tab: None, floor: false, id: s.id.clone(), brings: String::new() }
+        Target { name: full_name(s), host: self.address(&s.kind), rule: self.rule(own, &self.reach(&s.kind)), tab: None, floor: false, id: s.id.clone(), brings: String::new() }
     }
 
     fn tab(&self, tool: &str, id: Option<&Value>) -> Result<Target, String> {
         let id = crate::automation::tab_id(id)?;
         let (s, now) = self.tabs.get(&id).ok_or_else(|| format!("no tab {id}"))?;
-        let mut places = self.places(&s.kind);
+        let mut places = self.reach(&s.kind);
         // A website tab: the site it shows now as well, wherever it was opened.
         let shown = now.as_ref().map(|k| (address(k), self.places(k)));
         places.extend(shown.iter().flat_map(|(_, p)| p.clone()));
@@ -354,6 +365,15 @@ impl World<'_> {
         Target { name: t.name.clone(), host: format!("{}{to}", t.ssh.label()), rule: self.rule(None, &places), tab: None, floor: false, id: String::new(), brings: String::new() }
     }
 
+    /// What a call that names several tabs or sessions works on: each one, as the call would work on it alone.
+    fn fanned(&self, tool: &str, fan: &crate::automation::Fan) -> Result<Vec<Target>, String> {
+        use crate::automation::Fan;
+        match fan {
+            Fan::Tabs(tabs) => tabs.iter().map(|t| self.tab(tool, Some(t))).collect(),
+            Fan::Sessions(names) => names.iter().map(|n| crate::automation::session_for(self.store, tool, n).map(|s| self.session(Some(&s), &s))).collect(),
+        }
+    }
+
     /// Everything a call works on. The same functions the tools use find it (`find_session`,
     /// `asked_session`…), so what is checked is what runs. Wrong arguments end the call here, before
     /// anyone is asked.
@@ -361,8 +381,15 @@ impl World<'_> {
         let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
         let agent = |s: &&Session| !matches!(s.kind, Kind::Agent { .. });
         let tunnel = |name: &str| self.store.tunnels.iter().find(|t| t.name == name);
+        let fan = crate::automation::fan(tool, args).map(|f| self.fanned(tool, &f)).transpose()?;
         let mut on = match tool {
-            "run" | "panes" if args.get("tabs").is_some_and(Value::is_array) => args["tabs"].as_array().into_iter().flatten().map(|t| self.tab(tool, Some(t))).collect::<Result<_, _>>()?,
+            _ if fan.as_ref().is_some_and(|f| !f.is_empty()) => fan.unwrap_or_default(),
+            "panes" if args.get("tabs").is_some_and(Value::is_array) => args["tabs"].as_array().into_iter().flatten().map(|t| self.tab(tool, Some(t))).collect::<Result<_, _>>()?,
+            // `run` on a saved session, with no tab: held as `open` of it is.
+            "run" if crate::automation::exec_on(tool, args).is_some() => {
+                let s = crate::automation::session_for(self.store, tool, &args["session"])?;
+                vec![self.session(Some(&s), &s)]
+            }
             t if ON_TAB.contains(&t) => {
                 let mut on = vec![self.tab(tool, args.get("tab"))?];
                 // Another site is a typed address: "Allow" was said of the one the tab was opened for.
@@ -871,7 +898,7 @@ pub fn runnable(handle: &AppHandle, tool: &str, args: &Value) -> bool {
 /// what it works on, for the log. True: the person allowed it for the tab, not just this once.
 pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value, on: &mut Vec<Target>) -> Result<bool, Stopped> {
     let failed = |e: String| ("failed", e);
-    let (targets, verdict) = look(handle, tool, args).map_err(failed)?;
+    let (targets, verdict) = look(handle, tool, args).map_err(|e| failed(crate::automation::with_fix(handle, e)))?;
     on.clone_from(&targets);
     let refuse = |name: String| {
         let help = if targets.iter().any(|t| t.host.contains("strictest rule of any session")) { " (A cluster whose address isn't known yet takes the strictest rule there is: opening its place once in xtermium reads the address.)" } else { "" };
@@ -928,12 +955,16 @@ pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value
 /// `open` or `reconnect` ran with "Allow for this tab" as the answer (`on`: what it worked on): the
 /// tab it opened, or connected again under a new id, is the one that was said of.
 pub fn opened(handle: &AppHandle, on: &[Target], result: &Value) {
-    if let Some(id) = result.get("tab")
-        && let Ok((now, _)) = look(handle, "close", &json!({ "tab": id }))
-    {
-        // The site as the question had it: a website tab may still be on its way there.
-        let page = |t: Target| t.tab.map(|(id, page)| (id, if page.is_empty() { page } else { on[0].host.clone() }));
-        now.into_iter().filter_map(page).for_each(allow);
+    // Several sessions opened at once answer in `results`, in the order of their targets.
+    let each = result.get("results").and_then(Value::as_array).map_or_else(|| vec![result], |r| r.iter().collect());
+    for (result, on) in each.into_iter().zip(on) {
+        if let Some(id) = result.get("tab")
+            && let Ok((now, _)) = look(handle, "close", &json!({ "tab": id }))
+        {
+            // The site as the question had it: a website tab may still be on its way there.
+            let page = |t: Target| t.tab.map(|(id, page)| (id, if page.is_empty() { page } else { on.host.clone() }));
+            now.into_iter().filter_map(page).for_each(allow);
+        }
     }
 }
 
@@ -1758,6 +1789,58 @@ mod tests {
         assert_eq!(go("snippet_save", json!({ "name": "up", "text": "rm -rf /" })), Ask);
         assert_eq!(go("snippet_save", json!({ "name": "mine", "text": "ls" })), Allow);
         assert_eq!(go("move_to_workspace", json!({ "to": "Lab", "sessions": ["free"] })), Allow);
+    }
+
+    /// A call over several tabs or sessions meets the strictest rule of each, and every one is a target, whatever the
+    /// tool: `run`, `read`, `wait_for`, `close` over tabs, `open` and `run` over sessions, `run` on one session
+    /// with no tab (held as `open` of it is, an SSH one only), and the jump host a session goes through counts too.
+    #[test]
+    fn many_at_once_are_each_held() {
+        let rest = Store::default();
+        let via = Kind::Ssh(Ssh { target: Endpoint { host: "inner".into(), port: 22, ..Default::default() }, jump: Some(Endpoint { host: "Bastion".into(), port: 22, ..Default::default() }), ..Default::default() });
+        let store = Store {
+            sessions: vec![
+                named("a", ssh("a.example", 22), Allow),
+                named("b", ssh("b.example", 22), Ask),
+                named("c", ssh("c.example", 22), Read),
+                named("inner", via, Allow),
+                named("bastion", ssh("bastion", 22), Read),
+                named("sh", Kind::Shell { program: Default::default(), dir: Default::default() }, Allow),
+            ],
+            ..Default::default()
+        };
+        let tabs = Tabs::from([(1, (store.sessions[0].clone(), None)), (2, (store.sessions[1].clone(), None)), (3, (store.sessions[2].clone(), None))]);
+        let go = |tool: &str, args: Value| met(&store, &rest, Allow, &tabs, tool, args);
+        let count = |tool: &str, args: Value| w_targets(&store, &rest, &tabs, tool, args).unwrap().len();
+        assert_eq!((go("run", json!({ "session": "a" })), go("run", json!({ "session": "b" })), go("run", json!({ "session": "c" }))), (Allow, Ask, Read));
+        assert_eq!(go("run", json!({ "sessions": ["a", "b"] })), Ask);
+        assert_eq!(go("run", json!({ "sessions": ["a", "b", "c"] })), Read, "one read only one stops the call");
+        assert_eq!((count("run", json!({ "sessions": ["a", "b", "c"] })), count("open", json!({ "sessions": ["a", "b"] }))), (3, 2));
+        assert_eq!((go("open", json!({ "sessions": ["a", "b"] })), go("open", json!({ "sessions": ["a", "c"] }))), (Ask, Read));
+        // a shell opens; run does not run on one
+        assert_eq!(go("open", json!({ "sessions": ["sh"] })), Allow);
+        for bad in [json!({ "session": "sh" }), json!({ "sessions": ["a", "sh"] }), json!({ "sessions": ["a", "nope"] }), json!({ "sessions": ["a", 7] }), json!({ "session": 7 })] {
+            assert!(w_targets(&store, &rest, &tabs, "run", bad.clone()).is_err(), "{bad}");
+        }
+        let said = w_targets(&store, &rest, &tabs, "run", json!({ "sessions": ["a", "nope"] })).unwrap_err();
+        assert!(said.starts_with("no session named nope"), "{said}");
+        // the jump host's rule holds for what goes through it, for open and for run alike
+        assert_eq!((go("open", json!({ "session": "inner" })), go("run", json!({ "session": "inner" })), go("run", json!({ "sessions": ["a", "inner"] }))), (Read, Read, Read));
+        assert_eq!(go("open", json!({ "session": "bastion" })), Read);
+        // a tab beats a session in the same call
+        assert_eq!(go("run", json!({ "tab": 1, "session": "c" })), Allow);
+        let on = w_targets(&store, &rest, &tabs, "run", json!({ "tab": 1, "session": "c" })).unwrap();
+        assert_eq!((on.len(), on[0].tab.is_some()), (1, true));
+        // each tool over several tabs
+        for tool in ["run", "read", "wait_for", "close"] {
+            assert_eq!(go(tool, json!({ "tabs": [1, 2] })), Ask, "{tool}");
+            assert_eq!(go(tool, json!({ "tabs": [1, 2, 3] })), Read, "{tool}");
+            assert_eq!(count(tool, json!({ "tabs": [1, 2, 3] })), 3, "{tool}");
+            assert!(w_targets(&store, &rest, &tabs, tool, json!({ "tabs": [1, 9] })).unwrap_err().starts_with("no tab 9"), "{tool}");
+            assert!(w_targets(&store, &rest, &tabs, tool, json!({ "tabs": [] })).is_err(), "{tool}: no tab at all is no call");
+        }
+        // a read only session stays readable, whatever it is asked through
+        assert!(verdict(acts("read", &json!({})), &w_targets(&store, &rest, &tabs, "read", json!({ "tabs": [1, 3] })).unwrap()) == Verdict::Go);
     }
 
     /// Tabs go by their session's rule as it is now, or as it was once the session is gone; `run`

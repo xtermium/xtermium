@@ -1544,6 +1544,11 @@ impl Tab {
         rows_text(self.inner.lock().unwrap().term.screen(), 0, lines)
     }
 
+    /// Whether a full-screen program (an editor, a pager) has the screen: what is on it isn't a command's output.
+    pub fn alt_screen(&self) -> bool {
+        self.inner.lock().unwrap().term.is_alt_screen_active()
+    }
+
     /// The cursor's row, as a stable index (it keeps naming the same line as output scrolls):
     /// automation's `run … until` looks for its pattern only in what comes after it.
     pub fn cursor_row(&self) -> StableRowIndex {

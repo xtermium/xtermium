@@ -298,7 +298,11 @@ acts on one says so through `Shown`. Tools work on the tabs of every window (`ta
 takes one). UI-side actions are done by emitting an event to the front window (`automation-open`,
 `automation-layout`) or to all, for the one with the tab (`automation-detach`, `automation-focus`).
 Every assistant session pays for the tool list and for each answer: keep descriptions short (the
-`tools_stay_small` test holds the list's size) and answers lean (`lean`, `shown`).
+`tools_stay_small` test holds the list's size) and answers lean (`lean`, `shown`, which also cuts an
+answer at 64 KB). A call over several things (`Fan`: `tabs` of `run`, `read`, `wait_for`, `close`; `sessions` of `open` and
+`run`) answers in `results`, and `World::targets` holds every one to its own rule before any starts; `run` with a `session` and
+no tab runs on an SSH session's own connection (`Runner::exec`), nothing is opened. `run`, `type` and `key` share one wait
+(`Wait`): `until` is a per-line regex tested only after the command's echo (`after_echo`).
 
 ## Build, test, run
 

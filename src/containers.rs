@@ -1416,6 +1416,26 @@ impl Runner {
         Ok(done)
     }
 
+    /// Runs `command` through the server's `sh -c`, for an assistant's `run` on a session without a tab: what it
+    /// printed and its exit code whatever that is, and whether it was ended at `limit` (then what it had printed).
+    /// Only on a server; input closed, no terminal.
+    pub async fn exec(&self, command: &str, limit: Duration) -> Result<(Done, bool), String> {
+        let How::On(r) = &self.how else { return Err("that is no server".into()) };
+        let conn = self.conn(r).await?;
+        let words = ["sh".to_string(), "-c".into(), command.into()];
+        match ssh::run_on(&conn, &words, limit).await {
+            Ok((out, err, code)) => Ok((Done { out, err, code }, false)),
+            Err(e) => match e.downcast::<ssh::TimedOut>() {
+                Ok(t) => Ok((Done { out: t.out, err: t.err, code: 0 }, true)),
+                Err(e) if e.is::<ssh::Lost>() => {
+                    *r.conn.lock().await = None;
+                    Err(format!("the connection to {} was lost", r.ssh.target.host))
+                }
+                Err(e) => Err(format!("the command couldn't be run on {}: {e:#}", r.ssh.target.host)),
+            },
+        }
+    }
+
     /// Runs `words`; its output and error text when it ended well, an error with its own words when it didn't.
     pub async fn run(&self, words: Vec<String>) -> Result<(Vec<u8>, Vec<u8>), String> {
         let program = words.first().cloned().unwrap_or_default();

@@ -36,6 +36,12 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 pub(crate) const READ_ONLY: &[&str] = &["sessions", "folders", "logins", "workspaces", "restore_points", "tabs", "layouts", "read", "wait_for", "web_read", "files", "snippets", "tunnels", "handoffs", "note", "containers"];
 /// Tools that remove something or end a session.
 const DESTRUCTIVE: &[&str] = &["session_delete", "snippet_delete", "tunnel_delete", "close", "file_write", "file_manage"];
+/// Tools that leave things as they were when called twice, so a lost call may be sent again.
+const IDEMPOTENT: &[&str] = &["focus", "tab_edit", "workspace_switch", "session_save", "folder_save", "snippet_save", "tunnel_save", "tunnel_stop"];
+/// Tools that only add or move things: they never remove or overwrite what was there.
+const NOT_DESTRUCTIVE: &[&str] = &["focus", "reconnect", "detach", "attach", "open", "layout_open", "workspace_switch", "workspace_clone", "restore_point_take", "tunnel_start", "tunnel_stop", "handoff_save"];
+/// Tools that reach out to hosts and websites, not only to xtermium's own data.
+const OPEN_WORLD: &[&str] = &["open", "reconnect", "run", "type", "key", "web_read", "web_click", "web_fill", "web_go", "web_eval", "files", "upload", "download", "file_read", "file_write", "file_manage", "containers", "container", "tunnel_start"];
 
 /// Whether there is a tool of that name.
 pub(crate) fn known(tool: &str) -> bool {
@@ -55,6 +61,9 @@ pub fn tools() -> Value {
     let tab = int("");
     let lines = int("Most lines (default 50)");
     let grep = s("Only the lines matching this regex");
+    let tabs = json!({ "type": "array", "items": { "type": "integer" }, "description": "Several tabs at once, answered in `results`" });
+    let until = s("Regex to wait for in the output, tested per line on what comes after your command: a prompt like \"[$#] ?$\", or \"DONE\"");
+    let wait_ms = int("Longest wait (default 30000 with `until`); alone: until the output is quiet");
     let ws = s("\"\": default");
     let name = s("");
     let button = json!({ "type": "string", "enum": ["left", "right", "middle"] });
@@ -133,9 +142,10 @@ pub fn tools() -> Value {
         tool("attach", "Put a detached tab back in the main window.", json!({ "tab": tab }), &["tab"]),
         tool(
             "open",
-            "Open a tab and return its id: give `session`, `shell`, `url` or `address`.",
+            "Open a tab and return its id: give `session`, `shell`, `url` or `address`. `sessions`: several, answered in `results`.",
             json!({
                 "session": s("A saved session: its name, or folder/name"),
+                "sessions": strings("Instead of session: several"),
                 "shell": s("A local shell: a program with arguments, \"\" for the default one"),
                 "dir": s("The shell's starting folder"),
                 "url": s("A website tab, browsing privately"),
@@ -144,16 +154,19 @@ pub fn tools() -> Value {
             }),
             &[],
         ),
-        tool("close", "Close a tab, ending its session.", json!({ "tab": tab }), &["tab"]),
+        tool("close", "Close a tab, ending its session.", json!({ "tab": tab, "tabs": tabs }), &[]),
         tool(
             "run",
-            "Type a command into a terminal tab and press Enter. Returns `row` at once; with `until` or `wait_ms` it waits and returns the output from the command's line on.",
+            "Type a command into a terminal tab and press Enter. Returns `row` at once; with `until` or `wait_ms` it waits and returns the output after the command, and `by` (until, quiet or timeout). `session` or `sessions` (SSH, no tab, no terminal) run it on a connection of their own and return output, error, exit and ms.",
             json!({
                 "tab": tab,
-                "tabs": { "type": "array", "items": { "type": "integer" }, "description": "Instead of tab: several at once, answered in `results`" },
+                "tabs": tabs,
+                "session": s("An SSH session's name or folder/name, instead of tab"),
+                "sessions": strings("Instead of session: several at once, answered in `results`"),
                 "command": s(""),
-                "until": s("Regex to wait for in the output: a prompt like \"[$#] ?$\" (lines end without spaces), or \"DONE\""),
-                "wait_ms": int("Longest wait (default 30000 with `until`); alone: until the output is quiet"),
+                "until": until,
+                "wait_ms": wait_ms,
+                "timeout_ms": int("For session(s): the command is stopped after this (default 60000)"),
                 "lines": lines,
                 "grep": grep
             }),
@@ -161,21 +174,26 @@ pub fn tools() -> Value {
         ),
         tool(
             "read",
-            "The last lines of a terminal tab (screen and scrollback), with size, cursor and `row`.",
-            json!({ "tab": tab, "lines": lines, "from": int("A `row` from an earlier run or read: only what was printed since"), "grep": grep }),
-            &["tab"],
+            "The last lines of a terminal tab (screen and scrollback), with size, cursor and `row`; `alt`: a full-screen program has the screen.",
+            json!({ "tab": tab, "tabs": tabs, "lines": lines, "from": int("A `row` from an earlier run or read: only what was printed since"), "grep": grep }),
+            &[],
         ),
         tool(
             "wait_for",
-            "Wait until a terminal tab's last lines match a regex: returns the match and lines, or matched: false after timeout_ms.",
-            json!({ "tab": tab, "pattern": s(""), "timeout_ms": int("Default 30000"), "lines": int("Lines searched and returned (default 200)"), "grep": grep }),
-            &["tab", "pattern"],
+            "Wait until a terminal tab's last lines match a regex: returns the match and lines, or matched: false after timeout_ms and the last 20 lines.",
+            json!({ "tab": tab, "tabs": tabs, "pattern": s(""), "timeout_ms": int("Default 30000"), "lines": int("Lines searched and returned (default 200)"), "grep": grep }),
+            &["pattern"],
         ),
-        tool("type", "Type text into a terminal or remote desktop tab. No Enter after it; a line break presses it.", json!({ "tab": tab, "text": s("") }), &["tab", "text"]),
+        tool(
+            "type",
+            "Type text into a terminal or remote desktop tab. No Enter after it; a line break presses it. In a terminal, with `until` or `wait_ms`: waits and returns the output, as run does.",
+            json!({ "tab": tab, "text": s(""), "until": s("As in run"), "wait_ms": int("As in run"), "lines": int(""), "grep": s("") }),
+            &["tab", "text"],
+        ),
         tool(
             "key",
-            "Press keys in a terminal or remote desktop tab: chords separated by spaces, like \"ctrl+c\", \"up up Enter\". Names: Escape, PageUp, F1-F12, Space, a letter or digit; modifiers ctrl, alt, shift, meta.",
-            json!({ "tab": tab, "keys": s("") }),
+            "Press keys in a terminal or remote desktop tab: chords separated by spaces, like \"ctrl+c\", \"up up Enter\". Names: Escape, PageUp, F1-F12, Space, a letter or digit; modifiers ctrl, alt, shift, meta. In a terminal, with `until` or `wait_ms`: waits and returns the output, as run does.",
+            json!({ "tab": tab, "keys": s(""), "until": s("As in run"), "wait_ms": int("As in run"), "lines": int(""), "grep": s("") }),
             &["tab", "keys"],
         ),
         tool(
@@ -327,10 +345,22 @@ pub fn tools() -> Value {
     ];
     for t in &mut list {
         let name = t["name"].as_str().unwrap_or_default();
+        let mut hints = serde_json::Map::new();
         if READ_ONLY.contains(&name) {
-            t["annotations"] = json!({ "readOnlyHint": true });
+            hints.insert("readOnlyHint".into(), json!(true));
         } else if DESTRUCTIVE.contains(&name) {
-            t["annotations"] = json!({ "destructiveHint": true });
+            hints.insert("destructiveHint".into(), json!(true));
+        } else if NOT_DESTRUCTIVE.contains(&name) {
+            hints.insert("destructiveHint".into(), json!(false));
+        }
+        if IDEMPOTENT.contains(&name) {
+            hints.insert("idempotentHint".into(), json!(true));
+        }
+        if OPEN_WORLD.contains(&name) {
+            hints.insert("openWorldHint".into(), json!(true));
+        }
+        if !hints.is_empty() {
+            t["annotations"] = hints.into();
         }
     }
     Value::Array(list)
@@ -399,17 +429,151 @@ fn merge(base: &mut Value, patch: &Value) {
 pub(crate) fn find_session(store: &Store, want: &str) -> Result<usize, String> {
     let agent = |s: &Session| matches!(s.kind, Kind::Agent { .. });
     let full = |s: &Session| if s.folder.is_empty() { s.name.clone() } else { format!("{}/{}", s.folder, s.name) };
-    store
-        .sessions
-        .iter()
-        .position(|s| full(s) == want && !agent(s))
-        .or_else(|| store.sessions.iter().position(|s| s.name == want && !agent(s)))
-        .ok_or_else(|| format!("no session named {want}"))
+    if want.trim().is_empty() {
+        return Err("a session is given by its name, or folder/name".into());
+    }
+    store.sessions.iter().position(|s| full(s) == want && !agent(s)).or_else(|| store.sessions.iter().position(|s| s.name == want && !agent(s))).ok_or_else(|| {
+        let lower = want.to_lowercase();
+        let near: Vec<String> = store.sessions.iter().filter(|s| !agent(s)).map(full).filter(|n| n.to_lowercase().contains(&lower) || lower.contains(&n.to_lowercase())).take(5).collect();
+        if near.is_empty() { format!("no session named {want}") } else { format!("no session named {want}; similar: {}", near.join(", ")) }
+    })
 }
 
 /// A tab's id in a tool's arguments.
 pub(crate) fn tab_id(v: Option<&Value>) -> Result<u32, String> {
-    v.and_then(Value::as_u64).and_then(|t| u32::try_from(t).ok()).ok_or_else(|| "missing \"tab\"".to_string())
+    v.and_then(Value::as_u64).and_then(|t| u32::try_from(t).ok()).ok_or_else(|| "missing \"tab\": give an id from open or tabs".to_string())
+}
+
+/// Arguments that are whole numbers.
+const INTS: &[&str] = &["tab", "x", "y", "to_x", "to_y", "lines", "wait_ms", "timeout_ms", "limit", "chars", "ref", "max_width"];
+
+/// `args` with the whole numbers that came as text ("3") made numbers, the ids in `tabs` too: assistants write both.
+fn numbered(tool: &str, args: &Value) -> Value {
+    let num = |v: &mut Value| {
+        if let Some(n) = v.as_str().and_then(|s| s.trim().parse::<i64>().ok()) {
+            *v = n.into();
+        }
+    };
+    let mut args = args.clone();
+    for (k, v) in args.as_object_mut().into_iter().flatten() {
+        if INTS.contains(&k.as_str()) || (k == "from" && tool == "read") {
+            num(v);
+        } else if k == "tabs" {
+            v.as_array_mut().into_iter().flatten().for_each(num);
+        }
+    }
+    args
+}
+
+/// What a call names more than one of: the tabs `run`, `read`, `wait_for` and `close` work in one by one, or the sessions `open`
+/// opens and `run` runs on. Each is done as the call would do it alone, all at once, and answered in `results`; the rules
+/// (agent_guard.rs `World::fanned`) hold for each.
+pub(crate) enum Fan {
+    Tabs(Vec<Value>),
+    Sessions(Vec<Value>),
+}
+
+pub(crate) fn fan(tool: &str, args: &Value) -> Option<Fan> {
+    let list = |k: &str| args.get(k).and_then(Value::as_array).cloned();
+    if matches!(tool, "run" | "read" | "wait_for" | "close")
+        && let Some(tabs) = list("tabs")
+    {
+        return Some(Fan::Tabs(tabs));
+    }
+    // `run` with a tab goes by the tab.
+    let sessions = list("sessions").filter(|_| tool == "open" || (tool == "run" && args.get("tab").is_none_or(Value::is_null)))?;
+    Some(Fan::Sessions(sessions))
+}
+
+/// The session `run` works on when it has no tab: run on an SSH session without opening it.
+pub(crate) fn exec_on<'a>(tool: &str, args: &'a Value) -> Option<&'a Value> {
+    args.get("session").filter(|_| tool == "run" && args.get("tab").is_none_or(Value::is_null))
+}
+
+/// The saved session `want` names for `tool`: for `run`, an SSH one.
+pub(crate) fn session_for(store: &Store, tool: &str, want: &Value) -> Result<Session, String> {
+    let name = want.as_str().ok_or("a session is given by its name, or folder/name")?;
+    let (s, _) = asked_session(store, &json!({ "session": name }))?;
+    if tool == "run" && !matches!(s.kind, Kind::Ssh(_)) {
+        return Err(format!("{name} is a {} session: run works on SSH sessions without a tab. Open it, then run in its tab", kind_name(&s.kind)));
+    }
+    Ok(s)
+}
+
+/// A regex as callers write them: `^` and `$` match at every line.
+fn rx(what: &str, pattern: &str) -> Result<regex::Regex, String> {
+    regex::RegexBuilder::new(pattern).multi_line(true).build().map_err(|e| format!("bad regex in {what}: {}", e.to_string().lines().last().unwrap_or_default()))
+}
+
+/// The open tabs, by id.
+fn tab_list(handle: &AppHandle) -> Vec<(u32, Value)> {
+    let app = handle.state::<App>();
+    let mut list: Vec<(u32, Value)> = app
+        .tabs
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, t)| !matches!(t, Tab::Term(t) if matches!(t.session.kind, Kind::Agent { .. })))
+        .filter_map(|(id, t)| {
+            let v = match t {
+                Tab::Term(t) => {
+                    let mut v = json!({
+                        "id": id, "name": t.session.name, "type": kind_name(&t.session.kind),
+                        "connected": t.alive(), "title": t.title()
+                    });
+                    if handle.get_webview_window(&crate::detached_label(*id)).is_some() {
+                        v["window"] = json!("detached");
+                    }
+                    v
+                }
+                Tab::Rdp(t) => {
+                    let mut v = json!({ "id": id, "name": t.session.name, "type": "rdp" });
+                    if handle.get_webview_window(&crate::detached_label(*id)).is_some() {
+                        v["window"] = json!("detached");
+                    }
+                    v
+                }
+                Tab::Vnc(t) => json!({ "id": id, "name": t.session.name, "type": "vnc" }),
+                Tab::Files(t) => json!({ "id": id, "name": t.session.name, "type": "files" }),
+                // A Files tab's column of this computer: no tool reaches it.
+                Tab::Local(_) => return None,
+            };
+            Some((*id, v))
+        })
+        .collect();
+    list.extend(crate::web::listed(handle));
+    list.sort_by_key(|(id, _)| *id);
+    for (id, v) in &mut list {
+        if v.get("window").is_none()
+            && let Some(w) = crate::wins::holder(handle, *id)
+        {
+            v["window"] = json!(w);
+        }
+        // A website's address is told without a login, query or fragment.
+        if let Some(u) = v.get_mut("url")
+            && plain_url(u)
+        {
+            v["has_query"] = json!(true);
+        }
+    }
+    list
+}
+
+/// A website's address without a login, query or fragment (the activity log's rule, `agent_log::stripped`); whether one was left out.
+fn plain_url(url: &mut Value) -> bool {
+    let Some(u) = url.as_str() else { return false };
+    let (bare, more) = crate::agent_log::stripped(u);
+    *url = json!(bare);
+    more
+}
+
+/// An error from the rules, with what to do about it where that is the open tabs.
+pub(crate) fn with_fix(handle: &AppHandle, error: String) -> String {
+    if !error.starts_with("no tab ") {
+        return error;
+    }
+    let open: Vec<String> = tab_list(handle).iter().map(|(id, v)| format!("{id} {}", crate::agent_guard::visible(v["name"].as_str().unwrap_or_default(), false))).collect();
+    if open.is_empty() { format!("{error}; no tab is open: use open") } else { format!("{error}; open tabs: {}", open.join(", ")) }
 }
 
 /// What `open` was asked for, and whether it's a saved session: else it's a local shell, a website
@@ -817,6 +981,7 @@ fn unlocked() -> Result<(), String> {
 /// through here. Not while locked; then the session's rule for assistants (agent_guard.rs), which
 /// may ask the person first; and however it ends, it's in the activity log (agent_log.rs).
 pub async fn call(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value) -> Result<Value, String> {
+    let args = &numbered(tool, args);
     let keep = handle.state::<App>().settings.lock().unwrap().agent_log;
     let mut entry = crate::agent_log::Entry::new(keep, &caller.who, tool, args);
     if let Err(e) = unlocked() {
@@ -1115,32 +1280,157 @@ fn handoff_tool(who: &str, tool: &str, args: &Value) -> Result<Value, String> {
 }
 
 /// Runs a tool that `call` let through. Results are JSON objects; a screenshot puts its PNG
-/// (base64) under `IMAGE`, which the MCP answer turns into image content. `run` with `tabs` runs in
-/// all of them at once (a fleet of hosts takes as long as the slowest, not their sum), each
-/// answered in `results`.
+/// (base64) under `IMAGE`, which the MCP answer turns into image content. A call that names several
+/// tabs or sessions (`Fan`) does them all at once (a fleet of hosts takes as long as the slowest, not
+/// their sum), each answered in `results`; one failing is an `error` in its own place.
 async fn run(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, String> {
-    let Some(tabs) = args.get("tabs").and_then(Value::as_array).filter(|_| tool == "run") else {
+    let Some(fan) = fan(tool, args) else {
         return one(handle, tool, args).await;
     };
-    let runs: Vec<_> = tabs
-        .iter()
-        .map(|t| {
-            let (handle, mut args) = (handle.clone(), args.clone());
-            args["tab"] = t.clone();
-            (t.clone(), tokio::spawn(async move { one(&handle, "run", &args).await }))
+    let (key, items) = match fan {
+        Fan::Tabs(items) => ("tab", items),
+        Fan::Sessions(items) => ("session", items),
+    };
+    let runs: Vec<_> = items
+        .into_iter()
+        .map(|item| {
+            let (handle, mut args, tool) = (handle.clone(), args.clone(), tool.to_string());
+            args[key] = item.clone();
+            (item, tokio::spawn(async move { one(&handle, &tool, &args).await }))
         })
         .collect();
     let mut results = vec![];
-    for (tab, run) in runs {
+    for (item, run) in runs {
         let mut v = match run.await {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => json!({ "error": e }),
             Err(e) => json!({ "error": e.to_string() }),
         };
-        v["tab"] = tab;
+        v[key] = item;
         results.push(v);
     }
     Ok(json!({ "results": results }))
+}
+
+/// The last `n` lines of `text`.
+fn tail(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// What a terminal shows after the line `command` was echoed on (`screen` starts at the row it was typed on), the echo
+/// found without spaces and line breaks, so a command the screen wrapped is found too. None when it isn't echoed, as at a password prompt.
+fn after_echo<'a>(screen: &'a str, command: &str) -> Option<&'a str> {
+    let want: String = command.chars().filter(|c| !c.is_whitespace()).collect();
+    if want.is_empty() {
+        return None;
+    }
+    // The screen without spaces, and where each of its characters ends in `screen`.
+    let (mut packed, mut ends) = (String::new(), vec![]);
+    for (i, c) in screen.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+        packed.push(c);
+        ends.push(i + c.len_utf8());
+    }
+    let at = packed.find(&want)?;
+    let end = ends[packed[..at + want.len()].chars().count() - 1];
+    Some(screen[end..].split_once('\n').map_or("", |(_, rest)| rest))
+}
+
+/// What a call that typed shows of the output, and what its `until` is tested on: `full` is the screen from the row
+/// it typed on, `below` from the next one. After a command, both are what follows its echo; else the output starts at
+/// the typed row and the test leaves that row, which held what was there before.
+fn fresh<'a>(full: &'a str, below: &'a str, command: Option<&str>) -> (&'a str, &'a str) {
+    match command {
+        Some(c) => {
+            let after = after_echo(full, c).unwrap_or(below);
+            (after, after)
+        }
+        None => (full, below),
+    }
+}
+
+/// Waiting for what typing brings: `run`, `type` and `key` share it.
+struct Wait {
+    until: Option<regex::Regex>,
+    wait: Duration,
+    lines: usize,
+    grep: Option<regex::Regex>,
+}
+
+impl Wait {
+    /// Waits for `until` in the output of what was typed at row `from` (of `command`, if it was one), else until the
+    /// output is quiet, at most the wait: the output, whether it settled, why it returned and the row.
+    async fn after(&self, app: &App, id: u32, from: wezterm_term::StableRowIndex, command: Option<&str>) -> Result<Value, String> {
+        let start = Instant::now();
+        let window = self.lines + 20;
+        loop {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let (output, tested, quiet, alt) = match app.tabs.lock().unwrap().get(&id) {
+                Some(Tab::Term(t)) => {
+                    let (full, below) = (t.text_from(from, window), t.text_from(from + 1, window));
+                    let (shown, tested) = fresh(&full, &below, command);
+                    (shown.to_string(), tested.to_string(), t.quiet_for(), t.alt_screen())
+                }
+                _ => return Err(format!("tab {id} closed")),
+            };
+            let done = match &self.until {
+                Some(re) => re.is_match(&tested),
+                // Quiet for a moment (after the command had a chance to start).
+                None => start.elapsed() > Duration::from_millis(300) && quiet > Duration::from_millis(300),
+            };
+            if done || start.elapsed() > self.wait {
+                let by = match (done, self.until.is_some()) {
+                    (true, true) => "until",
+                    (true, false) => "quiet",
+                    _ => "timeout",
+                };
+                let mut v = json!({ "output": only(tail(&output, self.lines), self.grep.as_ref()), "settled": done, "by": by, "row": from });
+                if alt {
+                    v["alt"] = json!(true);
+                }
+                return Ok(v);
+            }
+        }
+    }
+}
+
+/// Ends a command line's connection with the call that opened it, however that ends.
+struct Closing(crate::containers::Runner);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// `run` on a saved SSH session without a tab: the command on a channel of a connection of its own (the session's login,
+/// jump host, host key and password questions go to the person as `open`'s do), no terminal, input closed. Answers its
+/// output, its error text, its exit code and how long it took; ended at `timeout_ms` (default 60 s), and then says so.
+async fn ssh_run(handle: &AppHandle, args: &Value) -> Result<Value, String> {
+    let app = handle.state::<App>();
+    let command = args.get("command").and_then(Value::as_str).ok_or("missing \"command\"")?;
+    let mut session = session_for(&app.store.lock().unwrap(), "run", &args["session"])?;
+    app.store.lock().unwrap().resolve(&mut session.kind);
+    let Kind::Ssh(ssh) = session.kind.clone() else { return Err("run works on SSH sessions".into()) };
+    let lines = args.get("lines").and_then(Value::as_u64).unwrap_or(50).clamp(1, 10_000) as usize;
+    let grep = args.get("grep").and_then(Value::as_str).map(|g| rx("grep", g)).transpose()?;
+    let limit = Duration::from_millis(args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(60_000).clamp(100, 600_000));
+    let start = Instant::now();
+    let runner = Closing(crate::containers::Runner::on(ssh, app.prompter.clone()));
+    let (done, ended) = runner.0.exec(command, limit).await?;
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let mut v = json!({
+        "session": crate::agent_guard::full_name(&session),
+        "output": only(tail(&text(&done.out), lines), grep.as_ref()),
+        "error": tail(&text(&done.err), lines),
+        "ms": start.elapsed().as_millis() as u64
+    });
+    if ended {
+        v["timed_out"] = json!(format!("no end after {} s: the command was stopped", limit.as_secs().max(1)));
+    } else {
+        v["exit"] = json!(done.code);
+    }
+    Ok(lean(v))
 }
 
 async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, String> {
@@ -1148,6 +1438,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
     let app = handle.state::<App>();
     let text = |k: &str| args.get(k).and_then(Value::as_str).ok_or_else(|| format!("missing \"{k}\""));
     let num = |k: &str| args.get(k).and_then(Value::as_i64);
+    let disconnected = |id: u32| format!("tab {id} is disconnected: use reconnect, which returns its new id");
     let need = |k: &str| num(k).ok_or_else(|| format!("missing \"{k}\""));
     // AI agents' sessions and tabs don't exist for automation (`find_session`).
     let agent = |s: &Session| matches!(s.kind, Kind::Agent { .. });
@@ -1157,8 +1448,15 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         if agent_tab(id) { Err(format!("no tab {id}")) } else { Ok(id) }
     };
     let lines = args.get("lines").and_then(Value::as_u64).unwrap_or(50).clamp(1, 10_000) as usize;
-    let grep = args.get("grep").and_then(Value::as_str).map(regex::Regex::new).transpose().map_err(|e| e.to_string())?;
+    let grep = args.get("grep").and_then(Value::as_str).map(|g| rx("grep", g)).transpose()?;
     let grep = grep.as_ref();
+    // How long and for what a call that sent keys waits for their output: before it sends them, so a bad regex sends nothing.
+    let waits = || -> Result<Wait, String> {
+        let until = args.get("until").and_then(Value::as_str).map(|u| rx("until", u)).transpose()?;
+        let default = if until.is_some() { 30_000 } else { 0 };
+        let wait = Duration::from_millis(args.get("wait_ms").and_then(Value::as_u64).unwrap_or(default).min(600_000));
+        Ok(Wait { until, wait, lines, grep: grep.cloned() })
+    };
     let button = || match args.get("button").and_then(Value::as_str).unwrap_or("left") {
         "left" => Ok(0u8),
         "middle" => Ok(1),
@@ -1217,10 +1515,16 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 .map(|s| {
                     // A style nobody changed is left out, like every other empty field.
                     let style = (s.style != plain).then_some(&s.style);
-                    lean(json!({
+                    let mut v = lean(json!({
                         "name": s.name, "folder": s.folder, "kind": s.kind, "color": s.color, "icon": icon_shown(&s.icon),
                         "still": s.still, "notes": s.notes, "style": style
-                    }))
+                    }));
+                    if let Some(u) = v.pointer_mut("/kind/url")
+                        && plain_url(u)
+                    {
+                        v["has_query"] = json!(true);
+                    }
+                    v
                 })
                 .filter(|v| query.as_ref().is_none_or(|q| v.to_string().to_lowercase().contains(q)))
                 .collect();
@@ -1417,51 +1721,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             handle.emit("automation-detach", json!({ "tab": id, "on": on })).map_err(|e| e.to_string())?;
             Ok(json!({ "detached": on }))
         }
-        "tabs" => {
-            let mut list: Vec<(u32, Value)> = app
-                .tabs
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|(_, t)| !matches!(t, Tab::Term(t) if agent(&t.session)))
-                .filter_map(|(id, t)| {
-                    let v = match t {
-                        Tab::Term(t) => {
-                            let mut v = json!({
-                                "id": id, "name": t.session.name, "type": kind_name(&t.session.kind),
-                                "connected": t.alive(), "title": t.title()
-                            });
-                            if handle.get_webview_window(&crate::detached_label(*id)).is_some() {
-                                v["window"] = json!("detached");
-                            }
-                            v
-                        }
-                        Tab::Rdp(t) => {
-                            let mut v = json!({ "id": id, "name": t.session.name, "type": "rdp" });
-                            if handle.get_webview_window(&crate::detached_label(*id)).is_some() {
-                                v["window"] = json!("detached");
-                            }
-                            v
-                        }
-                        Tab::Vnc(t) => json!({ "id": id, "name": t.session.name, "type": "vnc" }),
-                        Tab::Files(t) => json!({ "id": id, "name": t.session.name, "type": "files" }),
-                        // A Files tab's column of this computer: no tool reaches it.
-                        Tab::Local(_) => return None,
-                    };
-                    Some((*id, v))
-                })
-                .collect();
-            list.extend(crate::web::listed(handle));
-            list.sort_by_key(|(id, _)| *id);
-            for (id, v) in &mut list {
-                if v.get("window").is_none()
-                    && let Some(w) = crate::wins::holder(handle, *id)
-                {
-                    v["window"] = json!(w);
-                }
-            }
-            Ok(json!({ "tabs": list.into_iter().map(|(_, v)| v).collect::<Vec<_>>() }))
-        }
+        "tabs" => Ok(json!({ "tabs": tab_list(handle).into_iter().map(|(_, v)| v).collect::<Vec<_>>() })),
         "containers" | "container" => containers_tool(handle, tool, args).await,
         "open" => {
             let session = asked_session(&app.store.lock().unwrap(), args)?.0;
@@ -1494,43 +1754,26 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             handle.emit("automation-close", json!({ "tab": id })).map_err(|e| e.to_string())?;
             Ok(json!({ "closed": true }))
         }
+        "run" if exec_on(tool, args).is_some() => ssh_run(handle, args).await,
         "run" => {
             let id = tab()?;
-            let mut keys = typed(text("command")?);
+            let command = text("command")?;
+            let wait = waits()?;
+            let mut keys = typed(command);
             keys.push(crate::term::Typed::Key(KeyCode::Enter, KeyModifiers::NONE));
             let mut from = 0;
             term(id, &mut |t| {
                 if !t.alive() {
-                    return Err(format!("tab {id} is disconnected"));
+                    return Err(disconnected(id));
                 }
                 from = t.cursor_row();
                 t.apply(&keys);
                 Ok(Value::Null)
             })?;
-            let until = args.get("until").and_then(Value::as_str).map(regex::Regex::new).transpose().map_err(|e| e.to_string())?;
-            let default = if until.is_some() { 30_000 } else { 0 };
-            let wait = Duration::from_millis(args.get("wait_ms").and_then(Value::as_u64).unwrap_or(default).min(600_000));
-            if wait.is_zero() {
+            if wait.wait.is_zero() {
                 return Ok(json!({ "sent": true, "row": from }));
             }
-            let start = Instant::now();
-            loop {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                let (output, after, quiet) = match app.tabs.lock().unwrap().get(&id) {
-                    // `after`: the command's output without its own line, which the pattern
-                    // mustn't match.
-                    Some(Tab::Term(t)) => (t.text_from(from, lines), t.text_from(from + 1, lines), t.quiet_for()),
-                    _ => return Err(format!("tab {id} closed")),
-                };
-                let done = match &until {
-                    Some(re) => re.is_match(&after),
-                    // Quiet for a moment (after the command had a chance to start).
-                    None => start.elapsed() > Duration::from_millis(300) && quiet > Duration::from_millis(300),
-                };
-                if done || start.elapsed() > wait {
-                    return Ok(json!({ "output": only(output, grep), "settled": done }));
-                }
-            }
+            wait.after(&app, id, from, Some(command)).await
         }
         "read" => term(tab()?, &mut |t| {
             let ((cols, rows), (cx, cy)) = t.grid();
@@ -1539,11 +1782,15 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 None => t.text(lines),
             };
             // `row`: where the cursor is, for a later read's `from`.
-            Ok(json!({ "text": only(text, grep), "cols": cols, "rows": rows, "cursor": { "col": cx, "row": cy }, "row": t.cursor_row() }))
+            let mut v = json!({ "text": only(text, grep), "cols": cols, "rows": rows, "cursor": { "col": cx, "row": cy }, "row": t.cursor_row() });
+            if t.alt_screen() {
+                v["alt"] = json!(true);
+            }
+            Ok(v)
         }),
         "wait_for" => {
             let id = tab()?;
-            let re = regex::Regex::new(text("pattern")?).map_err(|e| e.to_string())?;
+            let re = rx("pattern", text("pattern")?)?;
             let lines = args.get("lines").and_then(Value::as_u64).unwrap_or(200).clamp(1, 10_000) as usize;
             let wait = Duration::from_millis(args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(30_000).min(600_000));
             let start = Instant::now();
@@ -1554,7 +1801,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                     return Ok(json!({ "matched": true, "match": m.as_str(), "output": only(output.into(), grep) }));
                 }
                 if start.elapsed() > wait {
-                    return Ok(json!({ "matched": false, "output": only(output.into(), grep) }));
+                    return Ok(json!({ "matched": false, "output": tail(&only(output.into(), grep), 20) }));
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
@@ -1573,14 +1820,23 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                     }
                 }
                 desktop(id, evs)?;
-            } else {
-                let keys = typed(t);
-                term(id, &mut |tab| {
-                    tab.apply(&keys);
-                    Ok(Value::Null)
-                })?;
+                return Ok(json!({ "typed": true }));
             }
-            Ok(json!({ "typed": true }))
+            let (keys, wait) = (typed(t), waits()?);
+            let mut from = 0;
+            term(id, &mut |tab| {
+                if !tab.alive() {
+                    return Err(disconnected(id));
+                }
+                from = tab.cursor_row();
+                tab.apply(&keys);
+                Ok(Value::Null)
+            })?;
+            if wait.wait.is_zero() {
+                return Ok(json!({ "typed": true }));
+            }
+            // A line that was ended is a command: its echo isn't output.
+            wait.after(&app, id, from, t.ends_with(['\n', '\r']).then(|| t.trim())).await
         }
         "key" => {
             let id = tab()?;
@@ -1591,18 +1847,27 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             if is_desktop(id)? {
                 let evs = chords.iter().map(chord_input).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
                 desktop(id, evs)?;
-            } else {
-                term(id, &mut |t| {
-                    for c in &chords {
-                        let k = crate::term::Key { key: c.key.clone(), ctrl: c.ctrl, alt: c.alt, shift: c.shift, meta: c.meta };
-                        if let Some(ev) = t.key(&k) {
-                            t.apply(&[ev]);
-                        }
-                    }
-                    Ok(Value::Null)
-                })?;
+                return Ok(json!({ "pressed": chords.len() }));
             }
-            Ok(json!({ "pressed": chords.len() }))
+            let wait = waits()?;
+            let mut from = 0;
+            term(id, &mut |t| {
+                if !t.alive() {
+                    return Err(disconnected(id));
+                }
+                from = t.cursor_row();
+                for c in &chords {
+                    let k = crate::term::Key { key: c.key.clone(), ctrl: c.ctrl, alt: c.alt, shift: c.shift, meta: c.meta };
+                    if let Some(ev) = t.key(&k) {
+                        t.apply(&[ev]);
+                    }
+                }
+                Ok(Value::Null)
+            })?;
+            if wait.wait.is_zero() {
+                return Ok(json!({ "pressed": chords.len() }));
+            }
+            wait.after(&app, id, from, None).await
         }
         "screenshot" => {
             let id = tab()?;
@@ -2241,7 +2506,7 @@ async fn rpc(handle: &AppHandle, caller: &Caller, msg: &Value) -> Option<Value> 
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "xtermium", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Drive xtermium. A `tab` is an id from `open` or `tabs`. Terminals: open a session, a local shell of your own or an address; run commands (with `until` to wait for their end; `tabs` for several hosts at once) and read the output; send keys like ctrl+c; close tabs when done. Ask for what you need only: `lines`, `grep`, and read's `from`. Remote desktops (RDP, VNC, BMC consoles): take a screenshot, then click, drag, scroll, type and press keys at desktop pixel positions (picture position / the screenshot's scale), and screenshot again to check. Websites: web_read, then web_click and web_fill by `ref`. Also files over SFTP, snippets and SSH tunnels. Some hosts are read only for you, or the person is asked first (up to 2 minutes): their no is final.",
+            "instructions": "Drive xtermium. A `tab` is an id from `open` or `tabs`. Terminals: open a session, a local shell of your own or an address; run commands (with `until` to wait for their end; `tabs`, or `sessions` for SSH ones without a tab, for several hosts at once) and read the output; send keys like ctrl+c; close tabs when done. Ask for what you need only: `lines`, `grep`, and read's `from`. Remote desktops (RDP, VNC, BMC consoles): take a screenshot, then click, drag, scroll, type and press keys at desktop pixel positions (picture position / the screenshot's scale), and screenshot again to check. Websites: web_read, then web_click and web_fill by `ref`. Also files over SFTP, snippets and SSH tunnels. Some hosts are read only for you, or the person is asked first (up to 2 minutes): their no is final.",
         }),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
@@ -2277,10 +2542,29 @@ async fn rpc(handle: &AppHandle, caller: &Caller, msg: &Value) -> Option<Value> 
 fn shown(v: &Value) -> String {
     let mut v = v.clone();
     let text = v.as_object_mut().and_then(|o| ["output", "text"].into_iter().find(|k| o.get(*k).is_some_and(Value::is_string)).and_then(|k| o.remove(k)));
-    match text {
+    capped(match text {
         Some(Value::String(t)) => format!("{v}\n{t}"),
         _ => v.to_string(),
+    })
+}
+
+/// The most of an answer that is sent: 64 KB, which is some 16k tokens in an assistant's context.
+const ANSWER_MAX: usize = 64 << 10;
+
+/// `answer`, cut at a line break when it is longer than `ANSWER_MAX`, with the way to get the rest.
+fn capped(mut answer: String) -> String {
+    let total = answer.len();
+    if total <= ANSWER_MAX {
+        return answer;
     }
+    let mut end = ANSWER_MAX;
+    while !answer.is_char_boundary(end) {
+        end -= 1;
+    }
+    let end = answer[..end].rfind('\n').unwrap_or(end);
+    answer.truncate(end);
+    answer.push_str(&format!("\n[cut: {} of {} KB shown. Ask for less: lines, grep, or read's from]", end >> 10, total >> 10));
+    answer
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {
@@ -2703,12 +2987,13 @@ mod tests {
     }
 
     /// Every assistant session reads the whole list first. It was 18518 bytes for 38 tools before
-    /// the descriptions were cut (2026-12-06): a new tool pays for itself in words saved elsewhere.
+    /// the descriptions were cut (2026-12-06): a new tool pays for itself in words saved elsewhere. Run on sessions,
+    /// several tabs and the annotations brought it to some 22 KB (2026-12-29), some 5,500 tokens.
     #[test]
     fn tools_stay_small() {
         let list = tools();
         let names: Vec<&str> = list.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        assert!(list.to_string().len() < 20_000, "{} bytes for {} tools", list.to_string().len(), names.len());
+        assert!(list.to_string().len() < 24_000, "{} bytes for {} tools", list.to_string().len(), names.len());
         for n in READ_ONLY.iter().chain(DESTRUCTIVE) {
             assert!(names.contains(n), "{n} is marked but isn't a tool");
         }
@@ -2754,7 +3039,9 @@ mod tests {
             ("file_write", json!({ "tab": local, "remote": file, "text": "gone" })),
             ("file_manage", json!({ "tab": local, "do": "delete", "remote": at })),
         ] {
-            assert_eq!(call(&handle, &caller, tool, &args).await.unwrap_err(), format!("no tab {local}"), "{tool}");
+            // Its number is no tab, and the open tabs it lists don't have it.
+            let said = call(&handle, &caller, tool, &args).await.unwrap_err();
+            assert!(said.starts_with(&format!("no tab {local};")) && !said.contains(&format!("{local} ")), "{tool}: {said}");
             assert_eq!(one(&handle, tool, &args).await.unwrap_err(), "no such tab", "{tool}");
         }
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
@@ -3216,7 +3503,8 @@ mod tests {
         state.places.lock().unwrap().insert(id, std::sync::Arc::new(crate::containers::PlaceTab::new(place, crate::containers::Runner::here())));
         let caller = Caller { who: "test".into(), hung_up: tokio::sync::watch::channel(false).1 };
         for (tool, args) in [("close", json!({ "tab": id })), ("focus", json!({ "tab": id })), ("reconnect", json!({ "tab": id })), ("run", json!({ "tab": id, "command": "ls" })), ("read", json!({ "tab": id })), ("type", json!({ "tab": id, "text": "x" })), ("key", json!({ "tab": id, "keys": "Enter" })), ("files", json!({ "tab": id }))] {
-            assert_eq!(call(&handle, &caller, tool, &args).await.unwrap_err(), format!("no tab {id}"), "{tool}");
+            let said = call(&handle, &caller, tool, &args).await.unwrap_err();
+            assert!(said.starts_with(&format!("no tab {id};")) && !said.contains(&format!("{id} ")), "{tool}: {said}");
             let said = one(&handle, tool, &args).await.unwrap_err();
             assert!(said == format!("no tab {id}") || said == "no such tab", "{tool} without the rules: {said}");
         }
@@ -3231,6 +3519,241 @@ mod tests {
         // (the place opens in a window's page: with none here it fails there, no longer for being Kubernetes')
         assert!(!one(&handle, "open", &json!({ "session": "xtm-ct6-kube" })).await.unwrap_err().contains("can't be opened yet"));
         state.store.lock().unwrap().sessions.retain(|s| s.name != "xtm-ct6-kube");
+    }
+
+    /// Typing a command shows its output after its echo: found when the screen wrapped the echo, and `until` is never
+    /// satisfied by the echo; without an echo (a password prompt) the next row on is the output.
+    #[test]
+    fn output_starts_after_the_echo() {
+        let command = "echo a long command that the screen wraps END";
+        let screen = "me@host:~$ echo a long command that\nthe screen wraps END\nreal output\nme@host:~$";
+        assert_eq!(after_echo(screen, command), Some("real output\nme@host:~$"));
+        let until = rx("until", "END$").unwrap();
+        assert!(until.is_match(screen), "the echo does match");
+        assert!(!until.is_match(fresh(screen, "the screen wraps END\nreal output\nme@host:~$", Some(command)).1), "tested after the echo only");
+        // Not echoed: the screen below the typed row is the output, and the typed row isn't tested.
+        assert_eq!(after_echo("Password:", "hunter2"), None);
+        assert_eq!(fresh("Password:", "ok", Some("hunter2")), ("ok", "ok"));
+        assert_eq!(fresh("a\nb", "b", None), ("a\nb", "b"));
+        // The command's words again in its output: the first, the echo, counts.
+        assert_eq!(after_echo("$ echo hi\nhi\n$ echo hi", "echo hi"), Some("hi\n$ echo hi"));
+        assert_eq!(after_echo("é $ echo ü\nü", "echo ü"), Some("ü"));
+        assert_eq!(after_echo("$ ls", "   "), None);
+        assert_eq!(after_echo("$ ls", "ls"), Some(""), "nothing printed yet");
+    }
+
+    /// `until`, `pattern` and `grep` match per line, and a bad one says where.
+    #[test]
+    fn patterns_match_per_line() {
+        let re = rx("until", "^ok$").unwrap();
+        assert!(re.is_match("start\nok\nmore") && !re.is_match("not ok"));
+        assert!(rx("until", "END$").unwrap().is_match("a END\nnext"));
+        let said = rx("until", "foo(").unwrap_err();
+        assert!(said.starts_with("bad regex in until: ") && !said.contains('\n'), "{said}");
+        assert_eq!(tail("a\nb\nc", 2), "b\nc");
+        assert_eq!(tail("a", 20), "a");
+    }
+
+    /// Whole numbers written as text are numbers; text that is text stays.
+    #[test]
+    fn numbers_may_be_written_as_text() {
+        let a = numbered("read", &json!({ "tab": "3", "tabs": ["4", 5, "x"], "lines": " 20 ", "from": "7", "grep": "1", "wait_ms": "oops" }));
+        assert_eq!(a, json!({ "tab": 3, "tabs": [4, 5, "x"], "lines": 20, "from": 7, "grep": "1", "wait_ms": "oops" }));
+        assert_eq!(numbered("workspace_sync", &json!({ "from": "2", "to": "3" })), json!({ "from": "2", "to": "3" }), "a workspace named 2");
+        assert_eq!(tab_id(Some(&json!(-1))).unwrap_err(), "missing \"tab\": give an id from open or tabs");
+    }
+
+    /// Which calls name several things, and that `run`'s own tab beats a session.
+    #[test]
+    fn what_a_call_names() {
+        let tabs = |t: &str, a: Value| match fan(t, &a) {
+            Some(Fan::Tabs(v)) => v.len() as i64,
+            Some(Fan::Sessions(v)) => -(v.len() as i64),
+            None => 0,
+        };
+        for t in ["run", "read", "wait_for", "close"] {
+            assert_eq!(tabs(t, json!({ "tabs": [1, 2] })), 2, "{t}");
+        }
+        assert_eq!((tabs("run", json!({ "sessions": ["a", "b"] })), tabs("open", json!({ "sessions": ["a"] }))), (-2, -1));
+        assert_eq!(tabs("run", json!({ "tab": 1, "sessions": ["a"] })), 0, "a tab goes first");
+        assert_eq!(tabs("run", json!({ "tabs": [1], "sessions": ["a"] })), 1);
+        assert_eq!(tabs("read", json!({ "sessions": ["a"] })) + tabs("type", json!({ "tabs": [1] })), 0);
+        assert!(exec_on("run", &json!({ "session": "a" })).is_some());
+        assert!(exec_on("run", &json!({ "session": "a", "tab": 2 })).is_none() && exec_on("open", &json!({ "session": "a" })).is_none());
+    }
+
+    /// An answer is cut at a line when it is long, and says how to get the rest.
+    #[test]
+    fn long_answers_are_cut() {
+        let line = "x".repeat(99) + "\n";
+        let long = shown(&json!({ "output": line.repeat(2000) }));
+        assert!(long.len() < ANSWER_MAX + 200 && long.contains("\n[cut: 6") && long.contains("of 195 KB"), "{}", &long[long.len() - 100..]);
+        let body = long.split("\n[cut").next().unwrap();
+        assert!(body.ends_with(&"x".repeat(99)), "cut at a line");
+        assert_eq!(shown(&json!({ "output": "short" })), "{}\nshort");
+        assert!(capped("é".repeat(40_000)).len() < ANSWER_MAX + 200, "not inside a character");
+    }
+
+    /// A website's address is told without a login, a query or a fragment, and that something was left out.
+    #[tokio::test]
+    async fn addresses_are_told_without_secrets() {
+        let mut url = json!("https://me:pw@pve.example:8006/ui/?token=abc#frag");
+        assert!(plain_url(&mut url));
+        assert_eq!(url, json!("https://pve.example:8006/ui/"));
+        let mut plain = json!("https://pve.example/");
+        assert!(!plain_url(&mut plain) && plain == json!("https://pve.example/"));
+        assert!(!plain_url(&mut json!(null)));
+    }
+
+    /// Near names are offered, and a session of another kind is told what to use instead.
+    #[test]
+    fn mistakes_say_what_to_do() {
+        let s = |name: &str, folder: &str, kind| Session::new(name, folder, kind);
+        let ssh = || Kind::Ssh(crate::config::Ssh::default());
+        let store = Store { sessions: vec![s("db1", "Prod", ssh()), s("db2", "Prod", ssh()), s("web", "", Kind::Shell { program: Default::default(), dir: Default::default() })], ..Default::default() };
+        let said = find_session(&store, "db").unwrap_err();
+        assert!(said.starts_with("no session named db; similar: ") && said.contains("Prod/db1") && said.contains("Prod/db2"), "{said}");
+        assert_eq!(find_session(&store, "nope").unwrap_err(), "no session named nope");
+        assert!(find_session(&store, "").is_err());
+        assert!(session_for(&store, "run", &json!(5)).err().unwrap().contains("name"));
+        assert!(session_for(&store, "run", &json!("web")).err().unwrap().contains("SSH sessions"));
+        assert!(session_for(&store, "open", &json!("web")).is_ok() && session_for(&store, "run", &json!("Prod/db1")).is_ok());
+    }
+
+    /// The hints are true: nothing that removes or overwrites is marked harmless, nothing that reads or
+    /// repeats badly is marked repeatable, and every name is a tool.
+    #[test]
+    fn annotations_are_true() {
+        let list = tools();
+        let hints = |name: &str| list.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("{name} isn't a tool"))["annotations"].clone();
+        for n in IDEMPOTENT.iter().chain(NOT_DESTRUCTIVE).chain(OPEN_WORLD) {
+            assert!(known(n), "{n}");
+        }
+        for n in IDEMPOTENT.iter().chain(NOT_DESTRUCTIVE) {
+            assert!(!READ_ONLY.contains(n) && !DESTRUCTIVE.contains(n), "{n}");
+        }
+        for n in ["layout_open", "open", "run", "type", "key", "restore_point_take"] {
+            assert!(!IDEMPOTENT.contains(&n), "{n} twice is not once");
+        }
+        for n in ["run", "type", "key", "session_save", "file_write", "web_eval", "close"] {
+            assert!(!NOT_DESTRUCTIVE.contains(&n), "{n} can destroy");
+        }
+        assert_eq!(hints("tabs"), json!({ "readOnlyHint": true }));
+        assert_eq!(hints("close"), json!({ "destructiveHint": true }));
+        assert_eq!(hints("focus"), json!({ "destructiveHint": false, "idempotentHint": true }));
+        assert_eq!(hints("web_read"), json!({ "readOnlyHint": true, "openWorldHint": true }));
+        assert_eq!(hints("run"), json!({ "openWorldHint": true }));
+        assert_eq!(hints("session_save"), json!({ "idempotentHint": true }));
+    }
+
+    /// `run` on a saved SSH session, with no tab, over a server that answers as a shell would: its output, its error
+    /// text and its exit code, a command that never ends is stopped and says so, several at once answer each
+    /// (a host that can't be reached fails alone), and one read only session among them stops the whole call
+    /// before any command is run.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
+    async fn run_on_sessions_without_tabs() {
+        use crate::config::{AgentRule, Endpoint, Ssh};
+        let _one = crate::lock::TESTING.lock().unwrap();
+        let handle = crate::tests::app();
+        let port = crate::ssh::tests::echo_server(russh::Preferred::DEFAULT).await;
+        let on = |name: &str, host: &str, port: u16, rule| Session {
+            id: format!("id-{name}"),
+            agent_rule: rule,
+            ..Session::new(name, "", Kind::Ssh(Ssh { target: Endpoint { host: host.into(), port, credential: "files-test".into(), ..Default::default() }, ..Default::default() }))
+        };
+        let state = handle.state::<App>();
+        state.store.lock().unwrap().sessions.extend([
+            on("xtm-run-a", "127.0.0.1", port, AgentRule::Allow),
+            on("xtm-run-dead", "127.0.0.1", 1, AgentRule::Allow),
+            on("xtm-run-guarded", "192.0.2.1", 22, AgentRule::Read),
+            Session::new("xtm-run-shell", "", Kind::Shell { program: Default::default(), dir: Default::default() }),
+        ]);
+        let caller = Caller { who: "test".into(), hung_up: tokio::sync::watch::channel(false).1 };
+        let run = |args: Value| {
+            let (handle, caller) = (handle.clone(), Caller { who: caller.who.clone(), hung_up: caller.hung_up.clone() });
+            async move { call(&handle, &caller, "run", &args).await }
+        };
+        let said = run(json!({ "session": "xtm-run-a", "command": "uptime" })).await.unwrap();
+        assert_eq!((said["session"].as_str(), said["exit"].as_i64(), said["error"].as_str()), (Some("xtm-run-a"), Some(0), Some("warn")), "{said}");
+        assert!(said["output"].as_str().unwrap().contains("exec 'sh' '-c' 'uptime'") && said["ms"].is_u64(), "{said}");
+        let said = run(json!({ "session": "xtm-run-a", "command": "fail" })).await.unwrap();
+        assert_eq!(said["exit"], 3, "its own code");
+        let said = run(json!({ "session": "xtm-run-a", "command": "gone" })).await.unwrap();
+        assert_eq!((said["exit"].as_i64(), said["error"].as_str()), (Some(127), Some("sh: 1: gone: not found")), "the shell's own words, not a guess");
+        let said = run(json!({ "session": "xtm-run-a", "command": "a\nb", "grep": "^ran" })).await.unwrap();
+        assert!(said["output"].as_str().unwrap().starts_with("ran: exec"), "{said}");
+        let t = Instant::now();
+        let said = run(json!({ "session": "xtm-run-a", "command": "sleep", "timeout_ms": 400 })).await.unwrap();
+        assert!(said["exit"].is_null() && said["timed_out"].as_str().unwrap().contains("stopped") && t.elapsed() < Duration::from_secs(10), "{said}");
+        // several at once: each answers; the one that can't be reached has an error of its own
+        let said = run(json!({ "sessions": ["xtm-run-a", "xtm-run-dead", "xtm-run-a"], "command": "fail" })).await.unwrap();
+        let all = said["results"].as_array().unwrap();
+        assert_eq!((all.len(), all[0]["exit"].as_i64(), all[2]["exit"].as_i64(), all[1]["session"].as_str()), (3, Some(3), Some(3), Some("xtm-run-dead")), "{said}");
+        assert!(all[1]["error"].as_str().unwrap().contains("couldn't connect") && all[1]["exit"].is_null(), "{said}");
+        // the rules: one read only among them, nothing runs (and a plain wrong session is told before anyone is asked)
+        let before = crate::ssh::tests::execed().len();
+        let said = run(json!({ "sessions": ["xtm-run-a", "xtm-run-guarded"], "command": "uptime" })).await.unwrap_err();
+        assert!(said.contains("xtm-run-guarded") && said.contains("read only"), "{said}");
+        assert!(run(json!({ "sessions": ["xtm-run-a", "xtm-run-shell"], "command": "uptime" })).await.unwrap_err().contains("SSH sessions"));
+        assert!(run(json!({ "session": "xtm-run-nope", "command": "uptime" })).await.unwrap_err().contains("no session named"));
+        assert_eq!(crate::ssh::tests::execed().len(), before, "nothing ran");
+        state.store.lock().unwrap().sessions.retain(|s| !s.name.starts_with("xtm-run-"));
+    }
+
+    /// `run`, `type` and `key` in a real shell tab: the output starts after the command's echo, a pattern that the
+    /// echo (wrapped over two rows) holds is not the end, `by` and `row` are always told, a typed line and a key
+    /// wait the same way, and a tab that has gone says to reconnect it.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
+    async fn run_in_a_tab_answers_after_its_echo() {
+        let _one = crate::lock::TESTING.lock().unwrap();
+        let handle = crate::tests::app();
+        let app = handle.state::<App>();
+        let session = Session::new("xtm-run-tab", "", Kind::Shell { program: if cfg!(windows) { "cmd".into() } else { "sh".into() }, dir: Default::default() });
+        let tab = crate::term::Tab::open(session.clone(), app.look(&session), app.prompter.clone(), tauri::ipc::Channel::new(|_| Ok(())));
+        let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        app.tabs.lock().unwrap().insert(id, Tab::Term(Box::new(tab)));
+        let ready = one(&handle, "wait_for", &json!({ "tab": id, "pattern": "[>$#]$", "timeout_ms": 20_000 })).await.unwrap();
+        assert_eq!(ready["matched"], true, "{ready}");
+        // the first thing on a screen too narrow for the command's line
+        let long = "z".repeat(150);
+        let set = if cfg!(windows) { format!("set XTM={long}") } else { format!("XTM={long}") };
+        let said = one(&handle, "run", &json!({ "tab": id, "command": set, "until": "^z+$", "wait_ms": 1500 })).await.unwrap();
+        assert_eq!((said["by"].as_str(), said["settled"].as_bool()), (Some("timeout"), Some(false)), "the echo's rows are not the end: {said}");
+        assert!(said["row"].is_i64() && !said["output"].as_str().unwrap().contains("zzz"), "{said}");
+        // output after the echo, the prompt ending it
+        let said = one(&handle, "run", &json!({ "tab": id, "command": "echo xtm-marker", "until": "[>$#]$" })).await.unwrap();
+        assert_eq!((said["by"].as_str(), said["settled"].as_bool()), (Some("until"), Some(true)), "{said}");
+        let out = said["output"].as_str().unwrap();
+        assert!(out.starts_with("xtm-marker") && !out.contains("echo xtm-marker"), "{said}");
+        // quiet, and the answer to nothing asked for
+        let said = one(&handle, "run", &json!({ "tab": id, "command": "echo quiet", "wait_ms": 5000 })).await.unwrap();
+        assert_eq!((said["by"].as_str(), said["output"].as_str().unwrap().starts_with("quiet")), (Some("quiet"), true), "{said}");
+        let said = one(&handle, "run", &json!({ "tab": id, "command": "echo now" })).await.unwrap();
+        assert!(said["sent"] == true && said["row"].is_i64() && said.get("by").is_none(), "{said}");
+        // type a line, and a key: the same wait
+        let said = one(&handle, "type", &json!({ "tab": id, "text": "echo typed\n", "until": "[>$#]$" })).await.unwrap();
+        assert!(said["output"].as_str().unwrap().starts_with("typed") && said["by"] == "until", "{said}");
+        let said = one(&handle, "key", &json!({ "tab": id, "keys": "ctrl+c", "wait_ms": 3000 })).await.unwrap();
+        assert!(said["row"].is_i64() && said["by"] == "quiet", "{said}");
+        assert_eq!(one(&handle, "key", &json!({ "tab": id, "keys": "Enter" })).await.unwrap(), json!({ "pressed": 1 }), "as before without a wait");
+        assert_eq!(one(&handle, "type", &json!({ "tab": id, "text": "x" })).await.unwrap(), json!({ "typed": true }));
+        // a bad pattern sends nothing
+        let before = one(&handle, "read", &json!({ "tab": id })).await.unwrap();
+        let said = one(&handle, "run", &json!({ "tab": id, "command": "echo never", "until": "(" })).await.unwrap_err();
+        assert!(said.starts_with("bad regex in until: "), "{said}");
+        let after = one(&handle, "read", &json!({ "tab": id })).await.unwrap();
+        assert_eq!(before["text"], after["text"]);
+        // several tabs, one of them wrong: each answers
+        let said = one(&handle, "read", &json!({ "tabs": [id, 99_999] })).await;
+        assert!(said.is_err() || said.as_ref().unwrap().get("results").is_none(), "one() doesn't fan out: {said:?}");
+        let said = run(&handle, "read", &json!({ "tabs": [id, 99_999], "lines": 3 })).await.unwrap();
+        let all = said["results"].as_array().unwrap();
+        assert!(all[0]["text"].is_string() && all[0]["tab"] == id && all[1]["error"].is_string(), "{said}");
+        app.tabs.lock().unwrap().remove(&id);
     }
 
     #[tokio::test]
