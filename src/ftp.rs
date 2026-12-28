@@ -681,7 +681,7 @@ impl Ftp {
                 }
             }
         };
-        let peer: SocketAddr = s.get_ref().peer_addr().map_err(|e| Fail::Gone(io_words(&e)))?;
+        let peer: SocketAddr = s.get_ref().await.peer_addr().map_err(|e| Fail::Gone(io_words(&e)))?;
         // The address a PASV answer names isn't trusted: a data connection goes to the host of the
         // control connection (`set_passive_nat_workaround`, and EPSV never names one), and this says so again.
         s = s.passive_stream_builder(move |addr: SocketAddr| {
@@ -819,7 +819,7 @@ impl Ftp {
                 return Err(Fail::Broken("the listing is more than 256 MB".into()));
             }
         }
-        within(GAP, c.s.close_data_connection(data)).await?;
+        within(GAP, data.finish()).await?;
         Ok(all)
     }
 
@@ -854,8 +854,8 @@ impl Ftp {
         // LIST has no zone: a file's time, where the server can say it in UTC.
         if item.secs == 0 && !item.dir && !item.link {
             let at = path.to_string();
-            if let Ok(Some(when)) = run!(self, c => if c.mdtm { within(GAP, c.s.mdtm(&at)).await.map(|t| Some(t.and_utc().timestamp())) } else { Ok(None) }) {
-                item.secs = u64::try_from(when).unwrap_or(0);
+            if let Ok(Some(when)) = run!(self, c => if c.mdtm { within(GAP, c.s.mdtm(&at)).await.map(|t| mlsd_time(&t.strftime("%Y%m%d%H%M%S").to_string())) } else { Ok(None) }) {
+                item.secs = when;
             }
         }
         Ok(Some(item))
@@ -918,7 +918,7 @@ impl Ftp {
                 got += n as u64;
                 step(n as u64).map_err(Fail::Msg)?;
             }
-            within(GAP * 2, c.s.finalize_retr_stream(data)).await?;
+            within(GAP * 2, data.finish()).await?;
             if let Some(w) = want
                 && w as u64 != got
             {
@@ -946,7 +946,7 @@ impl Ftp {
                 sent += n as u64;
                 step(n as u64).map_err(Fail::Msg)?;
             }
-            within(GAP * 2, c.s.finalize_put_stream(data)).await?;
+            within(GAP * 2, data.finish()).await?;
             if c.size
                 && let Ok(there) = within(GAP, c.s.size(path)).await
                 && there as u64 != sent
@@ -1102,7 +1102,8 @@ pub(crate) mod tests {
                 "PASS" if o.wrong_password => "530 Login incorrect.\r\n".into(),
                 "PASS" => "230 Welcome.\r\n".into(),
                 "FEAT" if o.mlst => "211-Features:\r\n UTF8\r\n MLST type*;size*;modify*;\r\n211 End\r\n".into(),
-                "FEAT" => "211-Features:\r\n UTF8\r\n211 End\r\n".into(),
+                "FEAT" => "211-Features:\r\n UTF8\r\n MDTM\r\n211 End\r\n".into(),
+                "MDTM" => "213 20260105120102\r\n".into(),
                 "CWD" if o.cwd_refuses.iter().any(|p| line == format!("CWD {p}")) => "550 Failed to change directory.\r\n".into(),
                 "RNFR" => "350 Ready.\r\n".into(),
                 "RNTO" if line == "RNTO /b" && o.rnto_b_fails.load(SeqCst) > 0 => {
@@ -1307,6 +1308,16 @@ pub(crate) mod tests {
         let (title, text) = asked.lock().unwrap()[0].clone();
         assert!(title.contains("CHANGED") && text.contains("differs") && text.contains(&fp), "{title} {text}");
         assert_eq!(s.said("USER"), before);
+    }
+
+    /// `LIST` has no zone; the server's `MDTM` is in UTC, whatever this computer's zone.
+    #[tokio::test]
+    async fn a_files_time_is_asked_for_in_utc() {
+        let s = stub(Opts::default()).await;
+        let (p, _) = answers(vec![true]);
+        let f = ftp(&s, FtpTls::None);
+        f.start(&p).await.unwrap();
+        assert_eq!(f.stat("/one.txt", false).await.unwrap().unwrap().secs, 1_767_614_462);
     }
 
     #[tokio::test]

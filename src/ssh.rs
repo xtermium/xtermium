@@ -7,7 +7,7 @@ use russh::keys::{
     self, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
     agent::{AgentIdentity, client::AgentClient},
 };
-use russh::{ChannelMsg, Preferred, cipher, compression};
+use russh::{ChannelMsg, Preferred, cipher, compression, kex};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -273,6 +273,15 @@ impl Options {
     }
 }
 
+/// russh's own list, with the big Diffie-Hellman groups it stopped offering in 0.67 (a cost to busy
+/// servers, not to us) back ahead of group 14: some network gear speaks nothing else.
+fn key_exchanges() -> Vec<kex::Name> {
+    let mut all = Preferred::DEFAULT.kex.to_vec();
+    let at = all.iter().position(|k| *k == kex::DH_G14_SHA256).unwrap_or(all.len());
+    all.splice(at..at, [kex::DH_G18_SHA512, kex::DH_G17_SHA512, kex::DH_G16_SHA512, kex::DH_G15_SHA512]);
+    all
+}
+
 fn client_config(o: &Options, to: &Endpoint) -> client::Config {
     let mut ciphers: Vec<cipher::Name> = o
         .ciphers
@@ -291,24 +300,24 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
     };
     // Carriers send keepalives at least every 15 s, even with them off in Settings.
     let keepalive = if o.carrier { if o.keepalive == 0 { 15 } else { o.keepalive.min(15) } } else { o.keepalive };
-    client::Config {
-        // Three missed keepalives drop the connection, so a dead link shows in seconds, not hours;
-        // four for carriers, which ride out a mobile handover rather than reconnect through it.
-        keepalive_interval: (keepalive > 0).then(|| Duration::from_secs(keepalive.into())),
-        keepalive_max: if o.carrier { 4 } else { 3 },
-        nodelay: true,
-        // 16 MB in flight per channel: about 4 Gbit/s at 30 ms. Memory only fills if the local
-        // side reads slower than the link brings data.
-        window_size: if o.carrier { 16 << 20 } else { 2 << 20 },
-        channel_buffer_size: if o.carrier { 512 } else { 100 },
-        preferred: Preferred {
-            cipher: Cow::Owned(ciphers),
-            compression: Cow::Owned(compression),
-            host_key_certificates: Cow::Owned(certs::host_algorithms(&to.host, &format!("{}:{}", to.host, to.port))),
-            ..Preferred::DEFAULT
-        },
-        ..Default::default()
-    }
+    let mut c = client::Config::default();
+    // Three missed keepalives drop the connection, so a dead link shows in seconds, not hours;
+    // four for carriers, which ride out a mobile handover rather than reconnect through it.
+    c.keepalive_interval = (keepalive > 0).then(|| Duration::from_secs(keepalive.into()));
+    c.keepalive_max = if o.carrier { 4 } else { 3 };
+    c.nodelay = true;
+    // 16 MB in flight per channel: about 4 Gbit/s at 30 ms. Memory only fills if the local
+    // side reads slower than the link brings data.
+    c.window_size = if o.carrier { 16 << 20 } else { 2 << 20 };
+    c.channel_buffer_size = if o.carrier { 512 } else { 100 };
+    c.preferred = Preferred {
+        cipher: Cow::Owned(ciphers),
+        compression: Cow::Owned(compression),
+        kex: Cow::Owned(key_exchanges()),
+        host_key_certificates: Cow::Owned(certs::host_algorithms(&to.host, &format!("{}:{}", to.host, to.port))),
+        ..Preferred::DEFAULT
+    };
+    c
 }
 
 /// Settings > Defaults: used when a session leaves these empty.
@@ -1334,6 +1343,15 @@ async fn socks5_request<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> Result<
 pub(crate) mod tests {
     use super::*;
 
+    /// What xtermium offered before russh 0.67 is still offered, each once, best first.
+    #[test]
+    fn the_big_dh_groups_are_offered() {
+        let all = key_exchanges();
+        let at = |k| all.iter().position(|x| *x == k).unwrap();
+        assert!(at(kex::CURVE25519) < at(kex::DH_G18_SHA512) && at(kex::DH_G15_SHA512) < at(kex::DH_G14_SHA256));
+        assert_eq!(all.iter().filter(|k| **k == kex::DH_G16_SHA512).count(), 1);
+    }
+
     #[tokio::test]
     async fn socks5_handshake() {
         let (mut client, mut server) = tokio::io::duplex(64);
@@ -1361,7 +1379,9 @@ pub(crate) mod tests {
 
     /// An [`Echo`] server on a free port, offering `preferred`.
     pub(crate) async fn echo_server(preferred: russh::Preferred) -> u16 {
-        serve_echo(russh::server::Config { keys: vec![certs::tests::key()], preferred, ..Default::default() }).await
+        let mut c = russh::server::Config::default();
+        (c.keys, c.preferred) = (vec![certs::tests::key()], preferred);
+        serve_echo(c).await
     }
 
     async fn serve_echo(cfg: russh::server::Config) -> u16 {
@@ -1686,11 +1706,9 @@ pub(crate) mod tests {
     /// login, so nothing reconnects by itself and asks again.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_touch_is_asked_for_once() {
-        let port = serve_echo(russh::server::Config {
-            keys: vec![certs::tests::key()],
-            inactivity_timeout: Some(Duration::from_secs(1)),
-            ..Default::default()
-        })
+        let mut c = russh::server::Config::default();
+        (c.keys, c.inactivity_timeout) = (vec![certs::tests::key()], Some(Duration::from_secs(1)));
+        let port = serve_echo(c)
         .await;
         let path = test_home().join("key-untouched");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1792,7 +1810,11 @@ pub(crate) mod tests {
         // "localhost", as the other tests' 127.0.0.1 mustn't be covered.
         let server = |names: &'static [&'static str], valid| {
             let cert = certs::tests::cert(&ca, host.public_key(), Host, names, valid);
-            serve_echo(russh::server::Config { keys: vec![host.clone()], certificates: vec![cert], ..Default::default() })
+            {
+                let mut c = russh::server::Config::default();
+                (c.keys, c.certificates) = (vec![host.clone()], vec![cert]);
+                serve_echo(c)
+            }
         };
         let questions = async |port: u16| {
             let (prompter, rx) = Prompter::new();
