@@ -1143,8 +1143,8 @@ progress:indeterminate {
   }
 }
 
-/* Broadcast: the outline on every terminal that gets the keys, and the ring around the focused
-   pane then (App.svelte `.ring`). `data-outline` is the style
+/* Broadcast's outline on every terminal that gets the keys, and the ring around the focused pane, in
+   broadcast or not (App.svelte `.ring`). `data-outline` is the style
    (src/settings.rs OUTLINES), `--oc` its colour, the status bar marker's (`--broadcast`) unless one was picked. */
 .outline {
   --oc: var(--broadcast);

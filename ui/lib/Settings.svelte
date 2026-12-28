@@ -53,6 +53,7 @@
 
   /** The broadcast outlines' and the borders' own colours, besides the default (the accent, amber) and the picker:
    *  five that can't be taken for each other or for it. */
+  type LineColor = "focus_color" | "broadcast_outline_color" | "broadcast_focus_color";
   const OUTLINE_COLORS = ["#ec6a6a", "#4fb86a", "#33b8a6", "#5c8df0", "#9c70e6"];
 
   /** What crosses RDP's shared clipboard (src/rdp.rs `TO_DESKTOP`, `FROM_DESKTOP`): the mode, its name and its tip. */
@@ -654,7 +655,7 @@
     // Saving only the defaults resets everything else (missing fields take their defaults).
     // Only appearance and terminal settings go back: defaults, automation, sync and the rest stay.
     // Everything with its own reset button (`back`) on those pages is in this list too.
-    const { theme, ui_scale, corner_radius, panel_spacing, border_color, border_opacity, sidebars, scrollbars, less_motion, sidebar_font_size, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, focus_animated, focus_ring, broadcast_focus, broadcast_focus_color, ...keep } =
+    const { theme, ui_scale, corner_radius, panel_spacing, border_color, border_opacity, sidebars, scrollbars, less_motion, sidebar_font_size, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, focus_animated, focus_outline, focus_color, broadcast_focus, broadcast_focus_color, ...keep } =
       $state.snapshot(s);
     // The backgrounds' strengths have reset buttons too (BackgroundPicker); the pictures stay.
     const show = defaults?.background.show;
@@ -930,18 +931,23 @@
   <button class="flat icon-only back" class:same disabled={same} {title} aria-label={title} onclick={(e) => resetTo(e, keys)}><Icon name="refresh" /></button>
 {/snippet}
 
-<!-- An outline's style, shown beside it, and its colour (`plain`: the default one; `start`: where the picker opens then). -->
-{#snippet outline(style: "broadcast_outline" | "broadcast_focus", color: "broadcast_outline_color" | "broadcast_focus_color", name: string, colorName: string, tip: string, plain: string, start: string)}
+<!-- An outline's style, shown beside it, and its colour. -->
+{#snippet outline(style: "focus_outline" | "broadcast_outline" | "broadcast_focus", color: LineColor, name: string, colorName: string, tip: string, plain: string, start: string)}
   <span title={tip}>{name}</span>
   <div class="row wrap">
     <select bind:value={s[style]} aria-label={name}>
       {#each OUTLINES as [id, label] (id)}<option value={id}>{_(label)}</option>{/each}
     </select>
-    <div class="outline preview" dir="ltr" data-outline={s[style]} style:--oc={s[color] || (style === "broadcast_focus" ? plain : null)} {@attach offscreenStill}>$ uptime</div>
+    <div class="outline preview" dir="ltr" data-outline={s[style]} style:--oc={s[color] || null} style:--broadcast={style === "broadcast_outline" ? null : plain} {@attach offscreenStill}>$ uptime</div>
     {@render back([style], (d) => _(OUTLINES.find(([id]) => id === d[style])?.[1] ?? d[style]))}
   </div>
-  <span class:weak={s[style] === "rainbow" || s[style] === "off"}>{colorName}</span>
-  <div class="row wrap" role="group" aria-label={colorName}>
+  {@render lineColor(color, colorName, s[style] === "rainbow" || s[style] === "off", plain, start)}
+{/snippet}
+
+<!-- The colour of a pane's line (`plain`: the default one; `start`: where the picker opens then). `unused`: nothing wears it now. -->
+{#snippet lineColor(color: LineColor, name: string, unused: boolean, plain: string, start: string)}
+  <span class:weak={unused}>{name}</span>
+  <div class="row wrap" role="group" aria-label={name}>
     <button class="swatch" class:selected={!s[color]} title={_("Default")} aria-label={_("Default")} style:--c={plain} onclick={() => (s[color] = "")}></button>
     {#each OUTLINE_COLORS as c (c)}
       <button class="swatch" class:selected={s[color] === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => (s[color] = c)}></button>
@@ -1433,12 +1439,9 @@ xtermium close 3`}</pre>
           </div>
           <span>{_("Logo link")}</span>
           <input type="url" bind:value={s.logo_link} placeholder="https://" spellcheck="false" aria-label={_("Logo link")} title={_("Clicking the start screen's logo opens this address in your browser. Leave it empty and the logo is just a picture.")} />
-          <span>{_("Focused pane")}</span>
-          <div class="seg" role="group" aria-label={_("Focused pane")} title={_("The ring around the pane you type in, when the focus moves to another pane.")}>
-            <button class:selected={s.focus_ring && s.focus_animated} aria-pressed={s.focus_ring && s.focus_animated} onclick={() => (s.focus_ring = s.focus_animated = true)} title={_("The ring glides to the next pane")}>{_("Animated")}</button>
-            <button class:selected={s.focus_ring && !s.focus_animated} aria-pressed={s.focus_ring && !s.focus_animated} onclick={() => ([s.focus_ring, s.focus_animated] = [true, false])} title={_("The ring jumps straight to the next pane")}>{_("Static")}</button>
-            <button class:selected={!s.focus_ring} aria-pressed={!s.focus_ring} onclick={() => (s.focus_ring = false)} title={_("No ring around the pane you type in")}>{_("None")}</button>
-          </div>
+          {@render outline("focus_outline", "focus_color", _("Focused pane"), _("Focused pane colour"), _("Drawn around the pane you type in."), "var(--gold-fill)", s.accent || AMBER)}
+          <span></span>
+          <label class="check" class:weak={s.focus_outline === "off"}><input type="checkbox" bind:checked={s.focus_animated} disabled={s.focus_outline === "off"} />{_("The ring glides to the next pane")}</label>
           <span>{_("Show")}</span>
           <div class="row wrap">
             <label class="check" title={_("Show the activity bar and your sessions") + (shortcut("toggle-sidebar") ? ". " + _("{keys} shows or hides them too.", { keys: shortcut("toggle-sidebar") }) : "")}><input type="checkbox" bind:checked={s.sidebars} />{_("Sidebars")}</label>
