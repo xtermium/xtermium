@@ -1068,6 +1068,7 @@
   "An account syncs your sessions, folders, tunnels and trusted server keys across your devices, encrypted before they leave this one. Without one, everything stays on this device.": "Ett konto synkroniserar dina sessioner, mappar, tunnlar och betrodda servernycklar mellan dina enheter, krypterade innan de lämnar den här. Utan konto stannar allt på den här enheten.",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "Din webbläsare öppnar xtermiums inloggningssida. Logga in där med Google, GitHub eller Discord och godkänn den här koden:",
   "Copy the code": "Kopiera koden",
+  "Copy link": "Kopiera länk",
   "Waiting for your approval…": "Väntar på ditt godkännande…",
   "Open the page again": "Öppna sidan igen",
   "Try again": "Försök igen",

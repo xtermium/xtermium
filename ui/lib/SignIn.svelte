@@ -69,8 +69,9 @@
       <button class="flat icon-only" title={_("Copy")} aria-label={_("Copy the code")} onclick={() => copyText(code!.user_code)}><Icon name="copy" /></button>
     </p>
     <p class="row weak"><Icon name="loader-alt" spin />{_("Waiting for your approval…")}</p>
-    <div class="row">
+    <div class="row wrap">
       <button onclick={() => openUrl(code!.verification_uri_complete).catch((e) => (error = String(e)))}><Icon name="world" />{_("Open the page again")}</button>
+      <button onclick={() => copyText(code!.verification_uri_complete)}><Icon name="copy" />{_("Copy link")}</button>
       <button class="flat" onclick={() => (app.signIn = false)}>{_("Cancel")}</button>
     </div>
   {:else if error}

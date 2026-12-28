@@ -103,8 +103,15 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 - The app's own title bar (no system decorations): dragging, maximising, resizing from the edges (seen under
   Xvfb with xfwm4 on 2026-12-26, not on GNOME, KDE or Wayland), and the polish pass's sizes; the window menu (Minimize, Maximize, Close) a
   right-click on the bar's free space opens.
-- The clipboard on X11 and Wayland, in terminals and in Co-op (pasting from a Wayland program seen in headless
-  sway on 2026-12-26; not copying to one, nor KDE).
+- The clipboard on X11 and Wayland, in terminals and in Co-op (both ways with Wayland programs in a terminal seen
+  in a virtual KDE Plasma desktop on Bazzite, 2026-12-28; not GNOME, nor Co-op).
+- On Bazzite (KDE, Wayland, 2026-12-28) seen in a virtual desktop only: links opened from the AppImage reach the
+  default browser (a stand-in that runs `flatpak`), Copy link in Sign in, icons from the Symbols Nerd Font. Not
+  seen: Firefox itself opening, the real screen, `rpm-ostree`, Game Mode, the tray, sound, remote desktops.
+- Six backend tests fail on Linux (Ubuntu 22.04 in a container, 2026-12-28; not looked into): four in `containers`
+  (`a_pin_that_leads_nowhere_says_so`, `a_pick_is_for_the_tab_alone`, `a_kubernetes_click_goes_where_the_list_came_from`,
+  `a_pod_made_again_is_another_pod`), `files::tests::downloads_stay_in_their_folder` and
+  `tests::closing_a_files_tab_ends_its_jobs_its_opening_and_its_question`.
 - A real AppImage starting Python and GTK programs from a tab (its variables were set by hand, 2026-12-26).
 - Getting started away from the start screen, as under macOS: the pill, its popover and where
   the keyboard goes, on X11 and Wayland.
@@ -507,7 +514,7 @@ Fixes from a review of the newest code; what was seen and what wasn't.
   editor tabs forgotten when it closes; a ring guest's typing not being put back by a late echo;
   the limit of 400 messages a second per guest and of 64 lines per wheel turn; a ring message
   or an MCP request whose length says more than is sent.
-- Not run, and needing Linux or macOS: a file's mode kept on upload and download over SFTP;
+- Not run, and needing Linux or macOS (a file's mode kept on upload and download over SFTP was seen on Linux, 2026-12-28):
   a pipe or a device refused by the editor; a download's name keeping `:` and `\`; `~` in a
   log's path; two sessions whose names differ by case on a Mac; Enter committing an input
   method's text in a terminal without running the line.

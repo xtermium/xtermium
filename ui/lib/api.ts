@@ -518,7 +518,9 @@ export type TunnelStats = {
 export const HOMEPAGE = "https://xtermium.com";
 export const GITHUB = "https://github.com/xtermium/xtermium";
 
-export const DEFAULT_MONO = `ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace`;
+/** The symbols font comes last, so it draws only what the others lack: the icons of prompts and tools
+ *  (private use characters), which WebKitGTK looks for in no font that isn't named here. */
+export const DEFAULT_MONO = `ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace, "Symbols Nerd Font Mono", "Symbols Nerd Font"`;
 
 /** CSS font stack for a family name; empty = the default monospace. */
 export function fontStack(family: string): string {

@@ -1067,6 +1067,7 @@
   "An account syncs your sessions, folders, tunnels and trusted server keys across your devices, encrypted before they leave this one. Without one, everything stays on this device.": "アカウントを作ると、セッション、フォルダー、トンネル、信頼済みサーバー鍵をデバイス間で同期できます。このデバイスを出る前に暗号化されます。アカウントがなければ、すべてこのデバイスに留まります。",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "ブラウザーで xtermium のサインインページが開きます。Google、GitHub、Discord でサインインし、次のコードを承認してください:",
   "Copy the code": "コードをコピー",
+  "Copy link": "リンクをコピー",
   "Waiting for your approval…": "承認を待っています…",
   "Open the page again": "ページをもう一度開く",
   "Try again": "再試行",
