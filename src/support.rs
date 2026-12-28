@@ -109,40 +109,25 @@ pub fn setup(handle: &AppHandle) {
     }
 }
 
-/// WebKitGTK's switch for handing frames to the window as GPU buffers (any value but "0" turns that off).
-const DMABUF_OFF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
-/// The value xtermium gives it, so its own setting can be told from the person's.
-const OURS: &str = "xtermium";
-
-/// On X11, animations (shader and GIF backgrounds) can freeze: WebKitGTK draws the next frame only
-/// once the window has shown the last one, and there that word doesn't always come, so they moved a
-/// frame per click. Without the GPU buffers they run on (seen on Xfce with Intel graphics, 2026-12-26).
-/// A value the person set stays, "0" (keep the buffers) too. Before any thread or window starts.
-pub fn keep_frames_coming() {
-    let backend = std::env::var("GDK_BACKEND").unwrap_or_default();
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-    if cfg!(target_os = "linux") && on_x11(&backend, wayland) && std::env::var_os(DMABUF_OFF).is_none() {
-        unsafe { std::env::set_var(DMABUF_OFF, OURS) };
-    }
-}
-
-/// Whether GTK will open its windows on X11: the first backend GDK_BACKEND names ("x11", as the
-/// AppImage may set, "wayland,x11", "*"), else Wayland wherever there is one.
-fn on_x11(backend: &str, wayland: bool) -> bool {
-    match backend.split(',').next().unwrap_or_default().trim() {
-        "x11" => true,
-        _ => !wayland,
-    }
+/// The tray's library says at every start, on the terminal xtermium was started from, that programs
+/// should move to its successor. That is for Tauri to do, and nothing a person can act on.
+#[cfg(target_os = "linux")]
+pub fn quiet_the_tray() {
+    use gtk::glib::{LogLevels, log_set_handler};
+    log_set_handler(Some("libayatana-appindicator"), LogLevels::LEVEL_WARNING, false, false, |domain, level, text| {
+        if !text.contains("is deprecated") {
+            gtk::glib::log_default_handler(domain, level, Some(text));
+        }
+    });
 }
 
 /// What a program started from here must not get of xtermium's own environment: each variable with the value
-/// it gets instead, None being none. Those are `keep_frames_coming`'s, and the AppImage's (`outside`).
+/// it gets instead, None being none: the AppImage's (`outside`).
 pub fn not_for_children() -> &'static [(String, Option<String>)] {
     static CHANGED: std::sync::LazyLock<Vec<(String, Option<String>)>> = std::sync::LazyLock::new(|| {
         let vars = || std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
-        let ours = vars().filter(|(k, v)| k == DMABUF_OFF && v == OURS).map(|(k, _)| (k, None));
         let image = std::env::var("APPDIR").ok().filter(|d| cfg!(target_os = "linux") && d.len() > 1);
-        ours.chain(image.iter().flat_map(|d| outside(d, vars()))).collect()
+        image.iter().flat_map(|d| outside(d, vars())).collect()
     });
     &CHANGED
 }
@@ -454,9 +439,14 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
 
     // The settings without anything secret or personal.
     let mut s = app.settings.lock().unwrap().clone();
-    for secret in [&mut s.automation_token, &mut s.sync_token, &mut s.sync_email, &mut s.ssh_password, &mut s.ssh_user, &mut s.ssh_key, &mut s.shell, &mut s.workspace] {
+    for secret in [&mut s.automation_token, &mut s.sync_token, &mut s.sync_email, &mut s.ssh_password, &mut s.ssh_user, &mut s.ssh_key, &mut s.workspace] {
         if !secret.is_empty() {
             *secret = "(set)".into();
+        }
+    }
+    for shell in [&mut s.shell, &mut s.start_shell] {
+        if !crate::config::portable_unset(shell) {
+            *shell = "(set)".into();
         }
     }
     s.custom_icons.clear();
@@ -655,14 +645,7 @@ pub async fn pick_background(window: tauri::Window) -> Res<Option<(String, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{Personal, latest, on_x11, outside, semver, shell_env_lines, zip};
-
-    #[test]
-    fn x11_is_told_from_wayland() {
-        for (backend, wayland, x11) in [("", false, true), ("", true, false), ("x11", true, true), ("x11,wayland", true, true), ("wayland,x11", true, false), ("wayland,x11", false, true), ("*", true, false)] {
-            assert_eq!(on_x11(backend, wayland), x11, "{backend:?}, wayland {wayland}");
-        }
-    }
+    use super::{Personal, latest, outside, semver, shell_env_lines, zip};
 
     /// What an AppImage set for its own program stays there; the person's own values come through.
     #[test]

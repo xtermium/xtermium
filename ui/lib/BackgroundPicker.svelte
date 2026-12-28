@@ -10,7 +10,7 @@
   import type { Snippet } from "svelte";
   import { FITS, type Background, type Settings } from "./api";
   import AppMock from "./AppMock.svelte";
-  import { alphas, backgroundOf, LAID, shadersIn, tintOf, toggled } from "./backdrop";
+  import { alphas, backgroundOf, picture, shadersIn, tintOf, toggled } from "./backdrop";
   import Icon from "./Icon.svelte";
   import { filled } from "./slider";
   import { fault, show } from "./shader";
@@ -147,8 +147,8 @@
 
 <!-- The window as it will look: the background, and the panels let through over it. -->
 <div class="stage">
-  {#if seen.b.kind === "image"}
-    <div class="picture" style:opacity={clear.picture} style:background="url('{data}') {LAID[seen.b.fit]}"></div>
+  {#if seen.b.kind === "image" && data}
+    <div class="picture" style:opacity={clear.picture} {@attach picture(data, seen.b.fit)}></div>
   {:else if seen.b.kind && data}
     {#key data}<canvas class="picture" style:opacity={clear.picture} {@attach (el) => show(el, data.split("\0"), false, tintOf(seen.b, app.settings!))}></canvas>{/key}
   {/if}

@@ -3,7 +3,8 @@
   // separator, so the next level follows), and Browse opens the system's picker. `exec`: a
   // program, also found on PATH; `start`: where suggestions begin while the field is empty.
   // A stored path can hold one value for each system, since sessions sync between Windows, macOS
-  // and Linux computers; `single` is for this computer's own settings, which never need that.
+  // and Linux computers; `single` is for this computer's own settings, which never need that,
+  // and `every` for a setting that differs by system: all of them are shown at once.
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { here, system, SYSTEMS, type Portable } from "./api";
@@ -16,8 +17,12 @@
     start = "",
     placeholder = "",
     single = false,
-  }: { value: Portable; dirs?: boolean; exec?: boolean; start?: string; placeholder?: string; single?: boolean } = $props();
+    every = false,
+  }: { value: Portable; dirs?: boolean; exec?: boolean; start?: string; placeholder?: string | ((os: System) => string); single?: boolean; every?: boolean } = $props();
 
+  type System = (typeof SYSTEMS)[number][0];
+  /** What the fields show: with `every`, one value for all systems is each one's. */
+  const shown = $derived(every && typeof value === "string" ? { windows: value, macos: value, linux: value } : value);
   const list = `paths-${Math.random().toString(36).slice(2)}`;
   let options = $state<string[]>([]);
   let timer = 0;
@@ -26,7 +31,7 @@
 
   /** Writes a system's value, this computer's by default; a plain string stays a string. */
   function set(v: string, k = os) {
-    value = typeof value === "string" ? v : { ...value, [k]: v };
+    value = typeof shown === "string" ? v : { ...shown, [k]: v };
   }
 
   /** One value for every system, or one for each: switching back keeps this computer's. */
@@ -52,7 +57,7 @@
     class="grow"
     list={k === os ? list : undefined}
     value={v}
-    {placeholder}
+    placeholder={typeof placeholder === "string" ? placeholder : placeholder(k)}
     aria-label={label}
     oninput={(e) => (set(e.currentTarget.value, k), k === os && suggest())}
     onfocus={() => k === os && suggest()}
@@ -69,22 +74,22 @@
   {/if}
 {/snippet}
 
-{#if typeof value === "string"}
+{#if typeof shown === "string"}
   <div class="row path">
-    {@render field(value, os)}
+    {@render field(shown, os)}
     {@render browseButton()}
     {@render eachButton()}
     <datalist id={list}>{#each options as o (o)}<option value={o}></option>{/each}</datalist>
   </div>
 {:else}
-  <div class="col each">
+  <div class="col each" class:every>
     {#each SYSTEMS as [k, name], i (k)}
       <span class="system">{name}</span>
-      {@render field(value[k], k, name)}
+      {@render field(shown[k], k, name)}
       {#if k === os}{@render browseButton()}{:else}<span></span>{/if}
-      {#if i === 0}{@render eachButton()}{:else}<span></span>{/if}
+      {#if i === 0 && !every}{@render eachButton()}{:else if !every}<span></span>{/if}
     {/each}
-    <p class="weak note">{_("Sessions synced to another system use that system's value. Empty means the default there.")}</p>
+    {#if !every}<p class="weak note">{_("Sessions synced to another system use that system's value. Empty means the default there.")}</p>{/if}
     <datalist id={list}>{#each options as o (o)}<option value={o}></option>{/each}</datalist>
   </div>
 {/if}
@@ -101,6 +106,9 @@
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: var(--gap) 8px;
     align-items: center;
+  }
+  .every {
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .system {
     font-size: var(--t-s);

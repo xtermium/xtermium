@@ -108,7 +108,8 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 - On Bazzite (KDE, Wayland, 2026-12-28) seen in a virtual desktop only: links opened from the AppImage reach the
   default browser (a stand-in that runs `flatpak`), Copy link in Sign in, icons from the Symbols Nerd Font. Not
   seen: Firefox itself opening, the real screen, `rpm-ostree`, Game Mode, the tray, sound, remote desktops.
-- Six backend tests fail on Linux (Ubuntu 22.04 in a container, 2026-12-28; not looked into): four in `containers`
+- Twelve backend tests fail on Linux (Ubuntu 22.04 in a container as root, 2026-12-28; not looked into; two in
+  `automation` and four more in `tests` beside these): four in `containers`
   (`a_pin_that_leads_nowhere_says_so`, `a_pick_is_for_the_tab_alone`, `a_kubernetes_click_goes_where_the_list_came_from`,
   `a_pod_made_again_is_another_pod`), `files::tests::downloads_stay_in_their_folder` and
   `tests::closing_a_files_tab_ends_its_jobs_its_opening_and_its_question`.
@@ -117,9 +118,9 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   the keyboard goes, on X11 and Wayland.
 - More tabs than fit, as under macOS: the strip's fades (CSS masks on WebKitGTK), its arrows and
   the All tabs list.
-- Moving backgrounds (shaders, GIFs) on X11: they froze on Xfce with Intel graphics, and ran on with
-  `WEBKIT_DISABLE_DMABUF_RENDERER=1` set by hand (2026-12-26). xtermium sets it there by itself now: not yet
-  seen on that computer, nor on other desktops, nor what it costs in CPU, a remote desktop's video included.
+- Moving backgrounds on X11 on more computers: GIFs froze while WebKit drew with its GPU buffers, and xtermium turned
+  those off until 2026-12-28, which halved a terminal's frames. Now they stay on: GIFs in every fit, a shader and a
+  busy terminal seen under Xfwm in a container on Intel graphics; not on a real Xfce desktop, nor NVIDIA or AMD.
 
 ## Right to left
 

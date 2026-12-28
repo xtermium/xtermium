@@ -267,6 +267,22 @@ impl Portable {
         self.here().is_empty()
     }
 
+    /// A program stored as one value for every system goes to the ones that can have it, so
+    /// PowerShell set on Windows isn't started on Linux. Worked out from the text alone: every
+    /// computer the settings sync to gets the same. A bare name (`bash`, `pwsh`) stays for all.
+    pub fn to_its_system(&mut self) {
+        let Self::One(s) = self else { return };
+        let first = s.trim_start_matches('"').split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        let (windows, unix) = if s.contains('\\') || s.to_ascii_lowercase().contains(".exe") || ["cmd", "powershell", "wsl"].contains(&first.as_str()) {
+            (std::mem::take(s), String::new())
+        } else if first.starts_with(['/', '~', '$']) {
+            (String::new(), std::mem::take(s))
+        } else {
+            return;
+        };
+        *self = Self::Each { windows, macos: unix.clone(), linux: unix };
+    }
+
     /// Cleans every value, this system's and the others'.
     pub fn clean(&mut self) {
         match self {
@@ -2098,6 +2114,29 @@ mod tests {
         again.stamp(&new, 9);
         assert_eq!(again.sessions.iter().map(|s| s.modified).collect::<Vec<_>>(), [0, 7, 7]);
         assert!(!serde_json::to_string(&new.sessions[0]).unwrap().contains("modified"));
+    }
+
+    /// A default shell from before each system had its own goes to the systems that can run it.
+    #[test]
+    fn one_shell_goes_to_its_system() {
+        let of = |s: &str| {
+            let mut p = Portable::from(s);
+            p.to_its_system();
+            p
+        };
+        let each = |w: &str, u: &str| Portable::Each { windows: w.into(), macos: u.into(), linux: u.into() };
+        for w in ["powershell", "powershell.exe -NoLogo", "PowerShell", "cmd", "wsl.exe -d Debian", r"C:\Program Files\Git\bin\bash.exe", r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo"#] {
+            assert_eq!(of(w), each(w, ""), "{w}");
+        }
+        for u in ["/bin/zsh -l", "/usr/bin/fish", "~/bin/nu", "$SHELL"] {
+            assert_eq!(of(u), each("", u), "{u}");
+        }
+        for all in ["", "bash", "pwsh -NoLogo", "nu"] {
+            assert_eq!(of(all), Portable::from(all), "{all}");
+        }
+        let mut set = each("cmd", "/bin/sh");
+        set.to_its_system();
+        assert_eq!(set, each("cmd", "/bin/sh"));
     }
 
     /// A path stored as a plain string (older data) still reads, a per-system one reads as such,

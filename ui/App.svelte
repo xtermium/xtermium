@@ -7,7 +7,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { bindings, cell, chord, DIRECTIONS, EDGES, even, fill as fillIn, follow, layoutAfterClose, MOVES, neighbour, nudge, resize as resized, placeholders, stays, tile, tileRows, zoomed, type Filter, type Sizes, altGr } from "./lib/actions";
   import { arrange, dropPart, GROUP_ICON, groupAt, newGroup, type TabGroup } from "./lib/groups";
-  import { AGENT_DOES, broadcasts, COLORS, copyName, ENGINES, here, isDesktop, joinsBroadcast, marked, MCP_TOOLS, newId, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, sshSessions, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
+  import { AGENT_DOES, broadcasts, COLORS, copyName, ENGINES, here, isDesktop, joinsBroadcast, marked, MCP_TOOLS, newId, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, sshSessions, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type Portable, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
   import Guide, { guideRows, type Step } from "./lib/Guide.svelte";
   import Logo from "./lib/Logo.svelte";
   import Account from "./lib/Account.svelte";
@@ -680,8 +680,8 @@
   /** Commands to type into a shell once it's up (Settings › MCP "Run", the start screen's prompt), by tab key. */
   const typeWhenUp = new Map<number, string>();
   /** Opens a shell (`program`, or "" for Local shell's) and types `command` into it once it's up. */
-  function runInShell(command: string, program = "") {
-    const key = program ? open({ ...newSession("shell", "", "local"), kind: { type: "shell", program } }) : localShell();
+  function runInShell(command: string, program: Portable = "") {
+    const key = here(program) ? open({ ...newSession("shell", "", "local"), kind: { type: "shell", program } }) : localShell();
     if (key !== undefined && command) typeWhenUp.set(key, command);
     return key;
   }
