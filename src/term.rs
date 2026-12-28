@@ -2689,7 +2689,8 @@ fn run_argv(
 ) -> anyhow::Result<()> {
     // `~` and `~/…` are the home folder, in the working folder and in the program's own path.
     let folder = crate::paths::expand(dir);
-    if !dir.is_empty() && !folder.is_dir() {
+    // In a Flatpak the folder is the host's, which the sandbox may not see (/tmp, /usr…).
+    if !dir.is_empty() && !folder.is_dir() && !crate::flatpak::inside() {
         anyhow::bail!("the working folder {dir} doesn't exist");
     }
     let mut argv = argv;

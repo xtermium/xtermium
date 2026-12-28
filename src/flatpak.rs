@@ -36,21 +36,25 @@ pub fn update_command() -> String {
 /// it is, and the colours a terminal there may use.
 const PASSED: [&str; 3] = ["XTERMIUM_HOME", "XTERMIUM_PROFILE", "COLORTERM"];
 
-/// What the host's `sh` runs: the file named first (the environment, below) is read and removed, the
-/// person's own shell is the SHELL (as `portable-pty` says it), and what follows is started, the shell
-/// itself as a login shell when nothing does.
-const RUN: &str = r#"f=$1; shift
-s=$(getent passwd "$(id -u)" | cut -d: -f7); [ -x "$s" ] || s=/bin/sh
-set -a; SHELL=$s; [ -z "$f" ] || { . "$f"; rm -f "$f"; }; set +a
-[ $# -gt 0 ] || set -- "$s" -l
+/// What the host's `sh` runs: the file named first (the environment, below) is opened and removed before
+/// it is read, so nothing the environment holds (a PATH without `rm`, a variable named like ours) can keep it
+/// there; the person's own shell is the SHELL (as `portable-pty` says it), and what follows is started, the
+/// shell itself as a login shell when nothing does. Its own variables start with `__xt_`, which the
+/// environment never sets (`env_lines`).
+const RUN: &str = r#"__xt_f=$1; shift
+__xt_s=$(getent passwd "$(id -u)" | cut -d: -f7); [ -x "$__xt_s" ] || __xt_s=/bin/sh
+set -a; SHELL=$__xt_s
+[ -z "$__xt_f" ] || { exec 9<"$__xt_f"; rm -f "$__xt_f"; . /dev/fd/9; exec 9<&-; }
+set +a
+[ $# -gt 0 ] || set -- "$__xt_s" -l
 exec "$@""#;
 
 /// The environment as lines for `sh`: each variable set, or unset for None, then the folder with the
-/// `xtermium` command (`shim`) in front of the PATH. A name `sh` can't have is left out.
+/// `xtermium` command (`shim`) in front of the PATH. A name `sh` can't have, or one of the script's own, is left out.
 fn env_lines(env: &[(String, Option<String>)], shim: Option<&Path>) -> String {
     let quote = |v: &str| format!("'{}'", v.replace('\'', r"'\''"));
     let mut text = String::new();
-    for (k, v) in env.iter().filter(|(k, _)| !k.starts_with(|c: char| c.is_ascii_digit()) && !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+    for (k, v) in env.iter().filter(|(k, _)| !k.starts_with(|c: char| c.is_ascii_digit()) && !k.is_empty() && !k.starts_with("__xt_") && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
         match v {
             Some(v) => text += &format!("{k}={}\n", quote(v)),
             None => text += &format!("unset {k}\n"),
@@ -80,21 +84,53 @@ pub fn shared_dir() -> Option<PathBuf> {
     run.or_else(|| crate::config::temp().map(Path::to_path_buf))
 }
 
-/// Writes the environment for the host's `sh`, for its eyes alone; its path.
+/// This run's name for files it shares: its pid, and in a Flatpak the instance's id too, since every sandbox
+/// sees itself as a tiny pid and two (a nightly beside a stable, another profile) share the folders.
+pub fn run_name() -> String {
+    let pid = std::process::id();
+    let info = if inside() { std::fs::read_to_string("/.flatpak-info").unwrap_or_default() } else { String::new() };
+    field(&info, "instance-id").map_or_else(|| pid.to_string(), |i| format!("{pid}-{i}"))
+}
+
+/// Writes the environment for the host's `sh`, for its eyes alone; its path. A name already taken (a file
+/// left by a start that failed) is skipped.
 fn write_env(text: &str) -> std::io::Result<PathBuf> {
     use std::io::Write;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = shared_dir().ok_or_else(|| std::io::Error::other("there is no folder the host can read"))?;
-    let file = dir.join(format!("env-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open.mode(0o600);
+    loop {
+        let file = dir.join(format!("env-{}-{}", run_name(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        match open.open(&file) {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(text.as_bytes()) {
+                    let _ = std::fs::remove_file(&file);
+                    return Err(e);
+                }
+                return Ok(file);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
     }
-    open.open(&file)?.write_all(text.as_bytes())?;
-    Ok(file)
+}
+
+/// Removes environment files a start left behind (the host's `sh` takes one within moments, so an old one
+/// means `flatpak-spawn` never ran it). At start, with `config::sweep_temp`.
+pub fn sweep() {
+    let Some(dir) = shared_dir() else { return };
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > 60);
+        if old && e.file_name().to_string_lossy().starts_with("env-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// `argv` as a command line for the host, with what it needs: `env` over what xtermium passes on.
@@ -139,10 +175,15 @@ pub fn on_host_pty(cmd: portable_pty::CommandBuilder) -> std::io::Result<portabl
     Ok(host)
 }
 
-/// The `branch` Flatpak says this copy is (`stable`, `nightly`): its info file's `[Instance]` section.
-fn branch(info: &str) -> Option<&str> {
+/// A `key=` line of the `[Instance]` section of Flatpak's info file.
+fn field<'a>(info: &'a str, key: &str) -> Option<&'a str> {
     let section = info.split("\n[").find(|s| s.trim_start_matches('[').starts_with("Instance]"))?;
-    section.lines().find_map(|l| l.strip_prefix("branch=")).filter(|b| !b.is_empty())
+    section.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).filter(|b| !b.is_empty())
+}
+
+/// The `branch` Flatpak says this copy is (`stable`, `nightly`).
+fn branch(info: &str) -> Option<&str> {
+    field(info, "branch")
 }
 
 /// The `xtermium` command for the host, which has none: it runs this Flatpak's, taking along the profile
@@ -263,6 +304,30 @@ mod tests {
         let out = on_host(cmd).unwrap().output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "a'b|/tmp|none", "{}", String::from_utf8_lossy(&out.stderr));
         assert!(crate::support::shell_env().iter().any(|(k, _)| k == "PATH"), "the host's login shell said its PATH");
+    }
+
+    /// The whole chain on any Unix: a stand-in `flatpak-spawn` (it takes the folder and runs the rest) shows that the
+    /// environment, the folder and the shell reach the program, and that the file is gone before it runs.
+    #[cfg(unix)]
+    #[test]
+    fn the_host_chain_with_a_stand_in_for_flatpak_spawn() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("xtermium-flatpak-chain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spawn = dir.join("flatpak-spawn");
+        std::fs::write(&spawn, "#!/bin/sh\nwhile [ \"$1\" != -- ]; do case $1 in --directory=*) cd \"${1#*=}\" || exit 1;; esac; shift; done; shift; exec \"$@\"\n").unwrap();
+        std::fs::set_permissions(&spawn, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A name that is the script's own, and a PATH without `rm`, change nothing.
+        let env = vec![("XT_V".to_string(), Some("a'b".to_string())), ("__xt_f".into(), Some("/nonexistent".into())), ("PATH".into(), Some("/nonexistent".into()))];
+        let argv = ["/bin/sh", "-c", "echo \"$XT_V|$PWD|$__xt_f\""].map(String::from).to_vec();
+        let line = host_command(&argv, &env, Some(&dir)).unwrap();
+        let file = PathBuf::from(&line[line.iter().position(|a| a == "sh").unwrap() + 4]);
+        assert!(file.exists());
+        let out = Command::new(&spawn).args(&line[1..]).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(said.lines().next(), Some(format!("a'b|{}|", std::fs::canonicalize(&dir).unwrap().display()).as_str()), "{said} {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!file.exists(), "removed before the program ran");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Outside a Flatpak a command is what it was.

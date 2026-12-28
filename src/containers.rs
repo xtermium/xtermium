@@ -1545,6 +1545,10 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
         std::thread::sleep(Duration::from_millis(5));
     }
     let taken = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap());
+    // On the host the program is started by its `sh`, which answers 127 for one it can't find.
+    if crate::flatpak::inside() && status.code() == Some(127) && String::from_utf8_lossy(&err.lock().unwrap()).contains("not found") {
+        return Err(Fail::Missing);
+    }
     Ok(Done { out: taken(&out), err: taken(&err), code: status.code().map_or(1, |c| c as u32) })
 }
 

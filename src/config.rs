@@ -1085,7 +1085,7 @@ static TEMP: OnceLock<Option<(PathBuf, File)>> = OnceLock::new();
 /// This run's folder for passing data, made on first use.
 pub fn temp() -> Option<&'static Path> {
     let made = TEMP.get_or_init(|| {
-        let dir = dir().join("temp").join(std::process::id().to_string());
+        let dir = dir().join("temp").join(crate::flatpak::run_name());
         std::fs::create_dir_all(&dir).ok()?;
         let lock = File::create(dir.join(".lock")).ok()?;
         lock.try_lock().ok()?;
@@ -1099,6 +1099,9 @@ pub fn temp() -> Option<&'static Path> {
 pub fn sweep_temp() {
     if let Some(base) = temp().and_then(Path::parent) {
         sweep(base);
+    }
+    if crate::flatpak::inside() {
+        crate::flatpak::sweep();
     }
 }
 
