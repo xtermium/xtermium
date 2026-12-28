@@ -1481,6 +1481,7 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
     {
         cmd.env("PATH", p);
     }
+    let mut cmd = crate::flatpak::on_host(cmd).map_err(|e| Fail::Start(format!("{} couldn't be started on this computer: {e}", argv[0])))?;
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     crate::term::no_window(&mut cmd);

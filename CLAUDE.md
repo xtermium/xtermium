@@ -105,6 +105,12 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   while `pubkey` is empty, so the key goes in the config first) and publish the `latest.json`
   installed copies read (`scripts/updater.mjs` for nightlies). A debug build takes another key and
   address from `XTERMIUM_UPDATE_KEY` and `XTERMIUM_UPDATE_URL`.
+- **In a Flatpak** (`src/flatpak.rs`; `inside()` is the one test): a program meant for the person's computer
+  (a shell, an agent's command, docker, `code`, the login shell's environment) is started through
+  `flatpak::on_host` (a `Command`) or `on_host_pty` (a terminal's), which run it by `flatpak-spawn --host`
+  with its environment in a file; every new start of such a program goes through one. Programs of xtermium's
+  own (the RDP helper, another profile) stay inside. The update is Flatpak's (`found_by`), start at sign-in is a
+  desktop entry that runs the Flatpak, and the tray icon is written where the sandbox shares a folder.
 - **The sound backgrounds hear** (`src/sound.rs`; `sound/ear.rs` says a hit the moment something sudden
   falls, no tempo worked out, as keenly as `background_sound.sense`) is listened to only while some window says it needs
   it: `sound_listen` is a lease of 5 s, renewed by a page that is really drawing.

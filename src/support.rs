@@ -55,6 +55,9 @@ pub fn notify(handle: AppHandle, title: String, body: String) -> Res<()> {
 /// Starts xtermium at sign-in, or stops that (a registry Run entry, a .desktop file, a launch agent).
 pub fn autostart(handle: &AppHandle, on: bool) -> Res<()> {
     use tauri_plugin_autostart::ManagerExt;
+    if crate::flatpak::inside() {
+        return crate::flatpak::autostart(on);
+    }
     let auto = handle.autolaunch();
     if on {
         auto.enable()
@@ -208,10 +211,19 @@ fn read_shell_env() -> Vec<(String, String)> {
     if cfg!(windows) {
         return vec![];
     }
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-    let mut cmd = std::process::Command::new(shell);
-    cmd.args(["-ilc", "command env"]);
-    shell_env_lines(&said(without_ours(&mut cmd), std::time::Duration::from_secs(8)).unwrap_or_default())
+    // In a Flatpak $SHELL is the sandbox's: flatpak.rs starts the person's own shell, as SHELL, on the host.
+    let mut cmd = if crate::flatpak::inside() {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", r#"exec "$SHELL" -ilc 'command env'"#]);
+        c
+    } else {
+        let mut c = std::process::Command::new(std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into()));
+        c.args(["-ilc", "command env"]);
+        c
+    };
+    without_ours(&mut cmd);
+    let Ok(mut cmd) = crate::flatpak::on_host(cmd) else { return vec![] };
+    shell_env_lines(&said(&mut cmd, std::time::Duration::from_secs(8)).unwrap_or_default())
 }
 
 /// What a command writes until it ends; None when it can't start or takes longer than `limit`. A program it

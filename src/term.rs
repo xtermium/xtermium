@@ -2756,6 +2756,8 @@ fn run_argv(
             || said.contains(" because it doesn't exist")
             || e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     };
+    // In a Flatpak the program runs on the person's computer (flatpak.rs).
+    let cmd = crate::flatpak::on_host_pty(cmd)?;
     run_cmd(cmd, size, rx, feed).map_err(|e| match name {
         Some(p) if missing(&e) => anyhow::anyhow!("{p} wasn't found: install it, or check that it's on your PATH"),
         Some(p) if script(&e) => anyhow::anyhow!("{p} on your PATH is a script Windows can't start: there is no {p}.exe or {p}.cmd beside it. Install it again, or give its full path as a custom command"),
@@ -3134,6 +3136,42 @@ mod tests {
         });
         let out = String::from_utf8_lossy(&out).into_owned();
         assert!(out.contains("133") && out.contains("47"), "{out}");
+    }
+
+    /// In a Flatpak a program runs on the host with a terminal of its own: it hears of a resize and of Ctrl+C, and
+    /// closing the tab ends it (flatpak.rs). Only checked inside one; elsewhere it passes.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_on_the_host_has_a_real_terminal() {
+        if !crate::flatpak::inside() {
+            return;
+        }
+        let (tx, rx) = unbounded_channel();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let s = seen.clone();
+        let script = r#"trap 'echo WINCH $(stty size)' WINCH; trap 'echo GOT_INT' INT; echo "ready $$ $XT_VAR"; while :; do sleep 0.1; done"#;
+        let argv = ["sh", "-c", script].map(String::from).to_vec();
+        let job = std::thread::spawn(move || run_argv(argv, vec![("XT_VAR".into(), "it's set".into())], "/tmp", "xterm-256color", (80, 24), rx, move |b| s.lock().unwrap().push_str(&String::from_utf8_lossy(b))));
+        let wait = |what: &str| {
+            for _ in 0..100 {
+                if seen.lock().unwrap().contains(what) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            panic!("never saw {what:?} in {:?}", seen.lock().unwrap());
+        };
+        wait("it's set");
+        tx.send(Ctl::Resize(100, 40)).unwrap();
+        wait("WINCH 40 100");
+        tx.send(Ctl::Input(vec![3])).unwrap();
+        wait("GOT_INT");
+        tx.send(Ctl::Close).unwrap();
+        let end = std::time::Instant::now();
+        while !job.is_finished() {
+            assert!(end.elapsed().as_secs() < 8, "closing the tab doesn't end the program");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     /// A serial line that takes a few bytes at a time, and none for a while, still gets all that was

@@ -243,6 +243,10 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     if let Some(icon) = icon(h, TRAY_ICON as u32) {
         tray = tray.icon(icon);
     }
+    // The desktop reads the icon's file, so it goes where the sandbox shares a folder (flatpak.rs).
+    if let Some(dir) = crate::flatpak::shared_dir().filter(|_| crate::flatpak::inside()) {
+        tray = tray.temp_dir_path(dir);
+    }
     tray.build(app)?;
     show_theme(h);
     follow_theme(h);
