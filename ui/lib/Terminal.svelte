@@ -130,8 +130,10 @@
   let look: Look | null = null;
   /** Decoded images by hash; null while decoding. */
   const images = new Map<string, Pic | null>();
-  /** Cell metrics in device pixels; `mono`: every ASCII glyph advances exactly one cell. */
-  let cell = { w: 8, h: 16, ascent: 12, dpr: 0, mono: true };
+  /** Cell metrics in device pixels; `mono`: every ASCII glyph advances exactly one cell. State, so what is
+   *  laid over the cells (`cellAt`: selections, pointers) moves when they are measured again, as on a
+   *  screen of another scale. */
+  let cell = $state.raw({ w: 8, h: 16, ascent: 12, dpr: 0, mono: true });
   let grid = { cols: 0, rows: 0, w: 0, h: 0 };
   let focused = false;
   /** The terminal background, also painted around the grid's margin. */
