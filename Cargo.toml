@@ -51,7 +51,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # Since 0.66 each algorithm family is a feature: these are the ones 0.65 had with ring + rsa
 # (AES CBC/CTR/GCM, DH, ECDH, mlkem768x25519, ECDSA and RSA keys, encrypted key files, SHA-1).
-russh = { version = "0.66", default-features = false, features = [
+russh = { version = "0.67", default-features = false, features = [
     "flate2", "ring", "rsa", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
     "kex-mlkem", "key-ecdsa", "key-encryption", "hash-sha1",
     # Post-quantum ML-DSA hybrid keys (Settings › SSH keys makes mldsa44-ed25519 by default).
@@ -80,11 +80,11 @@ wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af1
 wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb" }
 wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["simple_tempdir"] }
 russh-sftp = "4"
-smb2 = "0.44"
+smb2 = "0.46"
 tauri-plugin-updater = "2"
 # FTP for a Files session (ftp.rs): the tokio client over rustls with ring, the stack the app has.
 # `deprecated` is only the switch for implicit TLS (TLS from the first byte, port 990); it pulls nothing in.
-suppaftp = { version = "11", default-features = false, features = ["tokio-rustls-ring", "deprecated"] }
+suppaftp = { version = "13", default-features = false, features = ["tokio-rustls-ring", "deprecated"] }
 # The system's trusted roots for an FTP server's certificate (ftp.rs), the verifier reqwest already uses
 # for every other HTTPS request of the app: in the build already.
 rustls-platform-verifier = "0.7"
