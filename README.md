@@ -17,7 +17,7 @@
 - Everything on disk is encrypted with a key in your OS keychain. A recovery passphrase brings it back on a new computer.
 - AI assistants and scripts can open sessions, run commands and read the output through the same tools you use, without ever seeing a password.
 
-![xtermium with four panes in one window: htop on web-01 over SSH, a Grafana dashboard in a web tab, core-switch over telnet, and desktop-01 over VNC with a terminal open; six tabs above them](https://xtermium.com/assets/shots/main.webp)
+![xtermium with three panes in one window: Claude Code answering questions about db-01 and web-01, btop on web-01 over SSH, and a Grafana traffic chart in a web tab; the tabs above are grouped as Production and Lab](https://xtermium.com/assets/shots/main.webp)
 
 ## Get it
 
@@ -61,9 +61,9 @@ Every feature is free except two that need **Pro**, a hosted service: sync and T
 - **[Sync](https://github.com/xtermium/xtermium/wiki/Usage#sync)** (Pro): end-to-end encrypted, on every computer you sign in on.
 - **[Terminal Co-op](https://github.com/xtermium/xtermium/wiki/Usage#terminal-co-op)** (Pro): share tabs with up to eight other people, or open the tabs running on another computer of yours, straight between the computers.
 
-![desktop-01 over VNC in one pane, htop on web-01 beside it](https://xtermium.com/assets/shots/split.webp)
+![desktop-01 over VNC in one pane, btop on web-01 beside it](https://xtermium.com/assets/shots/split.webp)
 
-![Claude Code in an xtermium tab answering that a gzip process is using the CPU on web-01 and db-01 is idle, with a table of what it found; beside it, web-01's terminal shows the output of the ps command it ran](https://xtermium.com/assets/shots/agent.webp)
+![Claude Code in an xtermium tab, answering with a table of what it found on web-01: ports, nginx, memory, load and disk; beside it, web-01's terminal with the commands it ran](https://xtermium.com/assets/shots/agent.webp)
 
 ## Documentation
 
