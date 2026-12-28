@@ -253,33 +253,33 @@ pub fn tools() -> Value {
         ),
         tool(
             "files",
-            "List a folder on an SSH tab's host (SFTP) or a file transfer tab's server; upload, download and the file tools take those tabs.",
+            "List a folder on an SSH tab's host (SFTP) or a file transfer tab's server; upload, download and the file tools take those tabs. Paths are absolute, or from the home folder over SFTP; ~ isn't expanded.",
             json!({ "tab": tab, "path": s("Default: the home folder"), "limit": int("Most entries (default 200)") }),
             &["tab"],
         ),
         tool(
             "upload",
-            "Copy a file from this computer to an SSH or file transfer tab's host.",
+            "Copy a file from this computer to an SSH or file transfer tab's host, making missing folders; answers its sha256.",
             json!({ "tab": tab, "local": s("Absolute path"), "remote": s("A file path, or a folder ending in \"/\" (default: the home folder)") }),
             &["tab", "local"],
         ),
         tool(
             "download",
-            "Copy a file from an SSH or file transfer tab's host to this computer.",
+            "Copy a file from an SSH or file transfer tab's host to this computer; answers its sha256.",
             json!({ "tab": tab, "remote": s(""), "local": s("Absolute path: a file, or a folder there is") }),
             &["tab", "remote", "local"],
         ),
         tool(
             "file_read",
-            "The text of a file on the tab's host, up to 1 MB (download a bigger or binary one).",
-            json!({ "tab": tab, "remote": s("Its path") }),
+            "The text of a file on the tab's host (up to 1 MB; download a bigger or binary one), with its total_lines and bytes. At most 60 KB an answer.",
+            json!({ "tab": tab, "remote": s("Its path"), "from_line": int("First line, from 1"), "lines": int("How many; negative: the last ones"), "grep": s("Regex: only matching lines") }),
             &["tab", "remote"],
         ),
         tool(
             "file_write",
-            "Write a text file on the tab's host, over the one there is.",
-            json!({ "tab": tab, "remote": s("Its path"), "text": s("") }),
-            &["tab", "remote", "text"],
+            "Write a text file on the tab's host: `text` for all of it, or `replace` to change one part (answers a diff).",
+            json!({ "tab": tab, "remote": s("Its path"), "text": s(""), "replace": { "type": "object", "description": "`old` must occur exactly once", "properties": { "old": s(""), "new": s("") }, "required": ["old", "new"] } }),
+            &["tab", "remote"],
         ),
         tool(
             "file_manage",
@@ -338,8 +338,8 @@ pub fn tools() -> Value {
         ),
         tool(
             "container",
-            "Act on a place's container: shell and logs open a terminal tab, start, stop and restart run now. The person is always asked first for stop and restart.",
-            json!({ "session": s(""), "name": s("As `containers` lists it"), "action": { "type": "string", "enum": ["shell", "logs", "start", "stop", "restart"] }, "container": s(""), "namespace": s("") }),
+            "Act on a place's container. exec, and logs with `lines`, answer text at once; shell, and logs without it, open a terminal tab; start, stop and restart run now. The person is always asked first for stop and restart.",
+            json!({ "session": s(""), "name": s("As `containers` lists it"), "action": { "type": "string", "enum": ["shell", "logs", "exec", "start", "stop", "restart"] }, "command": s("exec: run by `sh -c`"), "lines": int("The last n lines; for logs, as text"), "grep": s("logs: regex on those lines"), "timeout_ms": int("Default 60000"), "container": s(""), "namespace": s("") }),
             &["session", "name", "action"],
         ),
     ];
@@ -445,7 +445,7 @@ pub(crate) fn tab_id(v: Option<&Value>) -> Result<u32, String> {
 }
 
 /// Arguments that are whole numbers.
-const INTS: &[&str] = &["tab", "x", "y", "to_x", "to_y", "lines", "wait_ms", "timeout_ms", "limit", "chars", "ref", "max_width"];
+const INTS: &[&str] = &["tab", "x", "y", "to_x", "to_y", "from_line", "lines", "wait_ms", "timeout_ms", "limit", "chars", "ref", "max_width"];
 
 /// `args` with the whole numbers that came as text ("3") made numbers, the ids in `tabs` too: assistants write both.
 fn numbered(tool: &str, args: &Value) -> Value {
@@ -771,6 +771,90 @@ fn only(text: String, grep: Option<&regex::Regex>) -> String {
         Some(re) => text.lines().filter(|l| re.is_match(l)).collect::<Vec<_>>().join("\n"),
         None => text,
     }
+}
+
+/// The most of a file's text one `file_read` answers with; `shown` cuts an answer at 64 KB.
+const READ_MAX: usize = 60 << 10;
+
+/// `file_read`'s part of `text`: from line `from` (1 is the first), `lines` of them or with a negative number the last
+/// ones, only those `grep` matches, and at most `max` bytes, cut at a line: from the start and then says where to go
+/// on, or for the last lines from their front, so the end stays. Lines keep their own ends.
+fn page(text: &str, from: Option<i64>, lines: Option<i64>, grep: Option<&regex::Regex>, max: usize) -> Result<Value, String> {
+    let all: Vec<&str> = text.split_inclusive('\n').collect();
+    let last = lines.is_some_and(|n| n < 0);
+    if last && from.is_some() {
+        return Err("give from_line with a positive \"lines\", or a negative \"lines\" alone for the end".into());
+    }
+    let n = lines.map_or(all.len(), |n| usize::try_from(n.unsigned_abs()).unwrap_or(usize::MAX));
+    let start = if last { all.len().saturating_sub(n) } else { from.map_or(0, |f| usize::try_from(f.max(1) - 1).unwrap_or(0)).min(all.len()) };
+    let picked: Vec<(usize, &str)> = all.iter().enumerate().skip(start).take(n).filter(|(_, l)| grep.is_none_or(|re| re.is_match(l.trim_end_matches(['\r', '\n'])))).map(|(i, l)| (i, *l)).collect();
+    // How many of them fit, counted from the end that is kept.
+    let mut size = 0;
+    let mut fits = |l: &str| {
+        size += l.len();
+        size <= max
+    };
+    let kept = if last { picked.iter().rev().take_while(|(_, l)| fits(l)).count() } else { picked.iter().take_while(|(_, l)| fits(l)).count() };
+    let part = if last { &picked[picked.len() - kept..] } else { &picked[..kept] };
+    let mut out: String = part.iter().map(|(_, l)| *l).collect();
+    let mut v = json!({ "total_lines": all.len(), "bytes": text.len() });
+    if kept < picked.len() {
+        v["cut"] = json!(true);
+        // One line longer than all of it: its start, so there is something to see.
+        if kept == 0 {
+            let line = picked[if last { picked.len() - 1 } else { 0 }].1;
+            let mut end = max;
+            while !line.is_char_boundary(end) {
+                end -= 1;
+            }
+            out = line[..end].into();
+        } else if !last {
+            v["next_from_line"] = json!(picked[kept].0 + 1);
+        }
+    }
+    v["text"] = json!(out);
+    Ok(v)
+}
+
+/// A file's bytes with `old`, which must occur exactly once, made `new`, and the lines that changed. Its encoding stays
+/// and so does every line end: `\n` in `old` and `new` also stands for the file's CRLF.
+fn replaced(bytes: &[u8], old: &str, new: &str) -> Result<(Vec<u8>, String), String> {
+    if old.is_empty() {
+        return Err("`old` is empty: give the text to change".into());
+    }
+    let (text, encoding) = crate::textfile::decode(bytes)?;
+    let unix = |s: &str| s.replace("\r\n", "\n");
+    let (old, new) = (unix(old), unix(new));
+    let crlf = |s: &str| s.replace('\n', "\r\n");
+    let mut forms = vec![old.clone()];
+    if old.contains('\n') {
+        forms.push(crlf(&old));
+    }
+    let found: usize = forms.iter().map(|f| text.matches(f.as_str()).count()).sum();
+    if found != 1 {
+        return Err(format!("`old` is in the file {found} times: it must be there exactly once{}", if found > 1 { ", so give more of the text around it" } else { "" }));
+    }
+    let form = forms.iter().find(|f| text.contains(f.as_str())).expect("counted");
+    let new = if form.contains('\r') || (!old.contains('\n') && text.contains("\r\n")) { crlf(&new) } else { new };
+    let after = text.replacen(form.as_str(), &new, 1);
+    Ok((crate::textfile::encode(&after, encoding), changed_lines(&text, &after)))
+}
+
+/// The lines between the first and the last that differ: the old ones with `-`, the new with `+`, at most 20 of each.
+fn changed_lines(before: &str, after: &str) -> String {
+    let (a, b): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let mut out = format!("@@ line {}", head + 1);
+    for (mark, lines) in [('-', &a[head..a.len() - tail]), ('+', &b[head..b.len() - tail])] {
+        for l in lines.iter().take(20) {
+            out.push_str(&format!("\n{mark}{l}"));
+        }
+        if lines.len() > 20 {
+            out.push_str(&format!("\n{mark}… {} more", lines.len() - 20));
+        }
+    }
+    out
 }
 
 /// Asks the window to open a tab (or connect one again) and waits for its id: 0 when it didn't.
@@ -1113,7 +1197,7 @@ async fn settle(handle: &AppHandle, args: &Value) -> Result<Value, String> {
     // What the question shows of a pod is what was looked up here, never what the caller wrote (a Docker call has none of it).
     let mut shown = (String::new(), String::new(), String::new(), String::new());
     if kube {
-        let container = if matches!(action, "shell" | "logs") { crate::containers::pod_container(item, action, args.get("container").and_then(Value::as_str).unwrap_or_default())? } else { String::new() };
+        let container = if matches!(action, "shell" | "logs" | "exec") { crate::containers::pod_container(item, if action == "logs" { "logs" } else { "shell" }, args.get("container").and_then(Value::as_str).unwrap_or_default())? } else { String::new() };
         // The cluster the context names right now, read for exactly it: the rules are looked at again with this address before the
         // person is asked, and it is read again before anything acts.
         let (host, port) = tab.0.address(&listed.context).await.map_err(|e| format!("{e}. Nothing is done to a cluster whose address isn't known: open the place once, or check the kubeconfig"))?;
@@ -1158,6 +1242,37 @@ async fn containers_tool(handle: &AppHandle, tool: &str, args: &Value) -> Result
     // The cluster is the one the person was asked about: its address is read again, and anything else is another call.
     if kube && tab.0.address(&context).await.map(|(h, p)| format!("{h}:{p}")).ok().as_deref() != args.get("server").and_then(Value::as_str) {
         return Err("the cluster's address isn't what it was when the person was asked, or can't be read now, so nothing was done. Look again with containers.".into());
+    }
+    // What answers with text instead of opening a tab: a command, and logs asked for by their number of lines.
+    let last = args.get("lines").and_then(Value::as_i64).filter(|_| action == "logs");
+    if action == "exec" || last.is_some() {
+        tab.0.knows(&context);
+        let (kind, name) = match name.strip_prefix("service/") {
+            Some(s) => (c::ItemKind::Service, s.to_string()),
+            None => (if kube { c::ItemKind::Pod } else { c::ItemKind::Container }, name),
+        };
+        let target = c::Target { kind, name, container, namespace, id, elsewhere: String::new(), owner };
+        let what = match last {
+            Some(n) => c::Action::Tail(usize::try_from(n.clamp(1, 10_000)).unwrap_or(1)),
+            None => c::Action::Exec(text("command")),
+        };
+        let limit = Duration::from_millis(args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(60_000).clamp(100, 600_000));
+        let grep = args.get("grep").and_then(Value::as_str).filter(|_| last.is_some()).map(|g| rx("grep", g)).transpose()?;
+        // The program gives the last lines of a log itself; a command's answer is cut to them as `run`'s is.
+        let keep = if last.is_some() { usize::MAX } else { args.get("lines").and_then(Value::as_u64).unwrap_or(50).clamp(1, 10_000) as usize };
+        let (done, ended) = tab.0.answered(&target, what, &context, limit).await?;
+        // The program refused: an error, not an empty log.
+        if last.is_some() && !ended && done.code != 0 {
+            return Err(c::failure(&format!("{:?}", place.engine).to_lowercase(), done.code, &done.out, &done.err));
+        }
+        let printed = |b: &[u8]| only(tail(&String::from_utf8_lossy(b), keep), grep.as_ref());
+        let mut v = json!({ "context": context, "output": printed(&done.out), "error": printed(&done.err) });
+        if ended {
+            v["timed_out"] = json!(format!("no end after {} s: the command was stopped", limit.as_secs().max(1)));
+        } else {
+            v["exit"] = json!(done.code);
+        }
+        return Ok(lean(v));
     }
     if matches!(action, "shell" | "logs") {
         // A remote Podman list made with no default connection: a default added since is where the tab would go (it names none).
@@ -1417,7 +1532,7 @@ async fn ssh_run(handle: &AppHandle, args: &Value) -> Result<Value, String> {
     let limit = Duration::from_millis(args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(60_000).clamp(100, 600_000));
     let start = Instant::now();
     let runner = Closing(crate::containers::Runner::on(ssh, app.prompter.clone()));
-    let (done, ended) = runner.0.exec(command, limit).await?;
+    let (done, ended) = runner.0.within(vec!["sh".into(), "-c".into(), command.into()], limit).await?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let mut v = json!({
         "session": crate::agent_guard::full_name(&session),
@@ -2022,8 +2137,24 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             let files = crate::files_browser(&app, handle.clone(), tab()?)?.ok_or("that tab's files aren't open: open its file panel in xtermium first")?;
             let remote = text("remote")?;
             match tool {
-                "file_read" => files.text(remote).await.map(|t| json!({ "remote": remote, "text": t })),
-                "file_write" => files.set_text(remote, text("text")?).await.map(|n| json!({ "written": remote, "bytes": n })),
+                "file_read" => {
+                    // The command line asks for the whole file, as it always had it.
+                    let max = if args.get("whole") == Some(&Value::Bool(true)) { usize::MAX } else { READ_MAX };
+                    let mut v = page(&files.text(remote).await?, num("from_line"), num("lines"), grep, max)?;
+                    v["remote"] = json!(remote);
+                    Ok(v)
+                }
+                "file_write" => match (args.get("text"), args.get("replace")) {
+                    (Some(_), None) => files.set_text(remote, text("text")?).await.map(|n| json!({ "written": remote, "bytes": n })),
+                    (None, Some(r)) => {
+                        let part = |k: &str| r.get(k).and_then(Value::as_str).ok_or_else(|| format!("replace needs \"{k}\""));
+                        let (old, new) = (part("old")?, part("new")?);
+                        let (bytes, diff) = replaced(&files.bytes(remote).await?.0, old, new).map_err(|e| format!("{remote}: {e}"))?;
+                        // ponytail: read, then written: a change made there in between is lost, as with any editor.
+                        files.set_bytes(remote, &bytes).await.map(|n| json!({ "written": remote, "bytes": n, "diff": diff }))
+                    }
+                    _ => Err("give \"text\" or \"replace\", one of the two".into()),
+                },
                 _ => files.manage(text("do")?, remote, args.get("to").and_then(Value::as_str).unwrap_or_default()).await.map(|()| json!({ "done": true })),
             }
         }
@@ -2506,7 +2637,7 @@ async fn rpc(handle: &AppHandle, caller: &Caller, msg: &Value) -> Option<Value> 
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "xtermium", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Drive xtermium. A `tab` is an id from `open` or `tabs`. Terminals: open a session, a local shell of your own or an address; run commands (with `until` to wait for their end; `tabs`, or `sessions` for SSH ones without a tab, for several hosts at once) and read the output; send keys like ctrl+c; close tabs when done. Ask for what you need only: `lines`, `grep`, and read's `from`. Remote desktops (RDP, VNC, BMC consoles): take a screenshot, then click, drag, scroll, type and press keys at desktop pixel positions (picture position / the screenshot's scale), and screenshot again to check. Websites: web_read, then web_click and web_fill by `ref`. Also files over SFTP, snippets and SSH tunnels. Some hosts are read only for you, or the person is asked first (up to 2 minutes): their no is final.",
+            "instructions": "Drive xtermium. A `tab` is an id from `open` or `tabs`. Terminals: open a session, a local shell of your own or an address; run commands (with `until` to wait for their end; `tabs`, or `sessions` for SSH ones without a tab, for several hosts at once) and read the output; send keys like ctrl+c; close tabs when done. Ask for what you need only: `lines`, `grep`, and read's `from`. Remote desktops (RDP, VNC, BMC consoles): take a screenshot, then click, drag, scroll, type and press keys at desktop pixel positions (picture position / the screenshot's scale), and screenshot again to check. Websites: web_read, then web_click and web_fill by `ref`. Also files over SFTP (file_read takes from_line, lines and grep; change a file with file_write `replace`, not by writing it all again), containers (`exec`, and `logs` with `lines`, answer at once, without a tab), snippets and SSH tunnels. Some hosts are read only for you, or the person is asked first (up to 2 minutes): their no is final.",
         }),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
@@ -2541,7 +2672,7 @@ async fn rpc(handle: &AppHandle, caller: &Caller, msg: &Value) -> Option<Value> 
 /// same data again as `structuredContent`, and indented, more than doubled every answer.
 fn shown(v: &Value) -> String {
     let mut v = v.clone();
-    let text = v.as_object_mut().and_then(|o| ["output", "text"].into_iter().find(|k| o.get(*k).is_some_and(Value::is_string)).and_then(|k| o.remove(k)));
+    let text = v.as_object_mut().and_then(|o| ["output", "text", "diff"].into_iter().find(|k| o.get(*k).is_some_and(Value::is_string)).and_then(|k| o.remove(k)));
     capped(match text {
         Some(Value::String(t)) => format!("{v}\n{t}"),
         _ => v.to_string(),
@@ -3071,7 +3202,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let script = "@echo off\r\necho %*>> \"%~dp0calls.log\"\r\nset /p cur=<\"%~dp0cid\"\r\nif \"%1\"==\"context\" (type \"%~dp0ctx\" & exit /b 0)\r\n\
             if \"%3\"==\"ps\" (echo {\"ID\":\"%cur%\",\"Names\":\"api\",\"Image\":\"nginx\",\"Status\":\"Up 2 minutes\",\"State\":\"running\",\"Ports\":\"\"} & exit /b 0)\r\n\
-            if \"%3\"==\"stop\" goto act\r\nif \"%3\"==\"start\" goto act\r\nexit /b 1\r\n:act\r\nif \"%4\"==\"%cur%\" (echo %4 & exit /b 0)\r\n\
+            if \"%3\"==\"stop\" goto act\r\nif \"%3\"==\"start\" goto act\r\n\
+            if \"%3\"==\"logs\" (echo two& echo three& echo bad 1>&2& exit /b 0)\r\nif \"%3\"==\"exec\" (echo %*& exit /b 7)\r\nexit /b 1\r\n:act\r\nif \"%4\"==\"%cur%\" (echo %4 & exit /b 0)\r\n\
             echo Error response from daemon: No such container: %4 1>&2\r\nexit /b 1\r\n";
         let (id1, id2) = ("a1".repeat(32), "b2".repeat(32));
         std::fs::write(dir.join("cid"), &id1).unwrap();
@@ -3152,6 +3284,15 @@ mod tests {
         let started = call(&handle, &caller, "container", &json!({ "session": "xtm-ct6-web", "name": "api", "action": "start" })).await.unwrap();
         assert_eq!((started["context"].as_str(), started["told"].as_str(), started.get("said")), (Some("ctx-b"), Some("started api"), None), "{started}");
         assert!(log().contains(&format!("--context ctx-b start {id1}")), "{}", log());
+        // exec and logs by number answer with text, no tab: run by the looked-up id, the command after `sh -c`
+        let on = |action: &str| json!({ "session": "xtm-ct6-web", "name": "api", "action": action, "command": "uptime", "lines": 2 });
+        let cur = std::fs::read_to_string(dir.join("cid")).unwrap();
+        let said = call(&handle, &caller, "container", &on("exec")).await.unwrap();
+        assert_eq!((said["exit"].as_i64(), said.get("tab")), (Some(7), None), "{said}");
+        assert!(said["output"].as_str().unwrap().contains(&format!("exec {cur} sh -c uptime")), "{said}");
+        let said = call(&handle, &caller, "container", &on("logs")).await.unwrap();
+        assert_eq!((said["output"].as_str(), said["error"].as_str().map(str::trim), said["exit"].as_i64()), (Some("two\nthree"), Some("bad"), Some(0)), "{said}");
+        assert!(log().contains(&format!("logs --tail 2 {cur}")), "{}", log());
         handle.state::<App>().store.lock().unwrap().sessions.retain(|s| !s.name.starts_with("xtm-ct6-"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3592,6 +3733,79 @@ mod tests {
         assert!(body.ends_with(&"x".repeat(99)), "cut at a line");
         assert_eq!(shown(&json!({ "output": "short" })), "{}\nshort");
         assert!(capped("é".repeat(40_000)).len() < ANSWER_MAX + 200, "not inside a character");
+    }
+
+    #[test]
+    fn a_part_of_a_file_is_read() {
+        let text = "one\r\ntwo\nthree\nfour\n";
+        let at = |from, lines, grep: Option<&str>, max| page(text, from, lines, grep.map(|g| rx("grep", g).unwrap()).as_ref(), max);
+        let whole = at(None, None, None, 100).unwrap();
+        assert_eq!((whole["text"].as_str(), whole["total_lines"].as_i64(), whole["bytes"].as_i64(), whole.get("cut")), (Some(text), Some(4), Some(text.len() as i64), None));
+        assert_eq!(at(Some(2), Some(2), None, 100).unwrap()["text"], "two\nthree\n");
+        assert_eq!(at(None, Some(-2), None, 100).unwrap()["text"], "three\nfour\n");
+        assert_eq!(at(None, None, Some("^one$|ee$"), 100).unwrap()["text"], "one\r\nthree\n");
+        let cut = at(None, None, None, 10).unwrap();
+        assert_eq!((cut["text"].as_str(), cut["cut"].as_bool(), cut["next_from_line"].as_i64()), (Some("one\r\ntwo\n"), Some(true), Some(3)));
+        assert_eq!(at(None, Some(-3), None, 12).unwrap()["text"], "three\nfour\n", "the end stays");
+        assert_eq!(at(Some(9), None, None, 100).unwrap()["text"], "");
+        assert!(at(Some(1), Some(-1), None, 100).is_err());
+        assert_eq!(page(&"é".repeat(10), None, None, None, 5).unwrap()["text"], "éé", "one long line: its start");
+    }
+
+    #[test]
+    fn one_part_of_a_file_is_changed() {
+        let text = |b: &[u8], old, new| replaced(b, old, new).map(|(b, d)| (String::from_utf8(b).unwrap(), d));
+        let (after, diff) = text(b"a\r\nb\r\nc\r\n", "b\nc", "B\nC").unwrap();
+        assert_eq!((after.as_str(), diff.as_str()), ("a\r\nB\r\nC\r\n", "@@ line 2\n-b\n-c\n+B\n+C"));
+        assert_eq!(text(b"a\r\nb\r\n", "b", "b\nc").unwrap().0, "a\r\nb\r\nc\r\n", "new lines take the file's ends");
+        assert_eq!(text(b"a\r\nb\nc", "b\nc", "x").unwrap().0, "a\r\nx", "a mixed file: the other lines keep theirs");
+        assert!(text(b"x x", "x", "y").unwrap_err().contains("2 times"));
+        assert!(text(b"x", "z", "y").unwrap_err().contains("0 times") && text(b"x", "", "y").is_err());
+        assert!(replaced(b"\0\x01", "a", "b").is_err(), "not text");
+        // UTF-16 with its mark stays so
+        let wide: Vec<u8> = [0xFF, 0xFE].into_iter().chain("hi there".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let want: Vec<u8> = [0xFF, 0xFE].into_iter().chain("yo there".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert_eq!(replaced(&wide, "hi", "yo").unwrap().0, want);
+    }
+
+    /// The file tools on a tab over SFTP: folders made for an upload, hashes of what went and came, one part of a
+    /// file changed and a part of it read.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn file_tools_make_folders_hash_and_change_one_part() {
+        use sha2::Digest;
+        let handle = crate::tests::app();
+        let port = crate::ssh::tests::echo_server(russh::Preferred::DEFAULT).await;
+        let dir = crate::config::dir().join("tools-hash-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("from.txt"), dir.join("to.txt"));
+        std::fs::write(&from, "one\r\ntwo\r\nthree\r\n").unwrap();
+        let hash = crate::vault::hex(&sha2::Sha256::digest(std::fs::read(&from).unwrap()));
+        let (id, _) = crate::tests::open_files_tab(&handle, port, "/", &dir.to_string_lossy(), crate::config::AgentRule::Allow);
+        let tool = async |name: &str, mut args: Value| {
+            args["tab"] = json!(id);
+            one(&handle, name, &args).await
+        };
+        let up = tool("upload", json!({ "local": from, "remote": "/a/b/c.txt" })).await.unwrap();
+        assert_eq!((&up["made_folders"], up["sha256"].as_str()), (&json!(["/a", "/a/b"]), Some(hash.as_str())), "{up}");
+        let up = tool("upload", json!({ "local": from, "remote": "rel/c.txt" })).await.unwrap();
+        assert_eq!(up["made_folders"], json!(["rel"]), "{up}");
+        assert!(tool("upload", json!({ "local": from, "remote": "~/x/c.txt" })).await.unwrap_err().contains("isn't expanded"));
+        let down = tool("download", json!({ "remote": "/a/b/c.txt", "local": to })).await.unwrap();
+        assert_eq!((down["sha256"].as_str(), down["bytes"].as_i64()), (Some(hash.as_str()), Some(17)), "{down}");
+        assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+        let changed = tool("file_write", json!({ "remote": "/a/b/c.txt", "replace": { "old": "two\nthree", "new": "2\n3" } })).await.unwrap();
+        assert_eq!(changed["diff"], "@@ line 2\n-two\n-three\n+2\n+3", "{changed}");
+        let read = tool("file_read", json!({ "remote": "/a/b/c.txt" })).await.unwrap();
+        assert_eq!(read["text"], "one\r\n2\r\n3\r\n", "{read}");
+        let read = tool("file_read", json!({ "remote": "/a/b/c.txt", "from_line": 2, "lines": 1 })).await.unwrap();
+        assert_eq!((read["text"].as_str(), read["total_lines"].as_i64()), (Some("2\r\n"), Some(3)), "{read}");
+        for bad in [json!({ "remote": "/a/b/c.txt" }), json!({ "remote": "/a/b/c.txt", "text": "x", "replace": { "old": "2", "new": "3" } })] {
+            assert!(tool("file_write", bad).await.unwrap_err().contains("one of the two"));
+        }
+        crate::files_tab_close(handle.state(), handle.clone(), id);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A website's address is told without a login, a query or a fragment, and that something was left out.

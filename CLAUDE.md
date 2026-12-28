@@ -301,8 +301,11 @@ Every assistant session pays for the tool list and for each answer: keep descrip
 `tools_stay_small` test holds the list's size) and answers lean (`lean`, `shown`, which also cuts an
 answer at 64 KB). A call over several things (`Fan`: `tabs` of `run`, `read`, `wait_for`, `close`; `sessions` of `open` and
 `run`) answers in `results`, and `World::targets` holds every one to its own rule before any starts; `run` with a `session` and
-no tab runs on an SSH session's own connection (`Runner::exec`), nothing is opened. `run`, `type` and `key` share one wait
-(`Wait`): `until` is a per-line regex tested only after the command's echo (`after_echo`).
+no tab runs on an SSH session's own connection (`Runner::within`), nothing is opened. `run`, `type` and `key` share one wait
+(`Wait`): `until` is a per-line regex tested only after the command's echo (`after_echo`). A call that can
+answer at once does, without a tab: `container` `exec`, and `logs` with `lines` (`PlaceTab::answered`; the command is one
+argument of the container's `sh -c`, and "always" for it is a grant of its own, `agent_guard::grant_tool`); `file_read`
+takes a part (`page`) and `file_write` changes one (`replaced`).
 
 ## Build, test, run
 

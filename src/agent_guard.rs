@@ -576,7 +576,9 @@ fn detail(tool: &str, args: &Value) -> String {
         let id: String = text("id").chars().take(12).collect();
         // A Kubernetes pod: where it is, what owns it (a restart goes to that), and the container a shell or logs open in.
         let kube = format!("{}{}{}", line("namespace", text("namespace").into()), line("owner", text("owner").into()), line("container", text("container").into()));
-        return visible(&format!("{} {}{}{}{}{}{}", text("action"), text("name"), line("image", text("image").into()), line("state", text("state").into()), line("id", id), kube, line("context", text("context").into())), false);
+        // The command last: nothing it holds can pass for one of the lines above it.
+        let command = if text("action") == "exec" { line("command", text("command").into()) } else { String::new() };
+        return visible(&format!("{} {}{}{}{}{}{}{command}", text("action"), text("name"), line("image", text("image").into()), line("state", text("state").into()), line("id", id), kube, line("context", text("context").into())), false);
     }
     let only = match tool {
         "run" => "command",
@@ -592,6 +594,8 @@ fn detail(tool: &str, args: &Value) -> String {
     let mut args = args.clone();
     if let Some(a) = args.as_object_mut() {
         a.remove("tab");
+        // The command line asks for a whole file (`file_read`); it is the same read.
+        a.remove("whole");
     }
     if args.as_object().is_none_or(|a| a.is_empty()) { String::new() } else { visible(&serde_json::to_string_pretty(&args).unwrap_or_default(), false) }
 }
@@ -674,9 +678,15 @@ fn print(tool: &str, args: &Value) -> String {
     crate::vault::hex(&sha2::Sha256::digest(format!("{tool}\n{}", detail(tool, args))))
 }
 
+/// What a grant calls what `tool` does. Running a command in a container is a grant of its own: "anything" said
+/// of `container` was said when it started one or opened its shell or logs, and doesn't cover that.
+fn grant_tool<'a>(tool: &'a str, args: &Value) -> &'a str {
+    if tool == "container" && args.get("action").and_then(Value::as_str) == Some("exec") { "container exec" } else { tool }
+}
+
 /// Whether one of `grants` lets `tool` do this on `t`.
 fn granted(grants: &[Grant], tool: &str, args: &Value, t: &Target) -> bool {
-    let here = |g: &&Grant| g.tool == tool && g.name == t.name && g.host == t.host;
+    let here = |g: &&Grant| g.tool == grant_tool(tool, args) && g.name == t.name && g.host == t.host;
     let mut print_ = None;
     grants.iter().filter(here).any(|g| g.exactly.is_empty() || g.exactly == *print_.get_or_insert_with(|| print(tool, args)))
 }
@@ -690,7 +700,7 @@ fn grant(handle: &AppHandle, who: &str, tool: &str, args: &Value, asked: &[Targe
     for t in asked {
         let g = Grant {
             id: crate::vault::hex(&crate::vault::random::<8>()),
-            tool: tool.into(),
+            tool: grant_tool(tool, args).into(),
             name: t.name.clone(),
             host: t.host.clone(),
             exactly: exactly.clone(),
@@ -913,7 +923,7 @@ pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value
     }
     let opens = matches!(tool, "open" | "reconnect");
     let asked: Vec<Target> = targets.iter().filter(|t| t.rule == AgentRule::Ask && !allowed(t)).cloned().collect();
-    let q = Question { id: 0, who: caller.who.clone(), tool: tool.into(), tab: opens || asked.iter().all(|t| t.tab.is_some()), targets: targets.clone(), what: question_text(tool, args, &targets), once: asked.iter().any(|t| t.floor), until: 0 };
+    let q = Question { id: 0, who: caller.who.clone(), tool: grant_tool(tool, args).into(), tab: opens || asked.iter().all(|t| t.tab.is_some()), targets: targets.clone(), what: question_text(tool, args, &targets), once: asked.iter().any(|t| t.floor), until: 0 };
     let show = |q: &Question| {
         let _ = handle.emit("agent-ask", q);
         // Somewhere else on this computer: the window asks to be looked at. The notification is the
@@ -1007,7 +1017,7 @@ mod tests {
         let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/lib/api.ts")).unwrap();
         let words = ts.split("AGENT_DOES: Record<string, string> = {").nth(1).and_then(|r| r.split("\n};").next()).unwrap();
         let said: Vec<&str> = words.lines().filter_map(|l| l.trim().split_once(": N_(").map(|(n, _)| n)).collect();
-        assert!(ACTING.iter().all(|t| said.contains(t)) && said.len() == ACTING.len(), "api.ts AGENT_DOES has every tool in ACTING");
+        assert!(ACTING.iter().all(|t| said.contains(t)) && said.contains(&"\"container exec\"") && said.len() == ACTING.len() + 1, "api.ts AGENT_DOES has every tool in ACTING");
         for t in ["run", "web_eval", "open", "download", "scroll"] {
             assert!(acts(t, &json!({})));
         }
@@ -1332,6 +1342,16 @@ mod tests {
         assert_eq!(verdict(true, &on), Verdict::Ask);
         let grants = vec![Grant { tool: "container".into(), name: "plain".into(), host: "docker".into(), ..Default::default() }];
         assert_eq!(verdict(true, &let_through(on, &grants, "container", &args)), Verdict::Go);
+        // Running a command is asked about on its own: "anything" said of `container` doesn't cover it, and the question holds the command.
+        let mut exec = act("plain", "api", "exec");
+        exec["command"] = json!("cat /etc/shadow");
+        let on = w.targets("container", &exec).unwrap();
+        assert_eq!(verdict(true, &let_through(on.clone(), &grants, "container", &exec)), Verdict::Ask);
+        let commands = vec![Grant { tool: "container exec".into(), ..grants[0].clone() }];
+        assert_eq!(verdict(true, &let_through(on, &commands, "container", &exec)), Verdict::Go);
+        assert_eq!(verdict(true, &let_through(w.targets("container", &args).unwrap(), &commands, "container", &args)), Verdict::Ask);
+        assert!(detail("container", &exec).ends_with("\ncommand: cat /etc/shadow"));
+        assert_eq!(verdict(true, &w.targets("container", &{ let mut a = exec.clone(); a["session"] = json!("ro"); a }).unwrap()), Verdict::Refuse("ro".into()));
         let on = w.targets("container", &act("plain", "api", "stop")).unwrap();
         assert_eq!(verdict(true, &let_through(on, &grants, "container", &act("plain", "api", "stop"))), Verdict::Ask);
         // Read only: every action is refused, shell and logs too, and reading the list is not.

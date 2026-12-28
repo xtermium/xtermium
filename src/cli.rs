@@ -79,9 +79,12 @@ Files of an SSH tab's host (SFTP), or a file transfer tab's server (SFTP, S3, FT
                                          or the home folder
   xtermium download <tab> <remote> [file|folder]
                                          copy a file here (default: this folder)
-  xtermium file-read <tab> <remote>      print a text file there
+  xtermium file-read <tab> <remote> [--from-line <n>] [--lines <n>] [--grep <regex>]
+                                         print a text file there, or a part of it (--lines -20: the last 20)
   xtermium file-write <tab> <remote> <text>
                                          write a text file there, over the one there is
+  xtermium file-write <tab> <remote> --replace <old> <new>
+                                         change the one place that says <old>
   xtermium mkdir <tab> <remote>          make a folder there
   xtermium rename <tab> <remote> <to>    move or rename something there
   xtermium delete <tab> <remote>         delete a file or an empty folder there
@@ -92,6 +95,11 @@ Containers of a Containers session (Docker; a session by name, folder/name or id
   xtermium container <session> <name> shell|logs
                                          open a terminal in a container, or its logs; prints the tab id
                                          (run, read, type and key work in it as in any terminal)
+  xtermium container <session> <name> logs --lines <n> [--grep <regex>]
+                                         print the last lines of its logs
+  xtermium container <session> <name> exec <command> [--timeout <ms>]
+                                         run a command in it: output, errors and exit code; a command with
+                                         options of its own goes after --, like: exec -- ls --all
   xtermium container <session> <name> start|stop|restart
                                          stop and restart always ask the person at the screen first
                                          (a Kubernetes pod: --namespace <ns> --container <name>; it has no start or stop,
@@ -195,7 +203,9 @@ fn options(cmd: &str) -> &'static [&'static str] {
         "handoff-save" => &["--dir", "--for", "--text"],
         "files" => &["--limit"],
         "containers" => &["--grep", "--limit"],
-        "container" => &["--container", "--namespace"],
+        "container" => &["--container", "--namespace", "--lines", "--grep", "--timeout"],
+        "file-read" => &["--from-line", "--lines", "--grep"],
+        "file-write" => &["--replace"],
         "open" => &["--shell", "--dir", "--address", "--url", "--window"],
         "run" => &["--until", "--wait", "--lines", "--grep", "--session", "--timeout"],
         "read" => &["--lines", "--from", "--grep"],
@@ -211,7 +221,7 @@ fn options(cmd: &str) -> &'static [&'static str] {
     }
 }
 /// Flags that take a value; every other `--flag` is on or off.
-const VALUED: &[&str] = &["--session", "--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color", "--for", "--container", "--namespace"];
+const VALUED: &[&str] = &["--session", "--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color", "--for", "--container", "--namespace", "--from-line", "--replace"];
 
 fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let cmd = args.first()?.as_str();
@@ -224,7 +234,7 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let mut plain: Vec<&str> = vec![];
     let mut rest = args[1..].iter().map(String::as_str);
     while let Some(a) = rest.next() {
-        if a == "--" && plain.len() < 2 {
+        if a == "--" && plain.len() < if cmd == "container" { 4 } else { 2 } {
             // Before the words, or right after the tab. Further on it's the command's (`git checkout -- a`).
             plain.extend(rest.by_ref());
         } else if a.starts_with("--") && a.len() > 2 {
@@ -299,8 +309,24 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
             }
             // The session and the name are one word each: quote one that has spaces.
             "container" => {
-                let [session, name, action] = plain.as_slice() else { return Err("give a session, a container's name and shell, logs, start, stop or restart (quote a name that has spaces)".into()) };
+                let [session, name, action, ref command @ ..] = plain[..] else { return Err("give a session, a container's name and shell, logs, exec, start, stop or restart (quote a name that has spaces)".into()) };
                 let mut a = json!({ "session": session, "name": name, "action": action });
+                if action == "exec" {
+                    if command.is_empty() {
+                        return Err("give the command to run".into());
+                    }
+                    a["command"] = json!(command.join(" "));
+                } else if !command.is_empty() {
+                    return Err(format!("{action} takes no more words (quote a name that has spaces)"));
+                }
+                for (flag, key) in [("--lines", "lines"), ("--timeout", "timeout_ms")] {
+                    if let Some(v) = number(flag)? {
+                        a[key] = json!(v);
+                    }
+                }
+                if let Some(g) = value("--grep")? {
+                    a["grep"] = json!(g);
+                }
                 for (flag, key) in [("--container", "container"), ("--namespace", "namespace")] {
                     if let Some(v) = value(flag)? {
                         a[key] = json!(v);
@@ -497,10 +523,29 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                     ("web_fill", a)
                 }
             }
-            "file-read" => ("file_read", json!({ "tab": tab()?, "remote": words(1, "the file's path")? })),
+            "file-read" => {
+                let mut a = json!({ "tab": tab()?, "remote": words(1, "the file's path")? });
+                for (flag, key) in [("--from-line", "from_line"), ("--lines", "lines")] {
+                    if let Some(n) = number(flag)? {
+                        a[key] = json!(n);
+                    }
+                }
+                if let Some(g) = value("--grep")? {
+                    a["grep"] = json!(g);
+                }
+                // Without a part asked for, the whole file, however long.
+                if a.as_object().is_some_and(|o| o.len() == 2) {
+                    a["whole"] = json!(true);
+                }
+                ("file_read", a)
+            }
             "file-write" => {
                 let remote = plain.get(1).ok_or("give the file's path")?;
-                ("file_write", json!({ "tab": tab()?, "remote": remote, "text": plain.get(2..).map(|w| w.join(" ")).unwrap_or_default() }))
+                let words = plain.get(2..).map(|w| w.join(" ")).unwrap_or_default();
+                match value("--replace")? {
+                    Some(old) => ("file_write", json!({ "tab": tab()?, "remote": remote, "replace": { "old": old, "new": words } })),
+                    None => ("file_write", json!({ "tab": tab()?, "remote": remote, "text": words })),
+                }
             }
             "mkdir" => ("file_manage", json!({ "tab": tab()?, "do": "folder", "remote": words(1, "the folder's path")? })),
             "delete" => ("file_manage", json!({ "tab": tab()?, "do": "delete", "remote": words(1, "a path")? })),
@@ -675,6 +720,12 @@ mod tests {
         assert_eq!(p("containers Prod/web --grep ^api --limit 5").unwrap().unwrap(), ("containers", json!({ "session": "Prod/web", "grep": "^api", "limit": 5 })));
         assert_eq!(p("containers Lab web").unwrap().unwrap(), ("containers", json!({ "session": "Lab web" })));
         assert!(p("containers").unwrap().is_err());
+        assert_eq!(p("file-read 3 /a b").unwrap().unwrap(), ("file_read", json!({ "tab": 3, "remote": "/a b", "whole": true })));
+        assert_eq!(p("file-read 3 /a --lines -20").unwrap().unwrap(), ("file_read", json!({ "tab": 3, "remote": "/a", "lines": -20 })));
+        assert_eq!(p("file-write 3 /a --replace old new words").unwrap().unwrap(), ("file_write", json!({ "tab": 3, "remote": "/a", "replace": { "old": "old", "new": "new words" } })));
+        assert_eq!(p("container web api exec -- ls --all").unwrap().unwrap(), ("container", json!({ "session": "web", "name": "api", "action": "exec", "command": "ls --all" })));
+        assert_eq!(p("container web api logs --lines 9 --grep err").unwrap().unwrap(), ("container", json!({ "session": "web", "name": "api", "action": "logs", "lines": 9, "grep": "err" })));
+        assert!(p("container web api exec").unwrap().is_err());
         assert_eq!(p("container web api stop").unwrap().unwrap(), ("container", json!({ "session": "web", "name": "api", "action": "stop" })));
         assert_eq!(
             p("container web web-1 shell --namespace shop --container sidecar").unwrap().unwrap(),

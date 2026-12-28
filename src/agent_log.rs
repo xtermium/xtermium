@@ -108,6 +108,7 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "open" => crate::automation::address_for_log(text("address")),
         "files" => text("path").into(),
         "file_read" => text("remote").into(),
+        "file_write" if args["replace"].is_object() => return (text("remote").into(), Some(args["replace"]["new"].as_str().unwrap_or_default().chars().count())),
         "file_write" => return (text("remote").into(), long("text")),
         "file_manage" if text("to").is_empty() => format!("{} {}", text("do"), text("remote")),
         "file_manage" => format!("{} → {}", text("remote"), text("to")),
@@ -133,6 +134,8 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "handoffs" => text("dir").into(),
         // The place, the container and what was done to it: never what the program printed.
         "containers" => text("session").into(),
+        // A command is kept as `run`'s is.
+        "container" if text("action") == "exec" => format!("{} exec: {}", text("name"), text("command")),
         "container" => format!("{} {}", text("name"), text("action")),
         "workspace_switch" | "workspace_clone" | "layout_open" | "snippet_save" | "snippet_delete" | "tunnel_start" | "tunnel_stop" | "tunnel_delete" => text("name").into(),
         _ => String::new(),
@@ -271,6 +274,9 @@ mod tests {
             assert!(!what.contains("hunter2"), "{tool}: {what}");
             assert_eq!(chars, Some(secret.len()), "{tool}");
         }
+        // A changed part of a file is counted as a whole one is; a command in a container is kept as `run`'s is.
+        assert_eq!(summary("file_write", &json!({ "remote": "/a", "replace": { "old": "x", "new": secret } })), ("/a".into(), Some(secret.len())));
+        assert_eq!(summary("container", &json!({ "name": "web", "action": "exec", "command": "uname" })).0, "web exec: uname");
         assert_eq!(summary("web_fill", &json!({ "ref": 12, "value": "x" })).0, "#12");
         for address in ["ftp://me:hunter2@files.lan", "sftp://me:hunter2@web1/x", "s3://key:hunter2@backups", "ftp://me:hu/nter2@files.lan", "ftp://me:hu@nter2@files.lan", "ssh://me:hunter2@web1", "ftp://me:hunter2@[::1]"] {
             assert!(!summary("open", &json!({ "address": address })).0.contains("hunter2"), "{address}");

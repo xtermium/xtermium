@@ -18,6 +18,7 @@ use crate::s3::{self, S3};
 use crate::ssh::Ctl;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use smb2::{ClientConfig, ErrorKind, RenameOptions, SmbClient, Tree};
@@ -895,7 +896,7 @@ impl Fs {
 
     async fn download(&self, remote: &str, local: &Path, m: &Meter<'_>) -> Result<u64, String> {
         let dst = tokio::fs::File::create(local).await.map_err(|e| e.to_string())?;
-        self.read_into(remote, tokio::io::BufWriter::with_capacity(4 << 20, dst), m).await
+        self.read_into(remote, Hashed(tokio::io::BufWriter::with_capacity(4 << 20, dst), m.sha), m).await
     }
 
     async fn upload(&self, local: &Path, remote: &str, m: &Meter<'_>) -> Result<u64, String> {
@@ -909,9 +910,9 @@ impl Fs {
         // refused before the end, not noticed after.
         if matches!(self, Fs::S3(_)) {
             let size = src.metadata().await.map_err(|e| e.to_string())?.len();
-            return self.write_from(Whole::new(src, size), remote, mode, m).await;
+            return self.write_from(Whole::new(Hashed(src, m.sha), size), remote, mode, m).await;
         }
-        self.write_from(src, remote, mode, m).await
+        self.write_from(Hashed(src, m.sha), remote, mode, m).await
     }
 
     /// Reads the file `remote` into `dst`: how many bytes it was.
@@ -1295,6 +1296,43 @@ struct Meter<'a> {
     stop: Option<&'a AtomicBool>,
     /// Set while a file that was there is written straight into (`Transfer::over`).
     over: Option<&'a AtomicBool>,
+    /// Told every byte of this computer's file as it streams (`Hashed`), for a tool's `sha256`.
+    sha: Option<&'a Mutex<Sha256>>,
+}
+
+/// A local file being read or written that tells `Meter::sha`, if there is one, what passes through: no second read.
+struct Hashed<'a, T>(T, Option<&'a Mutex<Sha256>>);
+
+impl<T: AsyncRead + Unpin> AsyncRead for Hashed<'_, T> {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let r = std::pin::Pin::new(&mut self.0).poll_read(cx, buf);
+        if let (std::task::Poll::Ready(Ok(())), Some(sha)) = (&r, self.1) {
+            sha.lock().unwrap().update(&buf.filled()[before..]);
+        }
+        r
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for Hashed<'_, T> {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, b: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        let r = std::pin::Pin::new(&mut self.0).poll_write(cx, b);
+        if let (std::task::Poll::Ready(Ok(n)), Some(sha)) = (&r, self.1) {
+            sha.lock().unwrap().update(&b[..*n]);
+        }
+        r
+    }
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.0).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+/// The finished hash of a transfer, as `sha256sum` writes it.
+fn hex_of(sha: Mutex<Sha256>) -> String {
+    crate::vault::hex(&sha.into_inner().unwrap().finalize())
 }
 
 /// What a stopped job's row says.
@@ -1302,12 +1340,17 @@ const STOPPED: &str = "stopped";
 
 impl<'a> Meter<'a> {
     fn new(done: &'a AtomicU64, total: &'a AtomicU64, tick: &'a (dyn Fn() + Send + Sync)) -> Self {
-        Self { done, total, tick, last: Mutex::new(Instant::now()), stop: None, over: None }
+        Self { done, total, tick, last: Mutex::new(Instant::now()), stop: None, over: None, sha: None }
     }
 
     /// The same, for a job the person can stop; `over` is told while a stop would cost a file.
     fn until(self, stop: &'a AtomicBool, over: &'a AtomicBool) -> Self {
         Self { stop: Some(stop), over: Some(over), ..self }
+    }
+
+    /// The same, hashing what streams.
+    fn hashing(self, sha: &'a Mutex<Sha256>) -> Self {
+        Self { sha: Some(sha), ..self }
     }
 
     /// Says whether a file that was there is being written straight into just now.
@@ -2149,10 +2192,30 @@ impl Browser {
             return Err("the same file is there already".into());
         }
         let fresh = there.is_none();
+        // The folders the path names that aren't there. (A bucket has none to make.)
+        let mut missing = vec![];
+        if !matches!(*fs, Fs::S3(_)) {
+            let mut dir = fs.parent(&remote);
+            while dir != fs.parent(&dir) && matches!(fs.stat_dest(&dir, true).await, Ok(None)) {
+                missing.push(dir.clone());
+                dir = fs.parent(&dir);
+            }
+        }
+        if !missing.is_empty() && remote.starts_with("~/") {
+            return Err("~ isn't expanded: give the path without it (a relative path starts in the home folder)".into());
+        }
+        // One that can't be made shows in the upload's own error.
+        let mut made = vec![];
+        for dir in missing.into_iter().rev() {
+            if fs.mkdir(&dir, 0).await.is_ok() {
+                made.push(dir);
+            }
+        }
         let (t, done, total) = self.transfer(What::Upload, name, size);
         t.lock().unwrap().started = true;
         let tick = || self.publish_progress();
-        let m = Meter::new(&done, &total, &tick);
+        let sha = Mutex::new(Sha256::new());
+        let m = Meter::new(&done, &total, &tick).hashing(&sha);
         let r = fs.over(&remote, &from, &local.to_string_lossy(), 0, &m, false).await.map(drop);
         // Half a file that wasn't there before is nothing to keep (FTP takes a cut-short upload for a whole one).
         if r.is_err() && fresh && matches!(*fs, Fs::Ftp(_)) {
@@ -2160,7 +2223,13 @@ impl Browser {
         }
         t.lock().unwrap().result = Some(r.clone().map(|()| format!("uploaded to {remote}")));
         self.publish();
-        r.map(|()| serde_json::json!({ "uploaded": remote, "bytes": size }))
+        r.map(|()| {
+            let mut v = serde_json::json!({ "uploaded": remote, "bytes": size, "sha256": hex_of(sha) });
+            if !made.is_empty() {
+                v["made_folders"] = serde_json::json!(made);
+            }
+            v
+        })
     }
 
     /// The text of a file there, up to `TEXT_MAX`.
@@ -2261,10 +2330,11 @@ impl Browser {
         let (t, done, total) = self.transfer(What::Download, name.to_string(), 0);
         t.lock().unwrap().started = true;
         let tick = || self.publish_progress();
-        let r = fs.fetch(remote, &local, None, &Meter::new(&done, &total, &tick)).await.map(drop);
+        let sha = Mutex::new(Sha256::new());
+        let r = fs.fetch(remote, &local, None, &Meter::new(&done, &total, &tick).hashing(&sha)).await.map(drop);
         t.lock().unwrap().result = Some(r.clone().map(|()| format!("saved to {}", local.display())));
         self.publish();
-        r.map(|()| serde_json::json!({ "saved": local, "bytes": done.load(Relaxed) }))
+        r.map(|()| serde_json::json!({ "saved": local, "bytes": done.load(Relaxed), "sha256": hex_of(sha) }))
     }
 
     /// The names among `paths` that are taken in the folder `to`: the panel asks before anything

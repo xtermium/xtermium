@@ -56,7 +56,7 @@ pub fn stamp(path: &str) -> Option<u64> {
 
 /// The bytes of a file as text: UTF-8, with or without its mark, or UTF-16 with its mark.
 /// ponytail: no legacy code pages (Windows-1252, Shift JIS); `encoding_rs` would add them.
-fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
     let wide = |b: &[u8], le: bool| {
         let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) }).collect();
         String::from_utf16(&units).map_err(|_| NOT_TEXT.to_string())
@@ -74,7 +74,7 @@ fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
     Ok((text, encoding))
 }
 
-fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
+pub(crate) fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     match encoding {
         Encoding::Utf8 => text.as_bytes().to_vec(),
         Encoding::Utf8Bom => [&[0xEF, 0xBB, 0xBF], text.as_bytes()].concat(),
