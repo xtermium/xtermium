@@ -1072,6 +1072,7 @@
   "Separate tags with commas. Searching the command palette for a tag finds every session in the folder, including subfolders. Sessions without a colour of their own take the folder's.": "Erota tunnisteet pilkuilla. Tunnisteen haku komentopaletista löytää kansion kaikki istunnot alikansiot mukaan lukien. Istunnot, joilla ei ole omaa väriä, ottavat kansion värin.",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "Selaimesi avaa xtermiumin kirjautumissivun. Kirjaudu siellä sisään Googlella, GitHubilla tai Discordilla ja hyväksy tämä koodi:",
   "Copy the code": "Kopioi koodi",
+  "Copy link": "Kopioi linkki",
   "Waiting for your approval…": "Odotetaan hyväksyntääsi…",
   "Open the page again": "Avaa sivu uudelleen",
   "Try again": "Yritä uudelleen",

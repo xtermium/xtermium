@@ -1206,8 +1206,10 @@ impl Fs {
     }
 
     /// Downloads `remote` to `local`, over a file that's there only once all of it is here: a
-    /// download that fails leaves that one as it was, and nothing of its own.
-    async fn fetch(&self, remote: &str, local: &Path, m: &Meter<'_>) -> Result<u64, String> {
+    /// download that fails leaves that one as it was, and nothing of its own. `mode`: the permissions
+    /// it gets here, as private or as runnable as there. None: a file that's there keeps its own, and
+    /// a new one gets the server's (SFTP; the others tell none, 0).
+    async fn fetch(&self, remote: &str, local: &Path, mode: Option<u32>, m: &Meter<'_>) -> Result<u64, String> {
         // A link stays, and the file it leads to is the one replaced. (`dunce`: a message names it
         // without Windows' `\\?\`, unless the path is long enough to need it.)
         let local = dunce::canonicalize(local).unwrap_or_else(|_| local.to_path_buf());
@@ -1223,9 +1225,19 @@ impl Fs {
         let part = unique(part.into());
         let r = async {
             let n = self.download(remote, &part, m).await?;
+            let mode = match mode {
+                None if old.is_none() && cfg!(unix) => self.stat(remote, true).await.ok().flatten().map_or(0, |e| e.mode),
+                m => m.unwrap_or_default(),
+            } & 0o777;
             if let Some(o) = old {
                 let _ = std::fs::set_permissions(&part, o.permissions());
             }
+            #[cfg(unix)]
+            if mode != 0 {
+                let _ = std::fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(mode));
+            }
+            #[cfg(not(unix))]
+            let _ = mode;
             std::fs::rename(&part, &local).map_err(|e| format!("{}: {e}", local.display()))?;
             Ok(n)
         }
@@ -1578,13 +1590,7 @@ async fn same_file(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, e: &Entry, dst: &st
 /// computer arrives in a `.part` file first (`fetch`), so a failed one leaves nothing.
 async fn copy_file(from: &Arc<Fs>, to: &Arc<Fs>, n: &Node, dst: &str, m: &Meter<'_>, there: bool) -> Result<u64, String> {
     if let Fs::Local = **to {
-        let size = from.fetch(&n.path, Path::new(dst), m).await?;
-        // As private, or as runnable, as it is on the server (SFTP; SMB tells no mode).
-        #[cfg(unix)]
-        if n.e.mode & 0o777 != 0 {
-            let _ = std::fs::set_permissions(dst, std::os::unix::fs::PermissionsExt::from_mode(n.e.mode & 0o777));
-        }
-        return Ok(size);
+        return from.fetch(&n.path, Path::new(dst), Some(n.e.mode), m).await;
     }
     let inside = if Arc::ptr_eq(from, to) { from.copy_inside(&n.path, dst, m).await? } else { None };
     match inside {
@@ -2255,7 +2261,7 @@ impl Browser {
         let (t, done, total) = self.transfer(What::Download, name.to_string(), 0);
         t.lock().unwrap().started = true;
         let tick = || self.publish_progress();
-        let r = fs.fetch(remote, &local, &Meter::new(&done, &total, &tick)).await.map(drop);
+        let r = fs.fetch(remote, &local, None, &Meter::new(&done, &total, &tick)).await.map(drop);
         t.lock().unwrap().result = Some(r.clone().map(|()| format!("saved to {}", local.display())));
         self.publish();
         r.map(|()| serde_json::json!({ "saved": local, "bytes": done.load(Relaxed) }))
@@ -2943,6 +2949,34 @@ mod tests {
         Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()))
     }
 
+    /// A download is as private, or as runnable, as the file is there; one over a file here keeps that one's.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_download_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut m = crate::ssh::tests::MemFs::default();
+        for (f, mode) in [("/run.sh", 0o100750), ("/key", 0o100600)] {
+            m.files.insert(f.into(), "x".into());
+            m.modes.insert(f.into(), mode);
+        }
+        let fs = mem(m).await;
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        let dir = crate::config::dir().join("mode-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (run, key) = (dir.join("run.sh"), dir.join("key"));
+        let of = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        fs.fetch("/run.sh", &run, None, &quiet).await.unwrap();
+        fs.fetch("/key", &key, None, &quiet).await.unwrap();
+        assert_eq!((of(&run), of(&key)), (0o750, 0o600));
+        fs.fetch("/run.sh", &key, None, &quiet).await.unwrap();
+        assert_eq!(of(&key), 0o600, "the one here keeps its own");
+        fs.fetch("/run.sh", &key, Some(0o100750), &quiet).await.unwrap();
+        assert_eq!(of(&key), 0o750, "unless told which");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[tokio::test]
     async fn a_failed_download_leaves_the_file_here() {
         let mut m = crate::ssh::tests::MemFs::default();
@@ -2955,11 +2989,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let local = dir.join("notes.txt");
         std::fs::write(&local, "mine").unwrap();
-        fs.fetch("/none", &local, &quiet).await.unwrap_err();
+        fs.fetch("/none", &local, None, &quiet).await.unwrap_err();
         assert_eq!(std::fs::read(&local).unwrap(), b"mine");
-        fs.fetch("/none", &dir.join("other"), &quiet).await.unwrap_err();
+        fs.fetch("/none", &dir.join("other"), None, &quiet).await.unwrap_err();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing of a failed one stays");
-        fs.fetch("/new", &local, &quiet).await.unwrap();
+        fs.fetch("/new", &local, None, &quiet).await.unwrap();
         assert_eq!(std::fs::read(&local).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -3835,11 +3869,11 @@ mod s3_tests {
         let m = Meter::new(&done, &total, &|| {});
         let mine = dir.join("mine.txt");
         std::fs::write(&mine, "mine").unwrap();
-        assert!(fs.fetch("/short", &mine, &m).await.is_err());
-        assert!(fs.fetch("/short", &dir.join("new"), &m).await.is_err());
+        assert!(fs.fetch("/short", &mine, None, &m).await.is_err());
+        assert!(fs.fetch("/short", &dir.join("new"), None, &m).await.is_err());
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no .part and no half file");
-        fs.fetch("/whole", &mine, &m).await.unwrap();
+        fs.fetch("/whole", &mine, None, &m).await.unwrap();
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "whole");
         std::fs::remove_dir_all(&dir).unwrap();
     }

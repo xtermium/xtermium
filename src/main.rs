@@ -1842,10 +1842,9 @@ fn logs_folder() -> String {
 /// if it isn't there yet.
 #[tauri::command]
 fn open_logs(app: AppHandle, shots: Option<bool>) -> Res<()> {
-    use tauri_plugin_opener::OpenerExt;
     let dir = if shots == Some(true) { term::shots_dir() } else { term::logs_dir() };
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+    support::launch(&app, &dir.display().to_string())
 }
 
 /// Where screenshots of tabs go (Settings > Terminal > Logging).
@@ -1903,11 +1902,10 @@ async fn unseal_file(window: tauri::Window) -> Res<Option<String>> {
 
 #[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Res<()> {
-    use tauri_plugin_opener::OpenerExt;
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("only http(s) links open in the browser".into());
     }
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    support::launch(&app, &url)
 }
 
 /// An editor tab's Markdown as HTML (preview.rs); the page cleans it before showing it.
@@ -1939,18 +1937,16 @@ async fn preview_unfinished(key: String, page: String) -> bool {
 /// here whatever the page asked (`open_url` has the same chokepoint for plain web links).
 #[tauri::command]
 fn preview_open_link(app: AppHandle, url: String) -> Res<()> {
-    use tauri_plugin_opener::OpenerExt;
     preview::link(&url)?;
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    support::launch(&app, &url)
 }
 
 /// Hands a saved page of this computer to the system's browser: only a file whose own name ends
 /// in `.html`, `.htm` or `.xhtml` (`preview::page`), never by the editor's language.
 #[tauri::command]
 fn preview_open_page(app: AppHandle, path: String) -> Res<()> {
-    use tauri_plugin_opener::OpenerExt;
     let page = preview::page(&path)?;
-    app.opener().open_path(page.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+    support::launch(&app, &page.display().to_string())
 }
 
 /// The window's own menu (Restore, Move, Size, Minimize, Maximize, Close), as a right click on a
@@ -2009,13 +2005,12 @@ fn window_menu(window: tauri::Window, new_window: Option<String>) -> Res<bool> {
 /// `bundle.resources`), in the system's viewer for text (Settings > About).
 #[tauri::command]
 fn open_notices(app: AppHandle) -> Res<()> {
-    use tauri_plugin_opener::OpenerExt;
     let dir = app.path().resource_dir().map_err(|e| e.to_string())?;
     let file = dunce::simplified(&dir).join("THIRD-PARTY-NOTICES.txt");
     if !file.is_file() {
         return Err("The third-party notices are missing: reinstall xtermium to get them back.".into());
     }
-    app.opener().open_path(file.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+    support::launch(&app, &file.display().to_string())
 }
 
 /// Opens terminal tab `id`'s folder in VS Code (`term::code_args`): `cwd` is the shell's, empty

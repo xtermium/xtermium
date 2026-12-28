@@ -112,6 +112,8 @@ gtk = "0.19"
 webkit2gtk = { version = "3", features = ["v2_38"] }
 # Opens PulseAudio's library when backgrounds listen to the sound (sound/pulse.rs); already in the build.
 libloading = "0.9"
+# Opens links and folders (support.rs `launch`); already in the build through tauri-plugin-opener.
+open = "5"
 
 # What a Mac plays, for backgrounds that move with it (sound/tap.rs); all but Core Audio's are already
 # in the build through Tauri.

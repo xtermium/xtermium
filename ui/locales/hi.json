@@ -1067,6 +1067,7 @@
   "An account syncs your sessions, folders, tunnels and trusted server keys across your devices, encrypted before they leave this one. Without one, everything stays on this device.": "एक खाता आपके सत्र, फ़ोल्डर, टनल और भरोसेमंद सर्वर कुंजियाँ आपके डिवाइसों में सिंक करता है, इस डिवाइस से निकलने से पहले एन्क्रिप्ट करके। खाते के बिना सब कुछ इसी डिवाइस पर रहता है।",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "आपका ब्राउज़र xtermium का साइन-इन पेज खोल रहा है। वहाँ Google, GitHub या Discord से साइन इन करें और इस कोड को स्वीकृत करें:",
   "Copy the code": "कोड कॉपी करें",
+  "Copy link": "लिंक कॉपी करें",
   "Waiting for your approval…": "आपकी स्वीकृति की प्रतीक्षा है…",
   "Open the page again": "पेज फिर से खोलें",
   "Try again": "फिर कोशिश करें",

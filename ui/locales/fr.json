@@ -1068,6 +1068,7 @@
   "An account syncs your sessions, folders, tunnels and trusted server keys across your devices, encrypted before they leave this one. Without one, everything stays on this device.": "Un compte synchronise vos sessions, dossiers, tunnels et clés de serveurs de confiance entre vos appareils, chiffrés avant de quitter celui-ci. Sans compte, tout reste sur cet appareil.",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "Votre navigateur ouvre la page de connexion de xtermium. Connectez-vous-y avec Google, GitHub ou Discord et approuvez ce code :",
   "Copy the code": "Copier le code",
+  "Copy link": "Copier le lien",
   "Waiting for your approval…": "En attente de votre approbation…",
   "Open the page again": "Rouvrir la page",
   "Try again": "Réessayer",

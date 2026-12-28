@@ -179,6 +179,33 @@ fn without_ours(cmd: &mut std::process::Command) -> &mut std::process::Command {
     cmd
 }
 
+/// Opens a link, a file or a folder in the system's own program for it. The one place that does: on
+/// Linux the program must not get the AppImage's libraries. With them the browser never starts (Flatpak's
+/// `flatpak` stops at a missing symbol, seen on Bazzite, 2026-12-28), and nothing says so.
+pub fn launch(app: &AppHandle, target: &str) -> Res<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        let mut failed = "nothing here opens links".to_string();
+        for mut cmd in open::commands(target) {
+            let null = std::process::Stdio::null;
+            match without_ours(&mut cmd).stdin(null()).stdout(null()).stderr(null()).spawn() {
+                Ok(mut child) => {
+                    std::thread::spawn(move || child.wait());
+                    return Ok(());
+                }
+                Err(e) => failed = e.to_string(),
+            }
+        }
+        Err(failed)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_path(target, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
 /// The environment the person's shell sets up, for programs xtermium starts (agent tools, `code`,
 /// Codex's listing). On macOS and Linux an app started from the desktop has the system's PATH,
 /// not the one .zshrc or .bashrc builds (Homebrew, nvm, ~/.local/bin, where those tools live),

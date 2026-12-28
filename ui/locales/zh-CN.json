@@ -1067,6 +1067,7 @@
   "An account syncs your sessions, folders, tunnels and trusted server keys across your devices, encrypted before they leave this one. Without one, everything stays on this device.": "账户可在你的设备间同步会话、文件夹、隧道和受信任的服务器密钥，它们在离开此设备之前就已加密。没有账户时，所有内容都留在此设备上。",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "你的浏览器正在打开 xtermium 的登录页面。请在那里使用 Google、GitHub 或 Discord 登录，并批准此代码：",
   "Copy the code": "复制代码",
+  "Copy link": "复制链接",
   "Waiting for your approval…": "正在等待你的批准…",
   "Open the page again": "再次打开页面",
   "Try again": "重试",

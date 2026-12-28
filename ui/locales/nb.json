@@ -1072,6 +1072,7 @@
   "Separate tags with commas. Searching the command palette for a tag finds every session in the folder, including subfolders. Sessions without a colour of their own take the folder's.": "Skill merkelapper med komma. Å søke etter en merkelapp i kommandopaletten finner alle økter i mappen, også i undermapper. Økter uten egen farge får mappens.",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "Nettleseren din åpner påloggingssiden til xtermium. Logg på der med Google, GitHub eller Discord og godkjenn denne koden:",
   "Copy the code": "Kopier koden",
+  "Copy link": "Kopier lenke",
   "Waiting for your approval…": "Venter på godkjenningen din …",
   "Open the page again": "Åpne siden på nytt",
   "Try again": "Prøv igjen",

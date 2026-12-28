@@ -1068,6 +1068,7 @@
   "An account syncs your sessions, folders, tunnels and trusted server keys across your devices, encrypted before they leave this one. Without one, everything stays on this device.": "يزامن الحساب جلساتك ومجلداتك وأنفاقك ومفاتيح الخوادم الموثوقة بين أجهزتك، مشفّرة قبل أن تغادر هذا الجهاز. وبدون حساب يبقى كل شيء على هذا الجهاز.",
   "Your browser is opening xtermium's sign-in page. Sign in there with Google, GitHub or Discord and approve this code:": "يفتح متصفحك صفحة تسجيل الدخول في xtermium. سجّل الدخول هناك عبر Google أو GitHub أو Discord ووافق على هذا الرمز:",
   "Copy the code": "نسخ الرمز",
+  "Copy link": "نسخ الرابط",
   "Waiting for your approval…": "بانتظار موافقتك…",
   "Open the page again": "فتح الصفحة مجددًا",
   "Try again": "حاول مجددًا",
