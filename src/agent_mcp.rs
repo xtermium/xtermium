@@ -154,11 +154,13 @@ fn codex_list(dir: &Path, names: &mut Vec<String>) -> bool {
     if cfg!(windows) {
         cmd.args(["/c", "codex"]);
     }
-    cmd.args(["mcp", "list", "--json"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.args(["mcp", "list", "--json"]);
     crate::support::with_shell_env(&mut cmd);
     if dir.is_dir() {
         cmd.current_dir(dir);
     }
+    let Ok(mut cmd) = crate::flatpak::on_host(cmd) else { return false };
+    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     crate::term::no_window(&mut cmd);
     let Ok(out) = cmd.output() else { return false };

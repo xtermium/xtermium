@@ -39,6 +39,8 @@ struct Signs<'a> {
     /// The AppImage this runs from.
     appimage: Option<String>,
     choco: Option<String>,
+    /// Whether this runs in a Flatpak sandbox.
+    flatpak: bool,
     program_files: Option<String>,
 }
 
@@ -47,6 +49,9 @@ fn found_by(s: &Signs) -> Keeper {
     let dir = s.exe.rsplit_once(['\\', '/']).map_or("", |(d, _)| d);
     let name = if s.nightly { "xtermium-nightly" } else { "xtermium" };
     let manager = |name, command: String| Keeper::Manager { name, command };
+    if s.flatpak {
+        return manager("Flatpak", crate::flatpak::update_command());
+    }
     match s.os {
         "windows" => {
             // Scoop leaves its manifest beside the program.
@@ -99,6 +104,7 @@ pub fn keeper(handle: &AppHandle) -> Keeper {
         there: &|p| Path::new(p).exists(),
         appimage: std::env::var("APPIMAGE").ok(),
         choco: std::env::var("ChocolateyInstall").ok(),
+        flatpak: crate::flatpak::inside(),
         program_files: std::env::var("ProgramFiles").ok(),
     });
     match found {
@@ -203,6 +209,7 @@ mod tests {
                 there: &|p| files.contains(&p),
                 appimage: appimage.map(String::from),
                 choco: Some(r"C:\ProgramData\chocolatey".into()),
+                flatpak: exe.starts_with("/app/"),
                 program_files: Some(r"C:\Program Files".into()),
             })
         }
@@ -225,5 +232,6 @@ mod tests {
         assert_eq!(by(who("linux", "/usr/bin/xtermium", &["/etc/arch-release"], false, None)), "pacman: yay -Syu xtermium-bin");
         assert_eq!(by(who("linux", "/usr/bin/xtermium", &["/etc/yum.repos.d/xtermium.repo"], false, None)), "dnf: sudo dnf upgrade xtermium");
         assert_eq!(who("linux", "/usr/bin/xtermium", &[], false, None), Keeper::Person, "a .deb installed by hand");
+        assert_eq!(by(who("linux", "/app/bin/xtermium", &[], false, None)), "Flatpak: flatpak update com.xtermium.XTermium", "never replaced from inside");
     }
 }

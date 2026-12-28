@@ -98,6 +98,21 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
   ⌘C and ⌘V in a terminal), the Dock icon bringing a hidden window back, Option typing @ [ ] { } | \ on a
   German or French keyboard (a remote desktop too), and é in a local shell started from the Dock.
 
+## Flatpak
+
+Seen working in a sandbox with a real Flatpak (1.18, GNOME 51 runtime): a program on the host with its
+own terminal (job control, Ctrl+C, resize, closing the tab ends it), the environment passed in a file,
+a command and the login shell's environment read from the host. Not seen yet:
+
+- The whole app in a Flatpak on a desktop: windows, tray icon (needs `org.kde.StatusNotifierWatcher`),
+  notifications, start at sign-in (the entry it writes in `~/.config/autostart`), opening links and
+  folders, the file manager's Show in folder (`org.freedesktop.FileManager1`).
+- An agent in a tab on the host calling back xtermium: the MCP address, and the `xtermium` command
+  it finds in `bin` of the data folder, which runs `flatpak run`.
+- `tty` and anything else that asks for the terminal's name says there is none on the host: the
+  host sees the sandbox's pseudo-terminal only by number.
+- A host without `getent`: the shell falls back to `/bin/sh`.
+
 ## Linux
 
 - The app's own title bar (no system decorations): dragging, maximising, resizing from the edges (seen under

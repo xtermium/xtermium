@@ -17,6 +17,7 @@ mod coop;
 mod explorer;
 mod files;
 mod ftp;
+mod flatpak;
 mod flow;
 mod handoff;
 mod formats;
@@ -2037,8 +2038,10 @@ async fn open_in_code(app: State<'_, App>, id: u32, cwd: String) -> Res<()> {
         use std::process::Stdio;
         // VS Code's command is a batch file on Windows, which Rust only finds by its full name.
         let mut cmd = std::process::Command::new(if cfg!(windows) { "code.cmd" } else { "code" });
-        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.args(args);
         support::with_shell_env(&mut cmd);
+        let mut cmd = flatpak::on_host(cmd).map_err(|e| format!("VS Code: {e}"))?;
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
         term::no_window(&mut cmd);
         match cmd.status() {
