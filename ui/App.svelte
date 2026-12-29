@@ -1990,10 +1990,19 @@
     const keep = first.concat(withFiles.filter((t) => !first.includes(t))).slice(0, MAX_FILES);
     return withFiles.filter((t) => keep.includes(t));
   });
+  /** Files dropped or pasted on a VNC desktop: its file panel opens and uploads them over SFTP. */
+  /** By the tab's key. */
+  let brought = $state<Record<number, string[]>>({});
+  function bringFiles(t: Tab, paths: string[]) {
+    if (t.session.files === "off") return void (app.status = _("File transfer is off for this session: its settings turn it back on."));
+    // More of them while the panel still signs in: they go together.
+    brought[t.key] = [...new Set([...(brought[t.key] ?? []), ...paths])];
+    [showFiles, pickedFiles] = [true, t.key];
+  }
   /** The focused tab when it's an AI agent's: the panel shows its tool's past conversations instead of files. */
   const historyTab = $derived(activeTab?.session.kind.type === "agent" && activeTab.id && activeTab.alive ? activeTab : null);
   const canFiles = $derived(fileTabs.length > 0 || !!historyTab);
-  /** A text tab is open (a terminal, not a desktop or a page): the file panel and snippets are for those. */
+  /** A text tab is open (a terminal, not a desktop or a page): snippets are for those. */
   const hasText = $derived(strip.some((t) => broadcasts(t.session.kind)));
 
   /** The layout to go back to when broadcast stops tiling every tab. */
@@ -2762,7 +2771,7 @@
           {/each}
         </div>
         </div>
-        <!-- the tools act on tabs, so they come as the tabs do: files and snippets with a terminal tab, broadcast with two tabs -->
+        <!-- the tools act on tabs, so they come as the tabs do: files with a tab that has some, snippets with a terminal tab, broadcast with two tabs -->
         <div class="tools row">
           <!-- every tab in a list, while some don't fit: first, right by the tabs it stands for -->
           {#if tabsOver.start || tabsOver.end}
@@ -2815,30 +2824,30 @@
               }}><Icon name="layers" />{tasks.length}</button
             >
           {/if}
-          <!-- Find in terminal (Ctrl+Shift+F) leads the tab tools whatever else shows. -->
-          <button
-            class="flat icon-only"
-            disabled={!activeTab || !(views[activeTab.key] || files[activeTab.key])}
-            title={tip(activeTab && files[activeTab.key] ? _("Find in the file") : activeTab && views[activeTab.key] ? _("Find in terminal: search its text and scrollback") : _("Find in terminal: show a terminal tab first"), "find-text")}
-            aria-label={_("Find in terminal")}
-            onclick={() => run("find-text")}><Icon name="search" /></button
-          >
-          {#if hasText}
+          <!-- Find and the file panel show while there is something for them: text to search, files or past sessions. -->
+          {#if activeTab && (views[activeTab.key] || files[activeTab.key])}
             <button
               class="flat icon-only"
-              class:on={showFiles && canFiles}
-              disabled={!canFiles}
+              title={tip(files[activeTab.key] ? _("Find in the file") : _("Find in terminal: search its text and scrollback"), "find-text")}
+              aria-label={files[activeTab.key] ? _("Find in the file") : _("Find in terminal")}
+              onclick={() => run("find-text")}><Icon name="search" /></button
+            >
+          {/if}
+          {#if canFiles}
+            <button
+              class="flat icon-only"
+              class:on={showFiles}
               title={tip(
                 historyTab
                   ? _("Session history and handoffs: this agent's past conversations in its folder, and the notes agents left there")
-                  : canFiles
-                    ? _("File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen")
-                    : _("File Browser: show a connected SSH, RDP or VNC tab to browse its files, or an AI agent tab for its session history"),
+                  : _("File Browser: files of the SSH and VNC (SFTP) and RDP (shared folders) sessions on screen"),
                 "toggle-files",
               )}
               aria-label={historyTab ? _("Session history and handoffs") : _("File Browser")}
               onclick={() => (showFiles = !showFiles)}><Icon name="folder-open" /></button
             >
+          {/if}
+          {#if hasText}
             <button class="flat icon-only" class:on={showSnippets} title={tip(_("Snippets: saved commands to type into the terminal"), "snippets")} aria-label={_("Snippets")} onclick={() => (showSnippets = !showSnippets)}>
               <Icon name="play" />
             </button>
@@ -3020,6 +3029,7 @@
                   onconnected={(connected) => update(t.key, { connected })}
                   onfocus={() => take(pane)}
                   onexit={() => close(t.key, true, true)}
+                  onfiles={(paths) => bringFiles(t, paths)}
                 />
               {:else if t.session.kind.type === "file"}
                 <TextFile
@@ -3182,6 +3192,8 @@
             tab={t.id}
             session={{ ...t.session, name: titleOf(t), color: t.color ?? t.session.color }}
             cwd={t.cwd ?? ""}
+            bring={brought[t.key] ?? null}
+            onbrought={() => delete brought[t.key]}
             rdp={k.type === "rdp" ? { host: k.host, user: k.user, connected: !!t.connected } : null}
             onedit={(path) => open({ ...newSession("file", "", path.split("/").pop() || path), kind: { type: "file", path, on: t.id } })}
           />

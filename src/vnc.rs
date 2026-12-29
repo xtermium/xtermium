@@ -5,6 +5,7 @@
 use crate::config::{self, Session};
 use crate::prompt::Prompter;
 use crate::rdp::Input;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -180,7 +181,7 @@ impl VncTab {
                 tell(&out, m);
             };
             status("connecting…", false);
-            let mut with = With { user, password, saved: false, view_only, tls, jpeg, up: false, share: None };
+            let mut with = With { user, password, saved: false, view_only, tls, jpeg, up: false, share: None, monitor: Default::default() };
             let mut tries = 0;
             let end = loop {
                 with.up = false;
@@ -486,6 +487,8 @@ struct With {
     up: bool,
     /// Terminal Co-op: where the messages go as well, through a reconnect too.
     share: Option<UnboundedSender<Vec<u8>>>,
+    /// The server shares a real monitor, which only has sizes of its own (`fits`): it keeps the one it had.
+    monitor: Arc<AtomicBool>,
 }
 
 /// Connects and signs in. `says`: what the tab shows meanwhile. The SSH gateway's forwarded port
@@ -614,6 +617,8 @@ async fn run(
     })?;
 
     let mut screen: Option<Screen> = None;
+    // The size the desktop had before it was asked for another.
+    let mut own: Option<(u16, u16)> = None;
     let mut held = Held::default();
     // The clipboard text the desktop and this computer last had in common.
     let mut clip = String::new();
@@ -650,6 +655,7 @@ async fn run(
                             return Err(Final(format!("the remote desktop is too large ({w} × {h})")).into());
                         }
                         let first = screen.is_none();
+                        own = own.or(Some((w, h)));
                         with.up = true;
                         screen = Some(Screen::new(w, h));
                         let mut m = vec![MSG_SIZE];
@@ -707,11 +713,28 @@ async fn run(
             ctl = async { if early.is_empty() { rx.recv().await } else { early.pop_front() } } => match ctl {
                 // Looking only: nothing reaches the desktop, which keeps its size too.
                 Some(Ctl::Input(_)) if with.view_only => {}
+                Some(Ctl::Input(Input::Resize { .. })) if with.monitor.load(Relaxed) => {}
                 Some(Ctl::Input(Input::Resize { width, height, .. })) => {
                     // The desktop follows the pane if the server can (ExtendedDesktopSize); the
                     // answer can take seconds, and events must keep flowing meanwhile.
-                    let v = vnc.clone();
-                    tokio::spawn(async move { v.resize_desktop(width, height).await });
+                    let (v, monitor) = (vnc.clone(), with.monitor.clone());
+                    tokio::spawn(async move {
+                        let _ = v.resize_desktop(width, height).await;
+                        // TigerVNC's x0vncserver says no, and yet switches the real monitor to its nearest
+                        // mode, 640 × 480 for a small pane: whoever sits there gets their own size back, and
+                        // it's left alone from then on. So what counts is the size there is, not the answer.
+                        let Some(got) = v.desktop_layout().map(|l| (l.width, l.height)) else { return };
+                        if let Some((w, h)) = own.filter(|o| *o != got && !fits(got, (width, height))) {
+                            monitor.store(true, Relaxed);
+                            // Another resize may still be on its way: this one is tried until it's taken.
+                            for _ in 0..10 {
+                                if v.resize_desktop(w, h).await.is_ok() {
+                                    break;
+                                }
+                                tokio::time::sleep(Duration::from_millis(500)).await;
+                            }
+                        }
+                    });
                 }
                 // The view took the keyboard: what this computer copied since can be pasted on
                 // the desktop.
@@ -774,6 +797,12 @@ async fn run(
     }
     let _ = vnc.close().await;
     Ok(())
+}
+
+/// The desktop took the size it was asked for, give or take the rounding some servers do. A real monitor
+/// jumps to one of its modes instead.
+fn fits(got: (u16, u16), asked: (u16, u16)) -> bool {
+    got.0.abs_diff(asked.0) < 16 && got.1.abs_diff(asked.1) < 16
 }
 
 /// What a place that just started showing the desktop needs: its size, and all of it.
@@ -964,7 +993,7 @@ mod tests {
         let port = server.local_addr().unwrap().port();
         let (tx, mut rx) = unbounded_channel();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: None };
+            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: None, monitor: Default::default() };
             let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
             run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
         });
@@ -1028,6 +1057,12 @@ mod tests {
     }
 
     #[test]
+    fn a_monitor_does_not_fit_the_pane() {
+        assert!(super::fits((1280, 720), (1280, 720)) && super::fits((1280, 720), (1283, 725)), "a virtual desktop");
+        assert!(!super::fits((640, 480), (592, 682)) && !super::fits((1920, 1080), (2218, 1276)), "a monitor's modes");
+    }
+
+    #[test]
     fn screen_updates() {
         let mut s = Screen::new(4, 3);
         let red = [255, 0, 0, 0].repeat(2 * 2);
@@ -1047,7 +1082,8 @@ mod tests {
     /// busy stretch. Against a throwaway server whose screen is one terminal that echoes letters
     /// and prints 2.7 MB of dense text at Enter (it types into whatever has the keyboard there):
     /// `XT_VNC=host:port XT_VNC_PASSWORD=… cargo test --release vnc_live -- --ignored --nocapture`.
-    /// `XT_VNC_TLS=1` connects over TLS (VeNCrypt X509), `XT_VNC_JPEG=1` takes JPEG.
+    /// `XT_VNC_TLS=1` connects over TLS (VeNCrypt X509), `XT_VNC_JPEG=1` takes JPEG, and
+    /// `XT_VNC_WATCH=1` types nothing: it counts the frames of what moves on that screen by itself.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn vnc_live() {
@@ -1102,7 +1138,7 @@ mod tests {
         let (host, started) = (host.to_string(), Instant::now());
         let port = port.parse().unwrap();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password, saved: false, view_only: false, tls: std::env::var("XT_VNC_TLS").is_ok(), jpeg: std::env::var("XT_VNC_JPEG").is_ok(), up: false, share: None };
+            let mut with = With { user: String::new(), password, saved: false, view_only: false, tls: std::env::var("XT_VNC_TLS").is_ok(), jpeg: std::env::var("XT_VNC_JPEG").is_ok(), up: false, share: None, monitor: Default::default() };
             run(&host, port, None, &mut with, &prompt, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
         });
         let frames = |from: Instant| seen.lock().unwrap().iter().filter(|m| m.0 >= from && (m.1 == MSG_FRAME || m.1 == 8)).cloned().collect::<Vec<_>>();
@@ -1123,6 +1159,17 @@ mod tests {
         println!("desktop {w} x {h}");
         println!("first whole picture: {:?} in {} frames, {:.1} MB to the window", whole.last().unwrap().0 - started, whole.len(), whole.iter().map(|m| m.2).sum::<usize>() as f64 / 1e6);
         pause(1500).await;
+
+        if std::env::var("XT_VNC_WATCH").is_ok() {
+            let t = Instant::now();
+            pause(6000).await;
+            let f = frames(t);
+            let mut gaps: Vec<_> = f.windows(2).map(|w| w[1].0 - w[0].0).collect();
+            gaps.sort();
+            println!("motion: {:.1} frames a second, {:?} apart at the median, {:?} at most", f.len() as f64 / 6.0, gaps.get(gaps.len() / 2), gaps.last());
+            tx.send(Ctl::Close).unwrap();
+            return session.await.unwrap().unwrap();
+        }
 
         // The desktop follows the pane, if the server can: the picture must keep coming after.
         tx.send(Ctl::Input(Input::Resize { width: 2218, height: 1276, scale: 0 })).unwrap();

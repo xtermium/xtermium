@@ -57,7 +57,7 @@
   import { human } from "./api";
   import { dragged, follow as drag } from "./drag";
   import Icon from "./Icon.svelte";
-  import { sendFiles, toast } from "./state.svelte";
+  import { app, sendFiles, toast } from "./state.svelte";
   import Modal from "./Modal.svelte";
   import { menu as menuAt } from "./menu";
   import { keep, NONE, pick, step, type Picked } from "./pick";
@@ -77,6 +77,8 @@
     snap = $bindable(null),
     open: opening = false,
     hidden = false,
+    bring = null,
+    onbrought,
     onedit,
     onreauth,
     onactive,
@@ -89,6 +91,10 @@
     snap?: Snapshot | null;
     open?: boolean;
     hidden?: boolean;
+    /** Files dropped or pasted on the tab's VNC desktop: they go to the desktop folder there, whatever the
+     *  list shows. `onbrought`: they were taken, or given up. */
+    bring?: string[] | null;
+    onbrought?: () => void;
     /** Edit this file in a tab; without it there is no Edit. */
     onedit?: (path: string) => void;
     /** Shown beside an error when the account can be changed. */
@@ -167,10 +173,42 @@
     if (opening) Promise.all(unlisten).then(() => invoke("files_open", { id: tab })).catch(failed);
   });
   onDestroy(() => {
+    gone = true;
+    if (landing) {
+      onbrought?.();
+      app.status = _("The files weren't uploaded: the file panel closed before it had signed in.");
+    }
     unlisten.forEach((u) => u.then((f) => f()));
     folders.delete(tab);
     ways.delete(tab);
   });
+
+  /** Asking where the desktop folder is, which waits for the sign-in; what is dropped meanwhile goes along. */
+  let landing = false;
+  let gone = false;
+  $effect(() => {
+    if (bring?.length) untrack(land);
+  });
+  async function land() {
+    if (landing) return;
+    landing = true;
+    try {
+      const to = await invoke<string>("files_desktop", { id: tab });
+      if (gone || !bring?.length) return;
+      const paths = [...bring];
+      onbrought?.();
+      cmd({ op: "cd", path: to });
+      toast(_("Uploading to {path}", { path: to }));
+      arrive({ op: "upload", tab, to, cut: false, paths, clash: [] });
+    } catch (e) {
+      if (gone) return;
+      // Given up, not kept for some later sign-in.
+      onbrought?.();
+      problem(e);
+    } finally {
+      landing = false;
+    }
+  }
 
   // Paths on this computer follow its system; everything else is a server's, with a "/".
   // (Windows takes either slash, and a folder typed with "/" keeps it.)

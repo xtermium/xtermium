@@ -27,6 +27,7 @@
     onconnected,
     onfocus,
     onexit,
+    onfiles,
     attach = 0,
     agent,
     remote: peer = 0,
@@ -50,6 +51,8 @@
     onfocus: () => void;
     /** Signed out from inside the session. */
     onexit: () => void;
+    /** Files dropped or pasted on a VNC desktop: the protocol carries none, so the tab's file panel uploads them. */
+    onfiles?: (paths: string[]) => void;
   } = $props();
 
   let box: HTMLDivElement;
@@ -384,6 +387,29 @@
     // `desktop_ok`): a viewer's paste chord only says so.
     if (paste && peer) return void (down && (app.status = _("Copy and paste aren't available in shared desktops.")));
     if (paste) return down && send({ t: "paste" });
+    // Files copied here can't cross VNC's clipboard: they're uploaded, and the desktop hears no Ctrl+V,
+    // which would paste what it had before. What is typed next waits for the answer (`queue`).
+    if (takesFiles && down && e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const to = id;
+      const files = () => invoke<string[]>("clipboard_files").catch(() => []);
+      if (e.code === "KeyV") {
+        if (e.repeat) return;
+        queue = queue
+          .then(async () => {
+            const paths = await files();
+            if (paths.length && String(paths) !== passed) {
+              passed = String(paths);
+              return onfiles?.(paths);
+            }
+            await deliver(to, { t: "clip" });
+            await deliver(to, { t: "key", code, down });
+          })
+          .catch(() => {});
+        return;
+      }
+      // Something is copied on the desktop: Ctrl+V means that from now on.
+      if ((e.code === "KeyC" || e.code === "KeyX") && !e.repeat) queue = queue.then(async () => (passed = String(await files())));
+    }
     // Ctrl+V pastes on the desktop: it gets what the clipboard here holds first, if that changed.
     if (down && !e.repeat && e.ctrlKey && e.code === "KeyV") clip();
     // The Windows keys stay this computer's unless the desktop may take them (Settings › Defaults › Remote desktop).
@@ -438,20 +464,28 @@
     send({ t: "wheel", dx: e.deltaX * scale, dy: -e.deltaY * scale });
   }
 
+  /** The files this computer's clipboard held when they were uploaded, or when something was copied on the
+   *  desktop since: Ctrl+V is the desktop's again until others are copied here.
+   *  ponytail: the same files copied again here look the same; dropping them always uploads. */
+  let passed = "";
+  /** A VNC desktop whose tab can upload files (not a guest's, nor one only looked at). */
+  const takesFiles = $derived(session.kind.type === "vnc" && !session.kind.view_only && !peer && !!onfiles);
   /** Files are dragged over the desktop and may be dropped there (or, "off", not: the setting says no). */
   let dragging = $state<"" | "on" | "off">("");
   // Files dragged from the file manager onto the desktop are pasted where they're dropped: offered as
   // the shared clipboard, then a Ctrl+click there and Ctrl+V (src/rdp.rs `drop_files`). With several
   // views on screen (and the file panel beside them) the one under the pointer takes the drop.
-  // Not a Co-op guest's (the owner's desktop takes no files from a guest), nor VNC's.
+  // Not a Co-op guest's (the owner's desktop takes no files from a guest). A VNC desktop's are uploaded
+  // by the tab's file panel (`onfiles`).
   const unlistenDrop = getCurrentWebview().onDragDropEvent((e) => {
     const p = e.payload;
     const r = box.getBoundingClientRect();
     const [x, y] = "position" in p ? [p.position.x / devicePixelRatio, p.position.y / devicePixelRatio] : [-1, -1];
-    const over = x >= r.left && x < r.right && y >= r.top && y < r.bottom && !!size && !closed && !peer && session.kind.type === "rdp" && !dialogTakesKeys();
-    const may = ((app.settings?.rdp_clipboard ?? 3) & 1) !== 0;
+    const over = x >= r.left && x < r.right && y >= r.top && y < r.bottom && !!size && !closed && !peer && (session.kind.type === "rdp" || takesFiles) && !dialogTakesKeys();
+    const may = takesFiles || ((app.settings?.rdp_clipboard ?? 3) & 1) !== 0;
     dragging = over && (p.type === "enter" || p.type === "over") ? (may ? "on" : "off") : "";
     if (p.type !== "drop" || !over || !p.paths.length) return;
+    if (takesFiles) return void onfiles?.(p.paths);
     const off = _("Turn on Settings › Defaults › Remote desktop › Shared clipboard, To the desktop, to drop files on a desktop.");
     if (!may) return void (app.status = off);
     const to = id;
@@ -555,7 +589,7 @@
   {#if agent && canvas && size}<AgentHand work={agent} at={pixelAt} />{/if}
   {#if dragging}
     <div class="dropping" class:off={dragging === "off"} role="status">
-      <span>{dragging === "on" ? _("Drop to paste here on the desktop") : _("The shared clipboard doesn't let files go to the desktop")}</span>
+      <span>{dragging === "on" ? (takesFiles ? _("Drop to upload to the desktop's computer") : _("Drop to paste here on the desktop")) : _("The shared clipboard doesn't let files go to the desktop")}</span>
     </div>
   {/if}
   {#if status}
