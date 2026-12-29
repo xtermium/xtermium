@@ -17,7 +17,7 @@ mod ole;
 
 use anyhow::{Context, Result, bail};
 use ironrdp_connector::connection_activation::ConnectionActivationState;
-use ironrdp_connector::{self as connector, BitmapConfig, ClientConnector, ConnectionOutcome, Credentials, DesktopSize, ServerName};
+use ironrdp_connector::{self as connector, Sequence as _, BitmapConfig, ClientConnector, ConnectionOutcome, Credentials, DesktopSize, ServerName};
 use ironrdp_core::WriteBuf;
 use ironrdp_displaycontrol::client::DisplayControlClient;
 use ironrdp_displaycontrol::pdu::MonitorLayoutEntry;
@@ -448,7 +448,7 @@ async fn connect(
             _ => connector,
         };
     }
-    let should_upgrade = within(ironrdp_tokio::connect_begin(&mut framed, &mut connector)).await??;
+    let should_upgrade = within(begin(&mut framed, &mut connector)).await??;
 
     let (tls, cert) = within(ironrdp_tls::upgrade(framed.into_inner_no_leftover(), host)).await?.context("TLS")?;
     let server_key = ironrdp_tls::extract_tls_server_public_key(&cert).context("server public key")?.to_vec();
@@ -731,7 +731,27 @@ async fn connect(
                     let mut seq = activation.create();
                     let mut buf = WriteBuf::new();
                     let size = loop {
-                        ironrdp_tokio::single_sequence_step(&mut framed, &mut seq, &mut buf).await?;
+                        buf.clear();
+                        let written = if let Some(hint) = seq.next_pdu_hint() {
+                            let pdu = framed.read_by_hint(hint).await.context("connection lost")?;
+                            // The sequence takes everything for its own, and would end the session over a
+                            // clipboard or sound message: the session has those (drawing waits for the
+                            // sequence's end, so answers are all that comes of them).
+                            if other_channel(&pdu, io_channel_id) {
+                                for o in stage.process(&mut image, ironrdp_pdu::Action::X224, &pdu, framed.last_read_at())? {
+                                    if let ActiveStageOutput::ResponseFrame(f) = o {
+                                        framed.write_all(&f).await?;
+                                    }
+                                }
+                                continue;
+                            }
+                            seq.step(&pdu, framed.last_read_at(), &mut buf)?
+                        } else {
+                            seq.step_no_input(&mut buf)?
+                        };
+                        if written.size().is_some() {
+                            framed.write_all(buf.filled()).await?;
+                        }
                         if let ConnectionActivationState::Finalized {
                             desktop_size,
                             share_id,
@@ -787,6 +807,51 @@ async fn connect(
             held = Some(Instant::now());
         }
     }
+}
+
+/// `connect_begin`, reading in the server's answer whether it has the graphics pipeline: RemoteFX
+/// is then offered at every quality.
+async fn begin<S>(framed: &mut ironrdp_tokio::Framed<S>, connector: &mut ClientConnector) -> Result<ironrdp_tokio::ShouldUpgrade>
+where
+    S: ironrdp_tokio::FramedRead + FramedWrite,
+{
+    let mut buf = WriteBuf::new();
+    while !connector.should_perform_security_upgrade() {
+        buf.clear();
+        let written = if let Some(hint) = connector.next_pdu_hint() {
+            let pdu = framed.read_by_hint(hint).await.context("connection lost")?;
+            if has_graphics(&pdu)
+                && let Some(b) = &mut connector.config.bitmap
+            {
+                b.codecs = client_codecs_capabilities(&[]).expect("codec list");
+            }
+            connector.step(&pdu, framed.last_read_at(), &mut buf)?
+        } else {
+            connector.step_no_input(&mut buf)?
+        };
+        if written.size().is_some() {
+            framed.write_all(buf.filled()).await?;
+        }
+    }
+    Ok(ironrdp_tokio::skip_connect_begin(connector))
+}
+
+/// The server's connection confirm says it has the graphics pipeline. Its pictures are lossy at any
+/// quality, and FreeRDP's shadow server without H.264 picks its codec by the RemoteFX offer: with it,
+/// 28 frames a second instead of 11 and a key shown in 30 ms instead of 89, as sharp (2026-12-29).
+fn has_graphics(confirm: &[u8]) -> bool {
+    use ironrdp_pdu::{nego::{ConnectionConfirm, ResponseFlags}, x224::X224};
+    matches!(ironrdp_core::decode::<X224<ConnectionConfirm>>(confirm), Ok(X224(ConnectionConfirm::Response { flags, .. })) if flags.contains(ResponseFlags::DYNVC_GFX_PROTOCOL_SUPPORTED))
+}
+
+/// A message for another channel than the session's own (`io`): the clipboard's, sound's, the
+/// network measurement's.
+fn other_channel(frame: &[u8], io: u16) -> bool {
+    let other = ironrdp_pdu::mcs::decode_send_data_indication(frame).ok().map(|m| m.channel_id).filter(|c| *c != io);
+    if let Some(channel) = other {
+        tracing::debug!(channel, "a message for another channel during the reactivation");
+    }
+    other.is_some()
 }
 
 /// What waits in the input queue.
@@ -1212,6 +1277,7 @@ fn config(user: String, password: String, domain: String, (width, height, scale)
         dig_product_id: String::new(),
         // RemoteFX: compressed tiles instead of bitmaps, far less data for video, scrolling and
         // full-screen redraws, at a small cost in sharpness. Without it bitmaps are lossless.
+        // A server with the graphics pipeline is offered it anyway (`begin`).
         bitmap: Some(BitmapConfig {
             lossy_compression: remotefx,
             color_depth,
@@ -1337,6 +1403,16 @@ mod tests {
         }
     }
 
+    /// The offer of RemoteFX at full quality hangs on this answer of the server's.
+    #[test]
+    fn a_server_says_it_has_graphics() {
+        use ironrdp_pdu::{nego::{ConnectionConfirm, ResponseFlags, SecurityProtocol}, x224::X224};
+        for (flags, has) in [(ResponseFlags::DYNVC_GFX_PROTOCOL_SUPPORTED, true), (ResponseFlags::empty(), false)] {
+            let confirm = ironrdp_core::encode_vec(&X224(ConnectionConfirm::Response { flags, protocol: SecurityProtocol::SSL })).unwrap();
+            assert_eq!(super::has_graphics(&confirm), has);
+        }
+    }
+
     /// Settings › Defaults › Remote desktop › Sound reaches the server as `.rdp` files' `audiomode`.
     #[test]
     fn sound_goes_where_the_setting_says() {
@@ -1345,6 +1421,19 @@ mod tests {
             let c = super::config("u".into(), "p".into(), String::new(), (1920, 1080, 100), 0, sound);
             assert_eq!(c.audio_playback_mode, Some(mode));
         }
+    }
+
+    /// FreeRDP's shadow server talks on other channels while it resizes the desktop: those messages
+    /// aren't the reactivation's, which took one for a broken PDU and ended the session.
+    #[test]
+    fn other_channels_are_not_the_reactivations() {
+        use ironrdp_pdu::{mcs::{McsMessage, SendDataIndication}, x224::X224};
+        let frame = |channel_id| {
+            let user_data = vec![8, 0, 0, 0, 3, 0, 0, 0].into();
+            ironrdp_core::encode_vec(&X224(McsMessage::SendDataIndication(SendDataIndication { initiator_id: 1002, channel_id, user_data }))).unwrap()
+        };
+        assert!(super::other_channel(&frame(1004), 1003));
+        assert!(!super::other_channel(&frame(1003), 1003));
     }
 
     /// xrdp up to 0.10.4 resizes the desktop with a Deactivate All that is only the 6-byte header
