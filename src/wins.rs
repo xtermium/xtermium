@@ -277,6 +277,7 @@ pub fn watch(w: &WebviewWindow) {
             let keep = h.state::<App>().settings.lock().unwrap().keep_running;
             // (Asked before the lock below is taken: it looks at the windows' tabs.)
             let working = crate::working_in(&h, Some(&label)).is_some();
+            let sending = crate::sending_unasked();
             // Those whose page is up first; one still loading can take the tabs too (`take` waits for it).
             let ready: Vec<String> = able(&h).into_iter().filter(|l| *l != label).collect();
             let mut windows = if ready.is_empty() { shown(&h) } else { ready };
@@ -298,10 +299,11 @@ pub fn watch(w: &WebviewWindow) {
                 // Its editor tabs with unsaved changes wouldn't outlive this (a hidden window keeps
                 // them), nor would its transfers if this quits xtermium (they go on in whatever window
                 // takes its tabs): the window asks first, and closes again once that is answered.
-                if matches!(does, Closing::HandOver(_) | Closing::Quit) && (crate::unsaved_in(&h, Some(&label)).is_some() || (working && matches!(does, Closing::Quit))) {
+                if matches!(does, Closing::HandOver(_) | Closing::Quit) && (crate::unsaved_in(&h, Some(&label)).is_some() || ((working || sending) && matches!(does, Closing::Quit))) {
                     drop(k);
                     api.prevent_close();
-                    let _ = h.emit_to(&label, "unsaved-close", json!({ "exit": false }));
+                    // (A send runs in no tab: the page asks about it only as a quit.)
+                    let _ = h.emit_to(&label, "unsaved-close", json!({ "exit": sending && matches!(does, Closing::Quit) }));
                     return;
                 }
                 if matches!(does, Closing::HandOver(_)) {

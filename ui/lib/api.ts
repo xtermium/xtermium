@@ -923,4 +923,32 @@ export type CoopEvent = { ring: CoopRing | null; shared: number[]; remote: CoopR
 export type CoopLogEvent = "started" | "ended" | "log-on" | "log-off" | "asked" | "approved" | "approved-to-watch" | "declined" | "may-type" | "may-watch" | "renamed" | "removed" | "left" | "connected" | "back" | "lost" | "route" | "shared" | "unshared" | "control-asked" | "control-declined" | "control-given" | "control-back" | "typed" | "pasted" | "clicked";
 export type CoopLogRow = { at: number; event: CoopLogEvent; name: string; account: string; tab: { id: number; name: string; kind: string; host: string } | null; note: string; count: number };
 /** A ring you started: oldest row first; `live`: it is on now; `trimmed`: rows let go to keep it short. */
+/** One send or receive with another person (src/send.rs `View`, the `send` event). */
+export type SendView = {
+  id: string;
+  role: "send" | "receive";
+  state: "waiting" | "asked" | "connecting" | "offered" | "running" | "paused" | "done" | "declined" | "cancelled" | "ended";
+  peer: string;
+  image: string | null;
+  passcode: string | null;
+  passcode_until: number;
+  expires: number;
+  /** The first 200 picked things, of `tops`. */
+  top: { name: string; dir: boolean; size: number }[];
+  tops: number;
+  files: number;
+  bytes: number;
+  files_done: number;
+  bytes_done: number;
+  speed: number;
+  eta: number | null;
+  way: "direct" | "relay" | null;
+  current: string;
+  folder: string;
+  skipped: string[];
+  skips: number;
+  failed: string[];
+  failures: number;
+  message: string;
+};
 export type CoopLogRing = { id: string; started: number; rows: CoopLogRow[]; trimmed: number; live: boolean };

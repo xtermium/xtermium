@@ -76,6 +76,10 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   `ports_reopen`, `ports_hold`, `ports_all`; the event `ports` (the tab's id) says a tab's have changed.
   UI: `Ports.svelte` (the panel under a tab), `forwards.svelte.ts` (every tab's open ports, for the
   tab icons and the Tunnels window).
+- **Sending files to one person** (`src/send.rs`; the disk side, with the checks on what the other app
+  sends, in `src/send_files.rs`): its own server session, endpoint and ALPN beside Co-op, resumable,
+  paced to 3 MB/s through the relay only; see docs/sync.md "Sending files". No tool or CLI word, on
+  purpose. A local test relay needs `relay_urls` in its config: `--dev` alone turns relay protocol 3 off.
 - **Broadcast** (`src/broadcast.rs`), **file panel** SFTP/SMB (`src/files.rs`), **tunnels** with
   traffic (`src/ssh.rs`, `src/flow.rs`), **automation** = MCP over HTTP on 127.0.0.1 with a token
   (`src/automation.rs`; on the network, HTTPS with a self-signed certificate kept in
