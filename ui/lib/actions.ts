@@ -66,6 +66,8 @@ export const ACTIONS: Action[] = [
   { id: "ports", label: "Ports of this server", keys: "" },
   { id: "snippets", label: "Snippets", keys: "Ctrl+Shift+S", mac: "Shift+Meta+S" },
   { id: "coop", label: "Terminal Co-op", keys: "Ctrl+Shift+G", mac: "Shift+Meta+G" },
+  { id: "send-files", label: "Send files to a person", keys: "" },
+  { id: "receive-files", label: "Receive files from a person", keys: "" },
   { id: "sync", label: "Sync the account now", keys: "Ctrl+Shift+J", mac: "Shift+Meta+J" },
   { id: "credentials", label: "Shared logins", keys: "" },
   { id: "getting-started", label: "Getting started", keys: "" },

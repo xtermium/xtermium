@@ -14,6 +14,7 @@
   import AgentAsk from "./lib/AgentAsk.svelte";
   import { backgroundOf } from "./lib/backdrop";
   import Coop from "./lib/Coop.svelte";
+  import Send from "./lib/Send.svelte";
   import Export from "./lib/Export.svelte";
   import Icon, { iconFile, sessionIcon } from "./lib/Icon.svelte";
   import Import from "./lib/Import.svelte";
@@ -39,7 +40,7 @@
   import Credentials from "./lib/Credentials.svelte";
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
-  import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
+  import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, sendOver, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
@@ -1888,7 +1889,7 @@
   // ---- keyboard shortcuts and the command palette (actions.ts) ----
   const keymap = $derived(bindings(app.settings?.shortcuts ?? {}));
 
-  const DIALOGS = new Set(["palette", "settings", "snippets", "tunnels", "credentials", "coop"]);
+  const DIALOGS = new Set(["palette", "settings", "snippets", "tunnels", "credentials", "coop", "send-files", "receive-files"]);
 
   // A website with the keyboard hands xtermium's shortcuts back (src/web.rs, Windows).
   $effect(() => void (app.settings && invoke("web_shortcuts", { chords: [...keymap.keys()] })));
@@ -2213,6 +2214,12 @@
         break;
       case "coop":
         app.showCoop = !app.showCoop;
+        break;
+      case "send-files":
+        app.showSend = "send";
+        break;
+      case "receive-files":
+        app.showSend = "receive";
         break;
       case "sync":
         if (app.settings?.sync_token) syncNow().catch((e) => (app.status = _("Sync: {error}", { error: String(e) })));
@@ -2564,6 +2571,15 @@
         <!-- The account on top, then Co-op, then Settings (About is a page there) at the very foot,
              as a code editor stacks Accounts over Manage -->
         <Account onsettings={() => openSettings("sync")} />
+        <!-- Sends and receives, counted quietly: here only while the list holds one. -->
+        {#if app.sends.length}
+          {@const going = app.sends.filter((t) => !sendOver(t)).length}
+          {@const said = going ? _("Send and receive files: {n} going", { n: going }) : _("Send and receive files")}
+          <button class="flat icon-only" class:on={!!app.showSend} onclick={() => (app.showSend = app.showSend ? false : "send")} title={said} aria-label={said}>
+            <Icon name="send" size={21} />
+            {#if going}<span class="badge" aria-hidden="true">{going}</span>{/if}
+          </button>
+        {/if}
         {#if app.coop.ring || (app.settings?.sync_token && (app.settings.coop_button || app.settings.sync_pro))}
           <button class="flat icon-only" class:on={!!app.coop.ring && (!standingBy() || app.coop.ring.members.length > 1)} onclick={() => run("coop")} title={tip(_("Terminal Co-op"), "coop")} aria-label={_("Terminal Co-op")}><Icon name="group" size={21} /></button>
         {/if}
@@ -3459,6 +3475,7 @@
   {/if}
   {#if app.signIn}<SignIn />{/if}
   {#if app.showCredentials}<Credentials onclose={() => (app.showCredentials = false)} />{/if}
+  {#if app.showSend}<Send intent={app.showSend} onclose={() => ((app.showSend = false), refocus())} />{/if}
   {#if app.showCoop}<Coop tabs={shareable} onshow={showRemote} onclose={() => ((app.showCoop = false), refocus())} />{/if}
   {#if asking}
     {@const a = asking}
@@ -3500,7 +3517,7 @@
         <!-- Enter lets the transfers be when one is written over a file that was there: that can't be undone. -->
         {@const over = workingTabs.some((t) => t.over)}
         <div class="row">
-          <button class="primary danger" {@attach (el) => void (!over && el.focus())} onclick={() => leave(false)}>{_("Stop anyway")}</button>
+          <button class="primary danger" {@attach (el) => void (!over && el.focus())} onclick={() => leave(false)}>{workingTabs.length ? _("Stop anyway") : _("Quit anyway")}</button>
           <button {@attach (el) => void (over && el.focus())} onclick={keepEditing}>{over ? _("Let it finish") : _("Cancel")}</button>
         </div>
       {/if}

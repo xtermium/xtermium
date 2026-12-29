@@ -1740,11 +1740,17 @@ fn file_columns(app: &App, id: u32) -> Vec<files::Browser> {
     }
 }
 
+/// Files are on their way to or from another person, and no window has been asked about it yet:
+/// quitting asks first.
+pub(crate) fn sending_unasked() -> bool {
+    send::send_running() > 0 && WORKING_ASKED.lock().unwrap().is_empty()
+}
+
 /// Quits, unless an editor tab has changes that aren't saved: its window comes up and asks
 /// (App.svelte `unsaved-close`), and `unsaved_go` comes back here.
 pub(crate) fn quit(handle: &AppHandle) {
     // A send or a receive that runs is asked about once, by the front window.
-    let sending = (send::send_running() > 0 && WORKING_ASKED.lock().unwrap().is_empty()).then(|| wins::front(handle));
+    let sending = sending_unasked().then(|| wins::front(handle));
     match unsaved_in(handle, None).into_iter().chain(working_in(handle, None)).min().or(sending) {
         Some(window) => {
             if let Some(w) = handle.get_window(&window) {
@@ -3329,6 +3335,7 @@ fn main() {
             send::send_accept,
             send::send_pause,
             send::send_cancel,
+            send::send_reveal,
             send::send_running,
             coop::coop_create,
             coop_log::coop_log,

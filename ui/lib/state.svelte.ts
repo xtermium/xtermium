@@ -5,7 +5,7 @@ import { keysOf, shown } from "./actions";
 import { listen, type EventCallback } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { memberColor } from "./coop";
-import { COLORS, KIND_COLOR, kindIcon, OWNER_COLOR, system, type Background, type CoopClick, type CoopControl, type CoopCursor, type CoopEvent, type CoopSelection, type CoopRemote, type CoopRing, type Session, type Scheme, type Settings, type Store, type WorkspaceInfo, type Workspaces } from "./api";
+import { COLORS, KIND_COLOR, kindIcon, OWNER_COLOR, system, type Background, type CoopClick, type CoopControl, type CoopCursor, type CoopEvent, type CoopSelection, type CoopRemote, type CoopRing, type SendView, type Session, type Scheme, type Settings, type Store, type WorkspaceInfo, type Workspaces } from "./api";
 import type { TabGroup } from "./groups";
 import { _, setLanguage } from "./i18n.svelte";
 import { shrinkIcon } from "./images";
@@ -28,6 +28,12 @@ export const app = $state({
   signIn: false,
   /** The Terminal Co-op dialog is open (Coop.svelte). */
   showCoop: false,
+  /** The Send and receive files window (Send.svelte), and what it was opened for. */
+  showSend: false as false | "send" | "receive",
+  /** Files and folders being sent to or received from another person (the `send` event, src/send.rs). */
+  sends: [] as SendView[],
+  /** Starting a send: how many are being looked through, and why the last one didn't start. */
+  sending: { busy: 0, error: "" },
   /** Terminal Co-op as the backend last said (the `coop` event, src/coop.rs): the ring you are in, your
    *  tabs it shares (their ids), the tabs shared with you, where the others' pointers are, what
    *  they have selected, who drives each shared desktop and who asks to. */
@@ -193,6 +199,46 @@ listen<Omit<CoopClick, "at">>("coop-click", ({ payload: c }) => {
 invoke<CoopEvent>("coop_state")
   .then((p) => heard || takeCoop(p))
   .catch(() => {});
+
+/** Nothing more happens to it: all that is left is to take it off the list. (A sender whose person
+ *  was turned down can still give a new passcode.) */
+export const sendOver = (t: SendView) => t.state === "done" || t.state === "cancelled" || t.state === "ended" || (t.state === "declined" && t.role === "receive");
+
+/** The list as the backend now has it. What needs the person, or ended while the window was closed, is said once. */
+function takeSends(list: SendView[]) {
+  const was = app.sends;
+  app.sends = list;
+  if (!wins.leads || app.showSend) return;
+  const show = { label: _("Show"), run: () => void (app.showSend = "send") };
+  for (const t of list) {
+    const before = was.find((w) => w.id === t.id);
+    if (!before || before.state === t.state) continue;
+    const name = t.peer || _("Someone");
+    if (t.role === "send" && t.state === "asked") toast(_("{name} wants to receive your files.", { name }), show, true);
+    else if (t.role === "receive" && t.state === "offered") toast(_("{name} wants to send you files.", { name }), show, true);
+    else if (t.state === "done") toast(t.role === "send" ? _("Files sent to {name}.", { name }) : _("Files received from {name}.", { name }), show);
+    else if (t.state === "paused" && t.message) toast(_(t.message), show);
+  }
+}
+listen<SendView[]>("send", ({ payload }) => takeSends(payload));
+invoke<SendView[]>("send_list")
+  .then((list) => void (app.sends.length || (app.sends = list)))
+  .catch(() => {});
+
+/** Starts sending these files and folders of this computer, in the window that shows the passcode. */
+export async function sendFiles(paths: string[]) {
+  if (!paths.length) return;
+  app.showSend = "send";
+  app.sending.error = "";
+  app.sending.busy++;
+  try {
+    await invoke("send_start", { paths });
+  } catch (e) {
+    app.sending.error = String(e);
+  } finally {
+    app.sending.busy--;
+  }
+}
 
 /** Tabs to reopen, with the names they were given, handed over once by boot(). */
 let restore: [Session, string, string | undefined, string | undefined][] = [];

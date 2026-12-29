@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::async_runtime::{JoinHandle, spawn, spawn_blocking};
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
 
@@ -1358,6 +1359,16 @@ pub fn send_pause(id: String, on: bool) -> Res<()> {
     s.wake.notify_one();
     save();
     Ok(())
+}
+
+/// Opens the folder a receive was saved into.
+#[tauri::command]
+pub fn send_reveal(handle: AppHandle, id: String) -> Res<()> {
+    let folder = find(&id)?.st().saved.folder.clone();
+    if !PathBuf::from(&folder).is_dir() {
+        return Err("Pick a folder to save into.".into());
+    }
+    handle.opener().open_path(folder, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Cancels a send that is going, or takes a finished one off the list. `remove_partials` also

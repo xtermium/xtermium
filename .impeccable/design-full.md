@@ -1145,6 +1145,17 @@ shows on a light terminal without becoming a heavy frame. Lightness clamps on a 
 colour's hue in the latter and draws it pink. All animated styles stop under reduced motion, and
 the preview in Settings › Appearance holds still while it is scrolled out of view.
 
+### Send and Receive Files
+A 377px `Modal` hung from the top, like the ring's. Transfers come first, the newest on top, each set
+off by a hairline: the upload or download icon, the name (`and {n} more`) over a `--t-s` `weak`
+line of count and size, then one state block and its answers, flat on the left of the one that goes on.
+Then "Send" (two buttons) and "Receive files" (the passcode field, as Co-op's). Gold marks one thing:
+the transfer's answer; the two ways in are gold only while the list is empty. A question (cancel,
+half-received files, names already there) takes the answers' place and puts the keyboard on the harmless
+button, except "Keep both", which is safe and gold. Nothing that lets a person in is focused by itself.
+A send appears on the activity bar (paper plane, a count of those going) only while the list holds one;
+what needs the person while the window is shut is a toast with "Show".
+
 ### Co-op Ring and Pointers
 A tab shared in a Terminal Co-op ring wears a small ring (8px, 2px stroke in `ok`) after its name;
 a tab shared with you is a `k-coop` tab. The ring's dialog is a 377px `Modal` hung from the top (`top`), so it grows downwards as people come,
