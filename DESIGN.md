@@ -207,7 +207,10 @@ components:
   rack-row:
     textColor: "{colors.fg}"
     padding: "0 5px"
-    height: "{spacing.row}"
+    height: "calc({spacing.row} + 2px)"
+    rounded: "the tabs' (min of the panels' radius and 8px)"
+  rack-row-current:
+    backgroundColor: "{colors.hover}"
   rack-row-chosen:
     backgroundColor: "{colors.gold-soft}"
   panel:
