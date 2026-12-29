@@ -9,7 +9,7 @@
   <a href="https://github.com/xtermium/xtermium/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/xtermium/xtermium/total?style=flat-square&labelColor=141414&color=F2F2F2"></a>
   <a href="https://xtermium.com"><img alt="Website: xtermium.com" src="https://img.shields.io/badge/website-xtermium.com-FFC20E?style=flat-square&labelColor=141414"></a>
   <a href="https://m8ven.ai/mcp/xtermium/xtermium?s=readme"><img alt="M8ven Score" src="https://m8ven.ai/badge/mcp/xtermium/xtermium"></a>
-  <a href="https://mcpmarket.com/server/xtermium?utm_source=readme&utm_medium=badge"><img alt="Listed on MCP Market" src="https://mcpmarket.com/badge/server/xtermium.svg?style=compact&theme=dark"></a>
+  <a href="https://mcpmarket.com/server/xtermium?utm_source=readme&utm_medium=badge"><img alt="Listed on MCP Market" src="https://img.shields.io/badge/MCP%20Market-listed-F2F2F2?style=flat-square&labelColor=141414"></a>
 </p>
 
 <p align="center"><a href="https://xtermium.com">Homepage</a> · <a href="https://github.com/xtermium/xtermium/wiki">Docs</a> · <a href="https://xtermium.com/screens">Screens</a> · <a href="https://github.com/xtermium/xtermium/releases/latest">Download</a> · <a href="https://github.com/xtermium/xtermium">Source</a></p>
