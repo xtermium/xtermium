@@ -572,7 +572,7 @@ pub fn listed(handle: &AppHandle) -> Vec<(u32, serde_json::Value)> {
 fn console_view(handle: &AppHandle, id: u32) -> Res<tauri::Webview> {
     match console(id) {
         Some(true) => handle.get_webview(&label(id)).ok_or_else(|| format!("no tab {id}")),
-        Some(false) => Err("that's a website tab: use web_read, web_click, web_fill and web_go".into()),
+        Some(false) => Err("that's a website tab: use web_read, web_click, web_fill, web_go and web_eval (which also scrolls)".into()),
         None => Err(format!("no tab {id}")),
     }
 }
@@ -680,7 +680,7 @@ pub async fn page_run(handle: &AppHandle, id: u32, function: &str, limit: Durati
   const put = (r) => {{ (window.__xtermium ||= {{}})[{key}] = r; }};
   const err = (e) => put({{ ok: false, e: String((e && e.message) || e) }});
   const safe = (v) => {{ if (v instanceof Element) return v.outerHTML.slice(0, 5000); try {{ return JSON.parse(JSON.stringify(v === undefined ? null : v)); }} catch {{ return String(v); }} }};
-  try {{ Promise.resolve(({function})()).then((v) => put({{ ok: true, v: safe(v) }}), err); }} catch (e) {{ err(e); }}
+  try {{ const f = ({function}); Promise.resolve(typeof f === 'function' ? f() : f).then((v) => put({{ ok: true, v: safe(v) }}), err); }} catch (e) {{ err(e); }}
 }})()"#
     ))
     .await?;

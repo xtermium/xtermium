@@ -62,13 +62,20 @@ fn cut(s: &str, n: usize) -> String {
     if s.chars().count() > n { s.chars().take(n - 1).chain(['…']).collect() } else { s }
 }
 
-/// An address without what may be secret in it: a login, the query, the fragment.
-fn bare(url: &str) -> String {
-    let Ok(mut u) = url.trim().parse::<tauri::Url>() else { return String::new() };
+/// An address without what may be secret in it (a login, the query, the fragment), and whether
+/// a query or fragment was left out; empty when it isn't an address.
+pub(crate) fn stripped(url: &str) -> (String, bool) {
+    let Ok(mut u) = url.trim().parse::<tauri::Url>() else { return (String::new(), false) };
     let more = u.query().is_some() || u.fragment().is_some();
     let _ = (u.set_username(""), u.set_password(None));
     u.set_query(None);
     u.set_fragment(None);
+    (u.to_string(), more)
+}
+
+/// `stripped`, with "?…" where something was left out, for a log row.
+fn bare(url: &str) -> String {
+    let (u, more) = stripped(url);
     format!("{u}{}", if more { "?…" } else { "" })
 }
 
@@ -94,12 +101,15 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "web_click" => element(),
         "web_go" if matches!(text("to").trim(), "back" | "forward" | "reload") => text("to").trim().into(),
         "web_go" => bare(text("to")),
+        // `sessions` wins over `session`, as `automation::fan` has it.
+        "open" if args.get("sessions").is_some_and(Value::is_array) => list("sessions"),
         "open" if args.get("session").is_some() => text("session").into(),
         "open" if args.get("shell").is_some() => text("shell").into(),
         "open" if args.get("url").is_some() => bare(text("url")),
         "open" => crate::automation::address_for_log(text("address")),
         "files" => text("path").into(),
         "file_read" => text("remote").into(),
+        "file_write" if args["replace"].is_object() => return (text("remote").into(), Some(args["replace"]["new"].as_str().unwrap_or_default().chars().count())),
         "file_write" => return (text("remote").into(), long("text")),
         "file_manage" if text("to").is_empty() => format!("{} {}", text("do"), text("remote")),
         "file_manage" => format!("{} → {}", text("remote"), text("to")),
@@ -125,6 +135,8 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "handoffs" => text("dir").into(),
         // The place, the container and what was done to it: never what the program printed.
         "containers" => text("session").into(),
+        // A command is kept as `run`'s is.
+        "container" if text("action") == "exec" => format!("{} exec: {}", text("name"), text("command")),
         "container" => format!("{} {}", text("name"), text("action")),
         "workspace_switch" | "workspace_clone" | "layout_open" | "snippet_save" | "snippet_delete" | "tunnel_start" | "tunnel_stop" | "tunnel_delete" => text("name").into(),
         _ => String::new(),
@@ -263,11 +275,16 @@ mod tests {
             assert!(!what.contains("hunter2"), "{tool}: {what}");
             assert_eq!(chars, Some(secret.len()), "{tool}");
         }
+        // A changed part of a file is counted as a whole one is; a command in a container is kept as `run`'s is.
+        assert_eq!(summary("file_write", &json!({ "remote": "/a", "replace": { "old": "x", "new": secret } })), ("/a".into(), Some(secret.len())));
+        assert_eq!(summary("container", &json!({ "name": "web", "action": "exec", "command": "uname" })).0, "web exec: uname");
         assert_eq!(summary("web_fill", &json!({ "ref": 12, "value": "x" })).0, "#12");
         for address in ["ftp://me:hunter2@files.lan", "sftp://me:hunter2@web1/x", "s3://key:hunter2@backups", "ftp://me:hu/nter2@files.lan", "ftp://me:hu@nter2@files.lan", "ssh://me:hunter2@web1", "ftp://me:hunter2@[::1]"] {
             assert!(!summary("open", &json!({ "address": address })).0.contains("hunter2"), "{address}");
         }
         assert_eq!(summary("open", &json!({ "address": "ftp://me@files.lan" })).0, "ftp://me@files.lan");
+        assert_eq!(summary("open", &json!({ "session": "dev", "sessions": ["a", "Prod/b"] })).0, "a, Prod/b");
+        assert_eq!(stripped(" https://me:pw@h.lan/a?q=1#f "), ("https://h.lan/a".into(), true));
         let url = "https://me:hunter2@pve.lan:8006/ui?token=hunter2#hunter2";
         for (tool, args) in [("web_go", json!({ "to": url })), ("open", json!({ "url": url }))] {
             assert_eq!(summary(tool, &args), ("https://pve.lan:8006/ui?…".into(), None));
