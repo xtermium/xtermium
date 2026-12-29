@@ -178,7 +178,7 @@
       <ul>
         {#each g.rows as x, i (i)}
           <li>
-            <span class="time weak">{#if day(x.at) !== day(g.ring.started)}{day(x.at)} {/if}{time(x.at)}</span>
+            <span class="time weak">{#if day(x.at) !== day(g.ring.started)}{day(x.at)}{" "}{/if}{time(x.at)}</span>
             <span class="what">{says(x)}{#if x.tab?.host}<span class="weak">{" · "}<bdi>{x.tab.host}</bdi></span>{/if}</span>
             {#if x.count > 1}<span class="weak count">×{x.count}</span>{/if}
           </li>
@@ -200,7 +200,11 @@
 {/if}
 
 <style>
+  /* one time column for each ring, as wide as its longest, so what happened starts on one line */
   ul {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    column-gap: 13px;
     flex: none;
     margin: 0;
     padding: 0;
@@ -209,28 +213,22 @@
     font-variant-numeric: tabular-nums;
   }
   li {
-    display: flex;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: baseline;
-    gap: 13px;
     padding: 3px 8px;
     border-bottom: 1px solid var(--line);
     user-select: text;
     -webkit-user-select: text;
   }
   .time {
-    flex: none;
-    min-width: 8ch;
     font-size: var(--t-s);
   }
   .what {
-    flex: 1;
-    min-width: 0;
     overflow-wrap: anywhere;
   }
   .count {
     direction: ltr;
-  }
-  button.danger:not(.primary) {
-    color: var(--error);
   }
 </style>

@@ -125,6 +125,12 @@ components:
     rounded: "{rounded.control}"
     padding: "3px 8px"
     height: "{spacing.control}"
+  button-danger-quiet:
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.error}"
+    rounded: "{rounded.control}"
+    padding: "3px 8px"
+    height: "{spacing.control}"
   button-on:
     backgroundColor: "{colors.gold-soft}"
     textColor: "{colors.gold}"
@@ -135,6 +141,12 @@ components:
     backgroundColor: "{colors.raised}"
   button-icon-only:
     padding: "3px 5px"
+    height: "{spacing.control}"
+  segment:
+    backgroundColor: "{colors.deep}"
+    textColor: "{colors.weak}"
+    rounded: "{rounded.control}"
+    padding: "2px 8px"
     height: "{spacing.control}"
   input:
     backgroundColor: "{colors.deep}"
@@ -159,7 +171,7 @@ components:
     textColor: "{colors.weak}"
     rounded: "{rounded.window}"
     padding: "0 3px"
-    height: "28px"
+    height: "{spacing.bar}"
   tab-hover:
     backgroundColor: "{colors.raised}"
   tab-active:
@@ -262,11 +274,12 @@ Radius: control 3px, menu 5px, window 8px, round 50%
 North Star: "The Operator's Rack"
 Rules:
 - The One Accent Rule. Amber says "you are here" or "you picked this", and nothing else.
+- The Plain Words Rule. Every text shown is a plain full sentence or a label, and new or changed
 - The Logo Colours Rule. The logo's own amber, `#FFC20E`, and its white (`--mark`) live only in
 - The Cable Colour Rule. A kind hue identifies a kind of connection and nothing else, and
 - The See-Through Chrome Rule. Chrome backgrounds are written
 - The Five Sizes Rule. Every `font-size` is a type token (`var(--t-s)` … `var(--t-xxl)`),
-- (+6 more)
+- (+7 more)
 Elevation:
 - Float: --shadow-float
 - Menu: --shadow-menu
@@ -283,7 +296,7 @@ Don't:
 - Don't add big padding or wide gaps.
 - Don't set a title, button, tag, status line, menu or list in the mono, or bring back a
 - Don't use the logo's amber `#FFC20E` or `--mark` outside the logo, or recolour, stretch,
-Components (23): Buttons, Menus, Navigation, Kind Glyph (signature), Broadcast Outline (signature), Backgrounds, Session Icons, Button, Primary Button, Toggle (on), Tool Button, Search Field, Menu, Title Bar, Layout Buttons, Tab Strip, Session Rack, Tag, Status Bar, Kind Glyph, Session Icon, Tooltip, Getting Started
+Components (24): Buttons, Segment, Menus, Navigation, Kind Glyph (signature), Broadcast Outline (signature), Backgrounds, Session Icons, Button, Primary Button, Toggle (on), Tool Button, Search Field, Menu, Title Bar, Layout Buttons, Tab Strip, Session Rack, Tag, Status Bar, Kind Glyph, Session Icon, Tooltip, Getting Started
 Map: ui/lib/scale.test.ts
 Map: ui/app.css
 Map: .impeccable/design.json
@@ -295,4 +308,6 @@ Map: ui/lib/SessionIcon.svelte
 Map: assets/icons/session
 Map: ui/lib/split.ts
 Map: ui/lib/Guide.svelte
+Map: ui/lib/ColorPick.svelte
+Map: ui/lib/Modal.svelte
 Full: .impeccable/design-full.md (read a section when you need its detail)

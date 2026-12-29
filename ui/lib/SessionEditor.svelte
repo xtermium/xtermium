@@ -687,7 +687,7 @@
 {#if discarding}<Discard ondiscard={onclose} onkeep={() => (discarding = false)} />{/if}
 
 <style>
-  /* rows of six, whatever the language: the names end in … rather than reflowing */
+  /* rows of five, whatever the language: the names end in … rather than reflowing */
   .kinds {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));

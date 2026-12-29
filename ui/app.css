@@ -397,7 +397,7 @@ button.link {
   /* text, so it wraps as text does */
   white-space: normal;
 }
-button.link:hover:not(:disabled) {
+button.link:hover:not(:disabled, [aria-disabled="true"]) {
   background: none;
   text-decoration: underline;
 }
@@ -412,7 +412,7 @@ button.link.quiet {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
-button.link.quiet:hover:not(:disabled) {
+button.link.quiet:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--gold);
 }
 
@@ -441,25 +441,6 @@ p {
   margin: 0;
 }
 
-/* a file field's own button, as ours are drawn */
-input[type="file"] {
-  color: var(--weak);
-}
-input[type="file"]::file-selector-button {
-  min-height: var(--control);
-  margin: 0;
-  margin-inline-end: 8px;
-  padding: 3px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--r-control);
-  background: var(--raised);
-  color: var(--fg);
-  font: inherit;
-  cursor: pointer;
-}
-input[type="file"]:hover:not(:disabled)::file-selector-button {
-  background: var(--hover);
-}
 
 button {
   display: inline-flex;
@@ -482,13 +463,13 @@ button {
     filter var(--move) var(--ease-out);
 }
 
-button:hover:not(:disabled) {
+button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--hover);
   transition-duration: 0.04s;
 }
 /* pressed: the whole face dims a step, at once, whatever it is filled with (a button with only
    words had no pressed state), and comes back softly */
-button:active:not(:disabled) {
+button:active:not(:disabled, [aria-disabled="true"]) {
   filter: brightness(0.86);
   transition-duration: 0.04s;
 }
@@ -496,12 +477,14 @@ button:active:not(:disabled) {
 button > .icon {
   transition: scale var(--move) var(--ease-out);
 }
-button:active:not(:disabled) > .icon {
+button:active:not(:disabled, [aria-disabled="true"]) > .icon {
   scale: 0.86;
   transition-duration: 0.04s;
 }
 
-button:disabled {
+/* aria-disabled: busy, and keeping the keyboard (Terminal Co-op, Send) */
+button:disabled,
+:is(button, select)[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -535,6 +518,8 @@ button.selected {
   white-space: normal;
   text-align: start;
   min-height: calc(var(--control) - 2px);
+  /* a step less than a button's, or the well stands taller than the controls beside it */
+  padding-block: 2px;
   border-radius: calc(var(--r-control) - 1px);
 }
 .seg button:not(.selected, :hover) {
@@ -550,7 +535,7 @@ button.flat:is(.on, .selected) {
   background: var(--picked-flat);
 }
 
-button.flat:hover:not(:disabled) {
+button.flat:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--raised);
 }
 
@@ -563,13 +548,13 @@ button.primary {
   color: var(--gold-fill-ink);
 }
 
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--gold-fill) 86%, white);
 }
 
 /* Light: the primary darkens under the pointer (a paler amber on white reads as fading away), and
    one that can't be pressed yet goes grey, as a light desktop's, not a washed-out yellow. */
-:root[data-theme="light"] button.primary:not(.danger):hover:not(:disabled) {
+:root[data-theme="light"] button.primary:not(.danger):hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--gold-fill) 92%, black);
 }
 :root[data-theme="light"] button.primary:disabled {
@@ -587,8 +572,14 @@ button.primary.danger {
   color: var(--error-ink);
 }
 
-button.primary.danger:hover:not(:disabled) {
+button.primary.danger:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--error) 86%, white);
+}
+
+/* A button that ends or deletes something, beside its safe neighbours. A menu's turns red only
+   when pointed at (below), an icon alone says it by its glyph. */
+button.danger:not(.primary, .icon-only, .menu > *) {
+  color: var(--error);
 }
 
 /* A name marked with a colour (a session's or its folder's, `--tint`), its lightness held where
@@ -1110,6 +1101,10 @@ progress:indeterminate {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  /* on its own: an engine without ::details-content would drop a whole list that names it */
+  *::details-content {
+    transition-duration: 0.01ms !important;
+  }
 }
 /* the same, asked for in Settings › Appearance */
 :root[data-still] * {
@@ -1121,6 +1116,9 @@ progress:indeterminate {
 :root[data-still] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+:root[data-still] *::details-content {
   transition-duration: 0.01ms !important;
 }
 

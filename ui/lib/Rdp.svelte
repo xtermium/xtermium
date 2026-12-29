@@ -151,7 +151,9 @@
       if (!gone) paint(areas);
     } else if (b[0] === 4) {
       closed = b[1] === 1;
-      status = new TextDecoder().decode(b.subarray(2));
+      const said = new TextDecoder().decode(b.subarray(2));
+      // the word for a password prompt taken back, as a sentence
+      status = said === "cancelled" ? _("Cancelled.") : said;
       // Ended, or not showing the desktop for now (reconnecting): its picture comes back with a size.
       if (closed || status) onconnected(false);
       onmeta({ cursor: null, title: "", alive: !closed, ended: false, lost: false, link: false, scrolled: false, images: [] });
@@ -639,6 +641,10 @@
     align-items: center;
     justify-content: center;
     gap: 13px;
+    /* a small tile: the sentence and its keys wrap inside it */
+    padding: 0 13px;
+    text-align: center;
+    overflow-wrap: anywhere;
     font-size: var(--t-xxl);
     color: #ccc; /* over the picture's black, which doesn't follow the theme */
     pointer-events: none;

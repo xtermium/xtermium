@@ -3,10 +3,10 @@
   const FIELDS = "input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)";
   /** The first field in `root` that can take the keyboard: one in a closed `<details>` can't, and
    *  focusing it would leave the keyboard where it was, behind the dialog. A field marked
-   *  `data-not-first` (a shortcut that fills the others in) is passed over: typing into it would
-   *  pick from its list. */
+   *  `data-not-first`, or inside one so marked, is passed over: a shortcut that fills the others in,
+   *  or one that a single key would change. */
   const firstField = (root: Element) =>
-    [...root.querySelectorAll<HTMLElement>(FIELDS)].find((el) => el.checkVisibility() && !el.hasAttribute("data-not-first"));
+    [...root.querySelectorAll<HTMLElement>(FIELDS)].find((el) => el.checkVisibility() && !el.closest("[data-not-first]"));
 
   /** Where a dialog's keyboard goes: its first field, else the button it marked as Enter's
    *  (`data-enter`: Trust on a host-key question, which must still be Enter's after something

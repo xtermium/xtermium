@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-28T00:24:11.000Z",
+  "generatedAt": "2026-12-29T14:30:00.000Z",
   "title": "Design System: xtermium",
   "extensions": {
     "colorMeta": {
@@ -755,9 +755,9 @@
       "name": "Tab Strip",
       "kind": "nav",
       "refersTo": "tab",
-      "description": "Rounded tiles in a 34px panel bar. The tab in use is lit: a raised ground, a hairline edge and its name in full ink, with no accent line. Its icon is in its kind's hue, or in the tab's own mark.",
+      "description": "Rounded tiles that fill a 34px panel bar and touch. The tab in use is lit: the hover ground, a hairline edge and its name in full ink, with no accent line. Its icon is always in its kind's hue; a mark tints the name.",
       "html": "<div class=\"ds-strip\"><div class=\"ds-tab active\" style=\"--kind: var(--k-ssh, #5c8df0)\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g class=\"ds-a-bob\"><path class=\"ds-d-line\" d=\"M7.5 10.5V7.3a4.5 4.5 0 0 1 9 0v3.2\" stroke=\"currentColor\"/></g><rect x=\"4.5\" y=\"10.5\" width=\"15\" height=\"11\" rx=\"2.5\" fill=\"currentColor\" fill-opacity=\".26\" stroke=\"currentColor\"/><circle class=\"ds-d-fill\" cx=\"12\" cy=\"15\" r=\"1.5\" fill=\"currentColor\"/><path class=\"ds-d-line\" d=\"M12 15.5v2.5\" stroke=\"currentColor\"/></svg><span>web-01</span></div><div class=\"ds-tab\" style=\"--kind: var(--k-rdp, #9c70e6)\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.5\" y=\"3.5\" width=\"19\" height=\"13\" rx=\"2.2\" fill=\"currentColor\" fill-opacity=\".26\" stroke=\"currentColor\"/><path d=\"M12 16.5V21M8 21h8\" stroke=\"currentColor\"/><path class=\"ds-d-line\" d=\"M6 7.2h4.5v3H6zM13 7.2h5\" stroke=\"currentColor\"/><path class=\"ds-a-blink ds-d-line\" d=\"M13 10.2h3\" stroke=\"currentColor\"/></svg><span>dc-02</span></div><div class=\"ds-tab\" style=\"--kind: var(--k-serial, #b5c14a)\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"ds-a-blink\" d=\"M9 2.5V5M15 2.5V5M9 19v2.5M15 19v2.5M2.5 9H5M2.5 15H5M19 9h2.5M19 15h2.5\" stroke=\"currentColor\"/><rect x=\"5\" y=\"5\" width=\"14\" height=\"14\" rx=\"2.5\" fill=\"currentColor\" fill-opacity=\".26\" stroke=\"currentColor\"/><rect class=\"ds-a-pulse ds-d-fill\" x=\"9\" y=\"9\" width=\"6\" height=\"6\" rx=\"1.2\" fill=\"currentColor\"/></svg><span>COM3</span></div></div>",
-      "css": ".ds-strip { font: 400 var(--t, 13px)/var(--dense, 1.4) \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; display: flex; align-items: center; gap: 3px; height: var(--bar, 34px); padding-inline: 5px; background: rgba(var(--panel-rgb, 11, 11, 13), 1); } .ds-tab { display: flex; align-items: center; gap: 5px; height: calc(var(--control, 26px) + 2px); padding: 0 8px; border: 1px solid transparent; border-radius: min(var(--r-window, 8px), 8px); color: var(--weak, #9d9da6); } .ds-tab svg { color: var(--kind); } .ds-tab:hover { background: var(--raised, #17171b); } .ds-tab.active { background: var(--hover, #202025); border-color: var(--line, #2c2c33); color: var(--fg, #e6e6e1); } .ds-d-fill { fill: color-mix(in oklab, currentColor var(--icon-tone, 45%), white); } .ds-d-line { stroke: color-mix(in oklab, currentColor var(--icon-tone, 45%), white); }"
+      "css": ".ds-strip { font: 400 var(--t, 13px)/var(--dense, 1.4) \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; display: flex; align-items: stretch; height: var(--bar, 34px); background: rgba(var(--panel-rgb, 11, 11, 13), 1); } .ds-tab { display: flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid transparent; border-radius: min(var(--r-window, 8px), 8px); color: var(--weak, #9d9da6); } .ds-tab svg { color: var(--kind); } .ds-tab:hover { background: var(--raised, #17171b); } .ds-tab.active { background: var(--hover, #202025); border-color: var(--line, #2c2c33); color: var(--fg, #e6e6e1); } .ds-d-fill { fill: color-mix(in oklab, currentColor var(--icon-tone, 45%), white); } .ds-d-line { stroke: color-mix(in oklab, currentColor var(--icon-tone, 45%), white); }"
     },
     {
       "name": "Session Rack",
@@ -779,8 +779,8 @@
       "name": "Status Bar",
       "kind": "custom",
       "refersTo": "status-bar",
-      "description": "Under a pane, in the system face: user@host, the session's folder with its tags as amber chips, the state dot and uptime, then cipher and round trip, and at the end the broadcast marker and the terminal's size.",
-      "html": "<div class=\"ds-status\"><span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"var(--k-ssh, #5c8df0)\" stroke-width=\"2\"><rect x=\"4\" y=\"10\" width=\"16\" height=\"11\" rx=\"2\"/><path d=\"M8 10V7a4 4 0 0 1 8 0v3\"/></svg>root@web-01:22</span><span>Production/Web<i class=\"ds-tag\">prod</i></span><span><i class=\"dot up\"></i>up 12 min</span><span class=\"grow\"></span><span class=\"broadcast\">broadcast</span><span>118 × 45</span></div>",
+      "description": "Under a pane, in the system face: user@host, the session's folder with its tags as amber chips, the state dot and uptime, the server's CPU, memory and disk (text, graphs or both), then cipher and round trip, and at the end the broadcast marker and the terminal's size. What doesn't fit wraps out of sight, whole.",
+      "html": "<div class=\"ds-status\"><span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"var(--k-ssh, #5c8df0)\" stroke-width=\"2\"><rect x=\"4\" y=\"10\" width=\"16\" height=\"11\" rx=\"2\"/><path d=\"M8 10V7a4 4 0 0 1 8 0v3\"/></svg>root@web-01:22</span><span>Production/Web<i class=\"ds-tag\">prod</i></span><span><i class=\"dot up\"></i>up 12 min</span><span>CPU 12%</span><span>RAM 3.6 / 30 GB</span><span>Disk 14%</span><span class=\"grow\"></span><span class=\"broadcast\">broadcast</span><span>118 × 45</span></div>",
       "css": ".ds-status { box-sizing: border-box; font: 400 var(--t-s, 11.5px)/var(--dense, 1.4) \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; display: flex; align-items: center; gap: 13px; height: var(--row, 21px); padding: 0 8px; width: 610px; color: var(--weak, #9d9da6); background: rgba(var(--panel-rgb, 11, 11, 13), 1); border-top: 1px solid var(--line, #2c2c33); white-space: nowrap; } .ds-status span { display: inline-flex; align-items: center; gap: 5px; } .ds-status .grow { flex: 1; } .ds-status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--weak, #9d9da6); } .ds-status .dot.up { background: var(--ok, #4fc08d); } .ds-status .broadcast { color: var(--gold, #ffb000); } .ds-status .ds-tag { font-style: normal; max-width: 80px; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border-radius: 3px; line-height: 16px; color: var(--gold, #ffb000); background: var(--gold-soft, rgba(255, 176, 0, 0.14)); }"
     },
     {
@@ -814,6 +814,38 @@
       "description": "The start screen's first-run list: eight steps, most important first, each a button that does the step; the next step's number stands out, done ones step back.",
       "html": "<section class=\"ds-guide\"><header><b>Getting started</b><span class=\"ds-gprog\">1 of 8 done</span><button class=\"ds-ghide\">Hide</button></header><ol><li><button class=\"ds-gstep done\"><span class=\"ds-gmark\"><svg fill=\"currentColor\" xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\"><path d=\"m10 15.586-3.293-3.293-1.414 1.414L10 18.414l9.707-9.707-1.414-1.414z\"/></svg></span><span class=\"ds-gtext\"><span class=\"ds-gtitle\">Open a local shell</span><span class=\"ds-ghint\">A terminal on this computer.</span></span><kbd>Ctrl+Shift+T</kbd></button></li><li><button class=\"ds-gstep next\"><span class=\"ds-gmark\">2</span><span class=\"ds-gtext\"><span class=\"ds-gtitle\">Save your first server</span><span class=\"ds-ghint\">SSH, RDP, VNC, serial, telnet or a website, kept in the sidebar.</span></span><kbd>Ctrl+Shift+N</kbd></button></li><li><button class=\"ds-gstep \"><span class=\"ds-gmark\">3</span><span class=\"ds-gtext\"><span class=\"ds-gtitle\">Find anything from the keyboard</span><span class=\"ds-ghint\">The command palette opens sessions, runs actions and connects to user@host.</span></span><kbd>Ctrl+Shift+P</kbd></button></li><li><button class=\"ds-gstep \"><span class=\"ds-gmark\">4</span><span class=\"ds-gtext\"><span class=\"ds-gtitle\">Work side by side</span><span class=\"ds-ghint\">Put tabs in panes with the layout buttons at the title bar's end.</span></span></button></li></ol></section>",
       "css": ".ds-guide { width: 610px; border: 1px solid var(--line, #2c2c33); border-radius: var(--r-menu, 5px); background: rgba(var(--panel-rgb, 11, 11, 13), 1); color: var(--fg, #e6e6e1); font: 400 var(--t, 13px)/var(--dense, 1.4) \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; } .ds-guide header { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 13px; border-bottom: 1px solid var(--line, #2c2c33);} .ds-guide header b { font-size: var(--t-l, 14.5px); font-weight: 600; } .ds-gprog { color: var(--weak, #9d9da6); font-size: var(--t-s, 11.5px); } .ds-ghide { margin-inline-start: auto; border: 0; background: none; color: var(--weak, #9d9da6); font: inherit; padding: 3px 8px; border-radius: var(--r-control, 3px); } .ds-ghide:hover { background: var(--raised, #17171b); } .ds-guide ol { margin: 0; padding: 3px; list-style: none; display: flex; flex-direction: column; gap: 1px; } .ds-gstep { width: 100%; display: grid; grid-template-columns: 21px minmax(0, 1fr) auto; align-items: center; gap: 13px; padding: 3px 8px; border: 0; border-radius: calc(var(--r-menu, 5px) - 3px); background: none; color: inherit; text-align: start; cursor: pointer; } .ds-gstep:hover { background: var(--raised, #17171b); } .ds-gstep:focus-visible { outline: 1px solid var(--gold, #ffb000); } .ds-gmark { width: 21px; height: 21px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 50%; font-size: var(--t-s, 11.5px); color: var(--weak, #9d9da6); } .next .ds-gmark { border-color: var(--fg, #e6e6e1); color: var(--fg, #e6e6e1); font-weight: 600; } .done .ds-gmark { border-color: transparent; background: color-mix(in srgb, var(--ok, #4fc08d) 18%, transparent); color: var(--ok, #4fc08d); } .ds-gtext { display: flex; flex-direction: column; gap: 1px; min-width: 0; } .ds-gtitle { font-weight: 500; } .done .ds-gtitle { color: var(--weak, #9d9da6); font-weight: 400; } .ds-ghint { font-size: var(--t-s, 11.5px); color: var(--weak, #9d9da6); } .ds-gstep kbd { font: 400 var(--t-s, 11.5px) \"JetBrains Mono Variable\", monospace; padding: 0; border: 0; background: none; color: var(--weak, #9d9da6); }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger-quiet",
+      "description": "A button that ends or deletes something beside safe neighbours: the ordinary face with error text. The yes of a question is the red fill instead.",
+      "html": "<span style=\"display:inline-flex;gap:5px\"><button class=\"ds-btn\">Keep going</button><button class=\"ds-btn ds-btn-danger\">Cancel the transfer</button></span>",
+      "css": ".ds-btn { font: 400 var(--t, 13px)/var(--dense, 1.4) \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; display: inline-flex; align-items: center; gap: 5px; min-height: var(--control, 26px); padding: 3px 8px; border: 1px solid transparent; border-radius: var(--r-control, 3px); background: var(--raised, #17171b); color: var(--fg, #e6e6e1); cursor: pointer; white-space: nowrap; } .ds-btn:hover { background: var(--hover, #202025); } .ds-btn:focus-visible { outline: 1px solid var(--gold, #ffb000); outline-offset: -1px; } .ds-btn:disabled { opacity: 0.45; cursor: default; } .ds-btn-danger { color: var(--error, #ec6a6a); }"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "input",
+      "refersTo": "segment",
+      "description": "One of a few named choices joined in an inset well, 26px in all, as wide as its choices; the picked one on the amber wash.",
+      "html": "<div class=\"ds-seg\" role=\"group\" aria-label=\"Server usage\"><button>Off</button><button class=\"on\">Text</button><button>Graphs</button><button>Both</button></div>",
+      "css": ".ds-seg { display: inline-flex; flex-wrap: wrap; width: fit-content; border: 1px solid var(--hairline, #2c2c33); border-radius: var(--r-control, 3px); background: rgba(var(--deep-rgb, 8, 8, 10), 1); } .ds-seg button { font: 400 var(--t, 13px)/var(--dense, 1.4) \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; min-height: calc(var(--control, 26px) - 2px); padding: 2px 8px; border: 1px solid transparent; border-radius: calc(var(--r-control, 3px) - 1px); background: none; color: var(--weak, #9d9da6); cursor: pointer; } .ds-seg button:hover { background: var(--hover, #202025); } .ds-seg button.on { background: var(--picked, rgba(255, 176, 0, 0.14)); border-color: var(--picked-line, color-mix(in srgb, #ffb000 55%, transparent)); color: var(--gold, #ffb000); } .ds-seg button:focus-visible { outline: 1px solid var(--gold, #ffb000); outline-offset: -1px; }"
+    },
+    {
+      "name": "Ports Panel",
+      "kind": "custom",
+      "refersTo": "menu",
+      "description": "The 377px panel under an SSH tab: a tick per port the server has, and under a ticked one where it is here, with Open and Copy.",
+      "html": "<div class=\"ds-ports\"><h3>Ports on web-01</h3><label><input type=\"checkbox\" checked>8080 <span class=\"weak\">nginx</span></label><div class=\"here\">localhost:8080 <button title=\"Open in a tab\" aria-label=\"Open in a tab\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c4 5 4 13 0 18M12 3c-4 5-4 13 0 18\"/></svg></button><button title=\"Copy the address\" aria-label=\"Copy the address\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M5 15V5a1 1 0 0 1 1-1h10\"/></svg></button></div><label><input type=\"checkbox\">5432 <span class=\"weak\">postgres</span></label></div>",
+      "css": ".ds-ports { width: 377px; display: flex; flex-direction: column; gap: 5px; padding: 5px; font: 400 var(--t, 13px)/var(--dense, 1.4) \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; color: var(--fg, #e6e6e1); background: rgba(var(--panel-rgb, 11, 11, 13), 0.98); border: 1px solid var(--float-line, #2c2c33); border-radius: var(--r-menu, 5px); box-shadow: var(--shadow-menu, 0 6px 20px rgba(0, 0, 0, 0.36)); } .ds-ports h3 { margin: 0; padding-inline-start: 8px; font-size: var(--t, 13px); } .ds-ports label { display: flex; align-items: center; gap: 8px; min-height: var(--control, 26px); padding: 0 8px; font-variant-numeric: tabular-nums; } .ds-ports .here { display: flex; align-items: center; gap: 5px; padding-inline-start: calc(16px + 8px + 8px); } .ds-ports .here button { min-height: var(--row, 21px); padding: 2px 5px; border: 0; border-radius: var(--r-control, 3px); background: var(--raised, #17171b); color: inherit; } .ds-ports .weak { color: var(--weak, #9d9da6); }"
+    },
+    {
+      "name": "Colour Panel",
+      "kind": "input",
+      "refersTo": "menu",
+      "description": "A colour setting's swatch button (34px by 21px over a chequered ground) opening a 233px menu: swatches, the system picker, the colour code, an opacity slider, Back to the default.",
+      "html": "<button class=\"ds-chip\" style=\"--c:#ffb000\" aria-label=\"Colour\"></button>",
+      "css": ".ds-chip { --mix: var(--c); width: 34px; height: var(--row, 21px); padding: 0; border: 1px solid var(--weak, #9d9da6); border-radius: var(--r-control, 3px); background: linear-gradient(var(--mix) 0 0), repeating-conic-gradient(var(--raised, #17171b) 0 25%, var(--weak, #9d9da6) 0 50%) 0 0 / 8px 8px; cursor: pointer; } .ds-chip:hover { border-color: var(--fg, #e6e6e1); }"
     }
   ],
   "narrative": {
@@ -822,7 +854,7 @@
     "keyCharacteristics": [
       "Near-black neutrals in six tonal steps (the website's ground, surfaces and hairlines), a dark theme by default and a full light theme.",
       "One accent, Phosphor Amber, which the user can change. It is never decoration.",
-      "Twelve cable colours, one per kind of connection, used only to say \"this is an SSH/RDP/… thing\".",
+      "Fourteen cable colours (thirteen session types and Co-op's shared tabs), used to say \"this is an SSH/RDP/… thing\".",
       "The system face for the whole interface; JetBrains Mono only for code, commands, keys, fingerprints and passcodes.",
       "The brand kit's horizontal logo on the start screen and in Settings › About; its own amber and white stay inside it.",
       "Fibonacci spacing (1 2 3 5 8 13 21 34px) and five type sizes, both enforced by a test.",
@@ -833,7 +865,12 @@
     "rules": [
       {
         "name": "The One Accent Rule",
-        "body": "Amber says \"you are here\" or \"you picked this\", and nothing else. Two exceptions: the fill of a dialog's single primary button, and a folder's tag (`.tag`, `prod`, `lab`…), which is a fact about where you are and shows on the folder's row and under a pane. No amber headings, icons or decorative strokes. The start screen's prompt sigil and block cursor are the website's: they say where you type.",
+        "body": "Amber says \"you are here\" or \"you picked this\", and nothing else. Two exceptions: the fill of a dialog's single primary button, and a folder's tag under a pane (`.tag`, `prod`, `lab`…), which is a fact about where you are. On the folder's own row in the rack the same tags are plain `weak` text: a list of amber chips shouted louder than the names. No amber headings, icons or decorative strokes. The start screen's prompt sigil and block cursor are the website's: they say where you type.",
+        "section": "colors"
+      },
+      {
+        "name": "The Plain Words Rule",
+        "body": "Every text shown is a plain full sentence or a label, and new or changed text goes through the humanizer before it ships.",
         "section": "colors"
       },
       {
@@ -843,7 +880,7 @@
       },
       {
         "name": "The Cable Colour Rule",
-        "body": "A kind hue identifies a kind of connection and nothing else, and nothing else takes its place: a session's icon is always in its kind's hue, whatever it is marked with. State (connected, waiting, failed) is always `ok` / `warn` / `error`, never a kind hue.",
+        "body": "A kind hue identifies a kind of connection and nothing else, and nothing else takes its place: a session's icon is always in its kind's hue, whatever it is marked with. State (connected, waiting, failed) is always `ok` / `warn` / `error`, never a kind hue. The editor's syntax colours (above) are the one borrowing.",
         "section": "colors"
       },
       {
@@ -900,8 +937,8 @@
       "**Do** make tool buttons icon-only with a tooltip.",
       "**Do** pass a person's colour through `marked()` for an icon and `.tinted` for a name, never raw.",
       "**Do** draw a new session icon in the duotone's three strengths, with a moving part and no colour of its own.",
-      "**Do** keep motion to state and continuity, in three durations: `--quick` (0.1s) for an exit, `--move` (0.16s) for an arrival or a change of state, `--glide` (0.2s) for a thing moving to another place; arrivals on `--ease-out`, a new floating layer through `float-in`, exits faster than entrances. The longer ones are named: the welcome leaving in 0.12s, the Co-op ring's 0.3s line and seat glide and its 0.5s packets, the 2.6s fade of a found setting. When one view replaces another (the start screen giving way to the shell typed into it), the old one leaves first and the new one arrives after it. Things in a row (tabs) glide to their new places, already in their new order. All of it stops under `prefers-reduced-motion` and with Settings › Appearance › Motion set to less (`data-still`): CSS through `ui/app.css`, script and Svelte transitions by asking `still()` in `ui/lib/motion.ts`.",
-      "**Do** show what an assistant does where it does it: a hand where it points, its words as it types, and a mark on the tab, in the agents' amber, gone a moment after it's done.",
+      "**Do** keep motion to state and continuity, in three durations: `--quick` (0.1s) for an exit, `--move` (0.16s) for an arrival or a change of state, `--glide` (0.2s) for a thing moving to another place; arrivals on `--ease-out`, a new floating layer through `float-in`, exits faster than entrances. The longer ones are named: the welcome leaving in 0.12s, the Co-op ring's 0.3s line and seat glide and its 0.5s packets, the 2.6s fade of a found setting. When one view replaces another (the start screen giving way to the shell typed into it), the old one leaves first and the new one arrives after it. Things in a row (tabs) glide to their new places, already in their new order. All of it stops under `prefers-reduced-motion` and with Settings › Appearance › Less motion (`data-still`): CSS through `ui/app.css`, script and Svelte transitions by asking `still()` in `ui/lib/motion.ts`.",
+      "**Do** show what an assistant does where it does it: a hand where it points, its words as it types, and a mark on the tab, in the agents' hue (`k-agent`), gone a moment after it's done.",
       "**Do** use logical properties (`inset-inline-*`, `margin-inline-*`) so right-to-left mirrors.",
       "**Do** leave the interface in the system face (`var(--ui)`, inherited from `body`) and use `var(--mono)` only for what is read character by character: code, commands, keys, fingerprints, passcodes and figures that must line up.",
       "**Do** show the logo through `Logo.svelte`, so its tiles and wordmark follow the theme through `--mark`."
@@ -911,12 +948,13 @@
       "**Don't** put a shadow on a resting panel, tab, row or button or write a new shadow value for a floating layer: use `--shadow-float` or `--shadow-menu` (a dialog has none: `--shadow-dialog` is `none`).",
       "**Don't** use amber for headings, icons, illustration or large fills other than the primary button.",
       "**Don't** use a kind hue to show state, or a status colour to mean a kind of connection.",
-      "**Don't** let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tabs, and accent presets stay off the kind hues and the error red.",
+      "**Don't** let a user's colour recolour a session's icon: marks go on names (`.tinted`), in the rack and on tabs, and accent presets stay off the kind hues and the error red.",
       "**Don't** hard-code the accent's hex (the places that must show the default take `AMBER` from `api.ts`), or the chrome as an opaque hex.",
       "**Don't** animate the interface's own icons, bar a spinner or a pulse that says something is waiting. Only session and folder icons move for their own sake, and only on hover.",
       "**Don't** add big padding or wide gaps. The densest comfortable layout is the house style.",
       "**Don't** stretch a control to fill a grid cell or a row for symmetry: a segment, a button, a swatch row stays as wide as what it holds (`.seg` is `fit-content`), and the room left is left.",
       "**Don't** offer the same kind of choice two ways: a few named options are a segment, on every page.",
+      "**Don't** say \"1 sessions\": a count goes through `_()` as `{n} sessions`, which says one in the singular in English (`ui/lib/plural.ts`); word other languages so any number fits.",
       "**Don't** let a page scroll sideways: a segment, a link and a label wrap, a path ends in `…` with the whole of it in its tooltip.",
       "**Don't** stand a card inside a panel to hold a few settings or an explanation: a heading, a hairline and the grid are enough, and a sentence that only explains a label is that label's tooltip.",
       "**Don't** set a title, button, tag, status line, menu or list in the mono, or bring back a token for \"short text\": the interface is one face.",
@@ -926,6 +964,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "e5412169a17d89f51a8ff485467851caa190ed441438388591572e3869a21b82"
+    "digest": "dfaf5275b0730f4b93e82a1954ebb81cdc4f68671fdf6fb591ef0a111b508092"
   }
 }

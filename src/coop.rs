@@ -47,7 +47,7 @@ const DEFAULT_RELAY: &str = "https://relay.xtermium.com";
 /// A ring holds the owner and eight more.
 const MAX_PEERS: usize = 8;
 
-const NEEDS_PRO: &str = "Terminal Co-op needs XTermium Pro. Subscribe at xtermium.com/#pricing.";
+const NEEDS_PRO: &str = "Terminal Co-op needs xtermium Pro. Subscribe at xtermium.com/#pricing.";
 pub(crate) const SIGN_IN: &str = "Sign in to use Terminal Co-op.";
 const IN_RING: &str = "You are in a ring already. Leave or end it first.";
 const NO_RING: &str = "You aren't in a ring.";
@@ -2348,7 +2348,7 @@ impl Ring {
             if pro_lapsed(&account) {
                 self.pro.store(false, Relaxed);
                 self.end_there();
-                return self.finish(Some("pro"), "The ring ended because your XTermium Pro isn't active any more.");
+                return self.finish(Some("pro"), "The ring ended because your xtermium Pro isn't active any more.");
             }
             if account.is_ok() {
                 self.pro.store(true, Relaxed);

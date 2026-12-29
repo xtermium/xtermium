@@ -100,9 +100,9 @@
 
 {#snippet colours(now: string, set: (c: string) => void)}
   <div class="row" role="group" aria-label={_("Colour")}>
-    <button class="swatch auto" class:selected={!now} title={_("No colour")} aria-label={_("No colour")} style:--c="var(--weak)" onclick={() => set("")}></button>
+    <button class="swatch auto" class:selected={!now} aria-pressed={!now} title={_("No colour")} aria-label={_("No colour")} style:--c="var(--weak)" onclick={() => set("")}></button>
     {#each COLORS as c (c)}
-      <button class="swatch" class:selected={now === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => set(c)}></button>
+      <button class="swatch" class:selected={now === c} aria-pressed={now === c} title={c} aria-label={_("Colour {c}", { c })} style:--c={c} onclick={() => set(c)}></button>
     {/each}
   </div>
 {/snippet}

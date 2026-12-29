@@ -36,8 +36,18 @@
     busy = false;
   }
 
-  async function files(list: FileList | null) {
-    for (const f of list ?? []) {
+  let picker: HTMLInputElement;
+  /** The names of the files picked last. */
+  let chosen = $state("");
+  function pick(input: HTMLInputElement) {
+    const list = [...(input.files ?? [])];
+    input.value = ""; // the same file can be picked again
+    if (list.length) chosen = list.map((f) => f.name).join(_(", "));
+    files(list);
+  }
+
+  async function files(list: File[]) {
+    for (const f of list) {
       const data = new Uint8Array(await f.arrayBuffer());
       if (new TextDecoder().decode(data.subarray(0, 4)) === "XTMX") {
         [locked, pass] = [f, ""];
@@ -77,7 +87,11 @@
 
   <h3>{_("From a file")}</h3>
   <p class="weak">{_("An xtermium export (.xtermium), a MobaXterm session export (.mxtsessions) or MobaXterm.ini, an mRemoteNG confCons.xml or XML export, or an OpenSSH config file.")}</p>
-  <input type="file" multiple disabled={busy} onchange={(e) => files((e.target as HTMLInputElement).files)} />
+  <div class="row">
+    <button disabled={busy} onclick={() => picker.click()}><Icon name="upload" />{_("Choose files…")}</button>
+    <span class="grow weak chosen">{chosen || _("No file chosen")}</span>
+    <input bind:this={picker} type="file" multiple disabled={busy} hidden onchange={(e) => pick(e.currentTarget)} />
+  </div>
 
   {#if locked}
     <div class="form">
@@ -99,6 +113,10 @@
   .source {
     padding: 5px 5px 5px 8px;
     border-bottom: 1px solid var(--line);
+  }
+  .chosen {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .source code {
     font-size: var(--t-s);

@@ -227,9 +227,10 @@ export function find<T extends { label: string; hint: string; tags?: string; in?
   const pool = filter ? items.filter((it) => it.in?.includes(filter)) : items;
   if (!q) return pool;
   return pool
-    .map((it) => [it, score(q, filter === "hosts" ? it.hint : `${it.label} ${it.hint} ${it.tags ?? ""}`)] as const)
+    .map((it) => [it, score(q, filter === "hosts" ? it.hint : `${it.label} ${it.hint} ${it.tags ?? ""}`), +(score(q, it.label) >= 0)] as const)
     .filter(([, s]) => s >= 0)
-    .sort((a, b) => b[1] - a[1])
+    // What is named beats what only mentions it: a saved layout names its sessions in the hint.
+    .sort((a, b) => b[2] - a[2] || b[1] - a[1])
     .map(([it]) => it);
 }
 

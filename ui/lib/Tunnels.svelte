@@ -124,7 +124,7 @@
           {@const rate = p.traffic.history.at(-1) ?? [0, 0]}
           <div class="row port">
             <div class="grow">
-              <div class="where"><span dir="ltr">localhost:{p.local}</span> <span class="weak">{_("{to} through {name}", { to: p.to, name: of.name })}</span></div>
+              <div class="where"><span dir="ltr">localhost:{p.local}</span> <span class="weak">{Number(p.to) ? _("port {to} on {name}", { to: p.to, name: of.name }) : _("{to} through {name}", { to: p.to, name: of.name })}</span></div>
               {#if p.problem === "refused"}<div class="error small">{_("The server refuses to forward ports.")}</div>
               {:else if p.problem === "closed"}<div class="warn small">{_("Nothing answers on this port.")}</div>
               {:else}
@@ -166,11 +166,8 @@
           {#if s.live && s.status.startsWith("connect")}<Icon name="loader-alt" spin />{/if}
           <span class="weak status" title={s.status}>{s.status}</span>
         {/if}
-        {#if s?.live}
-          <button onclick={() => stop(t.name)}><Icon name="stop" />{_("Stop")}</button>
-        {:else}
-          <button onclick={() => start(t.name)}><Icon name="play" />{_("Start")}</button>
-        {/if}
+        <!-- One button for both, so the keyboard stays on it. -->
+        <button onclick={() => (s?.live ? stop(t.name) : start(t.name))}><Icon name={s?.live ? "stop" : "play"} />{s?.live ? _("Stop") : _("Start")}</button>
         <button class="flat icon-only" title={s?.live ? _("Stop the tunnel to edit it") : _("Edit")} aria-label={_("Edit {name}", { name: t.name })} onclick={() => edit(i)}><Icon name="edit" /></button>
         {#if !s?.live}
           <button class="flat icon-only" title={_("Delete")} aria-label={_("Delete {name}", { name: t.name })} onclick={() => remove(i)}><Icon name="trash" /></button>

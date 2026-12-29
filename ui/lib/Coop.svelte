@@ -85,6 +85,9 @@
   /** Runs one of the backend's commands, then looks again at once; its refusal is shown in words.
    *  True when it went through. */
   async function act(command: string, args?: Record<string, unknown>) {
+    // A second press while one is going does nothing. Buttons say so with aria-disabled: a disabled
+    // one would drop the keyboard. Ticking tabs one after another is never held back.
+    if (busy && command !== "coop_share") return false;
     [busy, error] = [true, ""];
     try {
       await invoke(command, args);
@@ -92,7 +95,7 @@
       return true;
     } catch (e) {
       error = String(e);
-      // The server's answer to a ring without Pro names it ("needs XTermium Pro"): show the link instead.
+      // The server's answer to a ring without Pro names it ("needs xtermium Pro"): show the link instead.
       if (command === "coop_create" && /\bPro\b/.test(error)) refused = true;
       return false;
     } finally {
@@ -184,6 +187,7 @@
   const unshared = $derived(tabs.filter((t) => !app.coop.shared.includes(t.id)));
   const elsewhere = $derived(app.coop.shared.filter((id) => !tabs.some((t) => t.id === id)).length);
   async function shareAll() {
+    if (busy) return;
     for (const t of unshared) if (!(await act("coop_share", { tab: t.id, on: true }))) break;
   }
   const AWAY = () => _("A ring you started ends automatically once you haven't moved the mouse or pressed a key for this long, so a forgotten ring doesn't stay open.") + " " + _("A ring lasts a week at most.");
@@ -209,20 +213,20 @@
 
 {#snippet renameFoot()}
   <button onclick={keep}>{_("Cancel")}</button>
-  <button class="primary" disabled={busy || !renaming?.name.trim()} onclick={rename}>{_("Rename")}</button>
+  <button class="primary" disabled={!renaming?.name.trim()} aria-disabled={busy} onclick={rename}>{_("Rename")}</button>
 {/snippet}
 
 {#snippet foot()}
   {#if ring?.owner}
-    <button class="danger" disabled={busy} onclick={() => act("coop_end")}><Icon name="x-circle" />{_("End the ring")}</button>
+    <button class="danger" aria-disabled={busy} onclick={() => act("coop_end")}><Icon name="x-circle" />{_("End the ring")}</button>
     <span class="grow"></span>
     <button onclick={() => (logOpen = true)}><Icon name="history" />{_("Log")}</button>
   {:else if ring?.reach}
-    <button disabled={busy} onclick={() => act("coop_leave")}><Icon name="log-out" />{_("Disconnect")}</button>
+    <button aria-disabled={busy} onclick={() => act("coop_leave")}><Icon name="log-out" />{_("Disconnect")}</button>
   {:else if ring?.state === "joined"}
-    <button disabled={busy} onclick={() => act("coop_leave")}><Icon name="log-out" />{_("Leave the ring")}</button>
+    <button aria-disabled={busy} onclick={() => act("coop_leave")}><Icon name="log-out" />{_("Leave the ring")}</button>
   {:else}
-    <button disabled={busy} onclick={() => act("coop_leave")}>{_("Cancel")}</button>
+    <button aria-disabled={busy} onclick={() => act("coop_leave")}>{_("Cancel")}</button>
   {/if}
 {/snippet}
 
@@ -241,7 +245,7 @@
       </p>
     {/if}
     <div class="row start">
-      <button class="primary" disabled={!signedIn || needsPro || busy} onclick={() => act("coop_create")}>
+      <button class="primary" disabled={!signedIn || needsPro} aria-disabled={busy} onclick={() => act("coop_create")}>
         {#if busy}<Icon name="loader-alt" spin />{/if}{_("Start a ring")}
       </button>
       {#if logs}<button class="flat" onclick={() => (logOpen = true)}><Icon name="history" />{_("Ring log")}</button>{/if}
@@ -261,24 +265,26 @@
         oninput={(e) => (code = e.currentTarget.value = passcode(e.currentTarget.value))}
         onkeydown={(e) => e.key === "Enter" && join()}
       />
-      <button disabled={!signedIn || busy || passcode(code).length !== PASSCODE_LENGTH} onclick={join}>{_("Join")}</button>
+      <button disabled={!signedIn || passcode(code).length !== PASSCODE_LENGTH} aria-disabled={busy} onclick={join}>{_("Join")}</button>
     </div>
     <p class="weak small">{_("They may keep a log of who joined, what was shared and when people typed, not what they typed.")}</p>
     <h3 class="section">{_("Your computers")}</h3>
     {#each computers as c (c.id)}
       <div class="row person">
         <Icon name="desktop" />
-        <span class="grow name" title={c.name}>{c.name}</span>
-        <span class="weak">{OS_NAME[c.os] ?? c.os}</span>
+        <span class="grow who">
+          <span dir="auto" class="name" title={c.name}>{c.name}</span>
+          <span class="name fact">{OS_NAME[c.os] ?? c.os}</span>
+        </span>
         {#if c.paired}
           {#if c.on}
-            <button disabled={busy} onclick={() => act("reach_open", { id: c.id })}>{_("Open its tabs")}</button>
+            <button aria-disabled={busy} onclick={() => act("reach_open", { id: c.id })}>{_("Open its tabs")}</button>
           {:else}
             <span class="weak" title={_("Its xtermium is closed, locked or offline, or it no longer lets your computers reach it.")}>{_("Can't be reached now")}</span>
           {/if}
-          <button class="flat icon-only" disabled={busy} title={_("Forget")} aria-label={_("Forget {name}", { name: c.name })} onclick={() => ([error, pairing, forgetting] = ["", null, c.id])}><Icon name="trash" /></button>
+          <button class="flat icon-only" aria-disabled={busy} title={_("Forget")} aria-label={_("Forget {name}", { name: c.name })} onclick={() => ([error, pairing, forgetting] = ["", null, c.id])}><Icon name="trash" /></button>
         {:else}
-          <button disabled={busy} onclick={() => ([error, forgetting, pairing] = ["", null, { id: c.id, name: c.name, code: "" }])}>{_("Pair…")}</button>
+          <button aria-disabled={busy} onclick={() => ([error, forgetting, pairing] = ["", null, { id: c.id, name: c.name, code: "" }])}>{_("Pair…")}</button>
         {/if}
       </div>
       {#if forgetting === c.id}
@@ -286,7 +292,7 @@
         <div class="row">
           <span class="grow"></span>
           <button {@attach (el) => el.focus()} onclick={() => (forgetting = null)}>{_("Cancel")}</button>
-          <button class="danger" disabled={busy} onclick={() => forget(c)}>{_("Forget")}</button>
+          <button class="danger" aria-disabled={busy} onclick={() => forget(c)}>{_("Forget")}</button>
         </div>
       {/if}
       {#if pairing?.id === c.id}
@@ -306,7 +312,7 @@
             onkeydown={(e) => e.key === "Enter" && pair()}
           />
           <button class="flat" onclick={() => (pairing = null)}>{_("Cancel")}</button>
-          <button class="primary" disabled={busy || passcode(pairing.code).length !== PASSCODE_LENGTH} onclick={pair}>
+          <button class="primary" disabled={passcode(pairing.code).length !== PASSCODE_LENGTH} aria-disabled={busy} onclick={pair}>
             {#if busy}<Icon name="loader-alt" spin />{/if}{_("Pair")}
           </button>
         </div>
@@ -330,9 +336,9 @@
           <span dir="auto" class="grow name" title={m.name}>{m.name}</span>
           <!-- Quiet, and Approve the one gold button: Enter never lets anyone in by itself (the keyboard starts on the dialog). -->
           <span class="row answers">
-            <button class="flat" disabled={busy} onclick={() => act("coop_decline", { user: m.id })}>{_("Decline")}</button>
-            <button disabled={busy} title={_("They see what you share, and nothing they type or click reaches your tabs")} onclick={() => act("coop_approve", { user: m.id, viewOnly: true })}>{_("Watch only")}</button>
-            <button class="primary" disabled={busy} onclick={() => act("coop_approve", { user: m.id })}>{_("Approve")}</button>
+            <button class="flat" aria-disabled={busy} onclick={() => act("coop_decline", { user: m.id })}>{_("Decline")}</button>
+            <button aria-disabled={busy} title={_("They see what you share, and nothing they type or click reaches your tabs")} onclick={() => act("coop_approve", { user: m.id, viewOnly: true })}>{_("Watch only")}</button>
+            <button class="primary" aria-disabled={busy} onclick={() => act("coop_approve", { user: m.id })}>{_("Approve")}</button>
           </span>
         </div>
       {/each}
@@ -352,7 +358,7 @@
             {/if}
           </span>
           {#if !m.owner}
-            <select class="may" value={m.view_only ? "watch" : "type"} disabled={busy} aria-label={_("What {name} may do", { name: m.name })} onchange={(e) => may(m, e.currentTarget)}>
+            <select class="may" data-not-first value={m.view_only ? "watch" : "type"} aria-disabled={busy} aria-label={_("What {name} may do", { name: m.name })} onchange={(e) => may(m, e.currentTarget)}>
               <option value="type">{_("Can type")}</option>
               <option value="watch">{_("Only watches")}</option>
             </select>
@@ -372,13 +378,13 @@
       </div>
       <div class="row">
         <span class="grow weak">{left > 0 ? _("Works for {time} more.", { time: clock(left) }) : _("The passcode has expired.")}</span>
-        <button disabled={busy} onclick={() => act("coop_passcode")}><Icon name="refresh" />{_("New passcode")}</button>
+        <button aria-disabled={busy} onclick={() => act("coop_passcode")}><Icon name="refresh" />{_("New passcode")}</button>
       </div>
     {/if}
 
     <div class="row head">
       <h3 class="grow">{_("Shared tabs")}</h3>
-      {#if unshared.length}<button class="flat" disabled={busy} onclick={shareAll}>{_("Share all")}</button>{/if}
+      {#if unshared.length}<button class="flat" aria-disabled={busy} onclick={shareAll}>{_("Share all")}</button>{/if}
     </div>
     {#if tabs.length}
       <ul class="tabs">
@@ -388,7 +394,7 @@
           {@const driver = app.coop.control.find((c) => c.tab === t.id)?.user_id}
           <li class="row">
             <label class="check grow">
-              <input type="checkbox" checked={on} onchange={async (e) => {
+              <input type="checkbox" data-not-first checked={on} onchange={async (e) => {
                 const box = e.currentTarget;
                 if (!(await act("coop_share", { tab: t.id, on: box.checked }))) box.checked = !box.checked;
               }} />
@@ -402,7 +408,7 @@
                 {/if}
               </span>
             </label>
-            {#if driver}<button disabled={busy} onclick={() => act("coop_control", { tab: t.id, user: "" })}>{_("Take back")}</button>{/if}
+            {#if driver}<button aria-disabled={busy} onclick={() => act("coop_control", { tab: t.id, user: "" })}>{_("Take back")}</button>{/if}
           </li>
         {/each}
       </ul>
@@ -421,7 +427,7 @@
           {/each}
         </div>
         <span title={AWAY()}>{_("End the ring when away")}</span>
-        <select class="may" bind:value={s.coop_idle} title={AWAY()}>
+        <select class="may" data-not-first bind:value={s.coop_idle} title={AWAY()}>
           <option value={60}>{_("After 1 hour")}</option>
           {#each [2, 8] as n (n)}<option value={n * 60}>{_("After {n} hours", { n })}</option>{/each}
           <option value={1440}>{_("After 1 day")}</option>
@@ -431,7 +437,7 @@
         </select>
       </div>
       <label class="check" title={_("Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.")}>
-        <input type="checkbox" bind:checked={s.coop_log} />{_("Keep a log of this ring")}
+        <input type="checkbox" data-not-first bind:checked={s.coop_log} />{_("Keep a log of this ring")}
       </label>
     {/if}
   {:else if ring.state !== "joined"}
@@ -481,7 +487,7 @@
       </p>
     {/if}
   {/if}
-  {#if error && !refused && !renaming}<p class="error">{error}</p>{/if}
+  {#if error && !refused && !renaming}<p class="error" role="alert">{error}</p>{/if}
 </Modal>
 
 {#if picked}
@@ -500,7 +506,7 @@
     <div class="row">
       <input class="grow" bind:value={renaming.name} maxlength="120" autocomplete="off" spellcheck="false" aria-label={_("Name")} onkeydown={(e) => e.key === "Enter" && rename()} />
     </div>
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
   </Modal>
 {/if}
 
@@ -572,13 +578,19 @@
   .count {
     font-weight: 400;
   }
+  /* long labels wrap before the Picture quality choices do */
+  .form {
+    grid-template-columns: fit-content(120px) minmax(0, 1fr);
+  }
   .may {
     flex: none;
     justify-self: start;
     max-width: 100%;
   }
   /* The three answers stay together; with long words they take a line of their own under the name. */
+  /* never squeezed by a scrolled dialog: a squeezed row lies over the next one's buttons */
   .asking {
+    flex: none;
     flex-wrap: wrap;
   }
   .asking .name {
@@ -635,10 +647,6 @@
     align-items: flex-start;
     gap: 8px;
     color: var(--weak);
-  }
-  /* the end of the dialog, as far from the safe buttons as it goes */
-  button.danger {
-    color: var(--error);
   }
   p {
     margin: 0;
