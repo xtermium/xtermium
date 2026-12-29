@@ -235,6 +235,7 @@
       N_("Manage account"),
       N_("Show the account button in the sidebar"),
       N_("Show the Terminal Co-op button in the sidebar"),
+      N_("Keep a log of each ring you start"),
       N_("What syncs"),
       N_("Settings (look and defaults)"),
       N_("Backgrounds"),
@@ -1352,6 +1353,8 @@ xtermium close 3`}</pre>
         <option value={0}>{_("Never")}</option>
       </select>
     </div>
+    <label class="check"><input type="checkbox" bind:checked={s.coop_log} />{_("Keep a log of each ring you start")}</label>
+    <p class="weak">{_("Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.")}</p>
     <h3>{_("Your computers")}</h3>
     <label class="check"><input type="checkbox" bind:checked={s.reach} disabled={!s.sync_token} />{_("Let your other computers reach this one")}</label>
     <p class="weak">

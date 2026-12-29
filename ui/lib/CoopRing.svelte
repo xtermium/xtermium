@@ -1,35 +1,33 @@
 <script lang="ts">
   import { still as less } from "./motion";
-  // A Terminal Co-op ring of up to three people, drawn as one (Coop.svelte lists a bigger one, up to nine): the
-  // owner in the middle and the others at its ends, each with their picture, their name and what
-  // they send and receive a second clear of the ring, and packets going round while people are
-  // connected, more and faster with the traffic. `onpick` (the owner's dialog) makes the others'
-  // seats buttons: a click or a right-click asks what to do with that person, and `picked` is whose
-  // menu is open.
+  // A Terminal Co-op ring drawn as one, over the dialog's list of people (Coop.svelte). Up to three:
+  // the owner in the middle and the others at its ends, each with their picture, their name and what
+  // they send and receive a second clear of the ring. More (up to nine) are pictures spread round it,
+  // named on hover. Packets go round while people are connected, more and faster with the traffic.
+  // It is only a picture: what can be done to a person is on their row in the list.
   import { _ } from "./i18n.svelte";
   import type { CoopMember } from "./api";
-  import { pace, traffic, type RingFlow } from "./coop";
+  import { pace, RING_SEATS, traffic, type RingFlow } from "./coop";
   import CoopPic from "./CoopPic.svelte";
   import { coopColor } from "./state.svelte";
   import Icon from "./Icon.svelte";
 
-  let {
-    people,
-    flows = {},
-    picked = "",
-    onpick,
-  }: { people: CoopMember[]; flows?: Record<string, RingFlow>; picked?: string; onpick?: (m: CoopMember, x: number, y: number) => void } = $props();
+  let { people, flows = {} }: { people: CoopMember[]; flows?: Record<string, RingFlow> } = $props();
 
   // Layout, in viewBox units (the dialog's body is 351px wide, so they are pixels there).
   const W = 351;
-  const [RX, RY] = [130, 26];
-  const PIC = 34;
+  const RX = 130;
+  const PIC = 21;
   /** Room for a name and a line of traffic. */
   const TAG = 34;
   const GAP = 3;
-  const H = 2 * (RY + GAP + TAG);
+  /** A crowd has no text under or over it. */
+  const crowded = $derived(people.length > RING_SEATS);
+  /** Rounder for a crowd, so nine pictures at its ends stay apart. */
+  const RY = $derived(crowded ? 28 : 19);
+  const H = $derived(2 * (crowded ? RY + PIC / 2 + GAP : RY + GAP + TAG));
   /** Where the text starts, from the far edge, in percent of the height. */
-  const EDGE = ((H / 2 + RY + GAP) / H) * 100;
+  const EDGE = $derived(((H / 2 + RY + GAP) / H) * 100);
   /** The most packets on the ring, a quarter of a lap apart: slots that light up, never move over. */
   const SLOTS = 4;
   /** Where each person sits, in the order they come (the owner first): the owner in the middle of
@@ -40,7 +38,14 @@
     { x: -1, above: false, side: "left" },
     { x: 1, above: false, side: "right" },
   ];
-  const seats = $derived(people.slice(0, SEATS.length).map((m, i) => ({ m, ...SEATS[i] })));
+  const seats = $derived(
+    crowded
+      ? people.map((m, i) => {
+          const a = -Math.PI / 2 + (2 * Math.PI * i) / people.length;
+          return { m, x: Math.cos(a), y: Math.sin(a), above: false, side: "middle" };
+        })
+      : people.slice(0, SEATS.length).map((m, i) => ({ m, y: 0, ...SEATS[i] })),
+  );
 
   /** Two people or more are connected: the ring is lit and packets go round. */
   const linked = $derived(people.filter((m) => m.online !== false).length > 1);
@@ -67,13 +72,6 @@
     });
     return () => cancelAnimationFrame(raf);
   });
-
-  function pick(e: MouseEvent, m: CoopMember) {
-    e.preventDefault();
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    // A key press has no pointer: the menu opens under the picture.
-    onpick?.(m, e.clientX || r.left, e.clientY || r.bottom);
-  }
 </script>
 
 {#snippet figure(bytes: number, down: boolean)}
@@ -81,7 +79,8 @@
   <span class="fig"><span class="arrow" class:down><Icon name="up-arrow-alt" size={13} /></span><span class="n">{n}</span><span class="unit">{unit}/s</span></span>
 {/snippet}
 
-<div class="ring" class:on={linked} style:aspect-ratio="{W} / {H}" style:--edge="{EDGE}%" role="group" aria-label={_("In the ring")}>
+<!-- Alone, nothing is written under the ring: the room for it is given back. -->
+<div class="ring" style:margin-bottom={people.length < 2 ? "-34px" : null} class:on={linked} style:aspect-ratio="{W} / {H}" style:--edge="{EDGE}%" role="group" aria-label={_("In the ring")}>
   <svg viewBox="0 0 {W} {H}" aria-hidden="true">
     <ellipse cx={W / 2} cy={H / 2} rx={RX} ry={RY} class="track" />
     <ellipse cx={W / 2} cy={H / 2} rx={RX} ry={RY} class="lit" />
@@ -95,24 +94,10 @@
   {#each seats as p (p.m.id)}
     {@const f = flows[p.m.id]}
     {@const left = `${((W / 2 + RX * p.x) / W) * 100}%`}
-    {#if onpick && !p.m.owner}
-      <button
-        class="seat"
-        class:off={p.m.online === false}
-        class:picked={picked === p.m.id}
-        style:left
-        title={_("Rename or kick {name}", { name: p.m.name })}
-        aria-label={_("Rename or kick {name}", { name: p.m.name })}
-        aria-haspopup="menu"
-        aria-expanded={picked === p.m.id}
-        onclick={(e) => pick(e, p.m)}
-        oncontextmenu={(e) => pick(e, p.m)}
-      >
-        <CoopPic name={p.m.name} image={p.m.image} size={PIC} color={coopColor(p.m.id)} />
-      </button>
-    {:else}
-      <span class="seat" class:off={p.m.online === false} style:left><CoopPic name={p.m.name} image={p.m.image} size={PIC} color={coopColor(p.m.id)} /></span>
-    {/if}
+    <span class="seat" class:off={p.m.online === false} style:left style:top="{((H / 2 + RY * p.y) / H) * 100}%" title={crowded ? p.m.name : undefined}>
+      <CoopPic name={p.m.name} image={p.m.image} size={PIC} color={coopColor(p.m.id)} />
+    </span>
+    {#if !crowded}
     <div class="who {p.side}" class:above={p.above}>
       <span class="name" title={p.m.name}>{p.m.you ? _("{name} (you)", { name: p.m.name }) : p.m.name}</span>
       {#if f}
@@ -126,6 +111,7 @@
         </span>
       {/if}
     </div>
+    {/if}
   {/each}
 </div>
 
@@ -172,12 +158,8 @@
   }
   .seat {
     position: absolute;
-    top: 50%;
     translate: -50% -50%;
     display: grid;
-    min-height: 0;
-    padding: 0;
-    border: 0;
     border-radius: 50%;
     /* the ring and its packets pass behind a seat, a dimmed one too */
     background: rgba(var(--panel-rgb), 1);
@@ -197,16 +179,6 @@
   /* someone let in whose app isn't connected now */
   .seat.off > :global(*) {
     opacity: 0.45;
-  }
-  button.seat:hover:not(:disabled) {
-    background: rgba(var(--panel-rgb), 1);
-    outline: 1px solid var(--weak);
-    outline-offset: 2px;
-  }
-  button.seat:focus-visible:not(:disabled),
-  button.seat.picked:not(:disabled) {
-    outline: 1px solid var(--gold);
-    outline-offset: 2px;
   }
   .who {
     position: absolute;

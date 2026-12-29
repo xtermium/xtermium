@@ -39,6 +39,7 @@ export const app = $state({
     selections: [] as CoopSelection[],
     control: [] as CoopControl[],
     wants: [] as CoopControl[],
+    typing: [] as CoopControl[],
     /** The ring's clicks of the last second (CoopCursors.svelte draws them as they come). */
     clicks: [] as CoopClick[],
   },
@@ -84,6 +85,7 @@ function takeCoop(p: CoopEvent) {
     selections: p.selections ?? [],
     control: p.control ?? [],
     wants: p.wants ?? [],
+    typing: p.typing ?? [],
   };
   const same = (k: keyof typeof next) => JSON.stringify(app.coop[k]) === JSON.stringify(next[k]);
   Object.assign(app.coop, Object.fromEntries(Object.entries(next).filter(([k]) => !same(k as keyof typeof next))));
