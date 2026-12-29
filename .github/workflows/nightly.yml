@@ -8,17 +8,22 @@
 # in Settings › About (XTERMIUM_NIGHTLY, src/support.rs), and checks for a later nightly by the
 # commit named in this release's notes.
 # All three systems publish together or not at all: one that fails to build leaves last night's
-# files in place and the run red.
+# files in place and the run red. The one exception is GitHub having no Mac free (the job is given up
+# after 15 minutes, before its first step): Windows and Linux publish, the macOS files stay the
+# previous build's, and the notes and latest.json say which commit that is.
 # By hand (Actions tab, `gh workflow run nightly.yml`) it builds even when nothing changed.
 # GitHub starts this organisation's scheduled runs hours late or not at all, so the status page's
-# Cloudflare Worker (xtermium/upptime, proxy/) starts the run at 01:30 UTC with `scheduled` set,
+# Cloudflare Worker (xtermium/upptime, proxy/) starts the run at 01:30, 03:30 and 05:30 UTC with `scheduled` set,
 # which behaves as the schedule does; GitHub's own schedule stays as the fallback.
 name: nightly
 
 on:
   schedule:
-    # 01:30 UTC: 03:30 in Athens in winter (04:30 in summer; cron runs on UTC).
+    # 01:30 UTC: 03:30 in Athens in winter (04:30 in summer; cron runs on UTC). Then twice more, for a
+    # night GitHub had no Mac: `changed` ends those in seconds when everything is out.
     - cron: "30 1 * * *"
+    - cron: "30 3 * * *"
+    - cron: "30 5 * * *"
   workflow_dispatch:
     inputs:
       scheduled:
@@ -35,18 +40,24 @@ permissions:
   contents: read
 
 jobs:
-  # Has main moved since the last nightly?
+  # Has main moved since the last nightly, or is that one still waiting for its macOS build?
   changed:
     runs-on: ubuntu-latest
     outputs:
       new: ${{ steps.c.outputs.new }}
+      moved: ${{ steps.c.outputs.moved }}
     steps:
       - id: c
         env:
           SCHEDULED: ${{ github.event_name == 'schedule' || inputs.scheduled == true }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           last=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/tags/nightly | cut -f1)
-          if [ "$SCHEDULED" = true ] && [ "$last" = "$GITHUB_SHA" ]; then
+          moved=true
+          if [ "$last" = "$GITHUB_SHA" ]; then moved=false; fi
+          echo "moved=$moved" >> "$GITHUB_OUTPUT"
+          notes=$(gh release view nightly -R "$GITHUB_REPOSITORY" --json body -q .body || true)
+          if [ "$SCHEDULED" = true ] && [ "$moved" = false ] && ! grep -q "macOS build is still" <<< "$notes"; then
             echo "main is where last night's build left it: nothing to build."
             echo "new=false" >> "$GITHUB_OUTPUT"
           else
@@ -66,10 +77,13 @@ jobs:
           # The oldest Ubuntu runner: the Linux packages run on its glibc (2.35) or newer.
           - os: ubuntu-22.04
             args: ""
-          # One app for both Macs (scripts/rdp.mjs joins the RDP helper's two builds with lipo).
-          - os: macos-latest
+          # One app for both Macs (scripts/rdp.mjs joins the RDP helper's two builds with lipo). On an
+          # Intel Mac: GitHub is often out of Apple silicon ones, which macos-latest is.
+          - os: macos-26-intel
             args: --target universal-apple-darwin
     runs-on: ${{ matrix.os }}
+    # `ready` decides what a Mac build that didn't pass means; here it would only turn the run red.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     steps:
       # The WezTerm git dependency has paths longer than 260 characters.
       - if: runner.os == 'Windows'
@@ -162,15 +176,55 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Only this job writes, and only after every system has built: it moves the `nightly` tag and
-  # replaces the pre-release's files and notes.
+  # Every system has built, or GitHub had no Mac: that job ends "cancelled" without a single step.
+  # Anything else that didn't pass stops the publishing here.
+  ready:
+    needs: [changed, build]
+    if: ${{ !cancelled() && needs.changed.outputs.new == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      publish: ${{ steps.r.outputs.publish }}
+      mac: ${{ steps.r.outputs.mac }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MOVED: ${{ needs.changed.outputs.moved }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            -q '.jobs[] | select(.name | startswith("build (")) | [.name, .conclusion, (.steps | length)] | @tsv' > builds.tsv
+          cat builds.tsv
+          test "$(wc -l < builds.tsv)" -eq 3
+          mac=true
+          while IFS=$'\t' read -r name end steps; do
+            if [ "$end" = success ]; then continue; fi
+            case "$name $end $steps" in
+              "build (macos"*" cancelled 0") mac=false ;;
+              *) echo "::error::$name: $end"; exit 1 ;;
+            esac
+          done < builds.tsv
+          publish=true
+          if [ "$mac" = false ]; then
+            echo "::warning::GitHub had no Mac free: the macOS files stay the previous build's."
+            # The same commit is out already, without its macOS build: nothing to add to it.
+            if [ "$MOVED" = false ]; then publish=false; fi
+          fi
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  # Only this job writes, and only once `ready` says so: it moves the `nightly` tag and replaces the
+  # pre-release's files and notes.
   publish:
-    needs: build
+    needs: ready
+    if: ${{ !cancelled() && needs.ready.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MAC: ${{ needs.ready.outputs.mac }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -184,7 +238,8 @@ jobs:
           merge-multiple: true
 
       # The files under names that don't change from night to night: "nightly" where a
-      # release's name has its version. Every one of the seven must be there.
+      # release's name has its version. Every one of the seven must be there, but the .dmg when
+      # GitHub had no Mac: the pre-release keeps the one it has.
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           mkdir out
@@ -193,17 +248,22 @@ jobs:
           done
           for f in xtermium_nightly_x64-setup.exe xtermium_nightly_x64_en-US.msi xtermium_nightly_x64-portable.zip \
             xtermium_nightly_amd64.deb xtermium-nightly-1.x86_64.rpm xtermium_nightly_amd64.AppImage \
-            xtermium_nightly_universal.dmg; do
+            $([ "$MAC" = false ] || echo xtermium_nightly_universal.dmg); do
             test -f "out/$f" || { echo "missing: $f (built: $(ls out | tr '\n' ' '))"; exit 1; }
           done
-          # What an installed nightly build reads to update itself; the signatures go in it.
+          # What an installed nightly build reads to update itself; the signatures go in it, and
+          # without a new macOS build, the previous one's.
+          if [ "$MAC" = false ]; then
+            before=before.json
+            gh release download nightly -p latest.json -O "$before"
+          fi
           if ls out/*.sig > /dev/null 2>&1; then
-            node scripts/updater.mjs out "$version" "$GITHUB_SHA" "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly"
+            node scripts/updater.mjs out "$version" "$GITHUB_SHA" "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly" ${before:+"$before"}
             rm out/*.sig
           fi
 
       # The first line names the commit: a nightly build finds out there whether it is the
-      # latest (src/support.rs `latest`). Then what main has that the last release hasn't
+      # latest (src/support.rs `is_latest_nightly`). Then what main has that the last release hasn't
       # (scripts/changelog.mjs, without its line about the release installers). The time down to
       # the second, so two builds on one day (a night's and one by hand) tell apart; the title
       # takes the same stamp.
@@ -213,6 +273,10 @@ jobs:
           {
             echo "Nightly build of main at $GITHUB_SHA, $stamp."
             echo
+            if [ "$MAC" = false ]; then
+              node -p 'JSON.parse(fs.readFileSync("out/latest.json", "utf8")).notes.split("\n")[1]'
+              echo
+            fi
             echo "This is main as it stands: newer than the [latest release](https://github.com/$GITHUB_REPOSITORY/releases/latest) and less tested. It installs over the release and opens the same data, so keep a backup you trust (Settings › Import and export › Back up everything…)."
             echo
             node scripts/changelog.mjs | tail -n +3

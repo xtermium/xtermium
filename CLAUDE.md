@@ -382,12 +382,14 @@ CARGO_TARGET_DIR=target/work npm run tauri build -- --debug --no-bundle   # a te
   a bump publish nothing (release.yml skips a version already tagged). Pre-1.0: a new feature or
   a breaking change bumps the minor, a fix the patch. Bump only when asked to release.
 - **Merged work ships as nightly builds first; releases are seldom.** `nightly.yml` builds main
-  every night it has changed (all three systems, or nothing) and replaces the files of the one
+  every night it has changed (all three systems, or nothing; when GitHub has no Mac free, the macOS
+  files stay the previous build's and the notes say so) and replaces the files of the one
   rolling `nightly` pre-release, under names without a version (`xtermium_nightly_…`, but the RPM is `xtermium-nightly-1.x86_64.rpm`); the Scoop
   bucket's `xtermium-nightly` and the site link to them. A nightly build carries the last
   release's version, `XTERMIUM_NIGHTLY` (its commit) makes it say "nightly" in Settings › About,
   and its update check reads the commit on the first line of that pre-release's notes
-  (`support.rs` `latest`): keep that line's shape in nightly.yml. A release follows once the
+  (`support.rs` `is_latest_nightly`; on a Mac also the line about a macOS build left behind,
+  `scripts/updater.mjs`): keep the shape of both. A release follows once the
   nightlies have held up.
 - The PR title and the commit bodies' bullets become the release notes (`scripts/changelog.mjs`,
   run by release.yml, everything merged since the previous tag): write them for developers

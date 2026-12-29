@@ -12,7 +12,10 @@ if [ "${1:-}" != packages ]; then
   sleep 10 # the run takes a moment to be listed
   run=$(gh run list -R xtermium/xtermium -w nightly.yml -e workflow_dispatch -L 1 --json databaseId -q '.[0].databaseId')
   echo "nightly: https://github.com/xtermium/xtermium/actions/runs/$run"
-  gh run watch "$run" -R xtermium/xtermium --exit-status > /dev/null
+  gh run watch "$run" -R xtermium/xtermium > /dev/null
+  # Not the run's own result: that is a failure too when only a free Mac was missing (nightly.yml).
+  test "$(gh run view "$run" -R xtermium/xtermium --json jobs -q '.jobs[] | select(.name == "publish") | .conclusion')" = success \
+    || { echo "nightly: not published"; exit 1; }
   echo "nightly: published"
 else
   gh workflow run winget.yml -R xtermium/packages

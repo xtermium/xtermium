@@ -143,10 +143,14 @@ pub async fn update_download(handle: AppHandle) -> Res<String> {
     let mut builder = handle.updater_builder().pubkey(key(&handle)).endpoints(vec![url]).map_err(|e| e.to_string())?;
     if !nightly.is_empty() {
         // Nightly builds all have the last release's version: another commit is a later night's
-        // (`support::latest`).
-        builder = builder.version_comparator(move |_, new| !new.notes.unwrap_or_default().contains(nightly));
+        // (`support::is_latest_nightly`).
+        builder = builder.version_comparator(move |_, new| !support::is_latest_nightly(&new.notes.unwrap_or_default(), nightly, std::env::consts::OS));
     }
-    let found = builder.build().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let found = builder.build().map_err(|e| e.to_string())?.check().await.map_err(|e| match e {
+        // After a release, until a nightly gets a Mac to build on (scripts/updater.mjs).
+        tauri_plugin_updater::Error::TargetsNotFound(_) => "There is no build of the new version for this system yet.".into(),
+        e => e.to_string(),
+    })?;
     let update = found.ok_or("There is no newer version.")?;
     let (mut done, mut told) = (0u64, std::time::Instant::now());
     let bytes = update

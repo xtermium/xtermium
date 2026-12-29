@@ -1,0 +1,4 @@
+# Labels of GitHub's own runners that the pinned actionlint (lint.yml) doesn't know yet.
+self-hosted-runner:
+  labels:
+    - macos-26-intel
