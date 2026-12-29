@@ -1394,6 +1394,14 @@ impl Runner {
         Ok(done)
     }
 
+    /// Opens the connection now, so a tool can bound the wait for it and its questions before it runs anything.
+    pub async fn connected(&self) -> Result<(), String> {
+        match &self.how {
+            How::Here => Ok(()),
+            How::On(r) => self.conn(r).await.map(drop),
+        }
+    }
+
     /// Runs `words` for an assistant, here or on the server: what it printed and its exit code whatever that is, and
     /// whether it was ended at `limit` (then what it had printed). Input closed, no terminal.
     pub async fn within(&self, words: Vec<String>, limit: Duration) -> Result<(Done, bool), String> {
@@ -1547,9 +1555,7 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
         std::thread::spawn(move || {
             let mut chunk = [0u8; 8192];
             while let Ok(n @ 1..) = from.read(&mut chunk) {
-                let mut b = b.lock().unwrap();
-                let room = MAX_OUT_RAW.saturating_sub(b.len());
-                b.extend_from_slice(&chunk[..n.min(room)]);
+                ssh::keep_end(&mut b.lock().unwrap(), &chunk[..n], MAX_OUT_RAW);
             }
             d.store(true, Relaxed);
         });
@@ -1567,7 +1573,9 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
             }
             Ok(None) if started.elapsed() >= limit => {
                 // What it printed so far, for telling a question from a slow answer.
-                let (o, e) = (out.lock().unwrap().clone(), err.lock().unwrap().clone());
+                let (mut o, mut e) = (out.lock().unwrap().clone(), err.lock().unwrap().clone());
+                ssh::last(&mut o, MAX_OUT_RAW);
+                ssh::last(&mut e, MAX_OUT_RAW);
                 end_tree(&mut child);
                 return Err(Fail::TooLong(o, e));
             }
@@ -1580,7 +1588,11 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
     while !(out_done.load(Relaxed) && err_done.load(Relaxed)) && waited.elapsed() < Duration::from_millis(500) {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let taken = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap());
+    let taken = |b: &Arc<Mutex<Vec<u8>>>| {
+        let mut b = std::mem::take(&mut *b.lock().unwrap());
+        ssh::last(&mut b, MAX_OUT_RAW);
+        b
+    };
     // On the host the program is started by its `sh`, which answers 127 for one it can't find.
     if crate::flatpak::inside() && status.code() == Some(127) && String::from_utf8_lossy(&err.lock().unwrap()).contains("not found") {
         return Err(Fail::Missing);
@@ -2154,6 +2166,11 @@ impl PlaceTab {
             Action::Details => details(&text)?,
             _ => shown(text.trim(), true),
         })
+    }
+
+    /// `Runner::connected`.
+    pub async fn connected(&self) -> Result<(), String> {
+        self.runner.connected().await
     }
 
     /// `Action::Exec` or `Action::Tail` on `target` in `context`, held to the list it came from as `act` is (a pod's uid

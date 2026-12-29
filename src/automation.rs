@@ -37,9 +37,9 @@ pub(crate) const READ_ONLY: &[&str] = &["sessions", "folders", "logins", "worksp
 /// Tools that remove something or end a session.
 const DESTRUCTIVE: &[&str] = &["session_delete", "snippet_delete", "tunnel_delete", "close", "file_write", "file_manage"];
 /// Tools that leave things as they were when called twice, so a lost call may be sent again.
-const IDEMPOTENT: &[&str] = &["focus", "tab_edit", "workspace_switch", "session_save", "folder_save", "snippet_save", "tunnel_save", "tunnel_stop"];
+const IDEMPOTENT: &[&str] = &["focus", "tab_edit", "workspace_switch", "snippet_save", "tunnel_save", "tunnel_stop"];
 /// Tools that only add or move things: they never remove or overwrite what was there.
-const NOT_DESTRUCTIVE: &[&str] = &["focus", "reconnect", "detach", "attach", "open", "layout_open", "workspace_switch", "workspace_clone", "restore_point_take", "tunnel_start", "tunnel_stop", "handoff_save"];
+const NOT_DESTRUCTIVE: &[&str] = &["focus", "detach", "attach", "workspace_switch", "workspace_clone", "tunnel_start", "tunnel_stop", "handoff_save"];
 /// Tools that reach out to hosts and websites, not only to xtermium's own data.
 const OPEN_WORLD: &[&str] = &["open", "reconnect", "run", "type", "key", "web_read", "web_click", "web_fill", "web_go", "web_eval", "files", "upload", "download", "file_read", "file_write", "file_manage", "containers", "container", "tunnel_start"];
 
@@ -62,7 +62,7 @@ pub fn tools() -> Value {
     let lines = int("Most lines (default 50)");
     let grep = s("Only the lines matching this regex");
     let tabs = json!({ "type": "array", "items": { "type": "integer" }, "description": "Several tabs at once, answered in `results`" });
-    let until = s("Regex to wait for in the output, tested per line on what comes after your command: a prompt like \"[$#] ?$\", or \"DONE\"");
+    let until = s("Regex per line, tested after your command's echo: \"^DONE\", or your prompt (\"[$#] ?$\" also ends at any line ending so)");
     let wait_ms = int("Longest wait (default 30000 with `until`); alone: until the output is quiet");
     let ws = s("\"\": default");
     let name = s("");
@@ -157,7 +157,7 @@ pub fn tools() -> Value {
         tool("close", "Close a tab, ending its session.", json!({ "tab": tab, "tabs": tabs }), &[]),
         tool(
             "run",
-            "Type a command into a terminal tab and press Enter. Returns `row` at once; with `until` or `wait_ms` it waits and returns the output after the command, and `by` (until, quiet or timeout). `session` or `sessions` (SSH, no tab, no terminal) run it on a connection of their own and return output, error, exit and ms.",
+            "Type a command into a terminal tab and press Enter. Returns `row` at once; with `until` or `wait_ms` it waits and returns the output after the command, and `by` (until, quiet or timeout). `session` or `sessions` (SSH, no tab, no terminal) run it on a connection of their own and return output, stderr, exit and ms.",
             json!({
                 "tab": tab,
                 "tabs": tabs,
@@ -166,7 +166,7 @@ pub fn tools() -> Value {
                 "command": s(""),
                 "until": until,
                 "wait_ms": wait_ms,
-                "timeout_ms": int("For session(s): the command is stopped after this (default 60000)"),
+                "timeout_ms": int("For session(s): given up on after this (default 60000)"),
                 "lines": lines,
                 "grep": grep
             }),
@@ -175,7 +175,7 @@ pub fn tools() -> Value {
         tool(
             "read",
             "The last lines of a terminal tab (screen and scrollback), with size, cursor and `row`; `alt`: a full-screen program has the screen.",
-            json!({ "tab": tab, "tabs": tabs, "lines": lines, "from": int("A `row` from an earlier run or read: only what was printed since"), "grep": grep }),
+            json!({ "tab": tab, "tabs": tabs, "lines": lines, "from": int("A `row` from an earlier run or read of this `tab`: only what was printed since"), "grep": grep }),
             &[],
         ),
         tool(
@@ -339,7 +339,7 @@ pub fn tools() -> Value {
         tool(
             "container",
             "Act on a place's container. exec, and logs with `lines`, answer text at once; shell, and logs without it, open a terminal tab; start, stop and restart run now. The person is always asked first for stop and restart.",
-            json!({ "session": s(""), "name": s("As `containers` lists it"), "action": { "type": "string", "enum": ["shell", "logs", "exec", "start", "stop", "restart"] }, "command": s("exec: run by `sh -c`"), "lines": int("The last n lines; for logs, as text"), "grep": s("logs: regex on those lines"), "timeout_ms": int("Default 60000"), "container": s(""), "namespace": s("") }),
+            json!({ "session": s(""), "name": s("As `containers` lists it"), "action": { "type": "string", "enum": ["shell", "logs", "exec", "start", "stop", "restart"] }, "command": s("exec: run by `sh -c`"), "lines": int("The last n lines (exec: default 50); for logs, as text"), "grep": s("Only matching lines (logs: of those `lines`)"), "timeout_ms": int("Default 60000"), "container": s(""), "namespace": s("") }),
             &["session", "name", "action"],
         ),
     ];
@@ -1116,7 +1116,7 @@ pub async fn call(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value)
     let shown = Shown::start(handle, caller, tool, args);
     let result = match tool {
         "handoff_save" | "handoffs" => handoff_tool(&caller.who, tool, args),
-        _ => run(handle, tool, args).await,
+        _ => HUNG_UP.scope(caller.hung_up.clone(), run(handle, tool, args)).await,
     };
     if tool == "handoff_save" && result.is_ok() {
         let _ = handle.emit("handoffs-changed", ());
@@ -1257,22 +1257,21 @@ async fn containers_tool(handle: &AppHandle, tool: &str, args: &Value) -> Result
             None => c::Action::Exec(text("command")),
         };
         let limit = Duration::from_millis(args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(60_000).clamp(100, 600_000));
-        let grep = args.get("grep").and_then(Value::as_str).filter(|_| last.is_some()).map(|g| rx("grep", g)).transpose()?;
+        let grep = args.get("grep").and_then(Value::as_str).map(|g| rx("grep", g)).transpose()?;
         // The program gives the last lines of a log itself; a command's answer is cut to them as `run`'s is.
         let keep = if last.is_some() { usize::MAX } else { args.get("lines").and_then(Value::as_u64).unwrap_or(50).clamp(1, 10_000) as usize };
+        reached(tab.0.connected()).await?;
         let (done, ended) = tab.0.answered(&target, what, &context, limit).await?;
         // The program refused: an error, not an empty log.
         if last.is_some() && !ended && done.code != 0 {
             return Err(c::failure(&format!("{:?}", place.engine).to_lowercase(), done.code, &done.out, &done.err));
         }
-        let printed = |b: &[u8]| only(tail(&String::from_utf8_lossy(b), keep), grep.as_ref());
-        let mut v = json!({ "context": context, "output": printed(&done.out), "error": printed(&done.err) });
-        if ended {
-            v["timed_out"] = json!(format!("no end after {} s: the command was stopped", limit.as_secs().max(1)));
-        } else {
-            v["exit"] = json!(done.code);
-        }
+        let mut v = printed(&done, ended, limit, keep, grep.as_ref());
+        v["context"] = json!(context);
         return Ok(lean(v));
+    }
+    if action == "logs" && args.get("grep").is_some() {
+        return Err("\"grep\" needs \"lines\": without it logs open in a tab".into());
     }
     if matches!(action, "shell" | "logs") {
         // A remote Podman list made with no default connection: a default added since is where the tab would go (it names none).
@@ -1399,6 +1398,10 @@ fn handoff_tool(who: &str, tool: &str, args: &Value) -> Result<Value, String> {
 /// tabs or sessions (`Fan`) does them all at once (a fleet of hosts takes as long as the slowest, not
 /// their sum), each answered in `results`; one failing is an `error` in its own place.
 async fn run(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, String> {
+    // Rows are a tab's own: one can't stand for several.
+    if tool == "read" && args.get("tabs").is_some_and(Value::is_array) && args.get("from").is_some() {
+        return Err("\"from\" is a row of one tab: read it with \"tab\"".into());
+    }
     let Some(fan) = fan(tool, args) else {
         return one(handle, tool, args).await;
     };
@@ -1411,7 +1414,7 @@ async fn run(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         .map(|item| {
             let (handle, mut args, tool) = (handle.clone(), args.clone(), tool.to_string());
             args[key] = item.clone();
-            (item, tokio::spawn(async move { one(&handle, &tool, &args).await }))
+            (item, tokio::spawn(HUNG_UP.scope(hung_up(), async move { one(&handle, &tool, &args).await })))
         })
         .collect();
     let mut results = vec![];
@@ -1427,6 +1430,62 @@ async fn run(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
     Ok(json!({ "results": results }))
 }
 
+tokio::task_local! {
+    /// The caller's `Caller::hung_up`, for what connects before it runs (`reached`).
+    static HUNG_UP: tokio::sync::watch::Receiver<bool>;
+}
+
+fn hung_up() -> tokio::sync::watch::Receiver<bool> {
+    HUNG_UP.try_with(Clone::clone).unwrap_or_else(|_| tokio::sync::watch::channel(false).1)
+}
+
+/// Waits for a command's connection before anything runs: no longer than a question to the person is open, not after
+/// the caller has gone (it may send the command again) and not to run into a lock.
+async fn reached(connected: impl Future<Output = Result<(), String>>) -> Result<(), String> {
+    let mut hung_up = hung_up();
+    let gone = async {
+        // No sender: nobody can hang up (a test's caller).
+        if hung_up.wait_for(|h| *h).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = gone => return Err("the caller hung up before the connection was there, so nothing was run".into()),
+        c = tokio::time::timeout(crate::agent_guard::ANSWER, connected) => c.map_err(|_| "not connected after 2 minutes (a question in xtermium may be unanswered), so nothing was run")??,
+    }
+    unlocked()
+}
+
+/// What a command printed, as `run` on a session and `container` answer it: `output` and `stderr`, each the last `keep`
+/// lines that match (`grep`: of the output), saying how many there were when that isn't all of them, then its exit code,
+/// or that it was given up on at `limit`.
+fn printed(done: &crate::containers::Done, ended: bool, limit: Duration, keep: usize, grep: Option<&regex::Regex>) -> Value {
+    let mut v = json!({});
+    let mut cut = vec![];
+    for (key, bytes, grep) in [("output", &done.out, grep), ("stderr", &done.err, None)] {
+        let text = only(String::from_utf8_lossy(bytes).into_owned(), grep);
+        let total = text.lines().count();
+        if total > keep {
+            cut.push(format!("{key}: the last {keep} of {total} lines"));
+        }
+        // ssh.rs and containers.rs keep the end of what is longer than this.
+        if bytes.len() > 4 << 20 {
+            cut.push(format!("{key}: only its last 4 MiB were kept"));
+        }
+        v[key] = json!(tail(&text, keep));
+    }
+    if !cut.is_empty() {
+        v["cut"] = json!(cut.join("; "));
+    }
+    if ended {
+        v["timed_out"] = json!(format!("no end after {} s: given up on, but it may still be running", limit.as_secs().max(1)));
+    } else {
+        v["exit"] = json!(done.code);
+    }
+    v
+}
+
 /// The last `n` lines of `text`.
 fn tail(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
@@ -1434,10 +1493,13 @@ fn tail(text: &str, n: usize) -> String {
 }
 
 /// What a terminal shows after the line `command` was echoed on (`screen` starts at the row it was typed on), the echo
-/// found without spaces and line breaks, so a command the screen wrapped is found too. None when it isn't echoed, as at a password prompt.
+/// found without spaces and line breaks, so a command the screen wrapped is found too. Its first occurrence is the echo,
+/// as long as `screen` still starts at the typed row (what ran before may print above it). Each line of a longer command
+/// is found after the one before it, whatever prompts are between. None when it isn't (all) echoed, as at a password prompt.
 fn after_echo<'a>(screen: &'a str, command: &str) -> Option<&'a str> {
-    let want: String = command.chars().filter(|c| !c.is_whitespace()).collect();
-    if want.is_empty() {
+    let pack = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let wants: Vec<String> = command.lines().map(pack).filter(|w| !w.is_empty()).collect();
+    if wants.is_empty() {
         return None;
     }
     // The screen without spaces, and where each of its characters ends in `screen`.
@@ -1446,8 +1508,11 @@ fn after_echo<'a>(screen: &'a str, command: &str) -> Option<&'a str> {
         packed.push(c);
         ends.push(i + c.len_utf8());
     }
-    let at = packed.find(&want)?;
-    let end = ends[packed[..at + want.len()].chars().count() - 1];
+    let mut at = 0;
+    for want in &wants {
+        at += packed[at..].find(want.as_str())? + want.len();
+    }
+    let end = ends[packed[..at].chars().count() - 1];
     Some(screen[end..].split_once('\n').map_or("", |(_, rest)| rest))
 }
 
@@ -1457,8 +1522,11 @@ fn after_echo<'a>(screen: &'a str, command: &str) -> Option<&'a str> {
 fn fresh<'a>(full: &'a str, below: &'a str, command: Option<&str>) -> (&'a str, &'a str) {
     match command {
         Some(c) => {
-            let after = after_echo(full, c).unwrap_or(below);
-            (after, after)
+            match after_echo(full, c) {
+                Some(after) => (after, after),
+                // Not all of a longer command is echoed yet: what is there would be taken for its output.
+                None => (below, if c.trim().contains('\n') { "" } else { below }),
+            }
         }
         None => (full, below),
     }
@@ -1477,13 +1545,16 @@ impl Wait {
     /// output is quiet, at most the wait: the output, whether it settled, why it returned and the row.
     async fn after(&self, app: &App, id: u32, from: wezterm_term::StableRowIndex, command: Option<&str>) -> Result<Value, String> {
         let start = Instant::now();
-        let window = self.lines + 20;
+        // Everything since the typed row, so the echo is there however long the output gets; `lines` is cut after.
+        // ponytail: read again every 20 ms, bounded by the scrollback; remember the echo's end row if that ever shows.
+        let window = usize::MAX / 2;
         loop {
             tokio::time::sleep(Duration::from_millis(20)).await;
             let (output, tested, quiet, alt) = match app.tabs.lock().unwrap().get(&id) {
                 Some(Tab::Term(t)) => {
                     let (full, below) = (t.text_from(from, window), t.text_from(from + 1, window));
-                    let (shown, tested) = fresh(&full, &below, command);
+                    // Once the typed row has left the scrollback, so has the echo: what reads like it is output.
+                    let (shown, tested) = fresh(&full, &below, command.filter(|_| t.holds(from)));
                     (shown.to_string(), tested.to_string(), t.quiet_for(), t.alt_screen())
                 }
                 _ => return Err(format!("tab {id} closed")),
@@ -1527,24 +1598,19 @@ async fn ssh_run(handle: &AppHandle, args: &Value) -> Result<Value, String> {
     let mut session = session_for(&app.store.lock().unwrap(), "run", &args["session"])?;
     app.store.lock().unwrap().resolve(&mut session.kind);
     let Kind::Ssh(ssh) = session.kind.clone() else { return Err("run works on SSH sessions".into()) };
+    if args.get("until").is_some() || args.get("wait_ms").is_some() {
+        return Err("\"until\" and \"wait_ms\" are for a tab; without one use \"timeout_ms\"".into());
+    }
     let lines = args.get("lines").and_then(Value::as_u64).unwrap_or(50).clamp(1, 10_000) as usize;
     let grep = args.get("grep").and_then(Value::as_str).map(|g| rx("grep", g)).transpose()?;
     let limit = Duration::from_millis(args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(60_000).clamp(100, 600_000));
     let start = Instant::now();
     let runner = Closing(crate::containers::Runner::on(ssh, app.prompter.clone()));
+    reached(runner.0.connected()).await?;
     let (done, ended) = runner.0.within(vec!["sh".into(), "-c".into(), command.into()], limit).await?;
-    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    let mut v = json!({
-        "session": crate::agent_guard::full_name(&session),
-        "output": only(tail(&text(&done.out), lines), grep.as_ref()),
-        "error": tail(&text(&done.err), lines),
-        "ms": start.elapsed().as_millis() as u64
-    });
-    if ended {
-        v["timed_out"] = json!(format!("no end after {} s: the command was stopped", limit.as_secs().max(1)));
-    } else {
-        v["exit"] = json!(done.code);
-    }
+    let mut v = printed(&done, ended, limit, lines, grep.as_ref());
+    v["session"] = json!(crate::agent_guard::full_name(&session));
+    v["ms"] = json!(start.elapsed().as_millis() as u64);
     Ok(lean(v))
 }
 
@@ -1873,6 +1939,9 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         "run" => {
             let id = tab()?;
             let command = text("command")?;
+            if args.get("timeout_ms").is_some() {
+                return Err("\"timeout_ms\" is for \"session\"; with a tab use \"wait_ms\" or \"until\"".into());
+            }
             let wait = waits()?;
             let mut keys = typed(command);
             keys.push(crate::term::Typed::Key(KeyCode::Enter, KeyModifiers::NONE));
@@ -1967,7 +2036,8 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             let wait = waits()?;
             let mut from = 0;
             term(id, &mut |t| {
-                if !t.alive() {
+                // A plain r connects a disconnected tab again (term.rs `Tab::key`), as at the keyboard.
+                if !t.alive() && !matches!(chords.as_slice(), [c] if c.key.eq_ignore_ascii_case("r") && !c.ctrl && !c.alt && !c.meta) {
                     return Err(disconnected(id));
                 }
                 from = t.cursor_row();
@@ -2672,11 +2742,50 @@ async fn rpc(handle: &AppHandle, caller: &Caller, msg: &Value) -> Option<Value> 
 /// same data again as `structuredContent`, and indented, more than doubled every answer.
 fn shown(v: &Value) -> String {
     let mut v = v.clone();
+    fit(&mut v);
+    // A terminal's answer is cut from its start, others at their end (they say how to go on): what a command
+    // printed last is what was asked about.
+    let terminal = v.get("output").is_some() || v.get("cursor").is_some();
     let text = v.as_object_mut().and_then(|o| ["output", "text", "diff"].into_iter().find(|k| o.get(*k).is_some_and(Value::is_string)).and_then(|k| o.remove(k)));
-    capped(match text {
-        Some(Value::String(t)) => format!("{v}\n{t}"),
-        _ => v.to_string(),
-    })
+    match text {
+        Some(Value::String(t)) if terminal => {
+            let head = v.to_string();
+            let t = last_bytes(&t, ANSWER_MAX.saturating_sub(head.len() + 100));
+            capped(format!("{head}\n{t}"))
+        }
+        Some(Value::String(t)) => capped(format!("{v}\n{t}")),
+        _ => capped(v.to_string()),
+    }
+}
+
+/// `text`, or when it is longer than `max` bytes a note and its last lines that fit.
+fn last_bytes(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    if text.len() <= max {
+        return text.into();
+    }
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    // At a line's start, unless that leaves nothing.
+    let start = text[start..].find('\n').map(|i| start + i + 1).filter(|i| *i < text.len()).unwrap_or(start);
+    format!("[cut: the first {} KB aren't shown; ask for less with lines or grep]\n{}", start >> 10, &text[start..]).into()
+}
+
+/// Several answers too long together: each keeps the end of its own texts, so no tab or session loses its place,
+/// exit code or error.
+fn fit(v: &mut Value) {
+    let mut max = ANSWER_MAX;
+    while max > 100 && v.get("results").is_some() && v.to_string().len() > ANSWER_MAX {
+        max = max * 3 / 4;
+        for r in v["results"].as_array_mut().into_iter().flatten() {
+            for k in ["output", "stderr", "text", "match"] {
+                if let Some(t) = r.get(k).and_then(Value::as_str).filter(|t| t.len() > max + 100) {
+                    r[k] = json!(last_bytes(t, max));
+                }
+            }
+        }
+    }
 }
 
 /// The most of an answer that is sent: 64 KB, which is some 16k tokens in an assistant's context.
@@ -3119,7 +3228,7 @@ mod tests {
 
     /// Every assistant session reads the whole list first. It was 18518 bytes for 38 tools before
     /// the descriptions were cut (2026-12-06): a new tool pays for itself in words saved elsewhere. Run on sessions,
-    /// several tabs and the annotations brought it to some 22 KB (2026-12-29), some 5,500 tokens.
+    /// several tabs and the annotations brought it to some 23.6 KB (2026-12-29), some 5,900 tokens.
     #[test]
     fn tools_stay_small() {
         let list = tools();
@@ -3291,7 +3400,7 @@ mod tests {
         assert_eq!((said["exit"].as_i64(), said.get("tab")), (Some(7), None), "{said}");
         assert!(said["output"].as_str().unwrap().contains(&format!("exec {cur} sh -c uptime")), "{said}");
         let said = call(&handle, &caller, "container", &on("logs")).await.unwrap();
-        assert_eq!((said["output"].as_str(), said["error"].as_str().map(str::trim), said["exit"].as_i64()), (Some("two\nthree"), Some("bad"), Some(0)), "{said}");
+        assert_eq!((said["output"].as_str(), said["stderr"].as_str().map(str::trim), said["exit"].as_i64()), (Some("two\nthree"), Some("bad"), Some(0)), "{said}");
         assert!(log().contains(&format!("logs --tail 2 {cur}")), "{}", log());
         handle.state::<App>().store.lock().unwrap().sessions.retain(|s| !s.name.starts_with("xtm-ct6-"));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -3728,9 +3837,9 @@ mod tests {
     fn long_answers_are_cut() {
         let line = "x".repeat(99) + "\n";
         let long = shown(&json!({ "output": line.repeat(2000) }));
-        assert!(long.len() < ANSWER_MAX + 200 && long.contains("\n[cut: 6") && long.contains("of 195 KB"), "{}", &long[long.len() - 100..]);
-        let body = long.split("\n[cut").next().unwrap();
-        assert!(body.ends_with(&"x".repeat(99)), "cut at a line");
+        assert!(long.len() <= ANSWER_MAX && long.starts_with("{}\n[cut: the first 1") && long.lines().skip(2).all(|l| l.len() == 99), "a command's end is kept, cut at a line");
+        let page = shown(&json!({ "text": line.repeat(2000) }));
+        assert!(page.len() < ANSWER_MAX + 200 && page.contains("\n[cut: 6") && page.contains("of 195 KB"), "others keep their start");
         assert_eq!(shown(&json!({ "output": "short" })), "{}\nshort");
         assert!(capped("é".repeat(40_000)).len() < ANSWER_MAX + 200, "not inside a character");
     }
@@ -3857,7 +3966,9 @@ mod tests {
         assert_eq!(hints("focus"), json!({ "destructiveHint": false, "idempotentHint": true }));
         assert_eq!(hints("web_read"), json!({ "readOnlyHint": true, "openWorldHint": true }));
         assert_eq!(hints("run"), json!({ "openWorldHint": true }));
-        assert_eq!(hints("session_save"), json!({ "idempotentHint": true }));
+        assert_eq!(hints("snippet_save"), json!({ "idempotentHint": true }));
+        // `open` starts any program, `reconnect` ends a live session: not marked as harmless
+        assert_eq!((hints("open"), hints("reconnect")), (json!({ "openWorldHint": true }), json!({ "openWorldHint": true })));
     }
 
     /// `run` on a saved SSH session, with no tab, over a server that answers as a shell would: its output, its error
@@ -3890,17 +4001,17 @@ mod tests {
             async move { call(&handle, &caller, "run", &args).await }
         };
         let said = run(json!({ "session": "xtm-run-a", "command": "uptime" })).await.unwrap();
-        assert_eq!((said["session"].as_str(), said["exit"].as_i64(), said["error"].as_str()), (Some("xtm-run-a"), Some(0), Some("warn")), "{said}");
+        assert_eq!((said["session"].as_str(), said["exit"].as_i64(), said["stderr"].as_str()), (Some("xtm-run-a"), Some(0), Some("warn")), "{said}");
         assert!(said["output"].as_str().unwrap().contains("exec 'sh' '-c' 'uptime'") && said["ms"].is_u64(), "{said}");
         let said = run(json!({ "session": "xtm-run-a", "command": "fail" })).await.unwrap();
         assert_eq!(said["exit"], 3, "its own code");
         let said = run(json!({ "session": "xtm-run-a", "command": "gone" })).await.unwrap();
-        assert_eq!((said["exit"].as_i64(), said["error"].as_str()), (Some(127), Some("sh: 1: gone: not found")), "the shell's own words, not a guess");
+        assert_eq!((said["exit"].as_i64(), said["stderr"].as_str()), (Some(127), Some("sh: 1: gone: not found")), "the shell's own words, not a guess");
         let said = run(json!({ "session": "xtm-run-a", "command": "a\nb", "grep": "^ran" })).await.unwrap();
         assert!(said["output"].as_str().unwrap().starts_with("ran: exec"), "{said}");
         let t = Instant::now();
         let said = run(json!({ "session": "xtm-run-a", "command": "sleep", "timeout_ms": 400 })).await.unwrap();
-        assert!(said["exit"].is_null() && said["timed_out"].as_str().unwrap().contains("stopped") && t.elapsed() < Duration::from_secs(10), "{said}");
+        assert!(said["exit"].is_null() && said["timed_out"].as_str().unwrap().contains("may still be running") && t.elapsed() < Duration::from_secs(10), "{said}");
         // several at once: each answers; the one that can't be reached has an error of its own
         let said = run(json!({ "sessions": ["xtm-run-a", "xtm-run-dead", "xtm-run-a"], "command": "fail" })).await.unwrap();
         let all = said["results"].as_array().unwrap();
@@ -3912,6 +4023,13 @@ mod tests {
         assert!(said.contains("xtm-run-guarded") && said.contains("read only"), "{said}");
         assert!(run(json!({ "sessions": ["xtm-run-a", "xtm-run-shell"], "command": "uptime" })).await.unwrap_err().contains("SSH sessions"));
         assert!(run(json!({ "session": "xtm-run-nope", "command": "uptime" })).await.unwrap_err().contains("no session named"));
+        // a caller that has gone while it connected: nothing is run for nobody
+        let (_tell, gone) = tokio::sync::watch::channel(true);
+        let lost = Caller { who: "test".into(), hung_up: gone };
+        let said = call(&handle, &lost, "run", &json!({ "session": "xtm-run-a", "command": "uptime" })).await.unwrap_err();
+        assert!(said.contains("nothing was run"), "{said}");
+        let said = call(&handle, &lost, "run", &json!({ "sessions": ["xtm-run-a", "xtm-run-a"], "command": "uptime" })).await.unwrap();
+        assert!(said["results"][1]["error"].as_str().unwrap().contains("nothing was run"), "{said}");
         assert_eq!(crate::ssh::tests::execed().len(), before, "nothing ran");
         state.store.lock().unwrap().sessions.retain(|s| !s.name.starts_with("xtm-run-"));
     }
@@ -3968,6 +4086,26 @@ mod tests {
         let all = said["results"].as_array().unwrap();
         assert!(all[0]["text"].is_string() && all[0]["tab"] == id && all[1]["error"].is_string(), "{said}");
         app.tabs.lock().unwrap().remove(&id);
+    }
+
+    /// The echo is looked for where it was typed, all of a longer command before its output counts, and a long
+    /// answer keeps the end of a command's output, every one of several.
+    #[test]
+    fn echoes_and_long_answers() {
+        assert_eq!(after_echo("$ ls\na\nb", "ls"), Some("a\nb"));
+        assert_eq!(after_echo("late\n\n$ ls\na", "ls"), Some("a"), "what ran before printed above the echo");
+        assert_eq!(after_echo("$ cat <<EOF\n> echo DONE\n> EOF", "cat <<EOF\necho DONE\nEOF"), Some(""));
+        assert_eq!(fresh("$ sleep 9\necho DONE", "echo DONE", Some("sleep 9\nprintf x\necho DONE")).1, "");
+        let long = (0..20_000).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let one = shown(&json!({ "output": long, "row": 1 }));
+        assert!(one.len() <= ANSWER_MAX && one.ends_with("line 19999") && one.contains("[cut:"), "{}", one.len());
+        let many = shown(&json!({ "results": (0..10).map(|i| json!({ "session": format!("s{i}"), "output": long, "exit": i })).collect::<Vec<_>>() }));
+        let many: Value = serde_json::from_str(&many).expect("still whole");
+        assert!((0..10).all(|i| many["results"][i]["exit"] == i && many["results"][i]["output"].as_str().unwrap().ends_with("line 19999")));
+        let done = crate::containers::Done { out: b"err 1\nok\nok\nok".to_vec(), err: vec![], code: 0 };
+        let v = printed(&done, false, Duration::from_secs(1), 2, Some(&regex::Regex::new("err").unwrap()));
+        assert_eq!(v["output"], "err 1", "grep looks at all of it, then `lines` cuts");
+        assert_eq!(printed(&done, false, Duration::from_secs(1), 2, None)["cut"], "output: the last 2 of 4 lines");
     }
 
     #[tokio::test]

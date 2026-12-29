@@ -304,7 +304,8 @@ answer at 64 KB). A call over several things (`Fan`: `tabs` of `run`, `read`, `w
 no tab runs on an SSH session's own connection (`Runner::within`), nothing is opened. `run`, `type` and `key` share one wait
 (`Wait`): `until` is a per-line regex tested only after the command's echo (`after_echo`). A call that can
 answer at once does, without a tab: `container` `exec`, and `logs` with `lines` (`PlaceTab::answered`; the command is one
-argument of the container's `sh -c`, and "always" for it is a grant of its own, `agent_guard::grant_tool`); `file_read`
+argument of the container's `sh -c`; "always" for it, and for `run` without a tab, is a grant of its own, `agent_guard::grant_tool`).
+Before such a command, `reached` bounds the wait for the connection and runs nothing for a caller who hung up. `file_read`
 takes a part (`page`) and `file_write` changes one (`replaced`).
 
 ## Build, test, run

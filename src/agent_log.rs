@@ -101,8 +101,9 @@ fn summary(tool: &str, args: &Value) -> (String, Option<usize>) {
         "web_click" => element(),
         "web_go" if matches!(text("to").trim(), "back" | "forward" | "reload") => text("to").trim().into(),
         "web_go" => bare(text("to")),
+        // `sessions` wins over `session`, as `automation::fan` has it.
+        "open" if args.get("sessions").is_some_and(Value::is_array) => list("sessions"),
         "open" if args.get("session").is_some() => text("session").into(),
-        "open" if args.get("sessions").is_some() => list("sessions"),
         "open" if args.get("shell").is_some() => text("shell").into(),
         "open" if args.get("url").is_some() => bare(text("url")),
         "open" => crate::automation::address_for_log(text("address")),
@@ -282,7 +283,7 @@ mod tests {
             assert!(!summary("open", &json!({ "address": address })).0.contains("hunter2"), "{address}");
         }
         assert_eq!(summary("open", &json!({ "address": "ftp://me@files.lan" })).0, "ftp://me@files.lan");
-        assert_eq!(summary("open", &json!({ "sessions": ["a", "Prod/b"] })).0, "a, Prod/b");
+        assert_eq!(summary("open", &json!({ "session": "dev", "sessions": ["a", "Prod/b"] })).0, "a, Prod/b");
         assert_eq!(stripped(" https://me:pw@h.lan/a?q=1#f "), ("https://h.lan/a".into(), true));
         let url = "https://me:hunter2@pve.lan:8006/ui?token=hunter2#hunter2";
         for (tool, args) in [("web_go", json!({ "to": url })), ("open", json!({ "url": url }))] {

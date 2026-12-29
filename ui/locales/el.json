@@ -1895,6 +1895,7 @@
   "Logs": "Logs",
   "Start a container, or open its shell or logs": "Εκκίνηση ενός κοντέινερ ή άνοιγμα του κελύφους ή των αρχείων καταγραφής του",
   "Run a command in a container": "Εκτέλεση μιας εντολής σε ένα κοντέινερ",
+  "Run a command without a tab": "Εκτέλεση μιας εντολής χωρίς καρτέλα",
   "Stop or restart a container": "Διακοπή ή επανεκκίνηση ενός κοντέινερ",
   "xtermium always asks you before it stops or restarts a container, whatever Settings › Permissions says.": "Το xtermium σας ρωτά πάντα πριν διακόψει ή επανεκκινήσει ένα κοντέινερ, ό,τι κι αν λένε οι Ρυθμίσεις › Άδειες.",
   "Containers of a Containers session: containers (what runs there), container (shell, logs, exec, start, stop, restart). Stop and restart always ask you.": "Κοντέινερ μιας συνεδρίας κοντέινερ: containers (τι τρέχει εκεί), container (shell, logs, exec, start, stop, restart). Η διακοπή και η επανεκκίνηση σας ρωτούν πάντα.",

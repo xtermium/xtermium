@@ -233,8 +233,14 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let mut flags: Vec<(&str, Option<&str>)> = vec![];
     let mut plain: Vec<&str> = vec![];
     let mut rest = args[1..].iter().map(String::as_str);
+    // How many words come before the command's own: with `run --session` there is no tab word.
+    let before = match cmd {
+        "container" => 4,
+        "run" if args.iter().any(|a| a == "--session") => 1,
+        _ => 2,
+    };
     while let Some(a) = rest.next() {
-        if a == "--" && plain.len() < if cmd == "container" { 4 } else { 2 } {
+        if a == "--" && plain.len() < before {
             // Before the words, or right after the tab. Further on it's the command's (`git checkout -- a`).
             plain.extend(rest.by_ref());
         } else if a.starts_with("--") && a.len() > 2 {
@@ -318,6 +324,12 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                     a["command"] = json!(command.join(" "));
                 } else if !command.is_empty() {
                     return Err(format!("{action} takes no more words (quote a name that has spaces)"));
+                }
+                if !matches!(action, "exec" | "logs") && ["--lines", "--grep", "--timeout"].iter().any(|f| has(f)) {
+                    return Err(format!("--lines, --grep and --timeout go with exec and logs, not {action}"));
+                }
+                if action == "logs" && has("--timeout") && !has("--lines") {
+                    return Err("--timeout goes with --lines".into());
                 }
                 for (flag, key) in [("--lines", "lines"), ("--timeout", "timeout_ms")] {
                     if let Some(v) = number(flag)? {
@@ -406,6 +418,8 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                 ("close", json!({ key: ids }))
             }
             // Saved SSH sessions, or a tab: one --session answers flat, several in `results`.
+            "run" if has("--session") && (has("--until") || has("--wait")) => Err("--until and --wait are for a tab; with --session use --timeout".to_string())?,
+            "run" if has("--timeout") && !has("--session") => Err("--timeout goes with --session; with a tab use --wait".to_string())?,
             "run" if has("--session") => {
                 let sessions: Vec<&str> = flags.iter().filter(|(f, _)| *f == "--session").filter_map(|(_, v)| *v).collect();
                 if sessions.len() != flags.iter().filter(|(f, _)| *f == "--session").count() {
@@ -696,7 +710,10 @@ mod tests {
             p("run --session a --session b df -h --timeout 5000 --lines 9 --grep ^/").unwrap().unwrap(),
             ("run", json!({ "sessions": ["a", "b"], "command": "df -h", "timeout_ms": 5000, "lines": 9, "grep": "^/" }))
         );
-        assert!(p("run --session a").unwrap().is_err() && p("run --session").unwrap().is_err() && p("run 3 ls --timeout 5").unwrap().is_ok());
+        assert!(p("run --session a").unwrap().is_err() && p("run --session").unwrap().is_err() && p("run 3 ls --timeout 5").unwrap().is_err() && p("run --session a ls --wait 5").unwrap().is_err());
+        assert_eq!(p("run --session a rm -- -rf").unwrap().unwrap().1["command"], "rm -- -rf");
+        assert_eq!(p("run --session a -- ls --all").unwrap().unwrap().1["command"], "ls --all");
+        assert!(p("container web api stop --lines 5").unwrap().is_err());
         assert_eq!(p("close 3").unwrap().unwrap(), ("close", json!({ "tab": 3 })));
         assert_eq!(p("close 3 5 7").unwrap().unwrap(), ("close", json!({ "tabs": [3, 5, 7] })));
         assert_eq!(p("read 3 5 --lines 4").unwrap().unwrap(), ("read", json!({ "tabs": [3, 5], "lines": 4 })));

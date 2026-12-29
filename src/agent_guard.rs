@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{oneshot, watch};
 
 /// How long a question waits for an answer; then it's a no.
-const ANSWER: Duration = Duration::from_secs(120);
+pub(crate) const ANSWER: Duration = Duration::from_secs(120);
 /// Questions waiting at once: an assistant that fires off more has them refused, not queued up for
 /// the person to wade through.
 const WAITING: usize = 8;
@@ -268,9 +268,18 @@ impl World<'_> {
     }
 
     /// `places`, and the jump host or gateway the connection goes through: the rule on that host holds too.
+    /// The same choice `Store::resolve` makes when it connects.
     fn reach(&self, kind: &Kind) -> Vec<Place> {
         let via = match kind {
             Kind::Ssh(s) => s.jump.clone().or_else(|| self.store.endpoint_gateway(&s.target)),
+            Kind::Files { how: FilesHow::Sftp, target, jump, .. } => jump.clone().or_else(|| self.store.endpoint_gateway(target)),
+            // A place on a server goes through what that server goes through.
+            Kind::Containers { on, .. } => {
+                let server = self.store.sessions.iter().find(|s| !on.is_empty() && s.id == *on && matches!(s.kind, Kind::Ssh(_)));
+                let mut all = server.map_or_else(Vec::new, |s| self.reach(&s.kind));
+                all.extend(self.places(kind));
+                return all;
+            }
             _ => self.store.gateway(kind),
         };
         let mut all = self.places(kind);
@@ -361,6 +370,8 @@ impl World<'_> {
     fn tunnel(&self, t: &Tunnel) -> Target {
         let mut places = self.places(&Kind::Ssh(crate::config::Ssh { target: t.ssh.clone(), ..Default::default() }));
         places.extend(far_end(t));
+        // Its login's gateway, which the tunnel goes through (main.rs).
+        places.extend(self.store.endpoint_gateway(&t.ssh).map(|j| (norm(&j.host), j.port)));
         let to = if t.kind == TunnelKind::Dynamic { String::new() } else { format!(" → {}:{}", t.dest_host, t.dest_port) };
         Target { name: t.name.clone(), host: format!("{}{to}", t.ssh.label()), rule: self.rule(None, &places), tab: None, floor: false, id: String::new(), brings: String::new() }
     }
@@ -390,6 +401,7 @@ impl World<'_> {
                 let s = crate::automation::session_for(self.store, tool, &args["session"])?;
                 vec![self.session(Some(&s), &s)]
             }
+            "run" if args.get("tab").is_none_or(Value::is_null) && !args.get("tabs").is_some_and(Value::is_array) => return Err("missing \"tab\" (or \"session\", \"sessions\" for SSH ones without a tab)".into()),
             t if ON_TAB.contains(&t) => {
                 let mut on = vec![self.tab(tool, args.get("tab"))?];
                 // Another site is a typed address: "Allow" was said of the one the tab was opened for.
@@ -419,7 +431,7 @@ impl World<'_> {
                         if let Kind::Containers { context: own, .. } = &mut kind {
                             *own = context.into();
                         }
-                        let mut places: Vec<Place> = self.places(&kind).into_iter().filter(|p| p.0 != UNKNOWN && !cluster_places(&kind).contains(p) || p.0 == KUBERNETES).collect();
+                        let mut places: Vec<Place> = self.reach(&kind).into_iter().filter(|p| p.0 != UNKNOWN && !cluster_places(&kind).contains(p) || p.0 == KUBERNETES).collect();
                         places.push((norm(server.0), port));
                         t.rule = self.rule(Some(s), &places);
                         t.host = visible(&format!("{} → {}:{}", address(&kind), server.0, port), false);
@@ -679,9 +691,17 @@ fn print(tool: &str, args: &Value) -> String {
 }
 
 /// What a grant calls what `tool` does. Running a command in a container is a grant of its own: "anything" said
-/// of `container` was said when it started one or opened its shell or logs, and doesn't cover that.
+/// of `container` was said when it started one or opened its shell or logs, and doesn't cover that. So is `run`
+/// without a tab: "anything" said of `run` may have been said of a terminal the person was watching.
 fn grant_tool<'a>(tool: &'a str, args: &Value) -> &'a str {
-    if tool == "container" && args.get("action").and_then(Value::as_str) == Some("exec") { "container exec" } else { tool }
+    use crate::automation::{Fan, exec_on, fan};
+    if tool == "container" && args.get("action").and_then(Value::as_str) == Some("exec") {
+        "container exec"
+    } else if tool == "run" && (exec_on(tool, args).is_some() || matches!(fan(tool, args), Some(Fan::Sessions(_)))) {
+        "run without a tab"
+    } else {
+        tool
+    }
 }
 
 /// Whether one of `grants` lets `tool` do this on `t`.
@@ -1017,7 +1037,7 @@ mod tests {
         let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/lib/api.ts")).unwrap();
         let words = ts.split("AGENT_DOES: Record<string, string> = {").nth(1).and_then(|r| r.split("\n};").next()).unwrap();
         let said: Vec<&str> = words.lines().filter_map(|l| l.trim().split_once(": N_(").map(|(n, _)| n)).collect();
-        assert!(ACTING.iter().all(|t| said.contains(t)) && said.contains(&"\"container exec\"") && said.len() == ACTING.len() + 1, "api.ts AGENT_DOES has every tool in ACTING");
+        assert!(ACTING.iter().all(|t| said.contains(t)) && ["\"container exec\"", "\"run without a tab\""].iter().all(|t| said.contains(t)) && said.len() == ACTING.len() + 2, "api.ts AGENT_DOES has every tool in ACTING");
         for t in ["run", "web_eval", "open", "download", "scroll"] {
             assert!(acts(t, &json!({})));
         }
@@ -1847,6 +1867,20 @@ mod tests {
         // the jump host's rule holds for what goes through it, for open and for run alike
         assert_eq!((go("open", json!({ "session": "inner" })), go("run", json!({ "session": "inner" })), go("run", json!({ "sessions": ["a", "inner"] }))), (Read, Read, Read));
         assert_eq!(go("open", json!({ "session": "bastion" })), Read);
+        // so for a container place on that server and a File transfer through the same jump
+        let via = |place: bool| {
+            let mut s = store.clone();
+            let Kind::Ssh(inner) = s.sessions[3].kind.clone() else { unreachable!() };
+            s.sessions[3].id = "inner".into();
+            s.sessions.push(named("place", Kind::Containers { engine: crate::config::Engine::Docker, on: "inner".into(), context: String::new(), program: Default::default(), namespace: String::new(), shell: String::new(), pin: None, via: None }, Allow));
+            s.sessions.push(named("files", Kind::Files { how: crate::config::FilesHow::Sftp, target: inner.target, jump: inner.jump, endpoint: String::new(), region: String::new(), bucket: String::new(), path_style: false, tls: Default::default(), start: String::new(), local: Default::default() }, Allow));
+            let (tool, args) = if place { ("container", json!({ "session": "place", "name": "api", "action": "exec", "command": "id" })) } else { ("open", json!({ "session": "files" })) };
+            w_targets(&s, &rest, &tabs, tool, args).unwrap()[0].rule
+        };
+        assert_eq!((via(true), via(false)), (Read, Read));
+        // a run without a tab is a grant of its own
+        assert_eq!((grant_tool("run", &json!({ "tab": 1 })), grant_tool("run", &json!({ "tabs": [1] }))), ("run", "run"));
+        assert_eq!((grant_tool("run", &json!({ "session": "a" })), grant_tool("run", &json!({ "sessions": ["a"] }))), ("run without a tab", "run without a tab"));
         // a tab beats a session in the same call
         assert_eq!(go("run", json!({ "tab": 1, "session": "c" })), Allow);
         let on = w_targets(&store, &rest, &tabs, "run", json!({ "tab": 1, "session": "c" })).unwrap();

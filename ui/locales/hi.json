@@ -1895,6 +1895,7 @@
   "Logs": "लॉग",
   "Start a container, or open its shell or logs": "कंटेनर शुरू करें, या उसका शेल या लॉग खोलें",
   "Run a command in a container": "कंटेनर में कोई कमांड चलाएँ",
+  "Run a command without a tab": "बिना टैब के कमांड चलाएँ",
   "Stop or restart a container": "कंटेनर रोकें या फिर से शुरू करें",
   "xtermium always asks you before it stops or restarts a container, whatever Settings › Permissions says.": "सेटिंग › अनुमतियाँ में जो भी लिखा हो, xtermium कंटेनर को रोकने या फिर से शुरू करने से पहले हमेशा आपसे पूछता है।",
   "Containers of a Containers session: containers (what runs there), container (shell, logs, exec, start, stop, restart). Stop and restart always ask you.": "कंटेनर सत्र के कंटेनर: containers (वहाँ क्या चल रहा है), container (shell, logs, exec, start, stop, restart)। रोकने और फिर से शुरू करने पर हमेशा आपसे पूछा जाता है।",

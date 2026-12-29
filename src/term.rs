@@ -1544,6 +1544,11 @@ impl Tab {
         rows_text(self.inner.lock().unwrap().term.screen(), 0, lines)
     }
 
+    /// Whether row `row` (`cursor_row`) is still in the scrollback.
+    pub fn holds(&self, row: StableRowIndex) -> bool {
+        self.inner.lock().unwrap().term.screen().stable_row_to_phys(row).is_some()
+    }
+
     /// Whether a full-screen program (an editor, a pager) has the screen: what is on it isn't a command's output.
     pub fn alt_screen(&self) -> bool {
         self.inner.lock().unwrap().term.is_alt_screen_active()
@@ -2818,7 +2823,7 @@ pub(crate) fn through_cmd_whole(argv: Vec<String>, path: &std::ffi::OsStr) -> Re
         let program = first.unwrap_or_default();
         for w in out.iter().skip(2) {
             let special = w.contains(['&', '|', '<', '>', '^', '(', ')']);
-            if w.contains(['"', '%']) || w.chars().any(char::is_control) || (special && !w.contains(char::is_whitespace)) {
+            if w.contains(['"', '%']) || w.chars().any(char::is_control) || (special && !w.contains([' ', '\t'])) {
                 return Err(format!(
                     "{program} is a .cmd script here, and cmd.exe can't be given the word {w:?} whole: use the path of a {program}.exe as the session's program"
                 ));

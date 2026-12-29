@@ -1895,6 +1895,7 @@
   "Logs": "Journaux",
   "Start a container, or open its shell or logs": "Démarrer un conteneur, ou ouvrir son shell ou ses journaux",
   "Run a command in a container": "Exécuter une commande dans un conteneur",
+  "Run a command without a tab": "Exécuter une commande sans onglet",
   "Stop or restart a container": "Arrêter ou redémarrer un conteneur",
   "xtermium always asks you before it stops or restarts a container, whatever Settings › Permissions says.": "xtermium vous demande toujours avant d'arrêter ou de redémarrer un conteneur, quoi que disent Réglages › Autorisations.",
   "Containers of a Containers session: containers (what runs there), container (shell, logs, exec, start, stop, restart). Stop and restart always ask you.": "Conteneurs d'une session de conteneurs : containers (ce qui s'y exécute), container (shell, logs, exec, start, stop, restart). L'arrêt et le redémarrage vous demandent toujours.",

@@ -179,6 +179,7 @@ export const AGENT_DOES: Record<string, string> = {
   handoff_save: N_("Save a handoff note"),
   container: N_("Start a container, or open its shell or logs"),
   "container exec": N_("Run a command in a container"),
+  "run without a tab": N_("Run a command without a tab"),
 };
 /** A row of the activity log (src/agent_log.rs): `count` calls alike from `at` to `last`; `chars`: how long the text was that isn't kept. */
 export type AgentRow = { at: number; last: number; who: string; tool: string; place: string; what: string; chars?: number; outcome: string; count: number };
