@@ -3422,6 +3422,8 @@ mod tests {
         let (argv, ..) = crate::containers::pinned(&kind("sh -c a|b")).unwrap();
         let e = through_cmd_whole(argv, &path).unwrap_err();
         assert!(e.contains(".cmd script"), "{e}");
+        // A Unicode space is one nothing quotes, so it doesn't make a word with a cmd character safe.
+        assert!(through_cmd_whole(vec!["docker".into(), "x\u{3000}|whoami".into()], &path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
