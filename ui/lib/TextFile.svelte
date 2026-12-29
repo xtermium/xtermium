@@ -1083,6 +1083,19 @@
     padding: 3px 8px;
     border-bottom: 1px solid var(--line);
   }
+  /* in a split pane the path gives way, never a button or the two choices beside it; in one too
+     narrow for those alone, they take a second line, so none is cut off */
+  .bar {
+    flex-wrap: wrap;
+  }
+  .bar .path {
+    flex: 1 1 55px;
+  }
+  .bar :is(button, .seg) {
+    flex: none;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
   .bar .weak {
     font-size: var(--t-s);
     white-space: nowrap;

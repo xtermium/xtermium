@@ -1800,12 +1800,25 @@
     addEventListener("pointerup", end);
     addEventListener("pointercancel", end);
   }
-  // The focused pane's tab stays in view in the strip (it scrolls when the tabs don't fit).
+  // The focused pane's tab stays in view in the strip (it scrolls when the tabs don't fit), also
+  // after its name grows or the strip narrows: the observer says each size once as it starts.
   $effect(() => {
     void panes[focus];
-    // Gliding, so with tabs of one name you still see which way the strip went.
-    tick().then(() => document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }));
+    let ro: ResizeObserver | undefined;
+    let gone = false;
+    tick().then(() => {
+      const a = tabsEl?.querySelector(".tab.active");
+      if (gone || !a) return;
+      // Gliding, so with tabs of one name you still see which way the strip went.
+      ro = new ResizeObserver(() => a.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }));
+      ro.observe(a);
+      ro.observe(tabsEl!);
+    });
+    return () => ((gone = true), ro?.disconnect());
   });
+  /** A view says it has the keyboard: its pane is the focused one. A hidden view (pane -1: a website's
+   *  page can still report focus) takes nothing. */
+  const take = (pane: number) => pane >= 0 && (focus = pane);
 
   /** The style of the focused pane's ring (Settings › Appearance; broadcast has a choice of its own),
    *  and whether it has one: a pane alone needs none. */
@@ -2730,11 +2743,12 @@
                   {#if t.id && app.coop.shared.includes(t.id)}{@const how = standingBy() ? _("Open on another computer of yours") : _("Shared with the ring")}<span class="shared" role="img" title={how} aria-label={how}></span>{/if}
                 </button>
               {/if}
-              <!-- an SSH tab's server ports: on the focused tab, and on any with ports open -->
-              {#if t.session.kind.type === "ssh" && t.id && (t.key === panes[focus] || portCount(t.id))}
+              <!-- an SSH tab's server ports: shown on the focused tab and on any with ports open; every
+                   SSH tab keeps the button's room, so the tabs hold still as the focus moves -->
+              {#if t.session.kind.type === "ssh" && t.id}
                 {@const n = portCount(t.id)}
                 {@const label = n ? _("Ports on {name}: {n} open", { name: titleOf(t), n }) : _("Ports on {name}", { name: titleOf(t) })}
-                <button class="flat icon-only ports-button" class:open={portsAt?.key === t.key} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={portsAt?.key === t.key} onclick={(e) => togglePorts(t.key, e.currentTarget)}
+                <button class="flat icon-only ports-button" class:idle={t.key !== panes[focus] && !n} class:open={portsAt?.key === t.key} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={portsAt?.key === t.key} onclick={(e) => togglePorts(t.key, e.currentTarget)}
                   ><Icon name="transfer-alt" size={15} />{#if n}<span class="count">{n}</span>{/if}</button
                 >
               {/if}
@@ -2960,7 +2974,7 @@
                 {@const k = t.session.kind}
                 {@const r = app.coop.remote.find((r) => r.id === k.tab)}
                 {#if k.file}
-                  <TextFile session={t.session} remote={k.tab} active={pane === focus} where={k.owner} onid={() => {}} onpath={() => {}} onunsaved={() => {}} onfocus={() => (focus = pane)} />
+                  <TextFile session={t.session} remote={k.tab} active={pane === focus} where={k.owner} onid={() => {}} onpath={() => {}} onunsaved={() => {}} onfocus={() => take(pane)} />
                 {:else if k.picture}
                   <Rdp
                     bind:this={desks[t.key]}
@@ -2970,7 +2984,7 @@
                     onid={() => {}}
                     onmeta={(m: Meta) => update(t.key, { alive: m.alive })}
                     onconnected={(connected) => update(t.key, { connected })}
-                    onfocus={() => (focus = pane)}
+                    onfocus={() => take(pane)}
                     onexit={() => close(t.key, true, true)}
                   />
                 {:else}
@@ -2985,7 +2999,7 @@
                     onzoom={(scope, by) => (scope === "tab" ? zoom(by, t) : fontStep(by))}
                     onid={() => {}}
                     onmeta={(m) => metaOf(t, m)}
-                    onfocus={() => (focus = pane)}
+                    onfocus={() => take(pane)}
                     onexit={() => close(t.key, true, true)}
                   />
                 {/if}
@@ -3000,7 +3014,7 @@
                   onid={(id) => started(t.key, id)}
                   onmeta={(m: Meta) => update(t.key, { alive: m.alive })}
                   onconnected={(connected) => update(t.key, { connected })}
-                  onfocus={() => (focus = pane)}
+                  onfocus={() => take(pane)}
                   onexit={() => close(t.key, true, true)}
                 />
               {:else if t.session.kind.type === "file"}
@@ -3020,7 +3034,7 @@
                   given={t.shown}
                   onpath={(path) => filePath(t, path)}
                   onunsaved={(unsaved) => update(t.key, { unsaved })}
-                  onfocus={() => (focus = pane)}
+                  onfocus={() => take(pane)}
                 />
               {:else if t.session.kind.type === "files"}
                 <FilesTab
@@ -3030,7 +3044,7 @@
                   active={pane === focus}
                   onid={(id) => started(t.key, id)}
                   onbusy={(working, over) => update(t.key, { working, over })}
-                  onfocus={() => (focus = pane)}
+                  onfocus={() => take(pane)}
                   onedit={(path, on) => open({ ...newSession("file", "", path.split(/[\\/]/).pop() || path), kind: on === null ? { type: "file", path } : { type: "file", path, on } })}
                 />
               {:else if t.session.kind.type === "containers" && !t.session.kind.pin}
@@ -3040,7 +3054,7 @@
                   attach={t.attach}
                   visible={pane >= 0 && !t.closed && !t.background}
                   onid={(id) => started(t.key, id)}
-                  onfocus={() => (focus = pane)}
+                  onfocus={() => take(pane)}
                   onopen={(s) => openBeside(s, t)}
                   ondetails={showText}
                   onpin={(s) => pinContainer(s, t.workspace)}
@@ -3061,7 +3075,7 @@
                   shared={t.id && app.coop.shared.includes(t.id) ? t.id : 0}
                   onid={(id) => started(t.key, id)}
                   ontitle={(title) => update(t.key, { title })}
-                  onfocus={() => (focus = pane)}
+                  onfocus={() => take(pane)}
                 />
               {:else}
                 <Terminal
@@ -3076,7 +3090,7 @@
                   visible={pane >= 0}
                   onid={(id) => started(t.key, id)}
                   onmeta={(m) => metaOf(t, m)}
-                  onfocus={() => (focus = pane)}
+                  onfocus={() => take(pane)}
                   onexit={(ended) => !(ended && t.background) && close(t.key, true, true)}
                   onplace={t.session.kind.type === "containers" && t.session.kind.pin ? () => openPlace(t.session, t) : undefined}
                   onzoom={(scope, by) => (scope === "tab" ? zoom(by, t) : fontStep(by))}
@@ -4115,6 +4129,7 @@
     flex: 1;
     min-width: 0;
     display: flex;
+    container-type: inline-size;
   }
   .tabs {
     flex: 1;
@@ -4196,6 +4211,29 @@
     border-radius: min(var(--r-window), 8px);
     color: var(--weak);
     flex: none;
+  }
+  /* a strip narrower than the tab in use: its name gives way, so its Close stays clear of both arrows */
+  .tab.active {
+    max-width: calc(100cqw - 2 * (var(--edge) + var(--fade)));
+  }
+  .tab.active .label {
+    min-width: 0;
+  }
+  /* too narrow for both arrows and a tab between them: the tab in use has the whole strip, and the
+     others are reached by the wheel and All tabs */
+  @container (width < 233px) {
+    .tabs-step {
+      display: none;
+    }
+    .tabs:is(.over-start, .over-end) {
+      mask-image: none;
+    }
+    .tabs {
+      scroll-padding-inline: 0;
+    }
+    .tab.active {
+      max-width: 100cqw;
+    }
   }
   .tab:hover {
     background: var(--raised);
@@ -4412,6 +4450,9 @@
   }
   .tab .ports-button {
     gap: 2px;
+  }
+  .tab .ports-button.idle {
+    visibility: hidden;
   }
   .tab .ports-button.open {
     background: var(--picked-flat);
