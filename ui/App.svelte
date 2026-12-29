@@ -63,6 +63,8 @@
     alive: boolean;
     /** Ticked for broadcast: typed into, and shown while broadcast tiles the tabs. */
     broadcast: boolean;
+    /** Opened (or connected again) for an assistant or a script: its remembered ports stay closed. */
+    assistant?: boolean;
     /** The id of the workspace it was opened in (`app.store.id`): whose saved session it is (the
      *  sidebar's marks), and where it shows when the strip keeps to the workspace in use. */
     workspace: string;
@@ -506,6 +508,8 @@
       .filter((s): s is Session => !!s)
       .slice(0, 5),
   );
+  /** Set while what an assistant or a script asked for is opening. */
+  let forAssistant = false;
   function open(session: Session, from?: Tab): number | undefined {
     siteIcon(session);
     // A file on a server is read over that session's tab: it opens first when it isn't open.
@@ -521,7 +525,7 @@
     if (session.kind.type === "shell") guideDone("shell"); // a saved one counts too
     const key = nextKey++;
     const share = !!from?.id && !!app.coop.ring?.owner && !standingBy() && app.coop.shared.includes(from.id);
-    tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share });
+    tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share, assistant: forAssistant });
     toPane(key);
     // A saved session opened: it leads the start screen's Recent list.
     const s = app.settings;
@@ -664,7 +668,9 @@
   const automationOpens = new Map<number, number>(); // tab key → request
   // `session`: a saved one, a shell, a website or a typed address.
   const opens = mine<{ req: number; session: Session }>("automation-open", (e) => {
+    forAssistant = true;
     const key = open(e.payload.session);
+    forAssistant = false;
     if (key === undefined) invoke("automation_opened", { req: e.payload.req, id: 0 });
     else automationOpens.set(key, e.payload.req);
   });
@@ -779,6 +785,7 @@
     const t = tabs.find((t) => t.id === e.payload.tab);
     if (!t) return; // another window's
     reconnect(t.key);
+    t.assistant = true;
     automationOpens.set(t.key, e.payload.req);
   });
   // A website's pop-up opens as a tab of its own, with the same login (and SSH gateway).
@@ -1210,7 +1217,9 @@
   // Automation opens a saved layout by name.
   mine<string>("automation-layout", (e) => {
     const l = app.store.layout.find((l) => l.name === e.payload);
+    forAssistant = true;
     if (l) openLayout(l);
+    forAssistant = false;
   });
   // Automation's detach and attach (src/automation.rs).
   listen<{ tab: number; on: boolean }>("automation-detach", (e) => {
@@ -1685,7 +1694,7 @@
     renumbered.delete(key);
     panes = panes.map((p) => (p === key ? k : p));
     if (pin?.key === key) pin.key = k;
-    Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined, working: 0, over: "" });
+    Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined, assistant: false, working: 0, over: "" });
   }
 
   /** Shells, agents and SSH sessions open their folder in VS Code; an SSH session's on its host. */
@@ -2998,6 +3007,7 @@
                   session={t.session}
                   zoom={t.zoom}
                   attach={t.attach}
+                  assistant={t.assistant}
                   agent={agents[t.id]}
                   shared={t.id && app.coop.shared.includes(t.id) ? t.id : 0}
                   active={pane === focus}

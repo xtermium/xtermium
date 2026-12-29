@@ -40,6 +40,10 @@ export type Kind =
       agent_forward: boolean;
       /** Don't ask this server for its CPU, memory and disk. */
       no_usage: boolean;
+      /** The server's ports opened on this computer at every connect (src/ports.rs), written by the backend. */
+      ports?: { to: string; local?: number }[];
+      /** "Open these again next time" is off. */
+      ports_off?: boolean;
     } & Endpoint)
   /** `dir`: the folder it starts in ("" or none: home), as "Open in xtermium" in File Explorer opens it. */
   | { type: "shell"; program: Portable; dir?: Portable }

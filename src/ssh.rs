@@ -51,6 +51,9 @@ pub struct Link {
     /// Wakes stats.rs when `watched` changes.
     #[serde(skip)]
     pub wake: Arc<tokio::sync::Notify>,
+    /// The tab's ports opened here (ports.rs); the same through a restart.
+    #[serde(skip)]
+    pub ports: Arc<crate::ports::Forwards>,
 }
 
 impl Link {
@@ -1060,6 +1063,11 @@ async fn session(
     // The server's CPU, memory and disk for the status bar: a shell's tab only, not a program's.
     // Only now that the shell has its channel: the numbers never take its place.
     let _stats = (command.is_none() && !ssh.no_usage).then(|| Task(tokio::spawn(crate::stats::watch(conn.clone(), link.clone()))));
+    // The ports ticked for this tab, open for as long as the connection is: a shell's tab only.
+    let ports = command.is_none().then(|| {
+        let l = link.lock().unwrap();
+        l.ports.connected(conn.clone(), &l.server, ssh.no_usage, ssh.target.port)
+    });
     // Nothing may hold up the loop below: output it doesn't take fills the channel's queue, and russh
     // then stops reading the whole connection, the answer being waited for with it. So the typing
     // goes out in a task of its own (a long paste waits for the server), and so does anything asked
@@ -1127,6 +1135,8 @@ async fn session(
             },
         }
     }
+    // Closed or gone, its ports close first.
+    drop(ports);
     // What was typed just before the close still goes out, if the server takes it.
     drop(keys);
     let _ = tokio::time::timeout(Duration::from_millis(500), &mut typing.0).await;
@@ -1157,7 +1167,7 @@ pub struct Traffic {
 
 /// Ends a tunnel's open connections when the tunnel does, however that comes: each runs in a task of
 /// its own, which would otherwise go on carrying traffic through a tunnel that reads as stopped.
-struct Cut(Arc<Traffic>);
+pub(crate) struct Cut(pub(crate) Arc<Traffic>);
 
 impl Drop for Cut {
     fn drop(&mut self) {
@@ -1166,7 +1176,7 @@ impl Drop for Cut {
 }
 
 /// Copies both ways like `copy_bidirectional`, counting bytes. `a` is the listening side.
-async fn pump(a: impl AsyncRead + AsyncWrite, b: impl AsyncRead + AsyncWrite, t: &Traffic) {
+pub(crate) async fn pump(a: impl AsyncRead + AsyncWrite, b: impl AsyncRead + AsyncWrite, t: &Traffic) {
     async fn copy(mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, n: &AtomicU64) {
         // 64 KB: two SSH packets per read, fewer wakeups on a fast link.
         let mut buf = vec![0u8; 64 * 1024];
@@ -2123,6 +2133,8 @@ pub(crate) mod tests {
     struct Echo {
         /// The user "crowded": the second session channel asked for is refused.
         crowded: bool,
+        /// The user "noforward": as `AllowTcpForwarding no`.
+        noforward: bool,
         opened: u32,
         channels: std::collections::HashMap<russh::ChannelId, russh::Channel<russh::server::Msg>>,
         sftp: std::collections::HashSet<russh::ChannelId>,
@@ -2216,6 +2228,7 @@ pub(crate) mod tests {
         }
         async fn auth_password(&mut self, user: &str, pw: &str) -> Result<russh::server::Auth> {
             self.crowded = user == "crowded";
+            self.noforward = user == "noforward";
             if user.ends_with("-code") {
                 let partial_success = user == "password-code" && pw == "pw";
                 return Ok(russh::server::Auth::Reject { proceed_with_methods: None, partial_success });
@@ -2252,13 +2265,19 @@ pub(crate) mod tests {
             &mut self,
             _: russh::Channel<russh::server::Msg>,
             _: &str,
-            _: u32,
+            port: u32,
             _: &str,
             _: u32,
             reply: russh::server::ChannelOpenHandle,
             _: &mut russh::server::Session,
         ) -> Result<()> {
-            reply.accept().await;
+            if self.noforward {
+                reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            } else if port == 9 {
+                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+            } else {
+                reply.accept().await;
+            }
             Ok(())
         }
         async fn data(&mut self, ch: russh::ChannelId, data: &[u8], s: &mut russh::server::Session) -> Result<()> {
