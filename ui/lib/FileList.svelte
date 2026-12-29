@@ -57,7 +57,7 @@
   import { human } from "./api";
   import { dragged, follow as drag } from "./drag";
   import Icon from "./Icon.svelte";
-  import { toast } from "./state.svelte";
+  import { sendFiles, toast } from "./state.svelte";
   import Modal from "./Modal.svelte";
   import { menu as menuAt } from "./menu";
   import { keep, NONE, pick, step, type Picked } from "./pick";
@@ -518,6 +518,7 @@
       {#if only?.dir}<button onclick={() => openEntry(only)}><Icon name="folder-open" />{_("Open")}{@render keys("Enter")}</button>{/if}
       {#if only && !only.dir && !bare && onedit}<button onclick={() => onedit(join(here, only.name))}><Icon name="edit" />{_("Edit")}</button>{/if}
       {#if !local}<button onclick={() => fetchTo(of)}><Icon name="download" />{_("Download")}</button>{/if}
+      {#if local && !bare}<button onclick={() => sendFiles(paths(here, of))}><Icon name="send" />{_("Send to a person…")}</button>{/if}
       {#if !bare}
         <button class="sep" onclick={() => take(of, true)}>{_("Cut")}{@render keys(`${CTRL}+X`)}</button>
         <button onclick={() => take(of, false)}><Icon name="copy" />{_("Copy")}{@render keys(`${CTRL}+C`)}</button>

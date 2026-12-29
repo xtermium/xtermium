@@ -35,6 +35,8 @@ mod prompt;
 mod rdp;
 #[allow(dead_code)] // each binary uses one direction of the protocol
 mod rdp_proto;
+mod send;
+mod send_files;
 mod s3;
 mod settings;
 mod snapshot;
@@ -1738,10 +1740,18 @@ fn file_columns(app: &App, id: u32) -> Vec<files::Browser> {
     }
 }
 
+/// Files are on their way to or from another person, and no window has been asked about it yet:
+/// quitting asks first.
+pub(crate) fn sending_unasked() -> bool {
+    send::send_running() > 0 && WORKING_ASKED.lock().unwrap().is_empty()
+}
+
 /// Quits, unless an editor tab has changes that aren't saved: its window comes up and asks
 /// (App.svelte `unsaved-close`), and `unsaved_go` comes back here.
 pub(crate) fn quit(handle: &AppHandle) {
-    match unsaved_in(handle, None).into_iter().chain(working_in(handle, None)).min() {
+    // A send or a receive that runs is asked about once, by the front window.
+    let sending = sending_unasked().then(|| wins::front(handle));
+    match unsaved_in(handle, None).into_iter().chain(working_in(handle, None)).min().or(sending) {
         Some(window) => {
             if let Some(w) = handle.get_window(&window) {
                 let _ = w.show();
@@ -3094,6 +3104,7 @@ fn main() {
             std::thread::spawn(config::sweep_temp);
             instance::listen(a.handle().clone());
             coop::reach_keeper(a.handle().clone());
+            send::keeper(a.handle().clone());
             tray::setup(a)?;
             profiles::show_title(a.handle());
             // The lock comes on after the minutes set without input (Settings › Security).
@@ -3315,6 +3326,17 @@ fn main() {
             ports_hold,
             ports_all,
             prompt_reply,
+            send::send_list,
+            send::send_start,
+            send::send_passcode,
+            send::send_approve,
+            send::send_join,
+            send::send_check,
+            send::send_accept,
+            send::send_pause,
+            send::send_cancel,
+            send::send_reveal,
+            send::send_running,
             coop::coop_create,
             coop_log::coop_log,
             coop_log::coop_log_export,
@@ -3371,6 +3393,7 @@ fn main() {
             if let tauri::RunEvent::Exit = e {
                 preview::drawing_quit();
                 coop::quitting();
+                send::quitting();
                 agent_log::flush();
                 // Closing tabs tells every backend to shut down (remote shells, RDP);
                 // give those background threads a moment before the process goes away.

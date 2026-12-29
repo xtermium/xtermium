@@ -48,7 +48,7 @@ const DEFAULT_RELAY: &str = "https://relay.xtermium.com";
 const MAX_PEERS: usize = 8;
 
 const NEEDS_PRO: &str = "Terminal Co-op needs XTermium Pro. Subscribe at xtermium.com/#pricing.";
-const SIGN_IN: &str = "Sign in to use Terminal Co-op.";
+pub(crate) const SIGN_IN: &str = "Sign in to use Terminal Co-op.";
 const IN_RING: &str = "You are in a ring already. Leave or end it first.";
 const NO_RING: &str = "You aren't in a ring.";
 const NOT_OWNER: &str = "Only the person who started the ring can do that.";
@@ -354,7 +354,7 @@ pub struct Node {
 }
 
 impl Node {
-    fn of(a: &EndpointAddr) -> Self {
+    pub(crate) fn of(a: &EndpointAddr) -> Self {
         Self {
             id: a.id.to_string(),
             relay: a.relay_urls().next().map(|u| u.to_string()),
@@ -364,7 +364,7 @@ impl Node {
 
     /// The address to dial, through `ours` or no relay: iroh connects to whatever relay an address
     /// names, so a node that names another one is refused.
-    fn addr(&self, ours: &RelayUrl) -> Res<EndpointAddr> {
+    pub(crate) fn addr(&self, ours: &RelayUrl) -> Res<EndpointAddr> {
         let bad = || "The ring's address isn't valid.".to_string();
         let id: EndpointId = self.id.parse().map_err(|_| bad())?;
         let mut a = EndpointAddr::new(id);
@@ -678,7 +678,7 @@ fn list_changes<'a>(old: &'a [ApiMember], new: &'a [ApiMember]) -> Vec<(Event, &
 
 /// How a connection goes now, "direct" or "relay", and its round trip in milliseconds, as iroh
 /// knows them; None before it has picked a way. No address leaves this.
-fn route(conn: &Connection) -> Option<(&'static str, u32)> {
+pub(crate) fn route(conn: &Connection) -> Option<(&'static str, u32)> {
     conn.paths().iter().find(|p| p.is_selected()).map(|p| (if p.is_relay() { "relay" } else { "direct" }, p.rtt().as_millis() as u32))
 }
 
@@ -715,12 +715,12 @@ fn log_tab(handle: &AppHandle, id: u32) -> coop_log::Tab {
 }
 
 /// A user id is what the server made: letters, digits, `_` and `-`. Checked before it goes in a path.
-fn id_ok(id: &str) -> bool {
+pub(crate) fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// A title or name from the other side: one clean line, not too long.
-fn line(s: &str) -> String {
+pub(crate) fn line(s: &str) -> String {
     crate::clean::shown(s).chars().take(120).collect()
 }
 
@@ -732,7 +732,7 @@ fn a_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 // ---- the connection: Hello, control and frame streams ----
 
 /// Exactly one relay: ours, or the one `XTERMIUM_COOP_RELAY` names for development.
-fn relay() -> Res<RelayMode> {
+pub(crate) fn relay() -> Res<RelayMode> {
     relay_of(std::env::var("XTERMIUM_COOP_RELAY").ok())
 }
 
@@ -740,14 +740,14 @@ fn relay_of(named: Option<String>) -> Res<RelayMode> {
     Ok(RelayMode::custom([relay_url(named)?]))
 }
 
-fn relay_url(named: Option<String>) -> Res<RelayUrl> {
+pub(crate) fn relay_url(named: Option<String>) -> Res<RelayUrl> {
     let url = named.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_RELAY.into());
     url.trim().parse().map_err(|_| "XTERMIUM_COOP_RELAY isn't a web address.".to_string())
 }
 
 /// Tells the server the key this ring will use, before it is bound: the relay lets an endpoint in
 /// only once the server knows it as a signed-in account's (`POST /v1/coop/node`, docs/sync.md).
-async fn register(handle: &AppHandle, key: &SecretKey) -> Res<()> {
+pub(crate) async fn register(handle: &AppHandle, key: &SecretKey) -> Res<()> {
     tell_key(handle, key).await.map_err(|e| said(&e))
 }
 
@@ -772,7 +772,7 @@ async fn bind(key: SecretKey, mode: RelayMode, listen: Option<&[u8]>) -> Res<End
 }
 
 /// Our address for the server: once the relay answered (a few seconds at most), else what we have.
-async fn node_of(ep: &Endpoint) -> Node {
+pub(crate) async fn node_of(ep: &Endpoint) -> Node {
     let _ = tokio::time::timeout(Duration::from_secs(4), ep.online()).await;
     Node::of(&ep.addr())
 }
@@ -898,7 +898,7 @@ async fn read_frames(conn: Connection, deliver: impl Fn(u32, Vec<u8>) + Send + S
 }
 
 /// The application close code a connection ended with, if the other side closed it on purpose.
-async fn close_code(conn: &Connection) -> Option<u32> {
+pub(crate) async fn close_code(conn: &Connection) -> Option<u32> {
     let e = tokio::time::timeout(Duration::from_secs(1), conn.closed()).await.ok()?;
     match e {
         iroh::endpoint::ConnectionError::ApplicationClosed(a) => u32::try_from(u64::from(a.error_code)).ok(),
@@ -1168,7 +1168,7 @@ fn token(handle: &AppHandle) -> Res<String> {
 }
 
 /// A call to the ring routes with the signed-in token.
-async fn call(
+pub(crate) async fn call(
     handle: &AppHandle,
     method: reqwest::Method,
     path: &str,
@@ -1179,7 +1179,7 @@ async fn call(
 }
 
 /// A failed call as the sentence for the person; whether the server was just away is `later`.
-fn said(e: &anyhow::Error) -> String {
+pub(crate) fn said(e: &anyhow::Error) -> String {
     format!("{e:#}")
 }
 

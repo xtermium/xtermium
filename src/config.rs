@@ -1142,7 +1142,7 @@ fn sweep(base: &Path) {
 static KEY: Mutex<Option<Key>> = Mutex::new(None);
 
 /// Encrypted files: `<name>.xtm` in the config dir.
-const FILES: [&str; 14] = ["sessions", "settings", "known", "tabs", "sync", "logins", "background", "automation-cert", "lock", "reach", "agent-log", "coop-log", "handoffs", "ftp-plain"];
+const FILES: [&str; 15] = ["sessions", "settings", "known", "tabs", "sync", "logins", "background", "automation-cert", "lock", "reach", "agent-log", "coop-log", "handoffs", "ftp-plain", "send"];
 
 /// Every encrypted file there can be: `FILES`, and the workspaces' own backgrounds
 /// (`background-<workspace id>`, `Settings::background_of`).
@@ -1153,6 +1153,10 @@ fn files() -> Vec<String> {
 fn files_in(dir: &Path) -> Vec<String> {
     let own = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().strip_suffix(".xtm")?.to_string();
+        // A send's list of files (send.rs).
+        if let Some(id) = name.strip_prefix("send-") {
+            return (id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(name);
+        }
         let id = name.strip_prefix("background-")?;
         (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(name)
     });
