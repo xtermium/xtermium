@@ -396,6 +396,8 @@ export type Settings = {
   broadcast_outline: string;
   /** `#rrggbb`; "" = the accent. */
   broadcast_outline_color: string;
+  /** How much of it shows, 0.3 to 1; the two rings' below from 0.1. */
+  broadcast_outline_opacity: number;
   /** The focused pane's ring glides to the next pane; false: it jumps. */
   focus_animated: boolean;
   /** The layout after a closed tab leaves side by side, stacked or the grid with too few (actions.ts `layoutAfterClose`). */
@@ -403,9 +405,11 @@ export type Settings = {
   /** The focused pane's ring while broadcast is off (`OUTLINES`) and its colour, `#rrggbb`; "" = the accent. */
   focus_outline: string;
   focus_color: string;
+  focus_opacity: number;
   /** The focused pane's ring while broadcast is on (`OUTLINES`) and its colour, `#rrggbb`; "" = the text's. */
   broadcast_focus: string;
   broadcast_focus_color: string;
+  broadcast_focus_opacity: number;
   /** The interface's accent colour, `#rrggbb`; "" = the built-in amber. */
   accent: string;
   /** The getting-started list on the start screen (Guide.svelte); `guide_done`: the steps done,

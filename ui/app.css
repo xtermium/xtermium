@@ -1145,7 +1145,8 @@ progress:indeterminate {
 
 /* Broadcast's outline on every terminal that gets the keys, and the ring around the focused pane, in
    broadcast or not (App.svelte `.ring`). `data-outline` is the style
-   (src/settings.rs OUTLINES), `--oc` its colour, the status bar marker's (`--broadcast`) unless one was picked. */
+   (src/settings.rs OUTLINES), `--oc` its colour, the status bar marker's (`--broadcast`) unless one was picked,
+   `--oa` how much of it shows. */
 .outline {
   --oc: var(--broadcast);
   position: relative;
@@ -1161,6 +1162,7 @@ progress:indeterminate {
   pointer-events: none;
   border-radius: var(--r-control);
   box-shadow: inset 0 0 0 2px var(--ocx);
+  opacity: var(--oa, 1);
 }
 :root[data-theme="light"] .outline::after {
   --ocx: oklab(from var(--oc) min(l, 0.7) a b);
@@ -1220,7 +1222,7 @@ progress:indeterminate {
 }
 @keyframes outline-fade {
   50% {
-    opacity: 0.25;
+    opacity: calc(var(--oa, 1) * 0.25);
   }
 }
 @keyframes outline-march {

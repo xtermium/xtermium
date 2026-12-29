@@ -2859,6 +2859,7 @@
               data-outline={ring}
               style={place(focus)}
               style:--oc={(broadcasting ? app.settings?.broadcast_focus_color : app.settings?.focus_color) || null}
+              style:--oa={broadcasting ? app.settings?.broadcast_focus_opacity : app.settings?.focus_opacity}
             ></div>
           {/if}
         {/if}
@@ -2875,6 +2876,7 @@
               class:ringed
               data-outline={drawn ? app.settings?.broadcast_outline : null}
               style:--oc={app.settings?.broadcast_outline_color || null}
+              style:--oa={app.settings?.broadcast_outline_opacity}
               data-pane={pane}
               class:unseen={arriving?.key === t.key}
               class:arrive={arriving?.key === t.key && arriving.up && arriving.clear}
