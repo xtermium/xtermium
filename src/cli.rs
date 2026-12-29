@@ -12,6 +12,7 @@ Drive the running xtermium (turn on Settings > MCP first). Output is JSON.
 
   xtermium --profile <name> [command]    start that profile, or run a command on it; without it,
                                          the profile whose terminal this is, or the one set to open
+  xtermium --version                     this program's version; it needs no running xtermium
 
 Terminals
   xtermium sessions [--folder <folder>] [--query <text>]
@@ -148,6 +149,10 @@ fn asks_help(args: &[String]) -> bool {
     args.first().is_some_and(|a| ["help", "--help", "-h"].contains(&a.as_str()))
 }
 
+fn asks_version(args: &[String]) -> bool {
+    args.first().is_some_and(|a| ["version", "--version", "-V"].contains(&a.as_str()))
+}
+
 /// What is said of a command that can't be run. Not the whole help: it would push what is wrong off the
 /// screen.
 fn wrong(msg: &str) -> String {
@@ -156,6 +161,11 @@ fn wrong(msg: &str) -> String {
 
 /// Runs a command-line invocation; None when the arguments aren't one (the app starts as usual).
 pub fn run(args: &[String]) -> Option<i32> {
+    if asks_version(args) {
+        attach_console();
+        println!("{}", crate::support::version_line());
+        return Some(0);
+    }
     let parsed = parse(args)?;
     attach_console();
     let (tool, mut arguments) = match parsed {
@@ -194,6 +204,7 @@ const COMMANDS: &[&str] = &[
     "handoffs", "handoff", "handoff-save",
     "containers", "container", "sessions", "tabs", "tunnels", "open", "close", "run", "read", "wait", "type", "key", "screenshot", "click", "move",
     "drag", "scroll", "tunnel", "workspaces", "workspace", "clone-workspace", "sync-workspace", "layouts", "layout", "logins", "detach", "attach", "move-to", "restore-points", "restore-point", "web-read", "web-click", "web-fill", "web-go", "web-eval", "focus", "reconnect", "files", "upload", "download", "file-read", "file-write", "mkdir", "rename", "delete", "edit-tab", "panes", "note", "snippets", "help", "--help", "-h",
+    "version", "--version", "-V",
 ];
 /// The options each command has; any other is refused, never dropped: it may be meant for the host.
 fn options(cmd: &str) -> &'static [&'static str] {
@@ -816,6 +827,16 @@ mod tests {
         }
         assert!(!asks_help(&["run".into(), "help".into()]) && !asks_help(&[]));
         assert!(wrong("--x isn't an option").lines().count() < 5);
+    }
+
+    /// Asking for the version never starts the app: over SSH there is no display to start it on.
+    #[test]
+    fn version_is_a_command() {
+        for a in ["version", "--version", "-V"] {
+            assert!(asks_version(&[a.into()]) && COMMANDS.contains(&a), "{a}");
+        }
+        assert!(!asks_version(&["run".into(), "--version".into()]) && !asks_version(&[]));
+        assert!(crate::support::version_line().starts_with(concat!("xtermium ", env!("CARGO_PKG_VERSION"))));
     }
 
     /// A word of the command that looks like an option is never dropped: it's refused with what to
