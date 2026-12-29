@@ -207,7 +207,7 @@
   }
   /* a website's long address gives way to the folder and its tags */
   .facts .item:has(+ .folder) {
-    max-width: 50%;
+    max-width: max(50%, calc(100% - 200px));
     min-width: 0;
   }
   .host {

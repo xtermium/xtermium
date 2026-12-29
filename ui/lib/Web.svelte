@@ -287,7 +287,13 @@
     border-bottom: 1px solid var(--line);
     background: rgba(var(--panel-rgb), var(--chrome-alpha));
   }
+  /* a narrow pane: the address keeps room to be read, and the buttons take a second line */
+  .bar {
+    flex-wrap: wrap;
+  }
   .bar input {
+    flex: 1 1 144px;
+    min-width: 0;
     height: var(--control);
     margin: 0 5px;
   }

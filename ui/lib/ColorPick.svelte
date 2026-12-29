@@ -92,6 +92,20 @@
   .any > * {
     grid-area: 1 / 1;
   }
+  .any input {
+    width: 18px;
+    height: 18px;
+    min-height: 0;
+    border-radius: 50%;
+    overflow: hidden;
+  }
+  .any input::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .any input::-webkit-color-swatch {
+    border: 0;
+    border-radius: 50%;
+  }
   .any > span {
     display: grid;
     border-radius: 50%;

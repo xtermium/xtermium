@@ -144,9 +144,8 @@
       N_("Run above the normal process priority (may need administrator rights; turning it off takes a restart)"),
       N_("Sessions"),
       N_("Open a session with one click (instead of a double-click)"),
-      N_("Start typing on the start screen to open a local shell"),
+      N_("Run commands from the start screen"),
       N_("Remember which folders are open in the sidebar"),
-      N_("Browser"),
       N_("Open Browser sessions"),
       N_("External: in your default web browser"),
       N_("Embedded: inside an xtermium tab"),
@@ -161,7 +160,7 @@
       N_("Show the activity bar and your sessions"),
       N_("Scroll bars"),
       N_("Show scroll bars, in terminals too"),
-      N_("Motion"),
+      N_("Less motion"),
       N_("Less motion: things change without gliding or fading"),
       N_("Sidebar text size"),
       N_("Window effect"),
@@ -250,7 +249,7 @@
     activity: [N_("Keep a record of what AI assistants and scripts do through xtermium")],
     troubleshoot: [N_("Create bundle")],
     profiles: [N_("New profile"), N_("When xtermium starts, open")],
-    about: [N_("Built with"), N_("Check for updates"), N_("Tell me when a new version is out")],
+    about: [N_("Check for updates"), N_("Tell me when a new version is out")],
   };
   let query = $state("");
   /** Fuzzy over each setting as shown (and in English), best first: [page, text]. */
@@ -273,12 +272,13 @@
    *  wording went. */
   async function locate(id: string, text: string): Promise<HTMLElement[]> {
     page = id;
+    if (id === "shortcuts") [keyShow, chordQuery] = ["all", ""];
     await tick();
     const body = document.querySelector(".window .body");
-    const el = [...(body?.querySelectorAll<HTMLElement>("h3, label, .form > span, .form > [title], button, p") ?? [])].find((e) => e.textContent?.trim().startsWith(text) || e.title.startsWith(text));
+    const el = [...(body?.querySelectorAll<HTMLElement>("h3, label, .form > span, .form > [title], .shortcut > span, button, p") ?? [])].find((e) => e.textContent?.trim().startsWith(text) || e.title.startsWith(text));
     if (!el) return [];
     el.scrollIntoView({ block: "center" });
-    const field = el.matches(".form > span") ? el.nextElementSibling : null;
+    const field = el.matches(".form > span, .shortcut > span") ? el.nextElementSibling : null;
     return field instanceof HTMLElement ? [el, field] : [el];
   }
 
@@ -969,7 +969,8 @@
       aria-label={_("Search settings")}
       {@attach (el) => el.focus()}
       onkeydown={(e) => {
-        if (e.key === "Enter" && found.length) reveal(...found[0]);
+        // (or Enter would go on to press the button the keyboard lands on)
+        if (e.key === "Enter" && found.length) (e.preventDefault(), reveal(...found[0]));
         // Down steps into the list: the first hit, or the page that's open.
         if (e.key === "ArrowDown") (e.preventDefault(), nav?.querySelector<HTMLElement>(".hit, [role=tab][tabindex='0']")?.focus());
         // Escape clears the search first; the next one closes the window.

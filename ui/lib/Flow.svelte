@@ -24,9 +24,16 @@
   });
 
   // Layout, in viewBox units.
-  const W = 800;
+  // One unit is one pixel, so the type keeps its sizes: the drawing is as wide as it is shown.
+  let shown = $state(0);
+  const W = $derived(Math.max(440, shown || 800));
   const C = 70; // centre line
-  const X = { start: 18, a: 160, b: 470, c: 715 };
+  const X = $derived.by(() => {
+    const [a, c] = [Math.round(W * 0.2), Math.round(W - Math.max(80, W * 0.11))];
+    return { start: 18, a, b: Math.round(a + (c - a) * 0.56), c };
+  });
+  /** An address's letters that fit between two stations, or between the last one and the edge. */
+  const fits = $derived(Math.floor(Math.min(X.b - X.a, X.c - X.b, 2 * (W - X.c)) / 8));
   const R = 30; // node radius
   const LANE = 7;
 
@@ -95,7 +102,7 @@
   }
 
   const inPipe = (x: number) => x > X.a + R && x < X.b - R;
-  const short = (s: string, n = 26) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  const short = (s: string, n = fits) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
   const uid = Math.random().toString(36).slice(2);
   const on = $derived(live || demo);
 
@@ -106,9 +113,9 @@
   }
 </script>
 
-<div class="flow" class:on>
+<div class="flow" class:on bind:clientWidth={shown}>
   <p class="caption">{scene.text}</p>
-  <svg viewBox="0 0 {W} 150" role="img" aria-label={scene.text} style:direction="ltr">
+  <svg viewBox="0 32 {W} 118" role="img" aria-label={scene.text} style:direction="ltr">
     <defs>
       <marker id="a{uid}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M0,0 L8,4 L0,8 z" fill="context-stroke" />

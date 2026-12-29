@@ -397,7 +397,7 @@ button.link {
   /* text, so it wraps as text does */
   white-space: normal;
 }
-button.link:hover:not(:disabled) {
+button.link:hover:not(:disabled, [aria-disabled="true"]) {
   background: none;
   text-decoration: underline;
 }
@@ -412,7 +412,7 @@ button.link.quiet {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
-button.link.quiet:hover:not(:disabled) {
+button.link.quiet:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--gold);
 }
 
@@ -463,13 +463,13 @@ button {
     filter var(--move) var(--ease-out);
 }
 
-button:hover:not(:disabled) {
+button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--hover);
   transition-duration: 0.04s;
 }
 /* pressed: the whole face dims a step, at once, whatever it is filled with (a button with only
    words had no pressed state), and comes back softly */
-button:active:not(:disabled) {
+button:active:not(:disabled, [aria-disabled="true"]) {
   filter: brightness(0.86);
   transition-duration: 0.04s;
 }
@@ -477,12 +477,14 @@ button:active:not(:disabled) {
 button > .icon {
   transition: scale var(--move) var(--ease-out);
 }
-button:active:not(:disabled) > .icon {
+button:active:not(:disabled, [aria-disabled="true"]) > .icon {
   scale: 0.86;
   transition-duration: 0.04s;
 }
 
-button:disabled {
+/* aria-disabled: busy, and keeping the keyboard (Terminal Co-op, Send) */
+button:disabled,
+:is(button, select)[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -533,7 +535,7 @@ button.flat:is(.on, .selected) {
   background: var(--picked-flat);
 }
 
-button.flat:hover:not(:disabled) {
+button.flat:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--raised);
 }
 
@@ -546,13 +548,13 @@ button.primary {
   color: var(--gold-fill-ink);
 }
 
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--gold-fill) 86%, white);
 }
 
 /* Light: the primary darkens under the pointer (a paler amber on white reads as fading away), and
    one that can't be pressed yet goes grey, as a light desktop's, not a washed-out yellow. */
-:root[data-theme="light"] button.primary:not(.danger):hover:not(:disabled) {
+:root[data-theme="light"] button.primary:not(.danger):hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--gold-fill) 92%, black);
 }
 :root[data-theme="light"] button.primary:disabled {
@@ -570,7 +572,7 @@ button.primary.danger {
   color: var(--error-ink);
 }
 
-button.primary.danger:hover:not(:disabled) {
+button.primary.danger:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--error) 86%, white);
 }
 

@@ -50,7 +50,7 @@
   /** Closes, and gives the keyboard back there before anything runs: a dialog opened next takes it
    *  from there and returns it on closing. The palette leaves the page first, or a terminal would
    *  hand the keyboard back to it. */
-  function leave() {
+  export function leave() {
     onclose();
     flushSync();
     if (had?.isConnected) had.focus();

@@ -446,7 +446,7 @@
       />
       {#if snap.error}
         <div class="row error" role="alert">
-          <span class="grow">{snap.error}</span>
+          <span class="grow said">{snap.error}</span>
           <button class="flat icon-only" title={_("Dismiss")} aria-label={_("Dismiss")} onclick={() => cmd({ op: "dismiss" })}><Icon name="x" /></button>
         </div>
       {/if}
@@ -620,6 +620,11 @@
 {/if}
 
 <style>
+  /* a long path wraps, clear of Dismiss */
+  .said {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .files {
     position: relative; /* for the hint over the list */
     flex: 1;

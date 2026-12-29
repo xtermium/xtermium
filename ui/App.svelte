@@ -144,6 +144,7 @@
   let showImport = $state(false);
   let showExport = $state(false);
   let showPalette = $state(false);
+  let palette = $state<ReturnType<typeof Palette>>();
   /** The filter the palette opens on: Sessions when it's opened to find one. */
   let paletteFilter = $state<Filter | null>(null);
   let showSnippets = $state(false);
@@ -2133,8 +2134,10 @@
     switch (id) {
       case "palette":
         paletteFilter = null;
-        showPalette = !showPalette;
-        if (showPalette) guideDone("palette");
+        // pressed again: closed as Escape closes it, the keyboard back where it was
+        if (showPalette) return void palette?.leave();
+        showPalette = true;
+        guideDone("palette");
         break;
       case "getting-started":
         openGuide();
@@ -2600,7 +2603,8 @@
       </nav>
     {/if}
     {#if showSidebar && !app.settings?.sidebar_collapsed}
-      <aside class="rack" style:width="{app.settings?.sidebar_width ?? 280}px">
+      <!-- a narrow window shows it narrower; the width you set is kept -->
+      <aside class="rack" style:width="min({app.settings?.sidebar_width ?? 280}px, max(33vw, 100vw - 720px))">
         <Sidebar {live} {arrived} current={activeTab && !coopTab(activeTab) && activeTab.workspace === app.store.id ? sessionId(activeTab.session) : ""} onopen={open} onedit={(session, index) => (editor = { session, index })} onimport={() => (showImport = true)} />
         {#if app.status}
           <div class="status row" role="status">
@@ -3447,6 +3451,7 @@
   {/if}
   {#if showPalette}
     <Palette
+      bind:this={palette}
       start={paletteFilter}
       tabs={tabs.map((t) => ({ ...t, title: titleOf(t), session: t.color ? { ...t.session, color: t.color } : t.session }))}
       onaction={run}
@@ -3766,12 +3771,16 @@
     /* a message arriving at the foot of the sidebar: noticed, without a jolt */
     animation: fade-in var(--move) var(--ease-out);
   }
+  /* a warning wraps, so all of it is read without a pointer */
   .status :is(span, .link) {
-    display: block;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 8;
+    line-clamp: 8;
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    text-align: start;
   }
   /* ---- the activity bar: the window's tools in a column down its edge, as in a code editor ---- */
   /* On the window, no panel, like the title bar above it. As wide as its 26px buttons, so it stands
@@ -4453,6 +4462,10 @@
   }
   .tab .ports-button.idle {
     visibility: hidden;
+  }
+  /* its room is never a hole under the pointer or the keyboard */
+  .tab:is(:hover, :focus-within) .ports-button.idle {
+    visibility: visible;
   }
   .tab .ports-button.open {
     background: var(--picked-flat);

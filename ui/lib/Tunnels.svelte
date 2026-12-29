@@ -166,11 +166,8 @@
           {#if s.live && s.status.startsWith("connect")}<Icon name="loader-alt" spin />{/if}
           <span class="weak status" title={s.status}>{s.status}</span>
         {/if}
-        {#if s?.live}
-          <button onclick={() => stop(t.name)}><Icon name="stop" />{_("Stop")}</button>
-        {:else}
-          <button onclick={() => start(t.name)}><Icon name="play" />{_("Start")}</button>
-        {/if}
+        <!-- One button for both, so the keyboard stays on it. -->
+        <button onclick={() => (s?.live ? stop(t.name) : start(t.name))}><Icon name={s?.live ? "stop" : "play"} />{s?.live ? _("Stop") : _("Start")}</button>
         <button class="flat icon-only" title={s?.live ? _("Stop the tunnel to edit it") : _("Edit")} aria-label={_("Edit {name}", { name: t.name })} onclick={() => edit(i)}><Icon name="edit" /></button>
         {#if !s?.live}
           <button class="flat icon-only" title={_("Delete")} aria-label={_("Delete {name}", { name: t.name })} onclick={() => remove(i)}><Icon name="trash" /></button>

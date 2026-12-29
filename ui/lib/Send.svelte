@@ -189,12 +189,14 @@
   {#each [...app.sends].reverse() as t (t.id)}
     {@const sending = t.role === "send"}
     {@const over = sendOver(t)}
+    <!-- on the way, it says who with: two of the same files differ by little else -->
+    {@const withWhom = t.peer && (t.state === "running" || t.state === "paused" || (t.state === "connecting" && t.bytes_done)) ? (sending ? _("To {name}", { name: t.peer }) : _("From {name}", { name: t.peer })) : ""}
     <section aria-label={title(t)}>
       <div class="row head">
         <Icon name={sending ? "upload" : "download"} />
         <span class="grow text">
           <span dir="auto" class="name" title={title(t)}>{title(t)}</span>
-          {#if t.files || t.bytes}<span class="small weak">{[_("{n} files", { n: t.files }), size(t.bytes)].join(" · ")}</span>{/if}
+          {#if t.files || t.bytes}<span class="small weak">{[...(withWhom ? [withWhom] : []), _("{n} files", { n: t.files }), size(t.bytes)].join(" · ")}</span>{/if}
         </span>
         {#if over && !partial(t)}
           <button class="flat icon-only" aria-disabled={busy[t.id]} title={_("Remove from the list")} aria-label={_("Remove {name} from the list", { name: title(t) })} onclick={() => drop(t, false)}><Icon name="x" /></button>
