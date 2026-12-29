@@ -1,14 +1,15 @@
 <script lang="ts">
   import Pager from "./Pager.svelte";
   import { _, N_ } from "./i18n.svelte";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { newEndpoint, type Tunnel, type TunnelKind, type TunnelStats } from "./api";
+  import { human, newEndpoint, type Tunnel, type TunnelKind, type TunnelStats } from "./api";
   import Endpoint from "./Endpoint.svelte";
   import Flow from "./Flow.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import { putBack } from "./pick";
+  import { openPorts, readPorts } from "./forwards.svelte";
   import { app, saveStore, toast } from "./state.svelte";
 
   /** `start`: the tunnel whose form is open at first. */
@@ -34,8 +35,19 @@
       .filter(([t]) => !query.trim() || `${t.name} ${t.ssh.host} ${t.dest_host} ${t.listen_port} ${t.dest_port}`.toLowerCase().includes(query.trim().toLowerCase())),
   );
 
+  /** Stops one, and leaves the keyboard on the next one's button (the row it was on is gone). */
+  async function stopPort(id: number, to: string, button: HTMLElement) {
+    const dialog = button.closest<HTMLElement>("[role=dialog]");
+    const at = [...(dialog?.querySelectorAll(".port button") ?? [])].indexOf(button);
+    await invoke("port_close", { id, to }).then(readPorts, (e) => (error = String(e)));
+    await tick();
+    const left = dialog?.querySelectorAll<HTMLElement>(".port button") ?? [];
+    (left[Math.min(at, left.length - 1)] ?? dialog?.querySelector<HTMLElement>("button, input"))?.focus();
+  }
+
   async function poll() {
     stats = await invoke<Record<string, TunnelStats>>("tunnel_stats");
+    readPorts();
   }
   poll();
   const timer = setInterval(poll, 1000);
@@ -103,6 +115,32 @@
 
 <Modal title={_("SSH tunnels")} width={610} {onclose}>
   {#if error}<div class="error">{error}</div>{/if}
+  <!-- what SSH tabs forward from their servers (Ports.svelte), whichever tab it came from -->
+  {#if openPorts.tabs.length}
+    <section class="card" aria-label={_("Open ports")}>
+      <h3>{_("Open ports")}</h3>
+      {#each openPorts.tabs as of (of.tab)}
+        {#each of.ports as p (p.to)}
+          {@const rate = p.traffic.history.at(-1) ?? [0, 0]}
+          <div class="row port">
+            <div class="grow">
+              <div class="where"><span dir="ltr">localhost:{p.local}</span> <span class="weak">{_("{to} through {name}", { to: p.to, name: of.name })}</span></div>
+              {#if p.problem === "refused"}<div class="error small">{_("The server refuses to forward ports.")}</div>
+              {:else if p.problem === "closed"}<div class="warn small">{_("Nothing answers on this port.")}</div>
+              {:else}
+                <div class="weak small traffic">
+                  <span>{_("{rate}/s out", { rate: human(rate[0]) })}</span>
+                  <span>{_("{rate}/s back", { rate: human(rate[1]) })}</span>
+                  <span>{_("{open} open of {total} connections, {sent} sent, {received} received", { open: p.traffic.active, total: p.traffic.total, sent: human(p.traffic.sent), received: human(p.traffic.received) })}</span>
+                </div>
+              {/if}
+            </div>
+            <button title={_("Stop, and untick it on its tab")} aria-label={_("Stop forwarding localhost:{port}", { port: p.local })} onclick={(e) => stopPort(of.tab, p.to, e.currentTarget)}><Icon name="stop" />{_("Stop")}</button>
+          </div>
+        {/each}
+      {/each}
+    </section>
+  {/if}
   {#if !app.store.tunnel.length}<div class="weak">{_("No tunnels yet. Add one below.")}</div>{/if}
   {#if app.store.tunnel.length > 3}
     <div class="row">
@@ -195,6 +233,23 @@
     border: 1px solid var(--line);
     border-radius: var(--r-menu);
     background: rgba(var(--bg-rgb), 0.6);
+  }
+  .port + .port {
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .where {
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .small {
+    font-size: var(--t-s);
+  }
+  .traffic {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 13px;
+    font-variant-numeric: tabular-nums;
   }
   .tag {
     padding: 0 5px;

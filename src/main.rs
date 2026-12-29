@@ -24,6 +24,7 @@ mod formats;
 mod instance;
 mod kvm;
 mod lock;
+mod ports;
 mod broadcast;
 mod paths;
 mod certs;
@@ -223,6 +224,15 @@ impl App {
         let _one = WRITING.lock().unwrap();
         self.writable()?;
         self.all().save().map_err(fail)
+    }
+
+    /// Reads the saved SSH session of this id, in whichever workspace, with its id.
+    fn saved_ssh<T>(&self, id: &str, read: impl FnOnce(&config::Ssh) -> T) -> Option<(String, T)> {
+        let mut all = self.all();
+        match &all.session_by_id_mut(id)?.kind {
+            config::Kind::Ssh(ssh) => Some((id.to_string(), read(ssh))),
+            _ => None,
+        }
     }
 
     fn writable(&self) -> Res<()> {
@@ -2071,8 +2081,10 @@ fn set_explorer_menu(on: bool, label: String) -> Res<()> {
     explorer::set(on, &label)
 }
 
+/// `assistant`: the tab is one an assistant or a script asked for, so the session's remembered ports
+/// stay closed (nothing it calls opens one).
 #[tauri::command]
-fn open_term(app: State<App>, mut session: Session, out: Channel) -> u32 {
+fn open_term(app: State<App>, handle: AppHandle, mut session: Session, out: Channel, assistant: Option<bool>) -> u32 {
     app.store.lock().unwrap().resolve(&mut session.kind);
     if let Kind::Shell { program, .. } = &mut session.kind
         && program.is_empty()
@@ -2080,10 +2092,137 @@ fn open_term(app: State<App>, mut session: Session, out: Channel) -> u32 {
         *program = app.settings.lock().unwrap().shell.clone();
     }
     let look = app.look(&session);
+    let saved = app.saved_ssh(&session.id, |ssh| ((!ssh.ports_off), ssh.ports.clone()));
     let tab = term::Tab::open(session, look, app.prompter.clone(), out);
     let id = app.next_id.fetch_add(1, Relaxed);
+    if let Some(ports) = tab.ports() {
+        let (of, reopen, remembered) = match saved {
+            Some((of, (reopen, ports))) => (Some(of), reopen, ports),
+            None => (None, true, vec![]),
+        };
+        let remembered = if assistant == Some(true) { vec![] } else { remembered };
+        ports.begin(of, reopen, &remembered, move || drop(handle.emit("ports", id)));
+    }
     app.tabs.lock().unwrap().insert(id, Tab::Term(Box::new(tab)));
     id
+}
+
+/// An SSH tab's ports (ports.rs).
+fn forwards(app: &App, id: u32) -> Option<Arc<ports::Forwards>> {
+    match app.tabs.lock().unwrap().get(&id) {
+        Some(Tab::Term(t)) => t.ports(),
+        _ => None,
+    }
+}
+
+/// Changes what the tab's saved session remembers of its ports; nothing for a typed address.
+fn remember(handle: &AppHandle, of: &ports::Forwards, change: impl FnOnce(&mut config::Ssh)) -> Res<()> {
+    let (Some(session), ..) = of.memory() else { return Ok(()) };
+    let app = handle.state::<App>();
+    let _switching = SWITCHING.lock().unwrap();
+    let changed = |store: &mut Store| {
+        let s = store.session_by_id_mut(&session)?;
+        let config::Kind::Ssh(ssh) = &mut s.kind else { return None };
+        let before = ssh.clone();
+        change(ssh);
+        let changed = *ssh != before;
+        if changed {
+            s.modified = config::now_ms();
+        }
+        Some(changed)
+    };
+    let mut held = app.store.lock().unwrap();
+    let in_use = held.sessions.iter().any(|s| s.id == session);
+    let done = if in_use { changed(&mut held) } else { changed(&mut app.rest.lock().unwrap()) };
+    let shown = in_use.then(|| held.clone());
+    drop(held);
+    if done == Some(true) {
+        app.save_store()?;
+        if let Some(store) = shown {
+            wins::tell_others(handle, "", "store", &store);
+        }
+    }
+    Ok(())
+}
+
+/// What a tab's ports panel shows. `ask`: ask the server what it listens on first.
+#[tauri::command]
+async fn ports_state(app: State<'_, App>, id: u32, ask: bool, again: Option<bool>) -> Res<Option<ports::State>> {
+    let Some(of) = forwards(&app, id) else { return Ok(None) };
+    if ask && !lock::is_locked() {
+        of.refresh(again == Some(true)).await;
+    }
+    Ok(Some(of.state()))
+}
+
+/// Opens `to` ("8080", "db:5432") of the tab's server here, on `local` if the person chose one.
+#[tauri::command]
+async fn port_open(app: State<'_, App>, handle: AppHandle, id: u32, to: String, local: Option<u16>) -> Res<String> {
+    let of = forwards(&app, id).ok_or("no such tab")?;
+    of.open(&to, local)?;
+    let (_, reopen, ticks) = of.memory();
+    let opened = ports::parse_to(&to).map(|(h, p)| ports::written(&h, p));
+    remember(&handle, &of, |ssh| {
+        if let Some(port) = ticks.into_iter().find(|p| reopen && Some(&p.to) == opened.as_ref()) {
+            match ssh.ports.iter_mut().find(|p| p.to == port.to) {
+                Some(old) => *old = port,
+                None => ssh.ports.push(port),
+            }
+        }
+    })?;
+    Ok(opened.unwrap_or_default())
+}
+
+/// A closed tab that still runs for its grace time listens to nothing (`on`), and again once reopened.
+#[tauri::command]
+async fn ports_hold(app: State<'_, App>, id: u32, on: bool) -> Res<()> {
+    if let Some(of) = forwards(&app, id) {
+        of.hold(on);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn port_close(app: State<'_, App>, handle: AppHandle, id: u32, to: String) -> Res<()> {
+    let Some(of) = forwards(&app, id) else { return Ok(()) };
+    of.close(&to).await;
+    let closed = ports::parse_to(&to).map(|(h, p)| ports::written(&h, p));
+    remember(&handle, &of, |ssh| ssh.ports.retain(|p| Some(&p.to) != closed.as_ref()))
+}
+
+/// "Open these again next time".
+#[tauri::command]
+async fn ports_reopen(app: State<'_, App>, handle: AppHandle, id: u32, on: bool) -> Res<()> {
+    let of = forwards(&app, id).ok_or("no such tab")?;
+    of.set_reopen(on);
+    let (.., ticks) = of.memory();
+    remember(&handle, &of, |ssh| (ssh.ports_off, ssh.ports) = (!on, ticks))
+}
+
+/// One tab's open ports, for the Tunnels window.
+#[derive(Serialize)]
+struct TabPorts {
+    tab: u32,
+    name: String,
+    ports: Vec<ports::View>,
+}
+
+/// Every tab's open ports, in the order the tabs were opened.
+#[tauri::command]
+fn ports_all(app: State<App>) -> Vec<TabPorts> {
+    let tabs: Vec<_> = app
+        .tabs
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(id, t)| match t {
+            Tab::Term(t) => Some((*id, t.session.name.clone(), t.ports()?)),
+            _ => None,
+        })
+        .collect();
+    let mut all: Vec<_> = tabs.into_iter().map(|(tab, name, of)| TabPorts { tab, name, ports: of.open_ports() }).filter(|t| !t.ports.is_empty()).collect();
+    all.sort_by_key(|t| t.tab);
+    all
 }
 
 /// A remote desktop tab: RDP or VNC.
@@ -3167,6 +3306,12 @@ fn main() {
             tunnel_start,
             tunnel_stop,
             tunnel_stats,
+            ports_state,
+            port_open,
+            port_close,
+            ports_reopen,
+            ports_hold,
+            ports_all,
             prompt_reply,
             coop::coop_create,
             coop::coop_refresh,

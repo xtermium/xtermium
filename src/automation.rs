@@ -733,9 +733,16 @@ pub(crate) fn session_patched(store: &Store, args: &Value) -> Result<(Option<usi
         }
     }
     v["id"] = json!(at.map_or("", |i| &store.sessions[i].id));
-    let session: Session = serde_json::from_value(v).map_err(|e| format!("not a session: {e}"))?;
+    let mut session: Session = serde_json::from_value(v).map_err(|e| format!("not a session: {e}"))?;
     if matches!(session.kind, Kind::Agent { .. }) {
         return Err("AI agent sessions can't be made through automation".into());
+    }
+    // The ports opened here at a connect are the person's ticks, never an assistant's.
+    if let Kind::Ssh(ssh) = &mut session.kind {
+        (ssh.ports, ssh.ports_off) = match at.map(|i| &store.sessions[i].kind) {
+            Some(Kind::Ssh(old)) => (old.ports.clone(), old.ports_off),
+            _ => (vec![], false),
+        };
     }
     Ok((at, session))
 }
@@ -2052,6 +2059,10 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 from = t.cursor_row();
                 // A tab that was disconnected takes nothing more: its `r` connects it.
                 let alive = t.alive();
+                // Nothing a tool calls opens a port: the tab's ticked ones stay closed.
+                if let Some(ports) = t.ports().filter(|_| !alive) {
+                    ports.leave_closed();
+                }
                 for c in &chords {
                     let k = crate::term::Key { key: c.key.clone(), ctrl: c.ctrl, alt: c.alt, shift: c.shift, meta: c.meta };
                     match t.key(&k) {
@@ -3156,6 +3167,22 @@ mod tests {
         assert!(kept.kind == s.0.kind);
         let text = toml::to_string(&Store { sessions: vec![kept], ..Default::default() }).unwrap();
         assert!(text.contains("how = \"ftp\"") && text.contains("tls = \"none\"") && text.contains("start = \"/in\"") && !text.contains("pass"), "{text}");
+    }
+
+    /// What is opened here at a connect is the person's: `session_save` neither sets nor drops it.
+    #[test]
+    fn a_saved_sessions_ports_are_the_persons() {
+        let ssh = crate::config::Ssh { ports: vec![crate::config::Port { to: "80".into(), local: None }], ..Default::default() };
+        let mut store = Store { sessions: vec![Session::new("web", "", Kind::Ssh(ssh.clone()))], ..Default::default() };
+        let asked = |name: &str, store: &Store| {
+            let patch = json!({ "session": { "name": name, "kind": { "type": "ssh", "host": "h", "ports": [{ "to": "5432" }], "ports_off": true } } });
+            let (_, s) = session_patched(store, &patch).unwrap();
+            let Kind::Ssh(s) = s.kind else { panic!("not ssh") };
+            (s.ports, s.ports_off)
+        };
+        assert_eq!(asked("web", &store), (ssh.ports, false));
+        assert_eq!(asked("new", &store), (vec![], false));
+        assert!(store.session_by_id_mut("").is_none());
     }
 
     fn a_note() -> String {

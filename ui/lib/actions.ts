@@ -63,6 +63,7 @@ export const ACTIONS: Action[] = [
   { id: "prev-workspace", label: "Previous workspace", keys: "Ctrl+Shift+PageUp", mac: "Shift+Meta+PageUp" },
   { id: "next-workspace", label: "Next workspace", keys: "Ctrl+Shift+PageDown", mac: "Shift+Meta+PageDown" },
   { id: "tunnels", label: "Tunnels", keys: "Ctrl+Shift+U", mac: "Shift+Meta+U", linux: "Ctrl+Shift+Y" },
+  { id: "ports", label: "Ports of this server", keys: "" },
   { id: "snippets", label: "Snippets", keys: "Ctrl+Shift+S", mac: "Shift+Meta+S" },
   { id: "coop", label: "Terminal Co-op", keys: "Ctrl+Shift+G", mac: "Shift+Meta+G" },
   { id: "sync", label: "Sync the account now", keys: "Ctrl+Shift+J", mac: "Shift+Meta+J" },
