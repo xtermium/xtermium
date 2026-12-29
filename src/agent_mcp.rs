@@ -300,25 +300,39 @@ fn plain(name: &str) -> bool {
 /// switch; its folders in `dir` are read again). Nothing touches the tools' own files. xtermium's own server is left out by
 /// `agent_launch` instead, and turned off here as well in case the tool has one of its own by
 /// that name.
-pub fn turn_off(tool: &str, off: &[String], skills: &[String], dir: &str, argv: &mut Vec<String>, env: &mut Vec<(String, String)>) {
-    if (off.is_empty() && skills.is_empty()) || argv.is_empty() {
+pub fn turn_off(tool: &str, off: &[String], skills: &[String], ultracode: bool, dir: &str, argv: &mut Vec<String>, env: &mut Vec<(String, String)>) {
+    if (off.is_empty() && skills.is_empty() && !ultracode) || argv.is_empty() {
         return;
     }
     let _ = &env;
     match tool {
         "claude" => {
-            let mut settings = json!({});
+            // Claude Code keeps only the last `--settings`: one in the session's own arguments is
+            // taken into ours, or it would be dropped without a word.
+            let theirs = own_settings(argv, dir);
+            let mut settings = theirs.as_ref().map_or(json!({}), |(_, s)| s.clone());
             if !off.is_empty() {
-                settings["deniedMcpServers"] = off.iter().map(|n| json!({ "serverName": n })).collect();
+                let mut denied = settings["deniedMcpServers"].as_array().cloned().unwrap_or_default();
+                denied.extend(off.iter().map(|n| json!({ "serverName": n })));
+                settings["deniedMcpServers"] = denied.into();
             }
             if !skills.is_empty() {
-                settings["skillOverrides"] = skills.iter().map(|n| (n.clone(), json!("off"))).collect::<serde_json::Map<_, _>>().into();
+                let mut over = settings["skillOverrides"].as_object().cloned().unwrap_or_default();
+                over.extend(skills.iter().map(|n| (n.clone(), json!("off"))));
+                settings["skillOverrides"] = over.into();
+            }
+            // A setting, not `--effort ultracode`, which would set the effort too.
+            if ultracode {
+                settings["ultracode"] = json!(true);
             }
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(path) = crate::config::temp().map(|t| t.join(format!("mcp-off-{n}.json")))
                 && std::fs::write(&path, settings.to_string()).is_ok()
             {
+                if let Some((at, _)) = theirs {
+                    argv.drain(at);
+                }
                 argv.extend(["--settings".into(), path.display().to_string()]);
             }
         }
@@ -342,9 +356,35 @@ pub fn turn_off(tool: &str, off: &[String], skills: &[String], dir: &str, argv: 
     }
 }
 
+/// The last `--settings` among the arguments: where it is, and what it says, a file (from the
+/// session's folder) or the JSON itself. None when there is none or it can't be read.
+fn own_settings(argv: &[String], dir: &str) -> Option<(std::ops::Range<usize>, Value)> {
+    let at = argv.iter().rposition(|a| a == "--settings" || a.starts_with("--settings="))?;
+    let (range, value) = match argv[at].strip_prefix("--settings=") {
+        Some(v) => (at..at + 1, v),
+        None => (at..at + 2, argv.get(at + 1)?.as_str()),
+    };
+    let text = if value.starts_with('{') { value.to_string() } else { std::fs::read_to_string(std::path::Path::new(dir).join(value)).ok()? };
+    serde_json::from_str::<Value>(&text).ok().filter(Value::is_object).map(|v| (range, v))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings in the session's own arguments survive ours, as a file or as JSON.
+    #[test]
+    fn the_arguments_own_settings_are_kept() {
+        let dir = crate::config::temp().unwrap();
+        std::fs::write(dir.join("mine.json"), r#"{"env":{"A":"1"},"deniedMcpServers":[{"serverName":"x"}]}"#).unwrap();
+        for args in [vec!["--settings", "mine.json"], vec!["--settings=mine.json"], vec!["--settings", r#"{"env":{"A":"1"},"deniedMcpServers":[{"serverName":"x"}]}"#]] {
+            let mut argv: Vec<String> = ["claude"].into_iter().chain(args).chain(["--continue"]).map(String::from).collect();
+            turn_off("claude", &["y".into()], &[], true, &dir.to_string_lossy(), &mut argv, &mut vec![]);
+            assert_eq!((argv.len(), argv[1].as_str(), argv[2].as_str()), (4, "--continue", "--settings"));
+            let s: Value = serde_json::from_str(&std::fs::read_to_string(&argv[3]).unwrap()).unwrap();
+            assert_eq!(s, json!({ "env": { "A": "1" }, "deniedMcpServers": [{ "serverName": "x" }, { "serverName": "y" }], "ultracode": true }));
+        }
+    }
 
     #[test]
     fn jsonc_reads_as_json() {
@@ -360,26 +400,40 @@ mod tests {
         assert_eq!(v["list"], json!([1, 2]));
     }
 
+    /// Ultracode alone still makes the settings file, joins what is off in it, and is Claude Code's only.
+    #[test]
+    fn ultracode_is_a_setting_of_the_run() {
+        for off in [vec![], vec!["context7".to_string()]] {
+            let mut argv = vec!["claude".to_string()];
+            turn_off("claude", &off, &[], true, "", &mut argv, &mut vec![]);
+            let settings: Value = serde_json::from_str(&std::fs::read_to_string(&argv[2]).unwrap()).unwrap();
+            assert_eq!((argv[1].as_str(), &settings["ultracode"], settings["deniedMcpServers"].is_array()), ("--settings", &json!(true), !off.is_empty()));
+        }
+        let mut argv = vec!["codex".to_string()];
+        turn_off("codex", &[], &[], true, "", &mut argv, &mut vec![]);
+        assert_eq!(argv, ["codex"]);
+    }
+
     #[test]
     fn each_tool_turns_servers_off_its_own_way() {
         let off = vec!["context7".to_string(), "claude.ai Gmail".to_string(), "x\" & calc".to_string()];
         let (mut argv, mut env) = (vec!["codex".to_string(), "--model".into(), "m".into()], vec![]);
-        turn_off("codex", &off, &[], "", &mut argv, &mut env);
+        turn_off("codex", &off, &[], false, "", &mut argv, &mut env);
         assert_eq!(argv, ["codex", "-c", "mcp_servers.context7.enabled=false", "--model", "m"], "names unsafe on a command line are skipped");
 
         let mut argv = vec!["claude".to_string()];
-        turn_off("claude", &off, &[], "", &mut argv, &mut vec![]);
+        turn_off("claude", &off, &[], false, "", &mut argv, &mut vec![]);
         assert_eq!(argv[1], "--settings");
         let settings: Value = serde_json::from_str(&std::fs::read_to_string(&argv[2]).unwrap()).unwrap();
         let _ = std::fs::remove_file(&argv[2]);
         assert_eq!(settings["deniedMcpServers"][1], json!({ "serverName": "claude.ai Gmail" }), "any name: it's in a file");
 
         let mut argv = vec!["claude".to_string()];
-        turn_off("claude", &[], &[], "", &mut argv, &mut vec![]);
+        turn_off("claude", &[], &[], false, "", &mut argv, &mut vec![]);
         assert_eq!(argv, ["claude"], "nothing off: nothing added");
 
         let mut argv = vec!["omp".to_string()];
-        turn_off("omp", &off, &[], "", &mut argv, &mut vec![]);
+        turn_off("omp", &off, &[], false, "", &mut argv, &mut vec![]);
         assert_eq!(argv, ["omp"], "omp has no per-run switch for a server: nothing added, its files untouched");
     }
 
@@ -387,7 +441,7 @@ mod tests {
     fn skills_turn_off_and_are_named() {
         let skills = vec!["deploy".to_string(), "x\" & calc".to_string()];
         let mut argv = vec!["codex".to_string()];
-        turn_off("codex", &[], &skills, "", &mut argv, &mut vec![]);
+        turn_off("codex", &[], &skills, false, "", &mut argv, &mut vec![]);
         assert_eq!(argv, ["codex", "-c", r#"skills.config=[{name="deploy",enabled=false}]"#], "names unsafe on a command line are skipped");
 
         // omp keeps the skills found in the folder that aren't off: a project with two, one off.
@@ -398,17 +452,17 @@ mod tests {
             std::fs::write(d.join("SKILL.md"), format!("---\nname: {name}\n---\n")).unwrap();
         }
         let mut argv = vec!["omp".to_string(), "--yolo".into()];
-        turn_off("omp", &[], &skills, &project.to_string_lossy(), &mut argv, &mut vec![]);
+        turn_off("omp", &[], &skills, false, &project.to_string_lossy(), &mut argv, &mut vec![]);
         assert_eq!((&argv[..2], argv.last().map(String::as_str)), (&["omp".to_string(), "--skills".into()][..], Some("--yolo")), "{argv:?}");
         let kept: Vec<&str> = argv[2].split(',').collect();
         assert!(kept.contains(&"review") && !kept.contains(&"deploy"), "the user's own skills stay with the project's: {kept:?}");
         let mut argv = vec!["omp".to_string()];
-        turn_off("omp", &[], &self::skills("omp", &project.to_string_lossy()), &project.to_string_lossy(), &mut argv, &mut vec![]);
+        turn_off("omp", &[], &self::skills("omp", &project.to_string_lossy()), false, &project.to_string_lossy(), &mut argv, &mut vec![]);
         assert_eq!(argv, ["omp", "--no-skills"], "every skill off: none loaded");
         let _ = std::fs::remove_dir_all(&project);
 
         let mut argv = vec!["claude".to_string()];
-        turn_off("claude", &["context7".into()], &skills, "", &mut argv, &mut vec![]);
+        turn_off("claude", &["context7".into()], &skills, false, "", &mut argv, &mut vec![]);
         let settings: Value = serde_json::from_str(&std::fs::read_to_string(&argv[2]).unwrap()).unwrap();
         let _ = std::fs::remove_file(&argv[2]);
         assert_eq!(settings["skillOverrides"]["deploy"], "off");

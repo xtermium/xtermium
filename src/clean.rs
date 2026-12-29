@@ -148,7 +148,7 @@ impl Store {
                     }
                     h.clone()
                 }
-                Kind::Agent { tool, args, dir, mode, effort, model, mcp_off, skills_off, mcp_known, skills_known, env, resume, handoff, .. } => {
+                Kind::Agent { tool, args, dir, mode, effort, ultracode, model, mcp_off, skills_off, mcp_known, skills_known, env, resume, handoff, .. } => {
                     resume.clear(); // a saved session always starts a new conversation
                     handoff.clear();
                     if !crate::config::AGENTS.contains(&tool.as_str()) {
@@ -157,6 +157,7 @@ impl Store {
                         effort.clear();
                         model.clear();
                     }
+                    *ultracode &= tool == "claude";
                     if !crate::config::AGENT_MODES.contains(&mode.as_str()) {
                         mode.clear();
                     }
