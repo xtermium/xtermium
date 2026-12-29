@@ -1116,30 +1116,48 @@ the preview in Settings › Appearance holds still while it is scrolled out of v
 
 ### Co-op Ring and Pointers
 A tab shared in a Terminal Co-op ring wears a small ring (8px, 2px stroke in `ok`) after its name;
-a tab shared with you is a `k-coop` tab. The ring's dialog is a 377px `Modal`: the passcode in
-`--t-xxl` mono, people asking to join as 21px round pictures (the first letter when there is none),
-with Decline (flat), Watch only and the primary Approve beside each,
-and "End the ring" last, in `error`. Someone let in to watch has "(watching)" after their name. With no ring on,
-the dialog ends with Your computers: a row per reachable computer of the account (the desktop icon, its
-name, its system in `weak`, then "Open its tabs" for one this computer is paired with, else "Pair…", which
-opens a code field in the passcode's mono with Cancel and the primary Pair under the row). Settings shows
-the code a computer gives out as a `kbd` at `--t-xl`, 600, with the time it has left beside it. Up to three people are drawn as a ring (`CoopRing.svelte`): a
-flat ellipse with the owner's 34px picture in its middle, where everyone's connection meets, the
-second person's at its left end and the third's at its right, and clear of it (over it for the
-owner, under it for the others) their name (`--t`) and what they send and receive a second: two
-figures in `--t-s` mono, an arrow, the number in `fg` and the unit in `weak` (b, Kb, Mb, Gb, Tb),
-each in a room of fixed width so a changing figure moves nothing beside it; they are read over the
-last 3 seconds, so they move calmly. Alone, it is a
-dashed `line`; with two people connected an amber line comes up over it in 0.3s (as a running
-tunnel's tube is amber) and amber packets go round: one while it is quiet, two from a kilobyte a
-second, four from a megabyte, a lap in 20 to 4 seconds. A packet fades in and out where it is and
-the speed eases to its new value, so nothing jumps; under reduced motion there are no packets and
-the lit ring alone says people are connected. A seat fades in (0.2s), and the third person
-glides to the left end when the second leaves (0.3s, `--ease-out`). Someone let in but not connected is dimmed.
-For the owner the others' pictures are buttons: a click or a right-click opens a menu with Rename…
-and, last and in `error`, Kick; the seat whose menu is open wears the focus outline. A ring of more than three has no
-room for all that: it is a plain list of pictures and names, with Rename… and Kick as quiet
-buttons on each row for the owner, and no traffic. Over a shared or remote pane, each other person's pointer is an 8px ring in
+a tab shared with you is a `k-coop` tab. The ring's dialog is a 377px `Modal` hung from the top (`top`), so it grows downwards as people come,
+and its body scrolls while the foot stays. With no ring on, three ways in stand 13px apart: the primary
+"Start a ring" (a flat "Ring log" beside it once this computer holds one), "Join a ring" with a
+passcode field that says "Passcode" in the interface's face while empty (the mono and its spacing come
+with the first character) and the length in words above it, and Your computers: a row per reachable
+computer of the account (the desktop icon, its name, its system in `weak`, then "Open its tabs" for one
+this computer is paired with, else "Pair…", which opens a code field with Cancel and the primary Pair
+under the row). Settings shows the code a computer gives out as a `kbd` at `--t-xl`, 600, with the time
+it has left beside it.
+
+The owner's ring reads top to bottom: the ring drawing; people asking to join (21px picture, name, then
+Decline (flat), Watch only and the primary Approve, which take a line of their own under a long name);
+People (n/9), a row each with the picture in their ring colour, the name over a `--t-s` `weak` line
+(how they are connected, and what they are typing in), a "Can type / Only watches" list and a ⋮ menu
+(Rename…, and last in `error` Remove); Invite, a bold flat fold with the passcode in `--t-xxl` mono,
+open while the owner is alone; Shared tabs, a `--control` row per tab with its tick, session icon and
+name, "Share all", who is typing or has control under the name with "Take back"; Options (the same
+picture quality and away settings as Settings, and "Keep a log of this ring"). The foot holds "End the
+ring" in `error` at its start and "Log" at its end. A guest sees whose ring it is, whether they can type
+or only watch, the drawing, the people, the tabs shared with them (flat rows that go to the tab), that
+the host keeps a log (an info line), and "Leave the ring".
+
+Up to three people are drawn as a ring (`CoopRing.svelte`): a flat ellipse with the owner's 21px picture
+in its middle, where everyone's connection meets, the second person's at its left end and the third's at
+its right, and clear of it (over it for the owner, under it for the others) their name (`--t`) and what
+they send and receive a second: two figures in `--t-s` mono, an arrow, the number in `fg` and the unit
+in `weak` (b, Kb, Mb, Gb, Tb), each in a room of fixed width so a changing figure moves nothing beside
+it; they are read over the last 3 seconds, so they move calmly. Alone, it is a dashed `line`; with two
+people connected an amber line comes up over it in 0.3s (as a running tunnel's tube is amber) and amber
+packets go round: one while it is quiet, two from a kilobyte a second, four from a megabyte, a lap in 20
+to 4 seconds. A packet fades in and out where it is and the speed eases to its new value, so nothing
+jumps; under reduced motion there are no packets and the lit ring alone says people are connected. A
+seat fades in (0.2s), and the third person glides to the left end when the second leaves (0.3s,
+`--ease-out`). Someone let in but not connected is dimmed. More than three are pictures spread round a
+rounder ring, named on hover, with no text. The drawing is only a picture: what can be done to a person
+is on their row.
+
+The ring log (`CoopLog.svelte`) is a 610px `Modal` over it: one line on what it holds, a list of rings
+("This ring", then dates, then "All rings") beside a filter, and rows newest first (time in `--t-s`
+`weak` with tabular figures, a sentence, the host after a middle dot, ×n), with Export… (a menu: CSV,
+JSON) at the foot's start and Delete… in `error` at its end, which asks in place with Cancel focused.
+Over a shared or remote pane, each other person's pointer is an 8px ring in
 a mark colour (`COLORS`, held per person) with their 13px picture beside it, the name on hover. It
 moves in 80ms and stands still under reduced motion. In a terminal tab of the ring, what each
 other person has selected is drawn row by row in their ring colour at 30%, under the pointers
