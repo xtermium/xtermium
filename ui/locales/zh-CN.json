@@ -2070,5 +2070,6 @@
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "记录谁加入、共享了什么、何时输入过内容，绝不记录内容。日志加密保存在本机，使用最新版 xtermium 的访客会被告知。可在 Co-op 窗口中查看和导出。",
   "That tab is open in another window.": "该标签页已在另一个窗口中打开。",
   ", ": "，",
-  "not told about the log: their xtermium is older": "未被告知有记录：对方的 xtermium 版本较旧"
+  "not told about the log: their xtermium is older": "未被告知有记录：对方的 xtermium 版本较旧",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "正在发送或接收文件（{n}）。退出后会暂停，直到你再次打开 xtermium。"
 }

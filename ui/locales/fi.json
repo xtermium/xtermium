@@ -2069,5 +2069,6 @@
   "Keep a log of each ring you start": "Pidä lokia jokaisesta aloittamastasi renkaasta",
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Kuka liittyi, mitä jaettiin ja milloin kirjoitettiin, ei koskaan mitä. Se pysyy salattuna tällä tietokoneella, ja vieraille, joilla on ajan tasalla oleva xtermium, kerrotaan siitä. Lue ja vie se Co-op-ikkunasta.",
   "That tab is open in another window.": "Se välilehti on auki toisessa ikkunassa.",
-  "not told about the log: their xtermium is older": "ei saanut tietoa lokista: vanhempi xtermium"
+  "not told about the log: their xtermium is older": "ei saanut tietoa lokista: vanhempi xtermium",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "Tiedostoja lähetetään tai vastaanotetaan ({n}). Lopettaminen pysäyttää ne, kunnes avaat xtermiumin uudelleen."
 }

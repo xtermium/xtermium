@@ -2069,5 +2069,6 @@
   "Keep a log of each ring you start": "För logg över varje ring du startar",
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Vem som gick med, vad som delades och när det skrevs, aldrig vad. Loggen ligger krypterad på den här datorn och gäster med uppdaterad xtermium får veta om den. Läs och exportera den i Co-op-fönstret.",
   "That tab is open in another window.": "Den fliken är öppen i ett annat fönster.",
-  "not told about the log: their xtermium is older": "har inte fått veta om loggen: äldre xtermium"
+  "not told about the log: their xtermium is older": "har inte fått veta om loggen: äldre xtermium",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "Filer skickas eller tas emot ({n}). Om du avslutar stoppas de tills du öppnar xtermium igen."
 }

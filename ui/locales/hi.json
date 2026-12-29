@@ -2069,5 +2069,6 @@
   "Keep a log of each ring you start": "अपनी शुरू की हर रिंग का लॉग रखें",
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "कौन जुड़ा, क्या साझा हुआ और कब टाइप किया गया, क्या टाइप किया यह कभी नहीं। यह इस कंप्यूटर पर एन्क्रिप्टेड रहता है और जिन मेहमानों का xtermium नया है उन्हें बताया जाता है। इसे Co-op विंडो से पढ़ें और निर्यात करें।",
   "That tab is open in another window.": "वह टैब दूसरी विंडो में खुला है।",
-  "not told about the log: their xtermium is older": "लॉग के बारे में नहीं बताया गया: उनका xtermium पुराना है"
+  "not told about the log: their xtermium is older": "लॉग के बारे में नहीं बताया गया: उनका xtermium पुराना है",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "फ़ाइलें भेजी या पाई जा रही हैं ({n})। बंद करने पर वे तब तक रुकी रहेंगी जब तक आप xtermium फिर न खोलें।"
 }

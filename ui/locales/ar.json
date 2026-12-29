@@ -2070,5 +2070,6 @@
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "من انضم وما تمت مشاركته ومتى كُتب، وليس ما كُتب أبدًا. يبقى مشفرًا على هذا الحاسوب ويُبلَّغ الضيوف الذين يستخدمون إصدارًا حديثًا من xtermium. اقرأه وصدّره من نافذة Co-op.",
   "That tab is open in another window.": "هذا التبويب مفتوح في نافذة أخرى.",
   ", ": "، ",
-  "not told about the log: their xtermium is older": "لم يُبلَّغ بالسجل: إصدار xtermium لديه أقدم"
+  "not told about the log: their xtermium is older": "لم يُبلَّغ بالسجل: إصدار xtermium لديه أقدم",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "يجري إرسال ملفات أو استلامها ({n}). إنهاء xtermium يوقفها إلى أن تفتحه من جديد."
 }

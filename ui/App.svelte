@@ -199,7 +199,7 @@
   }
   /** This window was asked to close, or xtermium to quit (`exit`), with unsaved editor tabs in it
    *  (src/wins.rs, `quit`): asked about before they'd be lost. `error`: a save that failed. */
-  let leaving = $state<{ exit: boolean; error: string } | null>(null);
+  let leaving = $state<{ exit: boolean; sending: number; error: string } | null>(null);
   // (A tab closed without saving, still in its seconds of grace, isn't asked about again.)
   const unsavedTabs = $derived(tabs.filter((t) => t.unsaved && !t.closed));
   /** File transfer tabs with transfers that run: quitting stops them (`unsaved_go` does). */
@@ -210,7 +210,9 @@
       const [working, over] = await invoke<[number, string]>("files_working", { id: t.id });
       update(t.key, { working, over });
     }
-    if (unsavedTabs.length || workingTabs.length) leaving = { exit: payload.exit, error: "" };
+    // Files being sent to or received from another person: quitting stops them for now.
+    const sending = payload.exit ? await invoke<number>("send_running") : 0;
+    if (unsavedTabs.length || workingTabs.length || sending) leaving = { exit: payload.exit, sending, error: "" };
     else invoke("unsaved_go", { exit: payload.exit });
   });
   /** Saves every unsaved editor tab, then goes on with the close; a save that fails stops it. */
@@ -3486,6 +3488,7 @@
     <Modal title={l.exit ? _("Quit xtermium?") : _("Close this window?")} width={377} onclose={keepEditing}>
       {#if unsavedTabs.length}<p>{_("These files have changes that aren't saved: {names}", { names: unsavedTabs.map(titleOf).join(", ") })}</p>{/if}
       {#if workingTabs.length}<p>{workingText(workingTabs.map((t) => ({ n: t.working ?? 0, over: t.over ?? "" })))}</p>{/if}
+      {#if l.sending}<p>{_("Files are being sent or received ({n}). Quitting stops them until you open xtermium again.", { n: l.sending })}</p>{/if}
       {#if l.error}<p class="error" role="alert">{l.error}</p>{/if}
       {#if unsavedTabs.length}
         <div class="row wrap">

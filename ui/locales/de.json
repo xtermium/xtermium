@@ -2069,5 +2069,6 @@
   "Keep a log of each ring you start": "Von jedem gestarteten Ring ein Protokoll führen",
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Wer beigetreten ist, was geteilt wurde und wann getippt wurde, nie was. Es bleibt verschlüsselt auf diesem Computer, und Gäste mit aktuellem xtermium erfahren davon. Lesen und exportieren kannst du es im Co-op-Dialog.",
   "That tab is open in another window.": "Dieser Tab ist in einem anderen Fenster offen.",
-  "not told about the log: their xtermium is older": "nichts vom Protokoll erfahren: älteres xtermium"
+  "not told about the log: their xtermium is older": "nichts vom Protokoll erfahren: älteres xtermium",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "Dateien werden gesendet oder empfangen ({n}). Beenden hält sie an, bis du xtermium wieder öffnest."
 }

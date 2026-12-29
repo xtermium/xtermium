@@ -13,6 +13,8 @@ description = "Terminal and session manager for humans and agents"
 anyhow = "1"
 argon2 = "0.6"
 base64 = "0.23"
+# Checks each file that is sent (send_files.rs); already in the build through iroh.
+blake3 = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chacha20poly1305 = "0.11"
 # The troubleshooting bundle (support.rs): its .zip's checksums, and the computer's name to take

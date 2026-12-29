@@ -2070,5 +2070,6 @@
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "参加者、共有した内容、入力した時刻を記録します。内容は記録しません。このコンピューターに暗号化して保存され、最新の xtermium を使うゲストには知らされます。Co-op ウィンドウで表示とエクスポートができます。",
   "That tab is open in another window.": "そのタブは別のウィンドウで開いています。",
   ", ": "、",
-  "not told about the log: their xtermium is older": "記録について通知されていません: 相手の xtermium が古いためです"
+  "not told about the log: their xtermium is older": "記録について通知されていません: 相手の xtermium が古いためです",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "ファイルを送受信中です（{n}）。終了すると、xtermium をもう一度開くまで停止します。"
 }

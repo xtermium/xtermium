@@ -2069,5 +2069,6 @@
   "Keep a log of each ring you start": "Καταγραφή κάθε δακτυλίου που ξεκινάτε",
   "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Ποιος μπήκε, τι κοινοποιήθηκε και πότε πληκτρολόγησαν, ποτέ τι. Μένει κρυπτογραφημένη σε αυτόν τον υπολογιστή και όσοι προσκεκλημένοι έχουν ενημερωμένο xtermium ενημερώνονται. Τη διαβάζετε και την εξάγετε από το παράθυρο Co-op.",
   "That tab is open in another window.": "Αυτή η καρτέλα είναι ανοιχτή σε άλλο παράθυρο.",
-  "not told about the log: their xtermium is older": "δεν ενημερώθηκε για το αρχείο καταγραφής: παλαιότερο xtermium"
+  "not told about the log: their xtermium is older": "δεν ενημερώθηκε για το αρχείο καταγραφής: παλαιότερο xtermium",
+  "Files are being sent or received ({n}). Quitting stops them until you open xtermium again.": "Αρχεία στέλνονται ή λαμβάνονται ({n}). Η έξοδος τα σταματά μέχρι να ανοίξετε ξανά το xtermium."
 }
