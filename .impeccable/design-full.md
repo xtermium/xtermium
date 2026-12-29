@@ -427,10 +427,9 @@ From the back of the window to the hand, the website's near-black, with no blue 
 **Picked, current, lit.** Three surfaces say three things, and components keep them apart:
 *picked* (an option that is on, a chosen row of a multi-selection, a search hit) is the amber
 wash, `gold-soft`, with amber text on a toggle (`button.on`) and `fg` on a row (`.chosen`);
-*current* (the keyboard's row in the session rack, the current Settings page) is `raised` with a
-2px amber inset edge (`.current`); *lit* is under the pointer: a flat thing (a menu item, a list
-row, `button.flat`) takes `raised`, a filled button takes `hover`. The palette's keyboard row
-and the tab in use in the All tabs menu are current too. A picked button's edge is
+*current* (the palette's keyboard row, the tab in use in the All tabs menu, the current Settings page) is `raised` with a
+2px amber inset edge (`.current`; the rack's own `.current` row is drawn as the focused tab is, Navigation); *lit* is under the pointer: a flat thing (a menu item, a list
+row, `button.flat`) takes `raised`, a filled button takes `hover`. A picked button's edge is
 `gold-fill` (`--picked-line`), at 55% on dark and solid on light: amber on both themes, where the
 light theme's ink `gold` would draw a black box.
 
@@ -599,7 +598,7 @@ of itself; with no tab open, the palette's own placeholder. The field opens the 
 At its end, behind a hairline, a chevron opens the workspace picker (`ui/lib/WorkspacePicker.svelte`),
 hung under the field at its width in a menu's dress: a search field, a row that creates the name
 typed when no workspace has it, the workspace in use ticked, the others by name ten to a page
-(Previous, Next), then a row of round swatches (none, then the ten mark colours) that gives the
+(Previous, Next), then a row of round swatches (none, then the nine mark colours) that gives the
 workspace in use its colour, then Manage workspaces…. A workspace with a colour wears it on the
 field (`.tinted-field`): the edge at 55% of it, a 13% wash over the field's ground and the chevron
 in it, and its icon in the picker's rows, so two workspaces aren't taken for each other. A right click on the bar's free space or the mark
@@ -956,7 +955,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
 - **All tabs:** while tabs don't fit, the tab-strip tools start with a flat chevron ("All tabs
   (16)"), amber while open. It drops a menu (`.tasks-list.all-tabs`) hung from its end (right to
   left too), one row per
-  tab in strip order: its icon in its kind hue and its name, the tab in use on the `picked` wash and
+  tab in strip order: its icon in its kind hue and its name, the tab in use current (`raised`, amber at its edge) and
   holding the keyboard. It is as tall as the window allows, then scrolls; a click shows that tab.
 - **Rack top:** no head: the list starts at the top of the rack's panel.
 - **Session rack:** one tree, drawn one of three ways (`sidebar_layout`, picked in the head's ⋮
@@ -1028,7 +1027,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   It leads with where the keyboard goes: the session's icon (14px) and its address (`user@host:port`
   for SSH), then the session's folder with the folder's
   tags as amber chips (`Production/Web · prod`), so a production box says so under its pane. Then a
-  state dot with the uptime ("up 3m"; "connecting…" in amber, "stopped" in red) and, on an SSH
+  state dot with the uptime ("up 3 min"; an amber dot beside "connecting…", a red one beside "stopped") and, on an SSH
   session, the server's CPU, memory and `/` (`CPU 12%`, `RAM 3.6 / 30 GB`, `Disk 14%`; Settings ›
   General › Server usage: Off, Text (the default), Graphs or Both. As text, or with a 40×13 sparkline for the first two and a 40×5 bar for the disk, drawn in
   the item's own colour: `warn` over 85%, `error` over 95%; figures tabular in a fixed width so
@@ -1036,13 +1035,13 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   past 200 ms. At the end come the amber broadcast marker and the terminal's columns × rows. With
   no tab it says "No tab".
   What doesn't fit wraps out of sight from the end, whole. Under 600px with server numbers on, the gaps close to 8px,
-  memory is a percentage, a graph beside its number goes, a bare graph is 21px, the folder gives its tags only and
+  the address is at most 110px, the uptime, cipher and round trip go after the numbers, memory is a percentage, a graph beside its number goes, a bare graph is 21px, the folder gives its tags only and
   the size goes. A long host or website address takes the room the folder leaves and ends in `…`
   (`max(50%, 100% - 200px)`).
 - **A tab's ports** (`Ports.svelte`): an SSH tab's forward button (15px, before the X) is there on
   the focused tab, and on any tab with ports open, then with their count. Every running SSH tab keeps its room, so
-  tabs don't move when focus does; on the others it shows while the tab is pointed at or holds the keyboard; open, it wears the picked
-  wash. It hangs a 377px panel (a `.menu` used as a dialog) under the tab: "Ports on <name>" with
+  tabs don't move when focus does; on the others it shows while the tab is pointed at or holds the keyboard; open, its icon is
+  amber (with the picked wash on light). It hangs a 377px panel (a `.menu` used as a dialog) under the tab: "Ports on <name>" with
   Refresh, a tick per port (tabular figures, the program's name in `weak`), under a ticked one where
   it is here (`localhost:` and its number, a field drawn only by its hairline, changed in place) with
   Open and Copy, and by it in one line why it can't be used (`error` refused, `warn` nothing answers,
@@ -1102,7 +1101,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   hanging from the top (the palette, the find bar). The scrim behind a dialog fades in
   (`fade-in`) over the same 0.16s.
 - **Palette:** 610px wide, 12vh from the top, at most 1/φ of the window tall, with 5px corners.
-  A search well over 26px rows; the picked row takes the amber wash, with its shortcut in a `kbd`
+  A search well over 26px rows; the keyboard's row is current (`raised`, amber at its edge), with its shortcut in a `kbd`
   at the end of the row. Empty, it lists the open tabs, then the saved sessions, then the actions,
   the saved layouts, the snippets and the tunnels to start or stop: a machine before a verb. Under
   the search well, Sessions, Snippets and Hosts filter buttons, each with its count; Tab steps
@@ -1123,7 +1122,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   It arrives with `float-in` and leaves faster than it came, fading out in 0.1s. One with an
   action (Undo after a delete, Reopen after Close other tabs) carries an amber link button,
   takes the pointer, and stays 8s instead of 2.4s. A sentence said again while it shows stays
-  the one toast and starts its time over, and three show at most (the oldest leaves).
+  the one toast and starts its time over, and three show at most (the oldest leaves). One that asks for an answer
+  (someone wants to send you files) stays until it is dealt with.
 - **Tooltip (`.tooltip`, `ui/lib/tooltip.ts`):** a tool button's title in the app's own panel at
   `--float-alpha`, hairline, 5px corners, `3px 8px`, label size on golden lines, Menu shadow, at most 377px
   wide; its shortcut follows in a `kbd` in `weak`, one cap each when there are several (Dynamic). It hangs under what it explains (above when
@@ -1137,7 +1137,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
 - **Quality bar (`QualityBar.svelte`):** the RDP picture against speed, in the session editor and
   Settings. A native range with the step names under it, Quality at the start to Speed at the
   end, the picked name in amber at 600, and a `weak` line saying what it means. At most 420px
-  wide, 55% opacity when off. It applies on the next connect.
+  wide, `--dim` when off. It applies on the next connect.
 - **Hint (`Hint.svelte`):** a dismissible tip in a `.form` grid, under the field it explains: a
   14px info icon and `weak` text, ending in a quiet underlined "Don't remind me again"
   (`settings.quiet_hints`). Settings › General brings the dismissed tips back.
@@ -1186,16 +1186,16 @@ A row opens a shell or the logs as a tab of its own; its menu groups Restart… 
 Stop… last, and both ask first. A read that fails says so in `error` with Try again, and the last list
 stays with the time it was read, at 70% opacity.
 A row is a `--control` high grid: an 8px state dot (`ok`, `warn`, `error`, else `weak`), the name at 500, then image,
-state and ports, and its icon buttons at the end; groups are headed in `--t-s` `weak` 600, a pod's containers indent
-13px, the keyboard's row is on the amber wash. In a narrow pane the details move to a second `--t-s` line.
+state and ports, and its icon buttons at the end (shell, logs, ⋮); groups are headed in `--t-s` `weak` 600 (a Swarm
+manager's services under their own), a Swarm task is set in 13px under its service, the keyboard's row is on the amber wash. In a narrow pane the details move to a second `--t-s` line.
 
 ### File Transfer Tab
 Two `FileList` columns (`FilesTab.svelte`), This computer and the server, with the copy button
 between them (F5) and one transfers list under both. A narrow pane shows one column, with a segment to
 switch; the server's long name gives way with an ellipsis. A connection that isn't encrypted says
 "Unencrypted" in `warn`.
-A list row (`FileList.svelte`) is `--row` high: a 16px icon, the name, size and date (`--t-s`), every other row on a
-faint neutral stripe, chosen ones on the amber wash, a cut one at 55%. A folder a drag is over takes the 18% amber mix;
+A list row (`FileList.svelte`) is `--row` high: a 16px icon, the name, then size and date in `weak` (the date at
+`--t-s`), every other row on a faint neutral stripe, chosen ones on the amber wash, a cut one at 55%. A folder a drag is over takes the 18% amber mix;
 files dragged in from outside outline the list in amber with a floating line saying where they go. Transfers
 (`Transfers.svelte`) stack under it, eight rows tall at most, each with a full-width `progress`.
 
@@ -1227,6 +1227,17 @@ opens a `.menu` 233px wide (`ColorPick.svelte`): a row of round swatches with th
 system's picker last, an 18px round swatch with a plus on it, the colour code field, an opacity slider where the setting has
 one, and "Back to the default".
 
+### Snippets, Tunnels and Smaller Pieces
+Snippets, SSH tunnels and Shared logins are 610px dialogs. A snippet is a row (name over its command in the mono at
+`--t-s`, a primary Run, then Edit and Delete as icons) under a filter and New snippet; Enter runs the first match, whose
+row is `raised`. A tunnel is a card (hairline, `--r-menu`, `8px 13px`) holding its Start / Stop and flow diagram
+(`Flow.svelte`: the SSH tube amber while it runs, `--fwd` and `--back` traffic). Pieces that forms share: "Copy the server
+from" (`SshPick.svelte`), a Login list with a flat Manage… (`Login.svelte`), and the two around host and port for a
+gateway (`Endpoint.svelte`). Ciphers are check boxes in as many 233px columns as fit (`Ciphers.svelte`). Agent activity
+(`AgentLog.svelte`) is a filtered list, a row's tool and command in the mono over who and where. A handoff is edited in a
+610px dialog (`HandoffEdit.svelte`). Closing a form with changes asks "Discard changes?" (`Discard.svelte`, keyboard on
+Keep editing). A person is a round picture or first letter (`CoopPic.svelte`, 13, 21 or 34px), ringed in their ring colour.
+
 ### Kind Glyph (signature)
 A 21px tile with 3px corners, the kind's hue as the icon colour on 15% of the same hue (`.glyph`
 in `ui/app.css`). It sits beside each way to start on the start screen and makes a connection
@@ -1238,7 +1249,7 @@ the editor because it decides every field below it; changing it keeps the host t
 Every terminal that receives broadcast keystrokes gets a 2px inset outline in `--broadcast`
 (the accent on dark, its amber fill on light, drawn as it is) or a chosen colour
 (`--oc`, on light darkened to Oklab 0.7 if pale), drawn inside the pane at 3px corners. Its style is the user's (steady, breathe, fade,
-ring, dashed, march, rainbow, off), and its colour one of six swatches (the accent, then red, green, cyan,
+ring, dashed, march, rainbow, off), and its colour one of six swatches (the accent, then coral, green, teal,
 blue and violet) or any colour from the picker. Over the tiles layout the panes are exactly the ticked tabs:
 unticking a tab's box in the strip hides its pane, ticking shows it. While broadcast is on, the focus ring around the pane you type in
 turns to a 2px dashed ring in the text colour (`--broadcast-focus`: `fg` on dark, `weak` on light, where black dashes
@@ -1260,7 +1271,8 @@ line of count and size (on the way, led by "To {name}" or "From {name}"), then o
 Then "Send" (two buttons) and "Receive files" (the passcode field, as Co-op's). Gold marks one thing:
 the transfer's answer; the two ways in are gold only while the list is empty. A question (cancel,
 half-received files, names already there) takes the answers' place and puts the keyboard on the harmless
-button, except "Keep both", which is safe and gold. Nothing that lets a person in is focused by itself.
+button, except "Keep both", which is safe and gold; the half-received one comes by itself and takes no focus.
+Nothing that lets a person in is focused by itself.
 Pause and Resume are one button, and Keep going hands the keyboard back to Cancel. A send appears on the activity bar (paper plane, a count of those going) only while the list holds one;
 what needs the person while the window is shut is a toast with "Show".
 
@@ -1272,7 +1284,8 @@ and its body scrolls while the foot stays. With no ring on, three ways in stand 
 passcode field that says "Passcode" in the interface's face while empty (the mono and its spacing come
 with the first character) and the length in words above it, and Your computers: a row per reachable
 computer of the account (the desktop icon, its name, its system in `weak`, then "Open its tabs" for one
-this computer is paired with, else "Pair…", which opens a code field with Cancel and the primary Pair
+this computer is paired with ("Can't be reached now" in `weak` while it can't) with a flat Forget beside it, which
+asks in place; else "Pair…", which opens a code field with Cancel and the primary Pair
 under the row). Settings shows the code a computer gives out as a `kbd` at `--t-xl`, 600, with the time
 it has left beside it.
 
@@ -1280,13 +1293,14 @@ The owner's ring reads top to bottom: the ring drawing; people asking to join (2
 Decline (flat), Watch only and the primary Approve, which take a line of their own under a long name);
 People (n/9), a row each with the picture in their ring colour, the name over a `--t-s` `weak` line
 (how they are connected, and what they are typing in), a "Can type / Only watches" list and a ⋮ menu
-(Rename…, and last in `error` Remove); Invite, a bold flat fold with the passcode in `--t-xxl` mono,
+(Rename…, and last Remove, a `.danger` item); Invite, a bold flat fold with the passcode in `--t-xxl` mono,
 open while the owner is alone; Shared tabs, a `--control` row per tab with its tick, session icon and
 name, "Share all", who is typing or has control under the name with "Take back"; Options (labels 120px at most, the same
 picture quality and away settings as Settings, and "Keep a log of this ring"). The foot holds "End the
 ring" in `error` at its start and "Log" at its end. A guest sees whose ring it is, whether they can type
 or only watch, the drawing, the people, the tabs shared with them (flat rows that go to the tab), that
-the host keeps a log (an info line), and "Leave the ring".
+the host keeps a log (an info line), and "Leave the ring". On your own computer's ring there is only what it is and
+"Disconnect".
 
 Up to three people are drawn as a ring (`CoopRing.svelte`): a flat ellipse with the owner's 21px picture
 in its middle, where everyone's connection meets, the second person's at its left end and the third's at
@@ -1663,3 +1677,9 @@ Checked and left: `ui/app.css`'s frontmatter colours, radii and sizes match; the
 (`gold-fill`, `field-line`) are written resolved. Left as they are: `color: #ccc` and `#0c0c0c` on the remote desktop,
 the ports panel's and editor find bar's own widths, and a tab strip with no room between tabs (the owner's call of
 2026-12-20).
+
+A second reading of that list against the code corrected: the palette's keyboard row and All tabs' tab in use are
+*current*, not on the amber wash, and the rack's own current row is not; nine workspace colours, not ten; the line
+colour swatches are coral and teal, not red and cyan; the ports button open is an amber icon (a wash only on light);
+the indented rows in Containers are Swarm tasks; the half-received question takes no focus. Added the pieces that had
+no description.

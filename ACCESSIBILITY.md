@@ -13,7 +13,7 @@ they have.
 - Menus work with the arrow keys, Enter and Escape, and always stay on screen.
 - Dialogs keep Tab inside them, and Escape closes the one on top. Enter does the safe thing:
   a question that can't be undone puts the focus on Cancel.
-- Panes are reached and resized from the keyboard, and Find in terminal is Ctrl+Shift+F.
+- Panes are reached and resized from the keyboard, and Find in terminal is Ctrl+Shift+F (⌘F on macOS).
 
 ### Seeing the screen
 
@@ -22,11 +22,14 @@ they have.
 - The whole interface scales from 80 % to 160 %. Terminal text has its own size and line
   height; Ctrl+wheel zooms one tab, and a wheel chord you bind in Settings › Shortcuts zooms all of them.
 - The terminal cursor can be a block, a bar or an underline, and can stop blinking.
+- When your system asks for more contrast, lines and secondary text step forward and the focus
+  outline is twice as thick.
 - `custom.css` in the data folder restyles the interface any way you need.
 
 ### Motion
 
-- When your system asks for reduced motion, xtermium turns its animations off.
+- When your system asks for reduced motion, or with Settings › Appearance › Less motion on,
+  xtermium turns its animations off.
 - The ring around the focused pane can jump instead of glide, whatever the system setting.
 
 ### Assistive technology
@@ -42,7 +45,7 @@ they have.
   read its output. Typing reaches the shell through a labelled input field.
 - **Remote desktops are pictures.** RDP, VNC and BMC consoles show the remote screen as an
   image, as other remote-desktop apps do.
-- **No high-contrast mode.** xtermium doesn't follow Windows' contrast themes yet.
+- **No Windows contrast themes.** xtermium doesn't take their colours yet.
 - **No automated accessibility checks.** Our tests check spacing and translations, not
   accessibility.
 
