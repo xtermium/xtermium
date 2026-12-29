@@ -23,9 +23,10 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   The helper reconnects by itself after a network loss (same trusted key, no prompt) and keeps
   input in one ordered queue, typed text paced (`PACE`); the UI sends `release` when the view
   loses the keyboard and lock-key states as `sync`. A typed character goes with its key
-  (`ToHelper::Typed`): to Windows and GNOME as the character, to xrdp (`is_xrdp`), which only
+  (`ToHelper::Typed`): to Windows and GNOME as the character, to xrdp (`takes`), which only
   types what the announced layout's keymap has, as the key, as mstsc sends it, but only for what
-  that keymap lacks (`Keys::as_key`): the rest of Latin goes as the character. A Co-op viewer's
+  that keymap lacks (`Keys::as_key`): the rest of Latin goes as the character. FreeRDP's shadow server
+  drops every character, though it says it takes them: it gets keys alone. A Co-op viewer's
   text never carries its key (`coop.rs` `viewers_input`). The picture comes over the graphics pipeline
   (egfx), held to two frames in flight until the view acks `rdp_drawn`; H.264 is decoded by the
   system (`rdp/src/h264.rs`: Media Foundation, VideoToolbox, the distribution's libopenh264) and
