@@ -72,6 +72,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   `session_save` can't set them. The listing is one command on a `Conn::session` channel, only while
   the panel asks, only of OpenSSH and Dropbear. Commands `ports_state`, `port_open`, `port_close`,
   `ports_reopen`, `ports_all`; the event `ports` (the tab's id) says a tab's have changed.
+  UI: `Ports.svelte` (the panel under a tab), `forwards.svelte.ts` (every tab's open ports, for the
+  tab icons and the Tunnels window).
 - **Broadcast** (`src/broadcast.rs`), **file panel** SFTP/SMB (`src/files.rs`), **tunnels** with
   traffic (`src/ssh.rs`, `src/flow.rs`), **automation** = MCP over HTTP on 127.0.0.1 with a token
   (`src/automation.rs`; on the network, HTTPS with a self-signed certificate kept in

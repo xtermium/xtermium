@@ -978,6 +978,15 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   the row holds still; nothing animates; the rest is in the tooltips), the cipher (and "+ zlib" when compressed) and the round-trip time, which turns `warn`
   past 200 ms. At the end come the amber broadcast marker and the terminal's columns × rows. With
   no tab it says "No tab".
+- **A tab's ports** (`Ports.svelte`): an SSH tab's forward button (15px, before the X) is there on
+  the focused tab, and on any tab with ports open, then with their count; open, it wears the picked
+  wash. It hangs a 377px panel (a `.menu` used as a dialog) under the tab: "Ports on <name>" with
+  Refresh, a tick per port (tabular figures, the program's name in `weak`), under a ticked one where
+  it is here (`localhost:` and its number, a field drawn only by its hairline, changed in place) with
+  Open and Copy, and by it in one line why it can't be used (`error` refused, `warn` nothing answers,
+  `weak` another number). Below a hairline: the field for any other port and "Open these again next
+  time". Only the list scrolls. The Tunnels window leads with "Open ports" while there are any: one
+  card, a row a port, its traffic in label size and Stop.
 - **Tab-strip tools** come as the tabs do, at the strip's end: All tabs while tabs don't fit,
   Getting started's progress while it's unfinished, Tasks (a layers glyph and a count)
   while a tab runs in the background or in a window of its own; File Browser and Snippets once a

@@ -521,6 +521,20 @@ export type Meta = {
   shared?: [number, boolean];
 };
 
+/** A server's port opened here (src/ports.rs `View`). `moved`: not the number asked for. */
+export type OpenPort = { to: string; local: number; moved: boolean; problem: "" | "refused" | "closed"; url: string; traffic: TunnelStats };
+/** What a tab's ports panel shows (src/ports.rs `State`). */
+export type PortsState = {
+  connected: boolean;
+  saved: boolean;
+  reopen: boolean;
+  listing: "ok" | "offline" | "unsupported" | "off" | "failed" | "unasked";
+  listed: { to: string; port: number; program: string; local_only: boolean }[];
+  wanted: string[];
+  open: OpenPort[];
+};
+export type TabPorts = { tab: number; name: string; ports: OpenPort[] };
+
 export type TunnelStats = {
   live: boolean;
   status: string;

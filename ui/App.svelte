@@ -50,6 +50,8 @@
   import * as Tree from "./lib/split";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
+  import Ports from "./lib/Ports.svelte";
+  import { portCount } from "./lib/forwards.svelte";
   import TextFile from "./lib/TextFile.svelte";
   import Web from "./lib/Web.svelte";
 
@@ -508,6 +510,20 @@
       .filter((s): s is Session => !!s)
       .slice(0, 5),
   );
+  /** The SSH tab whose ports panel is open (Ports.svelte), and where it hangs. */
+  let portsAt = $state<{ key: number; x: number; y: number } | null>(null);
+  function togglePorts(key: number, button: HTMLElement) {
+    const r = button.getBoundingClientRect();
+    portsAt = portsAt?.key === key ? null : { key, x: document.documentElement.dir === "rtl" ? r.right : r.left, y: r.bottom + 5 };
+  }
+  /** A forwarded port in a website tab, or in the browser, as Settings says. */
+  function openForwarded(url: string) {
+    portsAt = null;
+    const session = newSession("browser", "", url.replace(/^\w+:\/\//, ""));
+    (session.kind as Extract<Session["kind"], { type: "browser" }>).url = url;
+    open(session);
+  }
+
   /** Set while what an assistant or a script asked for is opening. */
   let forAssistant = false;
   function open(session: Session, from?: Tab): number | undefined {
@@ -2164,6 +2180,9 @@
       case "tunnels":
         showTunnels = !showTunnels;
         break;
+      case "ports":
+        document.querySelector<HTMLElement>(".tab.active .ports-button")?.click();
+        break;
       case "last-workspace":
         lastWorkspace().catch(failed);
         break;
@@ -2675,6 +2694,14 @@
                   {#if pin?.key === t.key}<span class="pinned" role="img" title={_("Pinned in its pane")} aria-label={_("Pinned in its pane")}><Icon name="pin" size={13} /></span>{/if}
                   {#if t.id && app.coop.shared.includes(t.id)}{@const how = standingBy() ? _("Open on another computer of yours") : _("Shared with the ring")}<span class="shared" role="img" title={how} aria-label={how}></span>{/if}
                 </button>
+              {/if}
+              <!-- an SSH tab's server ports: on the focused tab, and on any with ports open -->
+              {#if t.session.kind.type === "ssh" && t.id && (t.key === panes[focus] || portCount(t.id))}
+                {@const n = portCount(t.id)}
+                {@const label = n ? _("Ports on {name}: {n} open", { name: titleOf(t), n }) : _("Ports on {name}", { name: titleOf(t) })}
+                <button class="flat icon-only ports-button" class:open={portsAt?.key === t.key} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={portsAt?.key === t.key} onclick={(e) => togglePorts(t.key, e.currentTarget)}
+                  ><Icon name="transfer-alt" size={15} />{#if n}<span class="count">{n}</span>{/if}</button
+                >
               {/if}
               <button class="flat icon-only close" title={tip(_("Close"), "close-tab")} aria-label={_("Close {name}", { name: titleOf(t) })} onclick={() => close(t.key)}><Icon name="x" size={15} /></button>
             </div>
@@ -3317,6 +3344,12 @@
     </div>
   {/if}
   {#if editor}<SessionEditor session={editor.session} index={editor.index} onclose={() => (editor = null)} onconnect={open} onadded={added} />{/if}
+  {#if portsAt && app.locked === null && !lock.locked}
+    {@const t = tabs.find((t) => t.key === portsAt!.key)}
+    {#if t && t.id && !t.closed}
+      {#key t.id}<Ports tab={t.id} name={titleOf(t)} x={portsAt.x} y={portsAt.y} onclose={() => (portsAt = null)} onopen={openForwarded} />{/key}
+    {/if}
+  {/if}
   {#if showTunnels}<Tunnels start={editTunnel} onclose={() => ([showTunnels, editTunnel] = [false, null])} />{/if}
   <HandoffEdit />
   {#if app.showSettings}<Settings onclose={() => (app.showSettings = false)} onrun={runInShell} />{/if}
@@ -4330,13 +4363,30 @@
     height: var(--control);
     margin: 0 2px;
   }
-  .tab .close {
+  .tab .close,
+  .tab .ports-button {
     min-height: var(--row);
     padding: 2px;
     opacity: var(--dim);
   }
-  .tab .close:hover {
+  .tab .close:hover,
+  .tab .ports-button:is(:hover, .open) {
     opacity: 1;
+  }
+  .tab .ports-button {
+    gap: 2px;
+  }
+  .tab .ports-button.open {
+    background: var(--picked-flat);
+    color: var(--gold);
+  }
+  /* with ports open it says how many, and stands out as a thing that's on */
+  .tab .ports-button:has(.count) {
+    opacity: 1;
+  }
+  .tab .ports-button .count {
+    font-size: var(--t-s);
+    font-variant-numeric: tabular-nums;
   }
   .tools {
     gap: 2px;
