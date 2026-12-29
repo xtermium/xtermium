@@ -924,16 +924,19 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   menu above the order; synced like the other looks, reset with appearance).
   - *Calm* (the default): rows of `--row` + 2px (23px at 13px text) with the tabs' corners (the
     panels' radius, 8px at most, square at 0). Folder names are 600, told from sessions by weight,
-    not size. A folder's tags are `weak` text before its count; where room runs out they leave
-    whole, before the name is cut. Counts sit in a 13px column at the row's end, and a session with
+    not size. A folder's tags are `weak` text before its count, 8px apart from it (`--gap` and 3px); they take only
+    the room the name leaves, all of them or none (the tooltip lists them). Tags and counts are
+    never larger than the names. Counts sit in a 13px column at the row's end, and a session with
     an open tab has its 7px green dot in the same column, hollow once the connection is gone.
     Leaves indent past the caret so icons in one level line up; the guide under each level is the
     hairline at 60%.
-  - *Sections:* top-level folders are headings: 0.9em, 700, `weak`, no folder icon, 8px above, the
+  - *Sections:* top-level folders are headings: the names' size and colour, 700, no folder icon, 8px above, the
     chevron after the name and only while closed, pointed at or focused. Nothing is indented under
     them; folders inside stay a tree (names at 500). Sessions in no folder follow a hairline.
   - *Detailed:* Calm, with each session's address (no password, no website query; the kind's name
-    when it has none) as a second line in `weak` at 0.85em. The dot stays beside the name.
+    when it has none; a shell's or agent's program alone) as a second line in `weak` at 0.85em,
+    always left to right and cut at its end; in a row under 17em it starts at the host, without the
+    user's name, the kind's word or a website's scheme. The dot stays beside the name.
   The row whose tab has the keyboard (`.current`) is filled and edged as the focused tab is
   (`hover` and a 1px line), the row under the pointer is `raised`, chosen rows take the amber wash,
   and a drag's drop line is a straight 2px of amber. A marked session's or folder's name is in its

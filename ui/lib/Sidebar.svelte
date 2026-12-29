@@ -10,7 +10,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { _, N_ } from "./i18n.svelte";
   import { byName, COLORS, ENGINES, here, host, KVM_VENDORS, marked, newId, newSession, openUrl, sshSessions, type Folder, type Session, type Workspaces } from "./api";
-  import { bare } from "./address";
+  import { bare, lead } from "./address";
   import Appearance from "./Appearance.svelte";
   import Export from "./Export.svelte";
   import Icon from "./Icon.svelte";
@@ -662,7 +662,11 @@
     oncontextmenu={(e) => contextMenu(e, { i })}
   >
     <SessionIcon icon={look.icon} color={look.color} still={look.still} /><span class="name" class:tinted={!!look.tint} style:--tint={look.tint || null}>{s.name}</span>
-    {#if layout === "detailed"}<span class="sub"><bdi>{bare(host(s.kind), s.kind.type === "browser") || _(KIND_NAMES[s.kind.type])}</bdi></span>{/if}
+    {#if layout === "detailed"}
+      {@const address = bare(host(s.kind), s.kind.type)}
+      {@const who = lead(address, s.kind.type)}
+      <span class="sub"><bdi dir="ltr"><span class="who">{who}</span>{address.slice(who.length) || _(KIND_NAMES[s.kind.type])}</bdi></span>
+    {/if}
   </button>
 {/snippet}
 
@@ -693,7 +697,7 @@
       oncontextmenu={(e) => contextMenu(e, { folder: p })}
     >
       <span class="caret" class:down={isOpen(p)}><Icon name="chevron-right" size={14} /></span><SessionIcon {icon} color={iconTint} still={folderOf(p)?.still} /><span class="name" class:tinted={!!tint} style:--tint={tint || null}>{name}</span>
-      {#if tags.length}<span class="tags" aria-hidden="true">{#each tags.slice(0, 2) as t (t)}<span class="tag">{t}</span>{/each}{#if tags.length > 2}<span class="tag">+{tags.length - 2}</span>{/if}</span>{/if}
+      {#if tags.length}<span class="tags" aria-hidden="true"><span>{#each tags.slice(0, 2) as t (t)}<span class="tag">{t}</span>{/each}{#if tags.length > 2}<span class="tag">+{tags.length - 2}</span>{/if}</span></span>{/if}
       <span class="count" aria-hidden="true">{child.count}</span>
     </button>
     {#if isOpen(p)}
@@ -1099,37 +1103,41 @@
   .item:not(.leaf) .name {
     font-weight: 600;
   }
-  /* A folder's tags, quiet here (amber only under a pane). They give way before its name does,
-     each whole or not at all: one that doesn't fit wraps onto a second line, which is cut off. */
+  /* A folder's tags, quiet here (amber only under a pane). They get only the room its name leaves,
+     all of them or none: a list that doesn't fit wraps onto a second line, which is cut off, so no
+     part of it passes for the whole (the row's tooltip has them). */
   .tags {
-    flex: 0 1000 auto;
+    flex: 1 1 0;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     column-gap: var(--gap);
     min-width: 0;
+    margin-inline-start: calc(0px - var(--gap)); /* hidden, it takes no room of its own */
     height: 16px; /* one `.tag` line (app.css) */
     overflow: hidden;
   }
-  /* (so that the first tag can wrap away too) */
+  /* (so that the list can wrap away; the gap after it stands before the list) */
   .tags::before {
     content: "";
     height: 100%;
-    margin-inline-end: calc(0px - var(--gap)); /* it takes no room of its own */
+  }
+  .tags > span {
+    display: flex;
+    column-gap: var(--gap);
+    /* apart from the count, which is as quiet */
+    margin-inline-end: 3px;
   }
   .item .tag {
     padding: 0;
     background: none;
     color: var(--weak);
+    font-size: clamp(0px, var(--t-side), var(--t-s)); /* never larger than the names */
   }
   /* ---- Sections: top-level folders are headings, with no folder icon and nothing indented under
      them ---- */
-  .item.heading {
-    color: var(--weak);
-  }
+  /* (in the names' size and colour, or the folders inside would read as the section) */
   .item.heading .name {
-    flex: 0 1 auto;
-    font-size: 0.9em;
     font-weight: 700;
   }
   /* a folder inside a section stands below its heading */
@@ -1161,6 +1169,10 @@
   .list > .item.heading:not(:first-child) {
     border-block-start: 8px solid transparent;
     min-height: calc(max(var(--row), calc(var(--t-side) * var(--phi))) + 10px);
+    /* no side or bottom border, which the clip would leave unpainted: padding stands in for it */
+    border-width: 8px 0 0;
+    padding-inline: calc(var(--lead) + 1px) calc(5px + 1px);
+    padding-block-end: 1px;
     background-clip: padding-box;
     border-top-left-radius: min(var(--r-window), 8px) calc(min(var(--r-window), 8px) + 8px);
     border-top-right-radius: min(var(--r-window), 8px) calc(min(var(--r-window), 8px) + 8px);
@@ -1194,6 +1206,22 @@
     text-overflow: ellipsis;
     font-size: 0.85em;
     color: var(--weak);
+    white-space: nowrap;
+    /* an address reads left to right in every language, and is cut at its end */
+    direction: ltr;
+    text-align: left;
+  }
+  :global([dir="rtl"]) .sub {
+    text-align: right;
+  }
+  /* a narrow row keeps what tells sessions apart: the host, not the user or the scheme */
+  .detailed .item.leaf {
+    container-type: inline-size;
+  }
+  @container (max-width: 17em) {
+    .who {
+      display: none;
+    }
   }
   /* the view's menu: two named groups */
   .view [role="group"] {
@@ -1238,7 +1266,7 @@
     justify-content: flex-start;
   }
   .name {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1246,11 +1274,10 @@
   /* the end column: counts sit in the middle of it, as the dots below them do */
   .count {
     flex: none;
-    /* apart from the tags before it, which are as quiet */
-    margin-inline-start: 3px;
+    margin-inline-start: auto;
     min-width: 13px;
     text-align: center;
-    font-size: var(--t-s);
+    font-size: clamp(0px, var(--t-side), var(--t-s));
     color: var(--weak);
     font-variant-numeric: tabular-nums;
   }
