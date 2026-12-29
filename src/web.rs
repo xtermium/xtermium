@@ -567,7 +567,7 @@ pub fn listed(handle: &AppHandle) -> Vec<(u32, serde_json::Value)> {
 fn console_view(handle: &AppHandle, id: u32) -> Res<tauri::Webview> {
     match console(id) {
         Some(true) => handle.get_webview(&label(id)).ok_or_else(|| format!("no tab {id}")),
-        Some(false) => Err("that's a website tab: use web_read, web_click, web_fill and web_go".into()),
+        Some(false) => Err("that's a website tab: use web_read, web_click, web_fill, web_go and web_eval (which also scrolls)".into()),
         None => Err(format!("no tab {id}")),
     }
 }
