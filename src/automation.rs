@@ -2368,9 +2368,10 @@ pub static ENDPOINT: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex:
 /// the servers and skills the session turned off (`off`, `skills_off`: `agent_mcp::turn_off`) and, while automation runs
 /// and unless it's among them, xtermium's MCP server, so the agent can drive xtermium whether or
 /// not it was set up with it.
-pub fn agent_launch(tool: &str, argv: Vec<String>, off: &[String], skills_off: &[String], dir: &str, env_text: &str, prompt: &str) -> (Vec<String>, Vec<(String, String)>) {
+#[allow(clippy::too_many_arguments)] // what one session chose
+pub fn agent_launch(tool: &str, argv: Vec<String>, off: &[String], skills_off: &[String], ultracode: bool, dir: &str, env_text: &str, prompt: &str) -> (Vec<String>, Vec<(String, String)>) {
     let (mut argv, mut env) = if off.iter().any(|n| n == crate::agent_mcp::OWN) { (argv, vec![]) } else { with_own_server(tool, argv) };
-    crate::agent_mcp::turn_off(tool, off, skills_off, dir, &mut argv, &mut env);
+    crate::agent_mcp::turn_off(tool, off, skills_off, ultracode, dir, &mut argv, &mut env);
     with_prompt(tool, prompt, &mut argv);
     // The session's own variables come last, so they win over anything set above.
     env.extend(crate::Kind::agent_env(env_text));
@@ -2981,46 +2982,46 @@ mod tests {
     #[test]
     fn agents_get_the_server() {
         *ENDPOINT.lock().unwrap() = Some((7071, "tok".into()));
-        let (argv, env) = agent_launch("claude", crate::Kind::agent_argv("claude", "--model x", "", "", "", ""), &[], &[], "", "ANTHROPIC_BASE_URL=http://127.0.0.1:4000\n# a note\nbad name=1\n", "");
+        let (argv, env) = agent_launch("claude", crate::Kind::agent_argv("claude", "--model x", "", "", "", ""), &[], &[], false, "", "ANTHROPIC_BASE_URL=http://127.0.0.1:4000\n# a note\nbad name=1\n", "");
         assert_eq!(argv[..4], ["claude", "--model", "x", "--mcp-config"]);
         assert!(std::path::Path::new(&argv[4]).starts_with(crate::config::dir()), "in the data folder: {}", argv[4]);
         let config = std::fs::read_to_string(&argv[4]).unwrap();
         assert!(config.contains("127.0.0.1:7071/mcp") && config.contains("${XTERMIUM_TOKEN}") && !config.contains("tok\""), "{config}");
         let _ = std::fs::remove_file(&argv[4]);
         assert_eq!(env, [("XTERMIUM_TOKEN".to_string(), "tok".to_string()), ("ANTHROPIC_BASE_URL".to_string(), "http://127.0.0.1:4000".to_string())]);
-        let (argv, _) = agent_launch("codex", vec!["codex".into()], &[], &[], "", "", "");
+        let (argv, _) = agent_launch("codex", vec!["codex".into()], &[], &[], false, "", "", "");
         assert_eq!(argv.first().map(String::as_str), Some("codex"));
         assert!(argv.contains(&r#"mcp_servers.xtermium.url="http://127.0.0.1:7071/mcp""#.to_string()));
-        let (argv, env) = agent_launch("omp", vec!["omp".into()], &[], &[], "", "", "");
+        let (argv, env) = agent_launch("omp", vec!["omp".into()], &[], &[], false, "", "", "");
         assert_eq!((argv, env.len()), (vec!["omp".to_string()], 1), "omp: no way in without editing its files; the token is there for a server added by hand");
         // xtermium's server turned off for the session: not added, and off in case the tool has its own.
-        let (argv, env) = agent_launch("codex", vec!["codex".into()], &["xtermium".into()], &[], "", "", "");
+        let (argv, env) = agent_launch("codex", vec!["codex".into()], &["xtermium".into()], &[], false, "", "", "");
         assert_eq!(argv, ["codex", "-c", "mcp_servers.xtermium.enabled=false"]);
         assert!(env.is_empty(), "no token for a session without xtermium's server");
         *ENDPOINT.lock().unwrap() = None;
         // Automation off: the agent's own command line, nothing added.
-        assert_eq!(agent_launch("claude", vec!["claude".into()], &[], &[], "", "", "").0, ["claude"]);
+        assert_eq!(agent_launch("claude", vec!["claude".into()], &[], &[], false, "", "", "").0, ["claude"]);
     }
 
     /// The workspace's prompt is added to the tool's own, each tool its way; a blank one adds nothing.
     #[test]
     fn workspace_prompt_is_added() {
-        let (argv, _) = agent_launch("codex", vec!["codex".into(), "--no-daemon".into()], &["xtermium".into()], &[], "", "", "Answer in Greek.\nBe \"brief\".");
+        let (argv, _) = agent_launch("codex", vec!["codex".into(), "--no-daemon".into()], &["xtermium".into()], &[], false, "", "", "Answer in Greek.\nBe \"brief\".");
         assert_eq!(argv[..3], ["codex", "-c", r#"developer_instructions="Answer in Greek.\nBe \"brief\".""#]);
         // Claude's settings file (xtermium's server off) comes first; the prompt file follows it.
-        let (argv, _) = agent_launch("claude", vec!["claude".into()], &["xtermium".into()], &[], "", "", "Answer in Greek.");
+        let (argv, _) = agent_launch("claude", vec!["claude".into()], &["xtermium".into()], &[], false, "", "", "Answer in Greek.");
         let at = argv.iter().position(|a| a == "--append-system-prompt-file").expect("a prompt file");
         assert_eq!(std::fs::read_to_string(&argv[at + 1]).unwrap(), "Answer in Greek.");
         for f in [&argv[at + 1], &argv[2]] {
             let _ = std::fs::remove_file(f);
         }
-        let (argv, _) = agent_launch("omp", vec!["omp".into()], &["xtermium".into()], &[], "", "", "x");
+        let (argv, _) = agent_launch("omp", vec!["omp".into()], &["xtermium".into()], &[], false, "", "", "x");
         assert_eq!(argv[1], "--append-system-prompt");
         let _ = std::fs::remove_file(&argv[2]);
-        let (argv, _) = agent_launch("claude", vec!["claude".into()], &["xtermium".into()], &[], "", "", "  \n");
+        let (argv, _) = agent_launch("claude", vec!["claude".into()], &["xtermium".into()], &[], false, "", "", "  \n");
         assert!(!argv.iter().any(|a| a.starts_with("--append-system-prompt")), "a blank prompt adds nothing: {argv:?}");
         let _ = std::fs::remove_file(&argv[2]);
-        assert_eq!(agent_launch("custom", vec!["aider".into()], &[], &[], "", "", "x").0, ["aider"], "no known way for a custom command");
+        assert_eq!(agent_launch("custom", vec!["aider".into()], &[], &[], false, "", "", "x").0, ["aider"], "no known way for a custom command");
     }
 
     /// Each tool spells its mode, effort and model its own way; the user's arguments come last.

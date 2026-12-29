@@ -587,6 +587,10 @@ pub enum Kind {
         /// Reasoning effort, one of `AGENT_EFFORTS`; "" leaves the tool's default.
         #[serde(default)]
         effort: String,
+        /// Claude Code's ultracode: it plans a workflow of several agents for each substantial task
+        /// (`agent_mcp::turn_off`). Off leaves the tool's own setting.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ultracode: bool,
         /// The model, as the tool names it; "" leaves its default.
         #[serde(default)]
         model: String,

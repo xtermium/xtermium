@@ -67,7 +67,7 @@ export type Kind =
    *  was to choose from then: one that came since is off too; `env` is its variables, one NAME=value a line;
    *  `resume` (a tab's session only) a past conversation to go on with, by the tool's id for it;
    *  `handoff` (likewise) the handoff note its first run starts from. */
-  | { type: "agent"; tool: string; args: string; dir: Portable; mode: string; effort: string; model: string; mcp_off: string[]; skills_off: string[]; mcp_known?: string[]; skills_known?: string[]; env: string; resume?: string; handoff?: string }
+  | { type: "agent"; tool: string; args: string; dir: Portable; mode: string; effort: string; /** Claude Code only: it plans a workflow of several agents for each substantial task. */ ultracode?: boolean; model: string; mcp_off: string[]; skills_off: string[]; mcp_known?: string[]; skills_known?: string[]; env: string; resume?: string; handoff?: string }
   /** A tab someone in your Terminal Co-op ring shares with you (App.svelte `openRemote`): `tab` is its
    *  number at the owner, `picture` a remote desktop rather than a terminal. Never stored or saved. */
   | { type: "coop"; tab: number; picture: boolean; /** An editor tab's text, to read (TextFile.svelte). */ file?: boolean; owner: string }

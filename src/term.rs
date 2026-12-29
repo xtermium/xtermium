@@ -1301,13 +1301,13 @@ impl Tab {
             Kind::Shell { program, dir } => {
                 std::thread::spawn(move || done(run_pty(program.here(), dir.here(), &style_term, size, rx, feed)));
             }
-            Kind::Agent { tool, args, dir, mode, effort, model, mut mcp_off, mut skills_off, mcp_known, skills_known, env, resume, handoff, prompt } => {
+            Kind::Agent { tool, args, dir, mode, effort, ultracode, model, mut mcp_off, mut skills_off, mcp_known, skills_known, env, resume, handoff, prompt } => {
                 std::thread::spawn(move || {
                     // On this thread: Codex takes a few seconds to say what it has.
                     let (servers, skills) = crate::agent_mcp::unseen(&tool, dir.here(), mcp_known.as_deref(), skills_known.as_deref());
                     mcp_off.extend(servers);
                     skills_off.extend(skills);
-                    let (mut argv, env) = crate::automation::agent_launch(&tool, Kind::agent_argv(&tool, &args, &mode, &effort, &model, &resume), &mcp_off, &skills_off, dir.here(), &env, &prompt);
+                    let (mut argv, env) = crate::automation::agent_launch(&tool, Kind::agent_argv(&tool, &args, &mode, &effort, &model, &resume), &mcp_off, &skills_off, ultracode, dir.here(), &env, &prompt);
                     let note = match crate::automation::with_handoff(&tool, &handoff, crate::automation::has_own_server(&tool, &mcp_off), &mut argv) {
                         Ok(note) => note,
                         Err(e) => return done(Err(anyhow::anyhow!(e))),

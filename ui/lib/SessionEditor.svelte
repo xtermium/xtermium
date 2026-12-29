@@ -304,6 +304,13 @@
             {#each AGENT_EFFORTS as e (e)}<option value={e}>{e}</option>{/each}
           </select>
         {/if}
+        {#if a.tool === "claude"}
+          <span>{_("Ultracode")}</span>
+          <label class="check" title={_("Uses more of your plan's limits. Needs Claude Code 2.1.284 or later and a model with the xhigh effort level.")}>
+            <input type="checkbox" checked={!!a.ultracode} onchange={(e) => (a.ultracode = e.currentTarget.checked)} />
+            {_("Plan a workflow of several agents for each big task")}
+          </label>
+        {/if}
         <span>{_("Model")}</span><input bind:value={a.model} placeholder={_("the tool's default, or a name it knows")} />
         <span>{_("Arguments")}</span><input bind:value={a.args} placeholder={_("optional, e.g. --continue")} />
       {/if}
