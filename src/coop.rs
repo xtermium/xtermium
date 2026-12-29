@@ -630,9 +630,20 @@ fn clip(mut s: String) -> (String, bool) {
 fn desktop_ok(ev: &rdp::Input) -> bool {
     match ev {
         rdp::Input::Paste | rdp::Input::Clip | rdp::Input::Resize { .. } | rdp::Input::Sync { .. } => false,
-        rdp::Input::Text { text } => text.chars().count() <= KEY_TEXT,
+        rdp::Input::Text { text, .. } => text.chars().count() <= KEY_TEXT,
         _ => true,
     }
+}
+
+/// A viewer's desktop input as the owner's desktop takes it, if it may at all. What was typed
+/// goes as characters, without the key that made it: that key is where the viewer's layout has
+/// it, and pressed under the owner's it would type something else.
+fn viewers_input(json: &[u8]) -> Option<rdp::Input> {
+    let mut ev = serde_json::from_slice::<rdp::Input>(json).ok().filter(desktop_ok)?;
+    if let rdp::Input::Text { key, .. } = &mut ev {
+        *key = None;
+    }
+    Some(ev)
 }
 
 /// Whether viewer `from` may drive a shared tab with `hands`. Someone let in to watch (`watching`)
@@ -2058,7 +2069,7 @@ impl Ring {
             return;
         }
         if let Hands::Desktop(json) = hands {
-            if let Some(ev) = serde_json::from_slice::<rdp::Input>(&json).ok().filter(desktop_ok) {
+            if let Some(ev) = viewers_input(&json) {
                 self.desktop(tab, ev, site.as_deref());
                 self.did(tab, from, what);
             }
@@ -4441,13 +4452,15 @@ mod tests {
     #[test]
     fn shared_desktops_take_no_paste() {
         assert!(!desktop_ok(&rdp::Input::Paste));
-        assert!(desktop_ok(&rdp::Input::Text { text: "a".into() }));
-        assert!(desktop_ok(&rdp::Input::Text { text: "e\u{301}".into() }), "an accent with its letter");
-        assert!(!desktop_ok(&rdp::Input::Text { text: "rm -rf /".into() }));
+        assert!(desktop_ok(&rdp::Input::Text { text: "a".into(), key: None }));
+        let theirs = serde_json::to_vec(&rdp::Input::Text { text: "a".into(), key: Some("KeyQ".into()) }).unwrap();
+        assert!(matches!(viewers_input(&theirs), Some(rdp::Input::Text { key: None, .. })), "not the viewer's key");
+        assert!(desktop_ok(&rdp::Input::Text { text: "e\u{301}".into(), key: None }), "an accent with its letter");
+        assert!(!desktop_ok(&rdp::Input::Text { text: "rm -rf /".into(), key: None }));
         assert!(desktop_ok(&rdp::Input::Key { code: "KeyV".into(), down: true }));
         assert!(desktop_ok(&rdp::Input::Button { button: 0, down: true, x: 1, y: 1 }));
         // What a modified viewer would send instead, as the owner reads it: nothing gets through.
-        for ev in [rdp::Input::Paste, rdp::Input::Text { text: "x".repeat(KEY_TEXT + 1) }] {
+        for ev in [rdp::Input::Paste, rdp::Input::Text { text: "x".repeat(KEY_TEXT + 1), key: None }] {
             let json = serde_json::to_vec(&ev).unwrap();
             let back = serde_json::from_slice::<rdp::Input>(&json).unwrap();
             assert!(!desktop_ok(&back));
@@ -4534,7 +4547,7 @@ mod tests {
             (Hands::Key(term::Key { key: secret.into(), ctrl: false, alt: false, shift: false, meta: false }), Some(Event::Typed)),
             (Hands::Doc(secret.into()), Some(Event::Typed)),
             (Hands::Paste(secret.into()), Some(Event::Pasted)),
-            (desk(rdp::Input::Text { text: secret.into() }), Some(Event::Typed)),
+            (desk(rdp::Input::Text { text: secret.into(), key: None }), Some(Event::Typed)),
             (desk(rdp::Input::Key { code: secret.into(), down: true }), Some(Event::Typed)),
             (desk(rdp::Input::Key { code: secret.into(), down: false }), None),
             (desk(rdp::Input::Button { button: 0, down: true, x: 1, y: 1 }), Some(Event::Clicked)),

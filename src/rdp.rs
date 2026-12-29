@@ -42,6 +42,10 @@ pub enum Input {
     /// Characters typed without a Ctrl/Alt chord.
     Text {
         text: String,
+        /// The `KeyboardEvent.code` of the key that typed it, when one key did ("" text: a dead
+        /// key). None for what an input method wrote, broadcast or a tool typed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
     },
     Move {
         x: u16,
@@ -475,6 +479,9 @@ impl RdpTab {
             crate::term::no_window(&mut cmd);
             // The size of the helper's thread pool (rayon reads it itself); 0 is one per core.
             cmd.env("RAYON_NUM_THREADS", threads.to_string());
+            // For test builds alone: a keyboard layout to announce instead of this computer's.
+            #[cfg(not(debug_assertions))]
+            cmd.env_remove("XTERMIUM_RDP_LAYOUT");
             let mut c = match cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
                 Ok(c) => c,
                 Err(e) => return status(&format!("cannot start xtermium-rdp helper: {e}"), true),
@@ -682,7 +689,7 @@ impl RdpTab {
                 }
                 self.send(ToHelper::Key { scancode, pressed: down });
             }
-            Input::Text { text } => typing(&text).into_iter().for_each(|m| _ = self.send(m)),
+            Input::Text { text, key } => keyed(&text, key.as_deref()).into_iter().for_each(|m| _ = self.send(m)),
             Input::Move { x, y } => _ = self.send(ToHelper::MouseMove { x, y }),
             Input::Button { button, down, x, y } => {
                 self.send(ToHelper::MouseMove { x, y });
@@ -750,6 +757,17 @@ impl RdpTab {
             clipped.lock().unwrap().dropped = Some(std::time::Instant::now());
             if ok { Ok(()) } else { Err("The desktop didn't take the files.".into()) }
         })
+    }
+}
+
+/// What one typed key sends: its character and the key that made it, for the helper to choose
+/// (`ToHelper::Typed`), or else the characters.
+fn keyed(text: &str, key: Option<&str>) -> Vec<ToHelper> {
+    let mut chars = text.chars();
+    let (c, more) = (chars.next(), chars.next());
+    match key.and_then(scancode) {
+        Some(scancode) if more.is_none() && !matches!(c, Some('\n' | '\r' | '\t')) => vec![ToHelper::Typed { scancode, c: c.unwrap_or('\0') }],
+        _ => typing(text),
     }
 }
 
@@ -1501,5 +1519,17 @@ mod tests {
         want.extend(keys(0x0F));
         want.extend(keys(0x1C));
         assert_eq!(super::typing("a\r\nb\n\t\r"), want);
+    }
+
+    /// A key's character goes with its key; composed, broadcast and tool text as characters.
+    #[test]
+    fn what_typing_sends() {
+        use crate::rdp_proto::ToHelper::{Typed, Unicode};
+        assert_eq!(super::keyed("α", Some("KeyA")), [Typed { scancode: 0x1E, c: 'α' }]);
+        assert_eq!(super::keyed("", Some("Semicolon")), [Typed { scancode: 0x27, c: '\0' }], "a dead key");
+        assert_eq!(super::keyed("é", None), [Unicode('é')], "an input method's");
+        assert_eq!(super::keyed("é", Some("")), [Unicode('é')], "a key with no code");
+        assert_eq!(super::keyed("ab", Some("KeyA")), [Unicode('a'), Unicode('b')]);
+
     }
 }

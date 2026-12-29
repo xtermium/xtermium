@@ -820,7 +820,7 @@ fn events(ev: Input, h: &mut Held) -> Vec<X11Event> {
             if down { h.keys.insert(k) } else { h.keys.remove(&k) };
             vec![key(k, down)]
         }
-        Input::Text { text } => typed(&text),
+        Input::Text { text, .. } => typed(&text),
         Input::Move { x, y } => {
             (pointer.0, pointer.1) = (x, y);
             vec![point(pointer)]

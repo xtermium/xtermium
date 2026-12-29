@@ -99,9 +99,9 @@ fn named(code: &str) -> Option<KeyCode> {
 /// with their modifiers around them.
 fn to_desktop(ev: &Typed) -> Vec<Input> {
     let (k, m) = match ev {
-        Typed::Paste(s) => return vec![Input::Text { text: s.clone() }],
+        Typed::Paste(s) => return vec![Input::Text { text: s.clone(), key: None }],
         Typed::Key(KeyCode::Char(c), m) if !m.intersects(KeyModifiers::CTRL | KeyModifiers::ALT) => {
-            return vec![Input::Text { text: c.to_string() }];
+            return vec![Input::Text { text: c.to_string(), key: None }];
         }
         Typed::Key(k, m) => (k, *m),
     };
@@ -148,7 +148,7 @@ fn to_desktop(ev: &Typed) -> Vec<Input> {
 /// Desktop input as terminal keystrokes; `mods` follows the modifier keys from one to the next.
 fn to_term(ev: &Input, mods: &mut KeyModifiers) -> Vec<Typed> {
     match ev {
-        Input::Text { text } => text
+        Input::Text { text, .. } => text
             .chars()
             .map(|c| Typed::Key(if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }, KeyModifiers::NONE))
             .collect(),
@@ -189,7 +189,7 @@ mod tests {
         v.iter()
             .map(|e| match e {
                 Input::Key { code, down } => format!("{}{code}", if *down { "+" } else { "-" }),
-                Input::Text { text } => format!("'{text}'"),
+                Input::Text { text, .. } => format!("'{text}'"),
                 _ => "?".into(),
             })
             .collect()
@@ -215,7 +215,7 @@ mod tests {
         assert!(keys("KeyC", false).is_empty());
         keys("ControlLeft", false);
         assert!(matches!(keys("ArrowUp", true)[..], [Typed::Key(KeyCode::UpArrow, KeyModifiers::NONE)]));
-        let typed = to_term(&Input::Text { text: "a\n".into() }, &mut m);
+        let typed = to_term(&Input::Text { text: "a\n".into(), key: None }, &mut m);
         assert!(matches!(typed[..], [Typed::Key(KeyCode::Char('a'), _), Typed::Key(KeyCode::Enter, _)]));
     }
 }

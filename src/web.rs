@@ -525,7 +525,7 @@ pub fn web_type(window: Window, id: u32, text: Option<String>) -> Res<()> {
         Some(t) => t,
         None => crate::term::clipboard(|c| c.get_text()).ok_or("The clipboard holds no text.")?,
     };
-    web(&window, id)?.eval(crate::kvm::input_script(&[Input::Text { text }])).map_err(|e| e.to_string())
+    web(&window, id)?.eval(crate::kvm::input_script(&[Input::Text { text, key: None }])).map_err(|e| e.to_string())
 }
 
 /// Some(true) for a BMC console tab, Some(false) for a website's, None for neither.
@@ -1091,7 +1091,7 @@ impl Drive {
                 }
                 vec![("Input.dispatchKeyEvent", json!({ "type": if down { "keyDown" } else { "keyUp" }, "code": code, "key": key, "windowsVirtualKeyCode": vk, "modifiers": self.modifiers }).to_string())]
             }
-            Input::Text { text } => vec![("Input.insertText", json!({ "text": text }).to_string())],
+            Input::Text { text, .. } => vec![("Input.insertText", json!({ "text": text }).to_string())],
             Input::Release => {
                 let mut calls = vec![];
                 for code in std::mem::take(&mut self.keys) {
@@ -1435,7 +1435,7 @@ mod tests {
         let p: serde_json::Value = serde_json::from_str(&p).unwrap();
         assert_eq!((p["key"].as_str(), p["modifiers"].as_u64()), (Some("B"), Some(8)));
         assert!(d.event(Input::Paste).is_empty());
-        assert_eq!(d.event(Input::Text { text: "é".into() })[0].0, "Input.insertText");
+        assert_eq!(d.event(Input::Text { text: "é".into(), key: None })[0].0, "Input.insertText");
         // Whoever held them lost control: the page hears of every key and button let go, once.
         let mut up = || -> Vec<String> {
             let of = |p: &str| serde_json::from_str::<serde_json::Value>(p).unwrap();

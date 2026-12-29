@@ -979,7 +979,7 @@ fn chord_input(c: &Chord) -> Result<Vec<Input>, String> {
         if c.ctrl || c.alt || c.meta {
             return Err(format!("\"{}\" with a modifier: use a letter, digit or named key", c.key));
         }
-        return Ok(vec![Input::Text { text: c.key.clone() }]);
+        return Ok(vec![Input::Text { text: c.key.clone(), key: None }]);
     };
     let mods: Vec<&str> = [(c.ctrl, "ControlLeft"), (c.alt, "AltLeft"), (c.shift, "ShiftLeft"), (c.meta, "MetaLeft")]
         .into_iter()
@@ -2016,7 +2016,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                         evs.extend([Input::Key { code: "Enter".into(), down: true }, Input::Key { code: "Enter".into(), down: false }]);
                     }
                     if !line.is_empty() {
-                        evs.push(Input::Text { text: line.into() });
+                        evs.push(Input::Text { text: line.into(), key: None });
                     }
                 }
                 desktop(id, evs)?;
