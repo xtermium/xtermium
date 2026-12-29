@@ -529,6 +529,7 @@ impl Settings {
             self.broadcast_outline = d.broadcast_outline;
         }
         self.broadcast_outline_color = color(&self.broadcast_outline_color);
+        self.broadcast_outline_opacity = finite(self.broadcast_outline_opacity, 0.3, 1.0, d.broadcast_outline_opacity);
         if !crate::settings::FALLBACKS.contains(&self.layout_fallback.as_str()) {
             self.layout_fallback = d.layout_fallback;
         }
@@ -536,10 +537,12 @@ impl Settings {
             self.broadcast_focus = d.broadcast_focus;
         }
         self.broadcast_focus_color = color(&self.broadcast_focus_color);
+        self.broadcast_focus_opacity = finite(self.broadcast_focus_opacity, 0.1, 1.0, d.broadcast_focus_opacity);
         if !crate::settings::OUTLINES.contains(&self.focus_outline.as_str()) {
             self.focus_outline = d.focus_outline;
         }
         self.focus_color = color(&self.focus_color);
+        self.focus_opacity = finite(self.focus_opacity, 0.1, 1.0, d.focus_opacity);
         self.accent = color(&self.accent);
         // Imported schemes: named, one per name, none hiding a built-in one; colours are 24-bit.
         let mut names: Vec<String> = crate::settings::SCHEMES.iter().map(|s| s.name.to_string()).collect();
@@ -884,6 +887,16 @@ mod tests {
             let mut st = Settings { border_color: color.into(), border_opacity: opacity, ..Default::default() };
             st.sanitize();
             assert_eq!((st.border_color.as_str(), st.border_opacity), kept);
+        }
+    }
+
+    /// A pane's lines can fade, never away: broadcast's outline least of all.
+    #[test]
+    fn outlines_never_fade_away() {
+        for (saved, focus, outline) in [(0.0, 0.1, 0.3), (0.5, 0.5, 0.5), (9.0, 1.0, 1.0), (f32::NAN, 1.0, 1.0)] {
+            let mut st = Settings { focus_opacity: saved, broadcast_focus_opacity: saved, broadcast_outline_opacity: saved, ..Default::default() };
+            st.sanitize();
+            assert_eq!((st.focus_opacity, st.broadcast_focus_opacity, st.broadcast_outline_opacity), (focus, focus, outline));
         }
     }
 

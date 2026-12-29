@@ -24,6 +24,10 @@ pub enum Action {
     Context,
     Shell { shell: String },
     Logs,
+    /// The last lines of the logs, answered as text (a tool's).
+    Tail(usize),
+    /// One command through the container's `sh -c`, answered as text (a tool's). The command is one argument.
+    Exec(String),
     Start,
     Stop,
     Restart,
@@ -272,6 +276,8 @@ pub fn argv(place: &Place, action: &Action, target: Option<&Target>) -> Result<V
                     out.extend(shell_words(shell)?);
                 }
                 Action::Logs => out.extend(words(&["logs", "-f", "--tail", "500", name])),
+                Action::Tail(n) => out.extend(words(&["logs", "--tail", &n.to_string(), name])),
+                Action::Exec(c) => out.extend(words(&["exec", name, "sh", "-c", c])),
                 Action::Start => out.extend(words(&["start", name])),
                 Action::Stop => out.extend(words(&["stop", name])),
                 Action::Restart => out.extend(words(&["restart", name])),
@@ -283,6 +289,8 @@ pub fn argv(place: &Place, action: &Action, target: Option<&Target>) -> Result<V
             let who = if t.id.is_empty() { name } else { service_id(&t.id)? };
             match action {
                 Action::Logs => out.extend(words(&["service", "logs", "-f", "--tail", "500", who])),
+                Action::Tail(n) => out.extend(words(&["service", "logs", "--tail", &n.to_string(), who])),
+                Action::Exec(_) => return Err("A service has no shell. Run it in one of its tasks.".into()),
                 Action::Details => out.extend(words(&["service", "inspect", who])),
                 Action::Shell { .. } => return Err("A service has no shell. Open one in one of its tasks.".into()),
                 _ => return Err("Swarm runs a service's tasks: start, stop or scale a service with docker service commands, not from here.".into()),
@@ -290,21 +298,23 @@ pub fn argv(place: &Place, action: &Action, target: Option<&Target>) -> Result<V
         }
         // A task is its container on the node it runs on, named `<service>.<slot>.<task id>`.
         ItemKind::Task if !podman => {
-            let (for_what, shell) = match action {
-                Action::Shell { shell } => ("a shell", Some(shell)),
-                Action::Logs => ("its logs", None),
+            let for_what = match action {
+                Action::Shell { .. } | Action::Exec(_) => "a shell",
+                Action::Logs | Action::Tail(_) => "its logs",
                 _ => return Err("Swarm starts and stops a task by itself: change its service with docker service commands, not from here.".into()),
             };
             if !t.elsewhere.is_empty() {
                 return Err(format!("It runs on {}. Open a place on that node for {for_what}.", shown(&cut(&t.elsewhere, 64), false)));
             }
             let name = if t.id.is_empty() { name } else { container_id(&t.id)? };
-            match shell {
-                Some(shell) => {
+            match action {
+                Action::Shell { shell } => {
                     out.extend(words(&["exec", "-it", name]));
                     out.extend(shell_words(shell)?);
                 }
-                None => out.extend(words(&["logs", "-f", "--tail", "500", name])),
+                Action::Exec(c) => out.extend(words(&["exec", name, "sh", "-c", c])),
+                Action::Tail(n) => out.extend(words(&["logs", "--tail", &n.to_string(), name])),
+                _ => out.extend(words(&["logs", "-f", "--tail", "500", name])),
             }
         }
         _ => return Err("not something this engine has".into()),
@@ -930,6 +940,16 @@ fn kube_argv(place: &Place, mut out: Vec<String>, action: &Action, target: Optio
             with_container(&mut out)?;
             out.extend(["-n".into(), ns.into()]);
         }
+        Action::Tail(n) => {
+            out.extend(words(&["logs", &format!("--tail={n}"), name]));
+            with_container(&mut out)?;
+            out.extend(["-n".into(), ns.into()]);
+        }
+        Action::Exec(c) => {
+            out.extend(words(&["exec", name]));
+            with_container(&mut out)?;
+            out.extend(["-n".into(), ns.into(), "--".into(), "sh".into(), "-c".into(), c.clone()]);
+        }
         Action::Details => out.extend(words(&["get", "pod", name, "-n", ns, "-o", "json"])),
         Action::Events => {
             // by the pod's uid: another pod of the same name has other events
@@ -1365,7 +1385,37 @@ impl Runner {
     /// isn't found, takes longer than the limit or is closed on.
     pub async fn go(&self, words: Vec<String>) -> Result<Done, String> {
         let program = words.first().cloned().unwrap_or_default();
-        let limit = self.limit;
+        let done = self.ran(words, self.limit).await?.map_err(|f| fail_text(f, &program, self.limit))?;
+        if let Some(host) = self.host()
+            && let Some(m) = lacks(&program, host, done.code, &words_of(&done.err, b"").unwrap_or_default())
+        {
+            return Err(m);
+        }
+        Ok(done)
+    }
+
+    /// Opens the connection now, so a tool can bound the wait for it and its questions before it runs anything.
+    pub async fn connected(&self) -> Result<(), String> {
+        match &self.how {
+            How::Here => Ok(()),
+            How::On(r) => self.conn(r).await.map(drop),
+        }
+    }
+
+    /// Runs `words` for an assistant, here or on the server: what it printed and its exit code whatever that is, and
+    /// whether it was ended at `limit` (then what it had printed). Input closed, no terminal.
+    pub async fn within(&self, words: Vec<String>, limit: Duration) -> Result<(Done, bool), String> {
+        let program = words.first().cloned().unwrap_or_default();
+        match self.ran(words, limit).await? {
+            Ok(done) => Ok((done, false)),
+            Err(Fail::TooLong(out, err)) => Ok((Done { out, err, code: 0 }, true)),
+            Err(f) => Err(fail_text(f, &program, limit)),
+        }
+    }
+
+    /// `words` run to their end or to `limit`; the outer error is the connection's.
+    async fn ran(&self, words: Vec<String>, limit: Duration) -> Result<Result<Done, Fail>, String> {
+        let program = words.first().cloned().unwrap_or_default();
         if *self.closed.borrow() {
             return Err("the tab was closed".into());
         }
@@ -1407,13 +1457,7 @@ impl Runner {
                 }
             }
         };
-        let done = ran.map_err(|f| fail_text(f, &program, limit))?;
-        if let Some(host) = self.host()
-            && let Some(m) = lacks(&program, host, done.code, &words_of(&done.err, b"").unwrap_or_default())
-        {
-            return Err(m);
-        }
-        Ok(done)
+        Ok(ran)
     }
 
     /// Runs `words`; its output and error text when it ended well, an error with its own words when it didn't.
@@ -1511,9 +1555,7 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
         std::thread::spawn(move || {
             let mut chunk = [0u8; 8192];
             while let Ok(n @ 1..) = from.read(&mut chunk) {
-                let mut b = b.lock().unwrap();
-                let room = MAX_OUT_RAW.saturating_sub(b.len());
-                b.extend_from_slice(&chunk[..n.min(room)]);
+                ssh::keep_end(&mut b.lock().unwrap(), &chunk[..n], MAX_OUT_RAW);
             }
             d.store(true, Relaxed);
         });
@@ -1531,7 +1573,9 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
             }
             Ok(None) if started.elapsed() >= limit => {
                 // What it printed so far, for telling a question from a slow answer.
-                let (o, e) = (out.lock().unwrap().clone(), err.lock().unwrap().clone());
+                let (mut o, mut e) = (out.lock().unwrap().clone(), err.lock().unwrap().clone());
+                ssh::last(&mut o, MAX_OUT_RAW);
+                ssh::last(&mut e, MAX_OUT_RAW);
                 end_tree(&mut child);
                 return Err(Fail::TooLong(o, e));
             }
@@ -1544,7 +1588,11 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
     while !(out_done.load(Relaxed) && err_done.load(Relaxed)) && waited.elapsed() < Duration::from_millis(500) {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let taken = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap());
+    let taken = |b: &Arc<Mutex<Vec<u8>>>| {
+        let mut b = std::mem::take(&mut *b.lock().unwrap());
+        ssh::last(&mut b, MAX_OUT_RAW);
+        b
+    };
     // On the host the program is started by its `sh`, which answers 127 for one it can't find.
     if crate::flatpak::inside() && status.code() == Some(127) && String::from_utf8_lossy(&err.lock().unwrap()).contains("not found") {
         return Err(Fail::Missing);
@@ -2120,6 +2168,26 @@ impl PlaceTab {
         })
     }
 
+    /// `Runner::connected`.
+    pub async fn connected(&self) -> Result<(), String> {
+        self.runner.connected().await
+    }
+
+    /// `Action::Exec` or `Action::Tail` on `target` in `context`, held to the list it came from as `act` is (a pod's uid
+    /// is read again first). See `Runner::within` for the answer.
+    pub async fn answered(&self, target: &Target, a: Action, context: &str, limit: Duration) -> Result<(Done, bool), String> {
+        let mut place = self.place.clone();
+        if place.context.is_empty() || place.engine == Engine::Kubernetes {
+            if !self.resolved.lock().unwrap().contains(context) {
+                return Err("this list is out of date or wasn't read yet: refresh it, then try again".into());
+            }
+            place.context = context.into();
+        }
+        let words = argv(&place, &a, Some(target))?;
+        self.check(target, context).await?;
+        self.runner.within(words, limit).await
+    }
+
     /// `details` or `restart` of the pod `target`, in the context of the list it was clicked in (one of this tab's lists). The
     /// words are made first (a pod whose owner can't restart is refused before anything runs), then the pod's uid is read
     /// again (`check`), then the program runs.
@@ -2184,10 +2252,12 @@ pub fn asked(args: &serde_json::Value) -> Result<(String, &'static str), String>
     let action = match text("action") {
         "shell" => "shell",
         "logs" => "logs",
+        "exec" if text("command").trim().is_empty() => return Err("exec needs a \"command\"".into()),
+        "exec" => "exec",
         "start" => "start",
         "stop" => "stop",
         "restart" => "restart",
-        other => return Err(format!("\"{}\" isn't something a tool does to a container (shell, logs, start, stop or restart)", shown(&cut(other, 32), false))),
+        other => return Err(format!("\"{}\" isn't something a tool does to a container (shell, logs, exec, start, stop or restart)", shown(&cut(other, 32), false))),
     };
     Ok((name, action))
 }
@@ -2260,6 +2330,7 @@ pub fn allowed(place: &Place, item: &Item, action: &str) -> Result<(), String> {
     let a = match action {
         "shell" => Action::Shell { shell: String::new() },
         "logs" => Action::Logs,
+        "exec" => Action::Exec(String::new()),
         "start" => Action::Start,
         "stop" => Action::Stop,
         "restart" => Action::Restart,
@@ -2674,6 +2745,24 @@ mod tests {
         assert!(!tab.serves("id1", "srv", &place(&[], ""), None), "the session now runs on this computer");
         let here = PlaceTab::new(place(&[], ""), Runner::here()).owned_by("id1", "");
         assert!(!here.serves("id1", "", &place(&[], ""), Some(&a)), "the session now runs on a server");
+    }
+
+    /// A tool's command is one argument of the container's `sh -c`, never part of a line of ours; logs by number don't follow.
+    #[test]
+    fn a_tools_command_is_one_argument() {
+        let (p, c) = (place(&[], "prod"), "echo \"$(id)\" ; rm x");
+        let exec = Action::Exec(c.into());
+        assert_eq!(line(&p, &exec, Some(&target("web"))), v(&["docker", "--context", "prod", "exec", "web", "sh", "-c", c]));
+        assert_eq!(line(&p, &Action::Tail(20), Some(&target("web"))), v(&["docker", "--context", "prod", "logs", "--tail", "20", "web"]));
+        let mut pod = target("web");
+        (pod.kind, pod.namespace, pod.container) = (ItemKind::Pod, "shop".into(), "app".into());
+        let k = Place { engine: Engine::Kubernetes, program: vec![], context: String::new(), namespace: String::new() };
+        assert_eq!(line(&k, &exec, Some(&pod)), v(&["kubectl", "exec", "web", "-c", "app", "-n", "shop", "--", "sh", "-c", c]));
+        assert_eq!(line(&k, &Action::Tail(5), Some(&pod)), v(&["kubectl", "logs", "--tail=5", "web", "-c", "app", "-n", "shop"]));
+        let mut service = target("api");
+        service.kind = ItemKind::Service;
+        assert!(argv(&p, &exec, Some(&service)).is_err(), "a service has no shell");
+        assert!(asked(&serde_json::json!({ "name": "web", "action": "exec", "command": " " })).is_err());
     }
 
     #[test]

@@ -793,8 +793,21 @@ async fn said(conn: &Conn, cmd: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The most of a command's output [`run_on`] keeps, of each stream: the rest is read and dropped.
+/// The most of a command's output [`run_on`] keeps, of each stream: its end, where errors are.
 const RUN_CAP: usize = (4 << 20) + 1;
+
+/// `data` added to `to`, which keeps at least its last `cap` bytes and at most twice that; `last` cuts to them.
+pub(crate) fn keep_end(to: &mut Vec<u8>, data: &[u8], cap: usize) {
+    to.extend_from_slice(data);
+    if to.len() > 2 * cap {
+        last(to, cap);
+    }
+}
+
+/// Cuts `to` to its last `cap` bytes.
+pub(crate) fn last(to: &mut Vec<u8>, cap: usize) {
+    to.drain(..to.len().saturating_sub(cap));
+}
 
 /// A command given up on at its limit; what it had printed by then.
 #[derive(Debug)]
@@ -815,7 +828,8 @@ impl std::error::Error for TimedOut {}
 /// word), with its input closed from the start, on a channel of its own: its output, its error
 /// text and its exit code. After `limit` the channel is ended (the program is sent a KILL, which
 /// OpenSSH servers from 7.9 pass on; an older one ends it when it next writes) and [`TimedOut`]
-/// holds what was printed. At most 4 MiB of each stream is kept.
+/// holds what was printed. The last 4 MiB of each stream are kept. A program ended by a signal
+/// answers with code 128 and says so in its error text.
 ///
 /// The server's shell has to be a POSIX one (sh, bash, dash, zsh): `quoted` is its quoting. Another
 /// shell (a Windows server's cmd.exe or PowerShell, csh) may read the quotes its own way: what
@@ -829,13 +843,16 @@ pub async fn run_on(conn: &Conn, words: &[String], limit: Duration) -> Result<(V
     ch.eof().await?;
     let (mut out, mut err, mut code) = (vec![], vec![], None);
     let read = async {
-        let keep = |to: &mut Vec<u8>, data: &[u8]| to.extend_from_slice(&data[..data.len().min(RUN_CAP.saturating_sub(to.len()))]);
+        let keep = |to: &mut Vec<u8>, data: &[u8]| keep_end(to, data, RUN_CAP);
         loop {
             match ch.wait().await {
                 Some(ChannelMsg::Data { data }) => keep(&mut out, &data),
                 Some(ChannelMsg::ExtendedData { data, .. }) => keep(&mut err, &data),
                 Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
-                Some(ChannelMsg::ExitSignal { signal_name, .. }) => bail!("the program was ended by the signal {signal_name:?}"),
+                Some(ChannelMsg::ExitSignal { signal_name, .. }) => {
+                    keep(&mut err, format!("\nthe program was ended by the signal {signal_name:?}").as_bytes());
+                    code = Some(128);
+                }
                 Some(ChannelMsg::Failure) => bail!("the server doesn't run commands for this account"),
                 Some(ChannelMsg::Close) => return Ok(()),
                 Some(_) => {}
@@ -848,10 +865,14 @@ pub async fn run_on(conn: &Conn, words: &[String], limit: Duration) -> Result<(V
         Err(_) => {
             let _ = ch.signal(russh::Sig::KILL).await;
             let _ = ch.close().await;
+            last(&mut out, RUN_CAP);
+            last(&mut err, RUN_CAP);
             return Err(TimedOut { out, err }.into());
         }
     };
     done?;
+    last(&mut out, RUN_CAP);
+    last(&mut err, RUN_CAP);
     Ok((out, err, code.ok_or_else(|| anyhow!("the server closed the channel without saying how the program ended"))?))
 }
 

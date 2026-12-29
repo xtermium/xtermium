@@ -354,7 +354,7 @@ The connection hues, one per kind of session (`--k-*`), keyed like cable colours
 - **Fern** (`k-files`): Files sessions, the two-column file manager (`#3f7f2f` on light).
 - **Lagoon** (`k-containers`): Containers sessions, where Docker, Podman and Kubernetes run (`#0d7f99` on light). Its hue sits between the shell's teal and WinRM's blue, away from SSH's blue and the greens.
 
-They colour a session's icon (always), its tab's icon (unless the tab carries a mark), and the
+They colour a session's icon (always), its tab's icon (always) and the
 tile behind a kind glyph (15% of the hue). Components read them through
 a local `--kind`.
 
@@ -362,8 +362,8 @@ a local `--kind`.
 nine swatches, no amber, plus any colour). A mark never takes a kind hue's place: it tints the
 session's or folder's name (`.tinted`, its Oklab lightness held to at least `--tint-lo`, 0.72, on
 dark and at most `--tint-hi`, 0.48, on light, so every swatch reads at 4.8:1 or better while
-keeping its hue) and the tab's
-icon. A folder and a profile have no kind, so their icons wear the mark too, held to the same
+keeping its hue), in the rack and on its
+tab. A folder and a profile have no kind, so their icons wear the mark too, held to the same
 lightness (`marked` in `api.ts`): raw, the swatches are 2:1 to 3.6:1 on white. A folder's mark carries
 down to every name inside it, under each session's own.
 
@@ -891,8 +891,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   one: `hover` ground, a hairline edge and its name in `fg`, with no accent line under it (the
   focused pane's ring says where the keyboard is; the strip says which tab). A tab some pane
   shows has its name in `fg`; one no pane shows keeps `weak` and its icon at half strength. A tab
-  whose connection is gone has its name in `warn`. The tab's icon is in its mark (the tab's own,
-  else its session's or folder's) or else its kind hue, and the active tab's name is not heavier
+  whose connection is gone has its name in `warn`. The tab's icon is in its kind hue and its name in its mark (the tab's own,
+  else its session's or folder's), if it has one, and the active tab's name is not heavier
   (the strip's widths don't change, so it doesn't shift); the title bar's field
   names the focused tab at 500. A drag shows a 2px amber insertion bar. A tab
   group reads as a browser's: its name on a chip in the group's colour (a tile like a tab, 21%
@@ -1266,7 +1266,7 @@ whether it's picked.
 - **Don't** use amber for headings, icons, illustration or large fills other than the primary
   button.
 - **Don't** use a kind hue to show state, or a status colour to mean a kind of connection.
-- **Don't** let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tabs,
+- **Don't** let a user's colour recolour a session's icon: marks go on names (`.tinted`), in the rack and on tabs,
   and accent presets stay off the kind hues and the error red.
 - **Don't** hard-code the accent's hex (the places that must show the default take `AMBER`
   from `api.ts`), or the chrome as an opaque hex.
