@@ -43,6 +43,7 @@
     onzoom,
     zoom = 0,
     attach = 0,
+    assistant = false,
     agent,
     remote = 0,
     shared = 0,
@@ -56,6 +57,8 @@
     zoom?: number;
     /** A backend tab that's already running (one moving between windows): shown, not opened. */
     attach?: number;
+    /** Opened for an assistant or a script: the session's remembered ports stay closed. */
+    assistant?: boolean;
     /** An AI assistant or a script working in it now. */
     agent?: AgentWork;
     /** Another person's tab in a Terminal Co-op ring, by its number at the owner: shown on the frames the ring
@@ -931,7 +934,7 @@
     }
     // One moving here is attached to; if it ended meanwhile, the session starts again.
     else if (attach && (await invoke<boolean>("tab_attach", { id: attach, out }))) id = attach;
-    else id = await invoke<number>("open_term", { session: $state.snapshot(session), out });
+    else id = await invoke<number>("open_term", { session: $state.snapshot(session), out, assistant });
     // Closed while starting: end it now (onDestroy found no id yet).
     if (gone) return void (!remote && invoke("close_tab", { id }));
     if (!remote) onid(id);

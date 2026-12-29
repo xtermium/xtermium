@@ -102,6 +102,13 @@ impl Store {
                     }
                     ssh.command = text(&ssh.command);
                     ciphers(&mut ssh.ciphers);
+                    let mut seen = std::collections::HashSet::new();
+                    ssh.ports.retain_mut(|p| {
+                        let Some((host, port)) = crate::ports::parse_to(&p.to) else { return false };
+                        p.to = crate::ports::written(&host, port);
+                        p.local = p.local.filter(|l| *l > 0);
+                        seen.len() < 100 && seen.insert(p.to.clone())
+                    });
                     ssh.keepalive = ssh.keepalive.map(|k| k.min(3600));
                     ssh.target.host.clone()
                 }
@@ -438,6 +445,7 @@ impl Settings {
         self.font_size = finite(self.font_size, 6.0, 48.0, d.font_size);
         self.line_height = finite(self.line_height, 0.8, 2.0, d.line_height);
         self.scrollback = self.scrollback.clamp(100, 200_000);
+        self.server_stats_secs = self.server_stats_secs.clamp(1, 60);
         self.pane_padding = self.pane_padding.min(48);
         self.corner_radius = self.corner_radius.min(21);
         self.panel_spacing = self.panel_spacing.min(21);
@@ -504,6 +512,9 @@ impl Settings {
         self.sync_email = host(&self.sync_email);
         self.sidebar_width = self.sidebar_width.clamp(180, 640);
         self.sidebar_font_size = self.sidebar_font_size.clamp(10, 20);
+        if !matches!(self.sidebar_layout.as_str(), "sections" | "detailed") {
+            self.sidebar_layout = "calm".into();
+        }
         self.close_grace = self.close_grace.min(120);
         // Both are kept by workspace id (32 hex digits).
         let id = |k: &String| !k.is_empty() && k.len() <= 64 && k.bytes().all(|b| b.is_ascii_hexdigit());
@@ -777,6 +788,7 @@ mod tests {
         ssh.target.host = " 192.0.2.15 ".into();
         ssh.target.port = 0;
         ssh.ciphers = vec!["aes256-gcm@openssh.com".into(), "rot13".into(), "aes256-gcm@openssh.com".into()];
+        ssh.ports = ["localhost:80", "80", "nonsense", "db:5432"].map(|to| crate::config::Port { to: to.into(), local: Some(0) }).into();
         ssh.keepalive = Some(99_999);
         let mut store = Store {
             sessions: vec![
@@ -813,6 +825,7 @@ mod tests {
         let Kind::Ssh(ssh) = &s.kind else { panic!() };
         assert_eq!((ssh.target.host.as_str(), ssh.target.port, ssh.keepalive), ("192.0.2.15", 22, Some(3600)));
         assert_eq!(ssh.ciphers, ["aes256-gcm@openssh.com"]);
+        assert_eq!(ssh.ports, ["80", "db:5432"].map(|to| crate::config::Port { to: to.into(), local: None }));
         assert!(matches!(&store.sessions[1].kind, Kind::Browser { url, .. } if url == "https://example.com"));
         let t = &store.tunnels[0];
         assert_eq!((t.name.as_str(), t.bind.as_str(), t.dest_host.as_str()), ("tunnel", "127.0.0.1", "x"));

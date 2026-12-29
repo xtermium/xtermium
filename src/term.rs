@@ -1437,7 +1437,11 @@ impl Tab {
         self.tx = tx;
         self.files = None;
         self.since = std::time::SystemTime::now();
-        *self.link.lock().unwrap() = Default::default();
+        {
+            let mut l = self.link.lock().unwrap();
+            let ports = l.ports.clone();
+            *l = ssh::Link { ports, ..Default::default() };
+        }
         self.session.kind.forget_handoff();
         self.start(rx, generation);
         self.notify.notify_one();
@@ -1509,7 +1513,13 @@ impl Tab {
     }
 
 
-    pub fn info(&self) -> Info {
+    /// An SSH tab's ports opened here (ports.rs).
+    pub fn ports(&self) -> Option<Arc<crate::ports::Forwards>> {
+        self.is_ssh().then(|| self.link.lock().unwrap().ports.clone())
+    }
+
+    /// `stats`: see main.rs `tab_info`.
+    pub fn info(&self, stats: Option<u32>) -> Info {
         let i = self.inner.lock().unwrap();
         Info {
             since: self.since.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
@@ -1519,6 +1529,7 @@ impl Tab {
             link: self.is_ssh().then(|| {
                 let mut l = self.link.lock().unwrap();
                 l.asked = Some(std::time::Instant::now());
+                l.watch(stats);
                 l.clone()
             }),
         }
