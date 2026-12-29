@@ -274,7 +274,7 @@ Don't:
 - Don't put a shadow on a resting panel, tab, row or button or write a new shadow value for a floating layer: use `--shadow-float` or `--shadow-menu` (a dialog has none: `--shadow-dialog` is `none`).
 - Don't use amber for headings, icons, illustration or large fills other than the primary
 - Don't use a kind hue to show state, or a status colour to mean a kind of connection.
-- Don't let a user's colour recolour a session's icon: marks go on names (`.tinted`) and tabs,
+- Don't let a user's colour recolour a session's icon: marks go on names (`.tinted`), in the rack and on tabs,
 - Don't hard-code the accent's hex (the places that must show the default take `AMBER`
 - Don't animate the interface's own icons, bar a spinner or a pulse that says something is
 - Don't add big padding or wide gaps.
