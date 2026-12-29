@@ -927,6 +927,22 @@ pub struct Ssh {
     /// for the key, or a network device that calls itself OpenSSH.
     #[serde(default)]
     pub no_usage: bool,
+    /// The server's ports opened here again at the next connect (ports.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Port>,
+    /// "Open these again next time" is off: none are remembered.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ports_off: bool,
+}
+
+/// A port of a server, opened on this computer.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct Port {
+    /// The port, or `host:port` of a machine the server reaches.
+    pub to: String,
+    /// The number here, only when the person chose one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<u16>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -1642,6 +1658,14 @@ impl Store {
             None => all.workspaces.push(Workspace { name: name.into(), data }),
         }
         all
+    }
+
+    /// The saved session of this id, here or in one of the other workspaces.
+    pub fn session_by_id_mut(&mut self, id: &str) -> Option<&mut Session> {
+        if id.is_empty() {
+            return None;
+        }
+        self.sessions.iter_mut().chain(self.workspaces.iter_mut().flat_map(|w| &mut w.data.sessions)).find(|s| s.id == id)
     }
 
     /// Takes sessions (by index) and folders (with everything in them) out, for another workspace.

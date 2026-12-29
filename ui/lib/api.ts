@@ -40,6 +40,10 @@ export type Kind =
       agent_forward: boolean;
       /** Don't ask this server for its CPU, memory and disk. */
       no_usage: boolean;
+      /** The server's ports opened on this computer at every connect (src/ports.rs), written by the backend. */
+      ports?: { to: string; local?: number }[];
+      /** "Open these again next time" is off. */
+      ports_off?: boolean;
     } & Endpoint)
   /** `dir`: the folder it starts in ("" or none: home), as "Open in xtermium" in File Explorer opens it. */
   | { type: "shell"; program: Portable; dir?: Portable }
@@ -519,6 +523,20 @@ export type Meta = {
    *  whether the program takes the mouse (terminals). */
   shared?: [number, boolean];
 };
+
+/** A server's port opened here (src/ports.rs `View`). `moved`: not the number asked for. */
+export type OpenPort = { to: string; local: number; moved: boolean; problem: "" | "refused" | "closed"; url: string; traffic: TunnelStats };
+/** What a tab's ports panel shows (src/ports.rs `State`). */
+export type PortsState = {
+  connected: boolean;
+  saved: boolean;
+  reopen: boolean;
+  listing: "ok" | "offline" | "unsupported" | "off" | "failed" | "unasked";
+  listed: { to: string; port: number; program: string; local_only: boolean }[];
+  wanted: string[];
+  open: OpenPort[];
+};
+export type TabPorts = { tab: number; name: string; ports: OpenPort[] };
 
 export type TunnelStats = {
   live: boolean;

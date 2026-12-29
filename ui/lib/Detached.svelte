@@ -13,6 +13,8 @@
   import { _, setLanguage } from "./i18n.svelte";
   import Containers from "./Containers.svelte";
   import FilesTab from "./FilesTab.svelte";
+  import { forwardedSession, portCount } from "./forwards.svelte";
+  import Ports from "./Ports.svelte";
   import Icon from "./Icon.svelte";
   import Keys from "./Keys.svelte";
   import { menu } from "./menu";
@@ -41,6 +43,13 @@
   let hint = $state(desktop || transfer || place);
   if (desktop || transfer || place) setTimeout(() => (hint = false), 5000);
   let ctx = $state<{ x: number; y: number } | null>(null);
+  /** An SSH tab's ports panel. Its icon is in the title bar, as there is no tab strip here. */
+  let portsAt = $state<{ x: number; y: number } | null>(null);
+  const ssh = tab.session.kind.type === "ssh";
+  function togglePorts(button: HTMLElement) {
+    const r = button.getBoundingClientRect();
+    portsAt = portsAt ? null : { x: document.documentElement.dir === "rtl" ? r.right : r.left, y: r.bottom + 5 };
+  }
   let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => (systemDark = e.matches));
 
@@ -175,10 +184,27 @@
     </div>
   </Modal>
 {/if}
-<TitleBar title={lock.locked ? "" : title} />
+{#snippet ports()}
+  {@const n = portCount(tab.id)}
+  {@const label = n ? _("Ports on {name}: {n} open", { name: title, n }) : _("Ports on {name}", { name: title })}
+  <button class="flat icon-only ports-button" title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={!!portsAt} onclick={(e) => togglePorts(e.currentTarget)}
+    ><Icon name="transfer-alt" size={15} />{#if n}<span>{n}</span>{/if}</button
+  >
+{/snippet}
+<TitleBar title={lock.locked ? "" : title} start={ssh && !lock.locked ? ports : undefined} />
+{#if portsAt && !lock.locked}
+  <!-- A website tab, or the browser, opens from the main window. -->
+  <Ports tab={tab.id} name={title} x={portsAt.x} y={portsAt.y} onclose={() => (portsAt = null)} onopen={(url) => ((portsAt = null), emitTo("main", "containers-open", forwardedSession(url)))} />
+{/if}
 <LockScreen />
 
 <style>
+  .ports-button {
+    gap: 2px;
+    min-height: var(--row);
+    padding: 2px;
+    font-size: var(--t-s);
+  }
   .detached {
     position: fixed;
     inset: var(--titlebar) 0 0;

@@ -50,6 +50,8 @@
   import * as Tree from "./lib/split";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
+  import Ports from "./lib/Ports.svelte";
+  import { forwardedSession, portCount } from "./lib/forwards.svelte";
   import TextFile from "./lib/TextFile.svelte";
   import Web from "./lib/Web.svelte";
 
@@ -63,6 +65,8 @@
     alive: boolean;
     /** Ticked for broadcast: typed into, and shown while broadcast tiles the tabs. */
     broadcast: boolean;
+    /** Opened (or connected again) for an assistant or a script: its remembered ports stay closed. */
+    assistant?: boolean;
     /** The id of the workspace it was opened in (`app.store.id`): whose saved session it is (the
      *  sidebar's marks), and where it shows when the strip keeps to the workspace in use. */
     workspace: string;
@@ -506,6 +510,20 @@
       .filter((s): s is Session => !!s)
       .slice(0, 5),
   );
+  /** The SSH tab whose ports panel is open (Ports.svelte), and where it hangs. */
+  let portsAt = $state<{ key: number; x: number; y: number } | null>(null);
+  function togglePorts(key: number, button: HTMLElement) {
+    const r = button.getBoundingClientRect();
+    portsAt = portsAt?.key === key ? null : { key, x: document.documentElement.dir === "rtl" ? r.right : r.left, y: r.bottom + 5 };
+  }
+  /** A forwarded port in a website tab, or in the browser, as Settings says. */
+  function openForwarded(url: string) {
+    portsAt = null;
+    open(forwardedSession(url));
+  }
+
+  /** Set while what an assistant or a script asked for is opening. */
+  let forAssistant = false;
   function open(session: Session, from?: Tab): number | undefined {
     siteIcon(session);
     // A file on a server is read over that session's tab: it opens first when it isn't open.
@@ -521,7 +539,7 @@
     if (session.kind.type === "shell") guideDone("shell"); // a saved one counts too
     const key = nextKey++;
     const share = !!from?.id && !!app.coop.ring?.owner && !standingBy() && app.coop.shared.includes(from.id);
-    tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share });
+    tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share, assistant: forAssistant });
     toPane(key);
     // A saved session opened: it leads the start screen's Recent list.
     const s = app.settings;
@@ -664,7 +682,9 @@
   const automationOpens = new Map<number, number>(); // tab key → request
   // `session`: a saved one, a shell, a website or a typed address.
   const opens = mine<{ req: number; session: Session }>("automation-open", (e) => {
+    forAssistant = true;
     const key = open(e.payload.session);
+    forAssistant = false;
     if (key === undefined) invoke("automation_opened", { req: e.payload.req, id: 0 });
     else automationOpens.set(key, e.payload.req);
   });
@@ -779,6 +799,7 @@
     const t = tabs.find((t) => t.id === e.payload.tab);
     if (!t) return; // another window's
     reconnect(t.key);
+    t.assistant = true;
     automationOpens.set(t.key, e.payload.req);
   });
   // A website's pop-up opens as a tab of its own, with the same login (and SSH gateway).
@@ -986,6 +1007,7 @@
     if (!t) return void toast(_("No closed tab is left to reopen."));
     clearTimeout(t.closeTimer);
     dismiss(closeNote);
+    if (t.id && t.session.kind.type === "ssh") invoke("ports_hold", { id: t.id, on: false });
     Object.assign(t, { closed: undefined, closeTimer: undefined, workspace: app.store.id });
     toPane(t.key);
   }
@@ -1011,6 +1033,8 @@
     if (t && !now && !grace && app.settings?.close_grace && !t.closed && !t.detached && !coopTab(t)) sayClosed(_("Closed {name}.", { name: titleOf(t) }), () => void openAgain(t));
     if (t && !now && grace && !t.closed && !t.detached && !coopTab(t)) {
       t.closed = Date.now() + grace;
+      // Closed, it listens to nothing on this computer, though the connection is kept a while.
+      if (t.id && t.session.kind.type === "ssh") invoke("ports_hold", { id: t.id, on: true });
       // By the tab, not its key: connecting again gives it a new one.
       t.closeTimer = setTimeout(() => close(t.key, true, true), grace);
       unpane(key, heir);
@@ -1210,7 +1234,9 @@
   // Automation opens a saved layout by name.
   mine<string>("automation-layout", (e) => {
     const l = app.store.layout.find((l) => l.name === e.payload);
+    forAssistant = true;
     if (l) openLayout(l);
+    forAssistant = false;
   });
   // Automation's detach and attach (src/automation.rs).
   listen<{ tab: number; on: boolean }>("automation-detach", (e) => {
@@ -1685,7 +1711,7 @@
     renumbered.delete(key);
     panes = panes.map((p) => (p === key ? k : p));
     if (pin?.key === key) pin.key = k;
-    Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined, working: 0, over: "" });
+    Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined, assistant: false, working: 0, over: "" });
   }
 
   /** Shells, agents and SSH sessions open their folder in VS Code; an SSH session's on its host. */
@@ -2154,6 +2180,9 @@
         break;
       case "tunnels":
         showTunnels = !showTunnels;
+        break;
+      case "ports":
+        document.querySelector<HTMLElement>(".tab.active .ports-button")?.click();
         break;
       case "last-workspace":
         lastWorkspace().catch(failed);
@@ -2667,6 +2696,14 @@
                   {#if t.id && app.coop.shared.includes(t.id)}{@const how = standingBy() ? _("Open on another computer of yours") : _("Shared with the ring")}<span class="shared" role="img" title={how} aria-label={how}></span>{/if}
                 </button>
               {/if}
+              <!-- an SSH tab's server ports: on the focused tab, and on any with ports open -->
+              {#if t.session.kind.type === "ssh" && t.id && (t.key === panes[focus] || portCount(t.id))}
+                {@const n = portCount(t.id)}
+                {@const label = n ? _("Ports on {name}: {n} open", { name: titleOf(t), n }) : _("Ports on {name}", { name: titleOf(t) })}
+                <button class="flat icon-only ports-button" class:open={portsAt?.key === t.key} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={portsAt?.key === t.key} onclick={(e) => togglePorts(t.key, e.currentTarget)}
+                  ><Icon name="transfer-alt" size={15} />{#if n}<span class="count">{n}</span>{/if}</button
+                >
+              {/if}
               <button class="flat icon-only close" title={tip(_("Close"), "close-tab")} aria-label={_("Close {name}", { name: titleOf(t) })} onclick={() => close(t.key)}><Icon name="x" size={15} /></button>
             </div>
             {/if}
@@ -2998,6 +3035,7 @@
                   session={t.session}
                   zoom={t.zoom}
                   attach={t.attach}
+                  assistant={t.assistant}
                   agent={agents[t.id]}
                   shared={t.id && app.coop.shared.includes(t.id) ? t.id : 0}
                   active={pane === focus}
@@ -3307,6 +3345,12 @@
     </div>
   {/if}
   {#if editor}<SessionEditor session={editor.session} index={editor.index} onclose={() => (editor = null)} onconnect={open} onadded={added} />{/if}
+  {#if portsAt && app.locked === null && !lock.locked}
+    {@const t = tabs.find((t) => t.key === portsAt!.key)}
+    {#if t && t.id && !t.closed}
+      {#key t.id}<Ports tab={t.id} name={titleOf(t)} x={portsAt.x} y={portsAt.y} onclose={() => (portsAt = null)} onopen={openForwarded} />{/key}
+    {/if}
+  {/if}
   {#if showTunnels}<Tunnels start={editTunnel} onclose={() => ([showTunnels, editTunnel] = [false, null])} />{/if}
   <HandoffEdit />
   {#if app.showSettings}<Settings onclose={() => (app.showSettings = false)} onrun={runInShell} />{/if}
@@ -4320,13 +4364,30 @@
     height: var(--control);
     margin: 0 2px;
   }
-  .tab .close {
+  .tab .close,
+  .tab .ports-button {
     min-height: var(--row);
     padding: 2px;
     opacity: var(--dim);
   }
-  .tab .close:hover {
+  .tab .close:hover,
+  .tab .ports-button:is(:hover, .open) {
     opacity: 1;
+  }
+  .tab .ports-button {
+    gap: 2px;
+  }
+  .tab .ports-button.open {
+    background: var(--picked-flat);
+    color: var(--gold);
+  }
+  /* with ports open it says how many, and stands out as a thing that's on */
+  .tab .ports-button:has(.count) {
+    opacity: 1;
+  }
+  .tab .ports-button .count {
+    font-size: var(--t-s);
+    font-variant-numeric: tabular-nums;
   }
   .tools {
     gap: 2px;
