@@ -236,6 +236,9 @@ pub struct Settings {
     /// A ring you started ends once you haven't touched the mouse or keyboard for this many
     /// minutes (`COOP_IDLE` has the choices); 0: never.
     pub coop_idle: u32,
+    /// A log is kept of each ring you start: who joined, what was shared, when people typed, never
+    /// what (coop_log.rs). Its viewers are told.
+    pub coop_log: bool,
     /// This computer's tabs can be opened from the account's other computers (coop.rs `reach`).
     /// Off unless turned on here: it never arrives with synced settings.
     pub reach: bool,
@@ -633,6 +636,7 @@ impl Default for Settings {
             coop_button: true,
             coop_quality: Quality::Average,
             coop_idle: 120,
+            coop_log: true,
             reach: false,
             confirm_close: true,
             auto_reconnect: true,

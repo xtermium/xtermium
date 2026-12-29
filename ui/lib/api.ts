@@ -341,6 +341,8 @@ export type Settings = {
   coop_quality: "low" | "average" | "high";
   /** Minutes away from the mouse and keyboard after which a ring you started ends; 0: never. */
   coop_idle: number;
+  /** A log is kept of each ring you start (src/coop_log.rs); its guests are told. */
+  coop_log: boolean;
   /** This computer's tabs can be opened from your other computers. */
   reach: boolean;
   confirm_close: boolean;
@@ -855,7 +857,9 @@ export type Update = { version: string; newer: boolean; page: string; download: 
 //   owner:  coop_create() · coop_refresh() every 2 s while the dialog is open · coop_passcode() ·
 //           coop_approve({ user }) · coop_decline({ user }) · coop_kick({ user }) · coop_rename({ user, name }) · coop_end() ·
 //           coop_share({ tab, on }) · coop_cursor({ tab, col, row }) · coop_control({ tab, user }) (user "": take it back) ·
-//           coop_decline_control({ tab, user })
+//           coop_decline_control({ tab, user }) · the ring log (src/coop_log.rs, this computer's only):
+//           coop_log() → CoopLogRing[], newest first · coop_log_export({ ring, format }) (ring null: all;
+//           "csv" or "json"; the Save dialog; the path, or null if cancelled) · coop_log_delete({ ring })
 //   viewer: coop_join({ passcode }) · coop_leave() · coop_cursor({ tab, col, row }) · coop_ask_control({ ringTab, want }) ·
 //           coop_open_remote({ ringTab, out }) (a Channel, like tab_attach) · coop_remote_key({ ringTab, key }) ·
 //           coop_remote_text({ ringTab, text }) · coop_remote_mouse({ ringTab, ev, cw, ch }) (the term_key / term_text /
@@ -872,7 +876,7 @@ export type Update = { version: string; newer: boolean; page: string; download: 
  *  wait for the owner's yes, "approved" once in, "kicked" when removed or turned down (only the owner
  *  sees those). `you`: this is you. `online`: their app is connected to the owner's now. `image` is
  *  a picture URL or null. */
-export type CoopMember = { id: string; name: string; image: string | null; state: string; owner?: boolean; you?: boolean; online?: boolean; /** Let in to watch only. */ view_only?: boolean };
+export type CoopMember = { id: string; name: string; image: string | null; state: string; owner?: boolean; you?: boolean; online?: boolean; /** Let in to watch only. */ view_only?: boolean; /** How this computer's connection to them goes and its round trip; absent when there is none or nothing is known. */ route?: "direct" | "relay"; ms?: number; /** The ring is logged and their app is too old to be told. */ untold?: boolean };
 /** A computer of yours that can be reached now (src/coop.rs `reach_devices`): `os` is "windows", "macos" or "linux";
  *  `paired`: this computer was paired with it, so its tabs open without a code;
  *  `on`: false for a paired one that can't be reached, listed so it can be forgotten. */
@@ -885,7 +889,7 @@ export const OS_NAME: Record<string, string> = { windows: "Windows", macos: "mac
 /** The ring you are in. `owner`: you started it; only then `passcode` is set, until `passcode_until`
  *  (unix seconds; 0 for a viewer). `state`: "open" for the owner; for a viewer "pending" (waiting for
  *  the owner's yes), "connecting", then "joined". */
-export type CoopRing = { id: string; passcode: string | null; passcode_until: number; owner: boolean; state: "open" | "pending" | "connecting" | "joined"; members: CoopMember[]; /** One account's computers, not a ring of people: the owner is the computer reached. */ reach?: boolean };
+export type CoopRing = { id: string; passcode: string | null; passcode_until: number; owner: boolean; state: "open" | "pending" | "connecting" | "joined"; members: CoopMember[]; /** One account's computers, not a ring of people: the owner is the computer reached. */ reach?: boolean; /** The owner keeps a log of this ring. */ logged?: boolean };
 /** A tab shared with you; `id` is its number at the owner (what coop_open_remote and coop_remote_* take as
  *  `ringTab`). "text": a terminal of `cols` × `rows` cells, shown with Terminal.svelte's decoder; "picture":
  *  Rdp.svelte's messages (`w` × `h` pixels; 0 until the picture's own size message arrives), and for a
@@ -912,4 +916,11 @@ export type CoopControl = { tab: number; user_id: string };
  *  control (the owner sees everyone's, a guest their own). When the ring is over `ring` is null, and
  *  `ended` says why when it wasn't you: "pro" (the owner's Pro lapsed), "kicked", "ended" (the owner
  *  ended it), "lost" (the connection), "signed-out"; `message` is the sentence to show. */
-export type CoopEvent = { ring: CoopRing | null; shared: number[]; remote: CoopRemote[]; cursors: CoopCursor[]; selections?: CoopSelection[]; control?: CoopControl[]; wants?: CoopControl[]; ended?: string; message?: string };
+export type CoopEvent = { ring: CoopRing | null; shared: number[]; remote: CoopRemote[]; cursors: CoopCursor[]; selections?: CoopSelection[]; control?: CoopControl[]; wants?: CoopControl[]; /** Guests who typed or pasted in a shared tab just now (the owner's side). */ typing?: CoopControl[]; ended?: string; message?: string };
+/** One row of a ring's log (src/coop_log.rs `Event`): `at` in milliseconds, `name` and `account` of who
+ *  it is about, `note` the reason ("ended"), the new name ("renamed") or "direct"/"relay" ("route"),
+ *  `count` the inputs gathered into a "typed", "pasted" or "clicked". */
+export type CoopLogEvent = "started" | "ended" | "log-on" | "log-off" | "asked" | "approved" | "approved-to-watch" | "declined" | "may-type" | "may-watch" | "renamed" | "removed" | "left" | "connected" | "back" | "lost" | "route" | "shared" | "unshared" | "control-asked" | "control-declined" | "control-given" | "control-back" | "typed" | "pasted" | "clicked";
+export type CoopLogRow = { at: number; event: CoopLogEvent; name: string; account: string; tab: { id: number; name: string; kind: string; host: string } | null; note: string; count: number };
+/** A ring you started: oldest row first; `live`: it is on now; `trimmed`: rows let go to keep it short. */
+export type CoopLogRing = { id: string; started: number; rows: CoopLogRow[]; trimmed: number; live: boolean };

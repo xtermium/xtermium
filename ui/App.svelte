@@ -665,6 +665,22 @@
     return "";
   }
 
+  /** What the Co-op window can share: this window's tabs that have something to show.
+   *  ponytail: tabs of other windows are only counted there; a list across windows would need the
+   *  backend to name them. */
+  const shareable = $derived(
+    app.showCoop ? tabs.filter((t) => t.id && !t.closed && !t.background && !coopTab(t) && !unshareable(t)).map((t) => ({ id: t.id, name: titleOf(t), ...lookOf(t.session) })) : [],
+  );
+  /** A tab shared with you, picked in the Co-op window: brought on screen, opened again if you had closed it. */
+  function showRemote(id: number) {
+    app.showCoop = false;
+    const r = app.coop.remote.find((r) => r.id === id);
+    if (r && wins.leads && !tabs.some((t) => coopTab(t) === id)) (hidden.delete(id), openRemote(r));
+    const t = tabs.find((t) => coopTab(t) === id);
+    if (t) show(t.key);
+    else toast(_("That tab is open in another window."));
+  }
+
   /** A tab coming on screen: tiled, it gets a pane of its own; else an empty pane, if there is
    *  one, or the focused one. */
   function toPane(key: number) {
@@ -1623,7 +1639,7 @@
   $effect(() => {
     // The icons are drawn only for a tray that shows; the list goes either way (automation's too, src/wins.rs).
     const shows = !!app.settings?.keep_running;
-    const list = tabs.map((t) => ({ key: t.key, id: t.id, name: titleOf(t), background: !!t.background, look: lookOf(t.session) }));
+    const list = tabs.map((t) => ({ key: t.key, id: t.id, name: titleOf(t), label: t.label, background: !!t.background, look: lookOf(t.session) }));
     const labels = { open: _("Open"), window: _("New window"), tasks: _("Tasks"), none: _("No tasks"), background: _("background"), exit: _("Exit") };
     clearTimeout(trayTimer);
     trayTimer = setTimeout(async () => {
@@ -3441,7 +3457,7 @@
   {/if}
   {#if app.signIn}<SignIn />{/if}
   {#if app.showCredentials}<Credentials onclose={() => (app.showCredentials = false)} />{/if}
-  {#if app.showCoop}<Coop onclose={() => ((app.showCoop = false), refocus())} />{/if}
+  {#if app.showCoop}<Coop tabs={shareable} onshow={showRemote} onclose={() => ((app.showCoop = false), refocus())} />{/if}
   {#if asking}
     {@const a = asking}
     {@const names = Object.keys(a.values)}
