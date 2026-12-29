@@ -272,6 +272,9 @@ pub struct Settings {
     pub sidebar_sort: BTreeMap<String, String>,
     /// The size of the sidebar's session and folder names, in pixels.
     pub sidebar_font_size: u32,
+    /// How the sidebar lays its tree out: "calm", "sections" (top-level folders as headings) or
+    /// "detailed" (each session with its address under its name).
+    pub sidebar_layout: String,
     /// Tips turned off with "Don't remind me again" (ui/lib/Hint.svelte), by id.
     pub quiet_hints: Vec<String>,
     /// Interface language (a `ui/locales` file name, like "de" or "zh-CN"); "" follows the system.
@@ -647,6 +650,7 @@ impl Default for Settings {
             open_in: BTreeMap::new(),
             sidebar_sort: BTreeMap::new(),
             sidebar_font_size: 13,
+            sidebar_layout: "calm".into(),
             quiet_hints: vec![],
             language: String::new(),
             sidebar_width: 280,
