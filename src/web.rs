@@ -675,7 +675,7 @@ pub async fn page_run(handle: &AppHandle, id: u32, function: &str, limit: Durati
   const put = (r) => {{ (window.__xtermium ||= {{}})[{key}] = r; }};
   const err = (e) => put({{ ok: false, e: String((e && e.message) || e) }});
   const safe = (v) => {{ if (v instanceof Element) return v.outerHTML.slice(0, 5000); try {{ return JSON.parse(JSON.stringify(v === undefined ? null : v)); }} catch {{ return String(v); }} }};
-  try {{ Promise.resolve(({function})()).then((v) => put({{ ok: true, v: safe(v) }}), err); }} catch (e) {{ err(e); }}
+  try {{ const f = ({function}); Promise.resolve(typeof f === 'function' ? f() : f).then((v) => put({{ ok: true, v: safe(v) }}), err); }} catch (e) {{ err(e); }}
 }})()"#
     ))
     .await?;

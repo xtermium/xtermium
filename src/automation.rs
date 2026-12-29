@@ -62,7 +62,7 @@ pub fn tools() -> Value {
     let lines = int("Most lines (default 50)");
     let grep = s("Only the lines matching this regex");
     let tabs = json!({ "type": "array", "items": { "type": "integer" }, "description": "Several tabs at once, answered in `results`" });
-    let until = s("Regex per line, tested after your command's echo: \"^DONE\", or your prompt (\"[$#] ?$\" also ends at any line ending so)");
+    let until = s("Regex per line, tested after your command's echo: \"^DONE\", or your prompt (\"[$#] ?$\" also ends at any line ending so). Lines have no trailing spaces");
     let wait_ms = int("Longest wait (default 30000 with `until`); alone: until the output is quiet");
     let ws = s("\"\": default");
     let name = s("");
@@ -78,7 +78,7 @@ pub fn tools() -> Value {
         tool("folders", "Session folders: path, sessions inside (subfolders too), name colour, icon, tags.", none.clone(), &[]),
         tool(
             "folder_save",
-            "Change a folder, or make an empty one; only the fields given change.",
+            "Change a folder, or make an empty one; only the fields given change. Only the person deletes one.",
             json!({
                 "folder": s("Its path, like \"Prod/Web\""),
                 "to": s("A new path: renames or moves it with everything inside"),
@@ -157,7 +157,7 @@ pub fn tools() -> Value {
         tool("close", "Close a tab, ending its session.", json!({ "tab": tab, "tabs": tabs }), &[]),
         tool(
             "run",
-            "Type a command into a terminal tab and press Enter. Returns `row` at once; with `until` or `wait_ms` it waits and returns the output after the command, and `by` (until, quiet or timeout). `session` or `sessions` (SSH, no tab, no terminal) run it on a connection of their own and return output, stderr, exit and ms.",
+            "Run a command. With `session` or `sessions` (SSH): on a connection of its own, no tab to open; returns output, stderr, exit and ms. With `tab`: typed into that terminal with Enter; returns `row` at once, or with `until` or `wait_ms` waits for the output after the command, and `by` (until, quiet or timeout).",
             json!({
                 "tab": tab,
                 "tabs": tabs,
@@ -166,7 +166,7 @@ pub fn tools() -> Value {
                 "command": s(""),
                 "until": until,
                 "wait_ms": wait_ms,
-                "timeout_ms": int("For session(s): given up on after this (default 60000)"),
+                "timeout_ms": int("For session(s): given up on after this (default 60000). With a tab, as wait_ms"),
                 "lines": lines,
                 "grep": grep
             }),
@@ -228,7 +228,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "web_read",
-            "A website tab's page: address, title, text, and its elements that take a click or text, each with a `ref`, role, name and value (never a password's); a ref lasts while its element does.",
+            "A website tab's page: address, title, text, and its elements that take a click or text, each with a `ref`, role, name and value (never a password's); a ref lasts while its element does. The text is the whole page's, off screen too (what loads lazily once shown).",
             json!({ "tab": tab, "chars": int("Most characters of text (default 8000)") }),
             &["tab"],
         ),
@@ -247,7 +247,7 @@ pub fn tools() -> Value {
         tool("web_go", "Take a website tab to an address; returns once loaded.", json!({ "tab": tab, "to": s("An http(s) address, back, forward or reload") }), &["tab", "to"]),
         tool(
             "web_eval",
-            "Run JavaScript in a website tab's page, signed in as it is; returns the result.",
+            "Run JavaScript (a function or an expression) in a website tab's page, signed in as it is, and return the result; scrolls too.",
             json!({ "tab": tab, "script": s("A function, awaited if async: \"() => document.title\""), "timeout_ms": int("Default 10000") }),
             &["tab", "script"],
         ),
@@ -259,13 +259,13 @@ pub fn tools() -> Value {
         ),
         tool(
             "upload",
-            "Copy a file from this computer to an SSH or file transfer tab's host, making missing folders; answers its sha256.",
+            "Copy a file from this computer to an SSH or file transfer tab's host, making missing folders; answers the sha256 of what it sent.",
             json!({ "tab": tab, "local": s("Absolute path"), "remote": s("A file path, or a folder ending in \"/\" (default: the home folder)") }),
             &["tab", "local"],
         ),
         tool(
             "download",
-            "Copy a file from an SSH or file transfer tab's host to this computer; answers its sha256.",
+            "Copy a file from an SSH or file transfer tab's host to this computer; answers the sha256 of what arrived.",
             json!({ "tab": tab, "remote": s(""), "local": s("Absolute path: a file, or a folder there is") }),
             &["tab", "remote", "local"],
         ),
@@ -327,7 +327,7 @@ pub fn tools() -> Value {
             json!({ "tunnel": { "type": "object", "description": "{name, kind: \"Local\", \"Remote\" or \"Dynamic\", ssh: {host, port, user, key, credential}, bind, listen_port, dest_host, dest_port, autostart}" } }),
             &["tunnel"],
         ),
-        tool("tunnel_start", "Start a tunnel.", json!({ "name": name }), &["name"]),
+        tool("tunnel_start", "Start a tunnel; returns once it is up, or with why it isn't.", json!({ "name": name }), &["name"]),
         tool("tunnel_stop", "Stop a tunnel.", json!({ "name": name }), &["name"]),
         tool("tunnel_delete", "Stop and delete a tunnel.", json!({ "name": name }), &["name"]),
         tool(
@@ -339,7 +339,7 @@ pub fn tools() -> Value {
         tool(
             "container",
             "Act on a place's container. exec, and logs with `lines`, answer text at once; shell, and logs without it, open a terminal tab; start, stop and restart run now. The person is always asked first for stop and restart.",
-            json!({ "session": s(""), "name": s("As `containers` lists it"), "action": { "type": "string", "enum": ["shell", "logs", "exec", "start", "stop", "restart"] }, "command": s("exec: run by `sh -c`"), "lines": int("The last n lines (exec: default 50); for logs, as text"), "grep": s("Only matching lines (logs: of those `lines`)"), "timeout_ms": int("Default 60000"), "container": s(""), "namespace": s("") }),
+            json!({ "session": s(""), "name": s("As `containers` lists it"), "action": { "type": "string", "enum": ["shell", "logs", "exec", "start", "stop", "restart"] }, "command": s("exec: run by `sh -c`"), "lines": int("The last n lines (exec: default 50); for logs, as text"), "grep": s("Only matching lines (logs: of those `lines`)"), "timeout_ms": int("Default 60000"), "container": s("Kubernetes: which of the pod's"), "namespace": s("") }),
             &["session", "name", "action"],
         ),
     ];
@@ -985,6 +985,12 @@ fn chord_input(c: &Chord) -> Result<Vec<Input>, String> {
     Ok(v)
 }
 
+/// The character a chord without Ctrl, Alt or Meta types. The view sends those as text, so a tab's
+/// `key` (term.rs) has no keystroke for them.
+fn character(c: &Chord) -> Option<&str> {
+    (!c.ctrl && !c.alt && !c.meta && c.key.chars().count() == 1).then_some(c.key.as_str())
+}
+
 /// Text as terminal keystrokes: line breaks press Enter.
 fn typed(text: &str) -> Vec<crate::term::Typed> {
     text.replace("\r\n", "\n")
@@ -1424,7 +1430,10 @@ async fn run(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             Ok(Err(e)) => json!({ "error": e }),
             Err(e) => json!({ "error": e.to_string() }),
         };
-        v[key] = item;
+        // `run` on a session names it in full, as it does for one.
+        if v[key].is_null() {
+            v[key] = item;
+        }
         results.push(v);
     }
     Ok(json!({ "results": results }))
@@ -1635,7 +1644,9 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
     let waits = || -> Result<Wait, String> {
         let until = args.get("until").and_then(Value::as_str).map(|u| rx("until", u)).transpose()?;
         let default = if until.is_some() { 30_000 } else { 0 };
-        let wait = Duration::from_millis(args.get("wait_ms").and_then(Value::as_u64).unwrap_or(default).min(600_000));
+        // `run` takes `timeout_ms` for `wait_ms` in a tab: assistants write the one for the other.
+        let asked = args.get("wait_ms").or_else(|| args.get("timeout_ms").filter(|_| tool == "run"));
+        let wait = Duration::from_millis(asked.and_then(Value::as_u64).unwrap_or(default).min(600_000));
         Ok(Wait { until, wait, lines, grep: grep.cloned() })
     };
     let button = || match args.get("button").and_then(Value::as_str).unwrap_or("left") {
@@ -1658,7 +1669,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         Some(Tab::Local(_)) => Err(format!("no tab {id}")),
         None => match crate::web::console(id) {
             Some(true) => Err("that's a BMC console tab: use screenshot, click and key".into()),
-            Some(false) => Err("that's a website tab: use web_read, web_click, web_fill and web_go".into()),
+            Some(false) => Err("that's a website tab: use web_read, web_click, web_fill, web_go and web_eval (which also scrolls)".into()),
             None => Err(format!("no tab {id}")),
         },
     };
@@ -1729,6 +1740,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                     let f = store.folders.iter().find(|f| f.path == p).cloned().unwrap_or_default();
                     json!({ "path": p, "sessions": count, "color": f.color, "icon": icon_shown(&f.icon), "still": f.still, "tags": f.tags })
                 })
+                .map(lean)
                 .collect();
             Ok(json!({ "folders": list }))
         }
@@ -1808,7 +1820,7 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 let mut v = serde_json::to_value(s).unwrap_or_default();
                 v["icon"] = json!(icon_shown(&s.icon));
                 v.as_object_mut().map(|o| o.remove("agent_rule"));
-                v
+                lean(v)
             });
             Ok(json!({ "saved": saved, "created": at.is_none() }))
         }
@@ -1939,9 +1951,6 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         "run" => {
             let id = tab()?;
             let command = text("command")?;
-            if args.get("timeout_ms").is_some() {
-                return Err("\"timeout_ms\" is for \"session\"; with a tab use \"wait_ms\" or \"until\"".into());
-            }
             let wait = waits()?;
             let mut keys = typed(command);
             keys.push(crate::term::Typed::Key(KeyCode::Enter, KeyModifiers::NONE));
@@ -2041,10 +2050,17 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                     return Err(disconnected(id));
                 }
                 from = t.cursor_row();
+                // A tab that was disconnected takes nothing more: its `r` connects it.
+                let alive = t.alive();
                 for c in &chords {
                     let k = crate::term::Key { key: c.key.clone(), ctrl: c.ctrl, alt: c.alt, shift: c.shift, meta: c.meta };
-                    if let Some(ev) = t.key(&k) {
-                        t.apply(&[ev]);
+                    match t.key(&k) {
+                        Some(ev) => t.apply(&[ev]),
+                        None => {
+                            if let Some(text) = character(c).filter(|_| alive) {
+                                t.apply(&typed(text));
+                            }
+                        }
                     }
                 }
                 Ok(Value::Null)
@@ -2301,13 +2317,36 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             Ok(json!({ "deleted": name }))
         }
         "tunnel_start" => {
-            crate::tunnel_start(handle.state(), text("name")?.into()).map(|()| json!({ "started": true }))
+            let name = text("name")?;
+            crate::tunnel_start(handle.state(), name.into())?;
+            // Not before the port is there: the next call goes through it.
+            let start = Instant::now();
+            loop {
+                let status = app.tunnels.lock().unwrap().get(name).map(|r| r.status.lock().unwrap().clone()).ok_or("the tunnel was stopped")?;
+                if let Some(answer) = tunnel_up(&status) {
+                    return answer;
+                }
+                // Longer than this is a question waiting in xtermium, or a host that doesn't answer.
+                if start.elapsed() > Duration::from_secs(30) {
+                    return Ok(json!({ "started": true, "status": "still connecting (a question in xtermium may be unanswered): see tunnels" }));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
         "tunnel_stop" => {
             crate::tunnel_stop(handle.state(), text("name")?.into());
             Ok(json!({ "stopped": true }))
         }
         _ => Err(format!("no tool named {tool}")),
+    }
+}
+
+/// `tunnel_start`'s answer once the tunnel's status (ssh.rs `tunnel`) says how it went; None while connecting.
+fn tunnel_up(status: &str) -> Option<Result<Value, String>> {
+    match status {
+        "" | "connecting…" => None,
+        s if s.starts_with("error: ") => Some(Err(s["error: ".len()..].to_string())),
+        s => Some(Ok(json!({ "started": true, "status": s }))),
     }
 }
 
@@ -2871,6 +2910,18 @@ mod tests {
         assert_eq!(codes, want.map(|(c, d)| (c.to_string(), d)));
         assert!(matches!(chord_input(&chord("/").unwrap()).unwrap()[..], [Input::Text { .. }]));
         assert!(chord_input(&chord("ctrl+/").unwrap()).is_err());
+        // In a terminal a plain character is typed: `q` quits what runs.
+        for (keys, typed) in [("q", Some("q")), ("shift+a", Some("A")), ("space", Some(" ")), ("ctrl+c", None), ("alt+b", None), ("Enter", None)] {
+            assert_eq!(character(&chord(keys).unwrap()), typed, "{keys}");
+        }
+    }
+
+    /// `tunnel_start` answers once the tunnel is up or has failed, not while it connects.
+    #[test]
+    fn a_tunnel_start_waits_for_the_tunnel() {
+        assert!(tunnel_up("").is_none() && tunnel_up("connecting…").is_none());
+        assert_eq!(tunnel_up("listening on 127.0.0.1:8099").unwrap().unwrap()["status"], "listening on 127.0.0.1:8099");
+        assert_eq!(tunnel_up("error: refused").unwrap().unwrap_err(), "refused");
     }
 
     #[test]
