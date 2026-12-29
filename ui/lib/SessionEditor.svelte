@@ -599,6 +599,10 @@
           <label class="check" title={_("The server's admins can use your keys while you're connected: only for servers you trust")}>
             <input type="checkbox" bind:checked={ssh.agent_forward} />{_("Forward my SSH agent (for git or hopping on from this server; trusted servers only)")}
           </label>
+          <span>{_("Server usage")}</span>
+          <label class="check" title={_("Turn this off for a server that runs one fixed command for your key, or a network device that says it runs OpenSSH.")}>
+            <input type="checkbox" checked={!ssh.no_usage} onchange={(e) => (ssh.no_usage = !e.currentTarget.checked)} />{_("Show its CPU, memory and disk in the status bar")}
+          </label>
         {:else if s.kind.type === "rdp"}
           {@const rdp = s.kind}
           <span>{_("Picture")}</span>

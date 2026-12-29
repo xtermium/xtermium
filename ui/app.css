@@ -318,8 +318,8 @@ code {
   font-size: 0.92em;
 }
 
-/* a folder's tag (prod, lab…) on its row and under a pane: gold, the One Accent Rule's named
-   exception, since a tag is a fact about where you are */
+/* a folder's tag (prod, lab…) under a pane: gold, the One Accent Rule's named exception, since a
+   tag is a fact about where you are (the sidebar draws its rows' tags quiet) */
 .tag {
   flex: none;
   max-width: 80px;

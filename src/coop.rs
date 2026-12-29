@@ -23,6 +23,7 @@
 //! (letterboxed); frames are not compressed in transit (an RDP picture is raw RGBA; compress it if
 //! a slow link makes the ring lag, a lagging viewer is resynced meanwhile, see `Queue`).
 
+use crate::coop_log::{self, Event, Row};
 use crate::{App, Tab, rdp, sync, term, web};
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayProtocolVersion, RelayUrl, SecretKey, TransportAddr};
@@ -75,10 +76,15 @@ const GONE_TAB: &str = "That tab isn't shared with you any more.";
 /// everyone's selection drawn for the ring (`Msg::Selected`), 4 one person at a time driving a
 /// shared desktop (`Msg::Control`, `Msg::Ask`), 5 everyone's clicks drawn for the ring
 /// (`Msg::Click`), 6 the proof two computers of one account give each other and their pairing
-/// (`Msg::Proof`, `Msg::Pair`), 7 an editor tab's text shared to read (`Shape::File`; changed by the guest with control, as a desktop is driven). An older app reads
+/// (`Msg::Proof`, `Msg::Pair`), 7 an editor tab's text shared to read (`Shape::File`; changed by the guest with control, as a desktop is driven), 8 the owner's word on whether
+/// they keep a log of the ring (`Msg::Log`, coop_log.rs). An older app reads
 /// the Hello and ignores the byte, but drops the connection over a message it doesn't know, so
 /// those go only to an app that said 2 (`needs`).
-const WIRE: u8 = 7;
+const WIRE: u8 = 8;
+/// How often a logged ring reads its list while the passcode works (`watch_asks`).
+const ASKS_EVERY: Duration = Duration::from_secs(5);
+/// How long after someone typed or pasted they still count as typing (`Payload::typing`).
+const TYPING: Duration = Duration::from_secs(3);
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const PRO_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How often a ring tells the server its endpoint again (`renew`): the relay lets an endpoint in for
@@ -261,6 +267,9 @@ pub enum Msg {
         code: String,
         os: String,
     },
+    /// From the owner: whether they keep a log of who joined, what was shared and when people
+    /// typed, never what (coop_log.rs; `WIRE` 8, last again).
+    Log(bool),
 }
 
 /// A cell of a shared text tab: stable row, column.
@@ -283,6 +292,7 @@ fn needs(m: &Msg) -> u8 {
         Msg::Proof(_) | Msg::Pair { .. } => 6,
         Msg::Share(i) if i.kind == Shape::File => 7,
         Msg::Input { input: Hands::Doc(_), .. } => 7,
+        Msg::Log(_) => 8,
         _ => 1,
     }
 }
@@ -369,6 +379,7 @@ impl Node {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Person {
     pub id: String,
+    #[serde(deserialize_with = "a_name")]
     pub name: String,
     #[serde(default)]
     pub image: Option<String>,
@@ -377,6 +388,7 @@ pub struct Person {
 #[derive(Deserialize, Clone, Debug)]
 struct ApiMember {
     id: String,
+    #[serde(deserialize_with = "a_name")]
     name: String,
     #[serde(default)]
     image: Option<String>,
@@ -636,6 +648,72 @@ fn may_drive(controller: Option<&str>, from: &str, hands: &Hands, watching: bool
         }
 }
 
+/// What the ring's log counts a viewer's input as; None for moving, scrolling and letting go.
+/// Only the kind: nothing of what was typed or pasted goes further than this.
+fn acted(hands: &Hands) -> Option<Event> {
+    match hands {
+        Hands::Key(_) | Hands::Text(_) | Hands::Doc(_) => Some(Event::Typed),
+        Hands::Paste(_) => Some(Event::Pasted),
+        Hands::Mouse(m, ..) => matches!(m.kind, term::MouseKind::Down).then_some(Event::Clicked),
+        Hands::Desktop(json) => match serde_json::from_slice(json).ok()? {
+            rdp::Input::Key { down: true, .. } | rdp::Input::Text { .. } => Some(Event::Typed),
+            rdp::Input::Button { down: true, .. } => Some(Event::Clicked),
+            _ => None,
+        },
+    }
+}
+
+/// What the server's list says happened since the last one, for the log: who asks to join, and who
+/// left of themselves (what the owner does is logged where they do it).
+fn list_changes<'a>(old: &'a [ApiMember], new: &'a [ApiMember]) -> Vec<(Event, &'a ApiMember)> {
+    let was = |id: &str| old.iter().find(|m| m.id == id).map(|m| m.state.as_str());
+    let asked = new.iter().filter(|m| m.state == "pending" && was(&m.id) != Some("pending")).map(|m| (Event::Asked, m));
+    let left = old
+        .iter()
+        .filter(|m| matches!(m.state.as_str(), "pending" | "approved"))
+        .filter(|m| !new.iter().any(|n| n.id == m.id && matches!(n.state.as_str(), "pending" | "approved" | "kicked")))
+        .map(|m| (Event::Left, m));
+    asked.chain(left).collect()
+}
+
+/// How a connection goes now, "direct" or "relay", and its round trip in milliseconds, as iroh
+/// knows them; None before it has picked a way. No address leaves this.
+fn route(conn: &Connection) -> Option<(&'static str, u32)> {
+    conn.paths().iter().find(|p| p.is_selected()).map(|p| (if p.is_relay() { "relay" } else { "direct" }, p.rtt().as_millis() as u32))
+}
+
+/// A session's kind and host, as a tab names them; no host for what runs here.
+fn kind_and_host(kind: &crate::config::Kind) -> (String, String) {
+    let v = serde_json::to_value(kind).unwrap_or_default();
+    let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    (text("type"), text("host"))
+}
+
+/// Shared tab `id` as the log names it: by its session, never by the title its program set.
+fn log_tab(handle: &AppHandle, id: u32) -> coop_log::Tab {
+    let app = handle.state::<App>();
+    // The name you gave the tab, as the tab strip shows it.
+    let label = crate::tray::tab_label(id);
+    let called = |name: &str| line(label.as_deref().unwrap_or(name));
+    let of = |s: &crate::config::Session| {
+        let (kind, host) = kind_and_host(&s.kind);
+        coop_log::Tab { id, name: called(&s.name), kind, host: line(&host) }
+    };
+    let named = |name: &str, kind: &str| coop_log::Tab { id, name: called(name), kind: kind.into(), host: String::new() };
+    if let Some(t) = app.texts.lock().unwrap().get(&id) {
+        return named(&t.title, "file");
+    }
+    match app.tabs.lock().unwrap().get(&id) {
+        Some(Tab::Term(t)) => of(&t.session),
+        Some(Tab::Rdp(t)) => of(&t.session),
+        Some(Tab::Vnc(t)) => of(&t.session),
+        _ => {
+            let kind = if web::console(id) == Some(true) { "kvm" } else { "browser" };
+            named(&web::name_of(id).unwrap_or_default(), kind)
+        }
+    }
+}
+
 /// A user id is what the server made: letters, digits, `_` and `-`. Checked before it goes in a path.
 fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
@@ -643,7 +721,12 @@ fn id_ok(id: &str) -> bool {
 
 /// A title or name from the other side: one clean line, not too long.
 fn line(s: &str) -> String {
-    crate::clean::text(s).chars().take(120).collect()
+    crate::clean::shown(s).chars().take(120).collect()
+}
+
+/// A person's name as the server has it, cleaned as it comes in (`line`): it is theirs to choose.
+fn a_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    String::deserialize(d).map(|s| line(&s))
 }
 
 // ---- the connection: Hello, control and frame streams ----
@@ -841,6 +924,8 @@ pub struct Payload {
     control: Vec<ControlOut>,
     /// Asks for control of a desktop: the viewers asking (the owner's side), or your own (a viewer's).
     wants: Vec<ControlOut>,
+    /// Viewers who typed or pasted in a shared tab just now (the owner's side).
+    typing: Vec<ControlOut>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ended: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -860,6 +945,8 @@ struct RingOut {
     members: Vec<MemberOut>,
     /// Not a ring of people but one account's computers (`reach`): the owner is the computer reached.
     reach: bool,
+    /// The owner keeps a log of this ring (coop_log.rs); a viewer hears it from their app.
+    logged: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -876,6 +963,15 @@ struct MemberOut {
     online: bool,
     /// Let in to watch only.
     view_only: bool,
+    /// How this computer's connection to them goes, "direct" or "relay", and its round trip in
+    /// milliseconds; absent when there is none, or nothing is known yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ms: Option<u32>,
+    /// The ring is logged and their app is too old to be told (`Msg::Log`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    untold: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -993,6 +1089,8 @@ struct Hosted {
     whole: Whole,
     /// A website's input, on its way to the page.
     site: Option<Arc<SiteInput>>,
+    /// What the log calls it, taken as it was shared: a closed tab has nothing left to ask.
+    what: coop_log::Tab,
 }
 
 /// A tab shared with us. Frames reach `channel` once the UI has opened it (`coop_open_remote`).
@@ -1026,6 +1124,10 @@ struct State {
     /// Asks for control of a shared desktop, (tab, who): viewers asking, on the owner's side; the
     /// desktops we asked for (with our own id), on a viewer's.
     wants: BTreeSet<(u32, String)>,
+    /// When each viewer last typed or pasted in a tab (`Payload::typing`).
+    typing: HashMap<(u32, String), std::time::Instant>,
+    /// A viewer's: the owner said they keep a log of the ring.
+    logged: bool,
 }
 
 struct Ring {
@@ -1038,6 +1140,8 @@ struct Ring {
     ep: Endpoint,
     /// Pro as last seen (when the ring started, then every 5 minutes): new people are let in only while it holds.
     pro: AtomicBool,
+    /// A ring you started is being logged (Settings, `coop_log`; `log_setting` follows a change).
+    logging: AtomicBool,
     over: AtomicBool,
     /// When the server last heard of this ring's endpoint (`renew`).
     renewed: Mutex<std::time::Instant>,
@@ -1046,6 +1150,8 @@ struct Ring {
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// What is decided about someone goes to the server one at a time, in order.
     telling: tokio::sync::Mutex<()>,
+    /// Held while the server's list is read and taken in (`fetch_members`).
+    reading: tokio::sync::Mutex<()>,
 }
 
 static CURRENT: Mutex<Option<Arc<Ring>>> = Mutex::new(None);
@@ -1094,7 +1200,9 @@ impl Ring {
     /// The owner's ring starts "open" with Pro vouched for (the caller checked it); a viewer's
     /// waits for the owner's yes.
     fn new(handle: AppHandle, id: String, owner: bool, reach: bool, ep: Endpoint, me: Person, host: Person) -> Arc<Self> {
+        let logging = AtomicBool::new(owner && !reach && handle.state::<App>().settings.lock().unwrap().coop_log);
         Arc::new(Self {
+            logging,
             handle,
             id,
             owner,
@@ -1120,9 +1228,12 @@ impl Ring {
                 asks: HashMap::new(),
                 next_ask: 0,
                 wants: BTreeSet::new(),
+                typing: HashMap::new(),
+                logged: false,
             }),
             tasks: Mutex::new(vec![]),
             telling: tokio::sync::Mutex::new(()),
+            reading: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1162,8 +1273,15 @@ impl Ring {
             you: self.owner,
             online: true,
             view_only: false,
+            route: None,
+            ms: None,
+            untold: false,
         }];
+        if let Some((way, ms)) = st.link.as_ref().and_then(|l| route(&l.conn)) {
+            (members[0].route, members[0].ms) = (Some(way), Some(ms));
+        }
         for m in st.members.iter().filter(|m| m.id != st.host.id) {
+            let way = st.peers.get(&m.id).and_then(|p| route(&p.conn));
             members.push(MemberOut {
                 id: m.id.clone(),
                 name: m.name.clone(),
@@ -1173,6 +1291,9 @@ impl Ring {
                 you: !self.owner && m.id == st.me.id,
                 online: st.peers.contains_key(&m.id) || (!self.owner && st.link.is_some()),
                 view_only: m.view_only,
+                route: way.map(|w| w.0),
+                ms: way.map(|w| w.1),
+                untold: self.logging.load(Relaxed) && st.peers.get(&m.id).is_some_and(|p| p.wire < needs(&Msg::Log(true))),
             });
         }
         let (passcode, passcode_until) = st.passcode.clone().map_or((None, 0), |(c, u)| (Some(c), u));
@@ -1210,6 +1331,7 @@ impl Ring {
                 state: st.stage,
                 members,
                 reach: self.reach,
+                logged: if self.owner { self.logging.load(Relaxed) } else { st.logged },
             }),
             shared: st.hosted.keys().copied().collect(),
             remote: st
@@ -1230,9 +1352,37 @@ impl Ring {
             selections,
             control,
             wants: st.wants.iter().map(|(t, u)| ControlOut { tab: *t, user_id: u.clone() }).collect(),
+            typing: st.typing.iter().filter(|(_, at)| at.elapsed() < TYPING).map(|((t, u), _)| ControlOut { tab: *t, user_id: u.clone() }).collect(),
             ended: None,
             message: None,
         }
+    }
+
+    /// A row for the log, when this ring is logged: `user`'s (their name as the ring shows it),
+    /// about `tab`.
+    fn log(&self, event: Event, user: &str, tab: Option<coop_log::Tab>, note: &str) {
+        if !self.logging.load(Relaxed) {
+            return;
+        }
+        let name = if user.is_empty() { String::new() } else { line(&self.person(user).0) };
+        coop_log::add(&self.id, Row { name, account: user.into(), tab, note: note.into(), ..Row::new(event) });
+    }
+
+    /// The same about shared tab `tab`: named as it was when shared, or as you have renamed it since.
+    fn log_on(&self, event: Event, user: &str, tab: u32) {
+        let label = crate::tray::tab_label(tab);
+        let what = self.st().hosted.get_mut(&tab).map(|h| {
+            if let Some(name) = label {
+                h.what.name = line(&name);
+            }
+            h.what.clone()
+        });
+        self.log(event, user, what, "");
+    }
+
+    /// The owner's own account, for the rows about the ring itself.
+    fn owner_id(&self) -> String {
+        self.st().host.id.clone()
     }
 
     /// The ring is over, for the reason given (None: the person ended or left it themselves). Closes
@@ -1242,6 +1392,7 @@ impl Ring {
         if self.over.swap(true, Relaxed) {
             return;
         }
+        self.log(Event::Ended, &self.owner_id(), None, reason.unwrap_or_default());
         {
             let mut cur = CURRENT.lock().unwrap();
             if cur.as_ref().is_some_and(|c| Arc::ptr_eq(c, self)) {
@@ -1304,6 +1455,8 @@ impl Ring {
 
     /// Asks the server who is in the ring now.
     async fn fetch_members(&self) -> anyhow::Result<()> {
+        // One read at a time: an older answer arriving last would read as people leaving and asking.
+        let _one = self.reading.lock().await;
         let look = self.st().decided.look();
         let v = call(&self.handle, reqwest::Method::GET, &format!("/v1/coop/rings/{}", self.id), None).await?;
         let mut r: ApiRing = serde_json::from_value(v)?;
@@ -1312,11 +1465,18 @@ impl Ring {
             return Ok(());
         }
         st.host = r.owner;
-        st.members = r.members;
+        let was = std::mem::replace(&mut st.members, r.members);
+        let now = st.members.clone();
         if let Some(code) = r.passcode {
             st.passcode = Some((code, r.passcode_until));
         }
         drop(st);
+        for (event, m) in list_changes(&was, &now) {
+            // By the list's own name for them: who left isn't on the new one.
+            if self.logging.load(Relaxed) {
+                coop_log::add(&self.id, Row { name: line(&m.name), account: m.id.clone(), ..Row::new(event) });
+            }
+        }
         self.cut_out();
         Ok(())
     }
@@ -1482,12 +1642,17 @@ impl Ring {
             }
             tabs
         };
+        if !self.reach {
+            self.give(&person.id, Msg::Log(self.logging.load(Relaxed)));
+        }
         for info in &shares {
             let m = Msg::Share(info.clone());
             if wire >= needs(&m) {
                 let _ = ctl.send(m);
             }
         }
+        self.log(Event::Connected, &person.id, None, "");
+        spawn(self.clone().watch_route(person.id.clone(), conn.clone()));
         // Every viewer starts from the same state as the owner's window: whole frames again,
         // everyone's selections, and who drives each desktop.
         for info in &shares {
@@ -1539,6 +1704,9 @@ impl Ring {
             let gone: Vec<_> = st.peers.values().map(|p| p.ctl.clone()).collect();
             let tabs: Vec<u32> = st.hosted.keys().copied().collect();
             drop(st);
+            // Closed on purpose by them, or just gone.
+            let left = matches!(conn.close_reason(), Some(iroh::endpoint::ConnectionError::ApplicationClosed(a)) if u64::from(a.error_code) == u64::from(LEFT));
+            self.log(if left { Event::Left } else { Event::Lost }, &person.id, None, "");
             for c in gone {
                 for tab in &tabs {
                     let _ = c.send(Msg::Cursor { tab: *tab, user_id: person.id.clone(), col: -1, row: -1 });
@@ -1549,10 +1717,22 @@ impl Ring {
         Ok(())
     }
 
+    /// Logs the way `user`'s connection goes, and each change of it, while it lasts.
+    async fn watch_route(self: Arc<Self>, user: String, conn: Connection) {
+        let mut last = "";
+        while !self.over.load(Relaxed) && conn.close_reason().is_none() {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if let Some((way, _)) = route(&conn).filter(|(way, _)| *way != last && conn.close_reason().is_none()) {
+                last = way;
+                self.log(Event::Route, &user, None, way);
+            }
+        }
+    }
+
     /// Who drives shared desktop `tab` from now: viewer `user` (connected), or the owner again when
     /// `user` is empty. Everyone in the ring hears, and the ask this answers is done.
     fn control(&self, tab: u32, user: &str) -> Res<()> {
-        let lost = {
+        let was = {
             let mut st = self.st();
             if !user.is_empty() && !st.peers.contains_key(user) {
                 return Err("That person isn't connected to the ring.".into());
@@ -1566,8 +1746,15 @@ impl Ring {
             }
             let was = std::mem::replace(&mut h.controller, (!user.is_empty()).then(|| user.to_string()));
             st.wants.retain(|(t, u)| !(*t == tab && u == user));
-            was.is_some_and(|w| w != user)
+            was
         };
+        let lost = was.as_deref().is_some_and(|w| w != user);
+        if let Some(w) = was.as_deref().filter(|_| lost) {
+            self.log_on(Event::ControlBack, w, tab);
+        }
+        if !user.is_empty() && was.as_deref() != Some(user) {
+            self.log_on(Event::ControlGiven, user, tab);
+        }
         // Before anyone hears of it, so what the next one presses isn't let go.
         if lost {
             self.let_go(tab);
@@ -1629,6 +1816,7 @@ impl Ring {
             let _ = self.control(tab, user);
             return;
         }
+        let mut new = false;
         let holds = {
             let mut st = self.st();
             if want && st.members.iter().any(|m| m.id == user && m.view_only) {
@@ -1637,12 +1825,15 @@ impl Ring {
             let Some(h) = st.hosted.get(&tab).filter(|h| h.info.kind != Shape::Text) else { return };
             let holds = h.controller.as_deref() == Some(user);
             if want && !holds {
-                st.wants.insert((tab, user.to_string()));
+                new = st.wants.insert((tab, user.to_string()));
             } else {
                 st.wants.remove(&(tab, user.to_string()));
             }
             holds
         };
+        if new {
+            self.log_on(Event::ControlAsked, user, tab);
+        }
         if !want && holds {
             let _ = self.control(tab, "");
         }
@@ -1651,7 +1842,9 @@ impl Ring {
 
     /// Turns down viewer `user`'s ask for control of desktop `tab`; they're told.
     fn decline(&self, tab: u32, user: &str) {
-        self.st().wants.remove(&(tab, user.to_string()));
+        if self.st().wants.remove(&(tab, user.to_string())) {
+            self.log_on(Event::ControlDeclined, user, tab);
+        }
         self.give(user, Msg::Ask { tab, want: false });
         self.notify();
     }
@@ -1705,6 +1898,7 @@ impl Ring {
             }
         }
         for tab in drove {
+            self.log_on(Event::ControlBack, user, tab);
             self.let_go(tab);
             self.tell(tab, "");
         }
@@ -1854,21 +2048,25 @@ impl Ring {
         if !may_drive(controller.as_deref(), from, &hands, watching) {
             return;
         }
+        let what = acted(&hands);
         // An editor tab: its page takes the text (TextFile.svelte), and tells the ring what it holds then.
         if let Hands::Doc(text) = hands {
             if text.len() <= MAX_COPY && self.handle.state::<App>().texts.lock().unwrap().contains_key(&tab) {
                 let _ = self.handle.emit("text-tab-edit", serde_json::json!({ "id": tab, "text": text }));
+                self.did(tab, from, what);
             }
             return;
         }
         if let Hands::Desktop(json) = hands {
             if let Some(ev) = serde_json::from_slice::<rdp::Input>(&json).ok().filter(desktop_ok) {
                 self.desktop(tab, ev, site.as_deref());
+                self.did(tab, from, what);
             }
             return;
         }
         let app = self.handle.state::<App>();
         let mut tabs = app.tabs.lock().unwrap();
+        let mut done = true;
         match (tabs.get_mut(&tab), hands) {
             (Some(Tab::Term(t)), Hands::Key(k)) => {
                 // A session that ended asks for R to restart: that stays with the owner.
@@ -1877,13 +2075,31 @@ impl Ring {
                     && let Some(ev) = t.key(&k)
                 {
                     t.apply(&[ev]);
+                } else {
+                    done = false;
                 }
             }
             (Some(Tab::Term(t)), Hands::Text(s)) => t.apply(&term::typed(&s.chars().take(4096).collect::<String>())),
             (Some(Tab::Term(t)), Hands::Paste(s)) if paste_ok(&s).is_ok() => t.paste(&s),
             (Some(Tab::Term(t)), Hands::Mouse(m, cw, ch)) => t.mouse_remote(&m, (cw, ch)),
-            _ => {}
+            _ => done = false,
         }
+        drop(tabs);
+        if done {
+            self.did(tab, from, what);
+        }
+    }
+
+    /// Viewer `from` did something in shared tab `tab`: counted in the log, and shown as typing.
+    fn did(&self, tab: u32, from: &str, what: Option<Event>) {
+        let Some(what) = what else { return };
+        if what != Event::Clicked {
+            let new = self.st().typing.insert((tab, from.to_string()), std::time::Instant::now()).is_none_or(|at| at.elapsed() >= TYPING);
+            if new {
+                self.notify();
+            }
+        }
+        self.log_on(what, from, tab);
     }
 
     /// Sends a shared tab whole again to everyone watching it, now or a moment later (`Whole`).
@@ -1930,6 +2146,7 @@ impl Ring {
             return Ok(());
         }
         let (info, feed) = describe(&self.handle, tab)?;
+        let what = log_tab(&self.handle, tab);
         let (tx, rx) = unbounded_channel::<Vec<u8>>();
         let force = Arc::new(AtomicBool::new(true));
         let mut tasks = vec![spawn(self.clone().fan_out(tab, rx))];
@@ -1959,7 +2176,7 @@ impl Ring {
                 return Ok(());
             }
             let sink = tx.downgrade();
-            st.hosted.insert(tab, Hosted { info: info.clone(), sink, force, tasks, controller: None, whole: Whole::default(), site });
+            st.hosted.insert(tab, Hosted { info: info.clone(), sink, force, tasks, controller: None, whole: Whole::default(), site, what });
             let mut ctls = vec![];
             let ring = self.clone();
             let needs = needs(&Msg::Share(info.clone()));
@@ -1983,6 +2200,7 @@ impl Ring {
         } else if feed == Feed::Tab {
             with_tab(&self.handle, tab, |t| share_tab(t, Some(tx)));
         }
+        self.log_on(Event::Shared, "", tab);
         self.notify();
         Ok(())
     }
@@ -2000,6 +2218,11 @@ impl Ring {
             st.wants.retain(|(t, _)| *t != tab);
             (h, st.peers.values().map(|p| p.ctl.clone()).collect::<Vec<_>>())
         };
+        let mut what = h.what.clone();
+        if let Some(name) = crate::tray::tab_label(tab) {
+            what.name = line(&name);
+        }
+        self.log(Event::Unshared, "", Some(what), "");
         h.tasks.iter().for_each(JoinHandle::abort);
         self.shut(tab, &h);
         with_tab(&self.handle, tab, |t| share_tab(t, None));
@@ -2134,6 +2357,21 @@ impl Ring {
                 && said(&e) == GONE
             {
                 return self.finish(Some("ended"), GONE);
+            }
+        }
+    }
+
+    /// While the passcode works, or someone waits, a logged ring reads its list with the dialog
+    /// closed too: a request to join is written down when it is made, not when you next look.
+    async fn watch_asks(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(ASKS_EVERY).await;
+            let open = {
+                let st = self.st();
+                st.passcode.as_ref().is_some_and(|(_, until)| *until > now_secs()) || st.members.iter().any(|m| m.state == "pending")
+            };
+            if open && self.logging.load(Relaxed) {
+                let _ = self.fetch_members().await;
             }
         }
     }
@@ -2361,6 +2599,10 @@ impl Ring {
                         let _ = tx.send(Picked { a, b, text, cut });
                     }
                 }
+                Msg::Log(on) => {
+                    self.st().logged = on;
+                    self.notify();
+                }
                 Msg::Kicked => return self.finish(Some("kicked"), "The owner removed you from the ring."),
                 Msg::Ended => return self.finish(Some("ended"), &self.ended()),
                 _ => {}
@@ -2501,6 +2743,29 @@ async fn site_jpeg(handle: &AppHandle, id: u32, quality: u8) -> Res<Option<Vec<u
     }
 }
 
+/// The id of the ring you started that is on now.
+pub fn hosting() -> Option<String> {
+    current().filter(|r| r.owner && !r.reach).map(|r| r.id.clone())
+}
+
+/// Settings were saved: a ring you started follows "keep a log", says so in the log, and tells its
+/// viewers.
+pub fn log_setting(on: bool) {
+    let Some(ring) = current().filter(|r| r.owner && !r.reach) else { return };
+    if ring.logging.load(Relaxed) == on {
+        return;
+    }
+    // Each change is the log's last or first word, so it is written while logging is on.
+    ring.logging.store(true, Relaxed);
+    ring.log(if on { Event::LogOn } else { Event::LogOff }, &ring.owner_id(), None, "");
+    ring.logging.store(on, Relaxed);
+    let ids: Vec<String> = ring.st().peers.keys().cloned().collect();
+    for id in ids {
+        ring.give(&id, Msg::Log(on));
+    }
+    ring.notify();
+}
+
 /// A tab closed: it stops being shared (main.rs `close_tab`, web.rs `web_close`).
 pub fn forget(id: u32) {
     if let Some(r) = current().filter(|r| r.owner) {
@@ -2590,8 +2855,10 @@ pub async fn coop_create(handle: AppHandle) -> Res<Payload> {
     // once there is a ring, and `idle` would count from whenever that last was, or from 1970.
     coop_active();
     ring.keep(spawn(ring.clone().idle_watch()));
+    ring.keep(spawn(ring.clone().watch_asks()));
     ring.keep(spawn(ring.clone().emitter()));
     *CURRENT.lock().unwrap() = Some(ring.clone());
+    ring.log(Event::Started, &ring.owner_id(), None, "");
     ring.notify();
     Ok(ring.payload())
 }
@@ -2703,12 +2970,20 @@ async fn decide(user: &str, state: &str, view_only: Option<bool>) -> Res<Payload
     if let Some(v) = view_only {
         body["view_only"] = v.into();
     }
+    let asking = ring.st().members.iter().any(|m| m.id == user && m.state == "pending");
     {
         let _one = ring.telling.lock().await;
         call(&ring.handle, reqwest::Method::POST, &path, Some(body)).await.map_err(|e| said(&e))?;
         // An earlier decision to keep them from typing is over.
         ring.st().decided.of.remove(user);
     }
+    let event = match (state, view_only) {
+        ("kicked", _) => Event::Declined,
+        (_, Some(true)) if asking => Event::ApprovedToWatch,
+        _ if asking => Event::Approved,
+        _ => Event::MayType,
+    };
+    ring.log(event, user, None, "");
     let _ = ring.fetch_members().await;
     Ok(ring.payload())
 }
@@ -2727,6 +3002,7 @@ async fn restrict(user: &str, kicked: bool) -> Res<Payload> {
         decided.apply(members);
         no
     };
+    ring.log(if kicked { Event::Removed } else { Event::MayWatch }, user, None, "");
     ring.cut_out();
     ring.gone(user);
     let told = ring.hand_on().await;
@@ -2797,9 +3073,13 @@ pub async fn coop_rename(user: String, name: String) -> Res<Payload> {
         return Err("Type a name.".into());
     }
     let path = format!("/v1/coop/rings/{}/members/{user}/name", ring.id);
+    let old = ring.person(&user).0;
     call(&ring.handle, reqwest::Method::POST, &path, Some(serde_json::json!({ "name": name })))
         .await
         .map_err(|e| said(&e))?;
+    if ring.logging.load(Relaxed) {
+        coop_log::add(&ring.id, Row { name: line(&old), account: user.clone(), note: name.clone(), ..Row::new(Event::Renamed) });
+    }
     let _ = ring.fetch_members().await;
     Ok(ring.payload())
 }
@@ -3442,6 +3722,7 @@ async fn reach_look(handle: &AppHandle) {
 /// xtermium was locked (main.rs): a computer standing by shows its tabs to nobody from this moment
 /// on, not from the keeper's next look, and on a shared desktop nothing a viewer held stays down.
 pub fn locked() {
+    coop_log::flush();
     let Some(ring) = current().filter(|r| r.owner) else { return };
     if ring.reach {
         STANDING.lock().unwrap().code = None;
@@ -3454,6 +3735,10 @@ pub fn locked() {
 /// xtermium is quitting (main.rs `RunEvent::Exit`): a computer standing by goes off the account's
 /// list now, not three minutes on. Two seconds at most: quitting never waits on a server.
 pub fn quitting() {
+    if let Some(ring) = current().filter(|r| r.owner && !r.reach) {
+        ring.log(Event::Ended, &ring.owner_id(), None, "quit");
+    }
+    coop_log::flush();
     let Some(ring) = current().filter(|r| r.reach && r.owner) else { return };
     let path = format!("/v1/coop/devices/{}", ring.id);
     tauri::async_runtime::block_on(async {
@@ -4054,6 +4339,7 @@ mod tests {
             Msg::Selection { ask: 3, a: (-5, 0), b: (12, 79), text: "ls /var/log".into(), cut: false },
             Msg::Control { tab: 8, user_id: "u2".into() },
             Msg::Ask { tab: 8, want: true },
+            Msg::Log(true),
         ];
         for m in &msgs {
             let wire = encode(m).unwrap();
@@ -4226,6 +4512,63 @@ mod tests {
             assert!(postcard::to_allocvec(m).unwrap()[0] > 12, "past what a version 3 app knows");
             assert!(decode(&encode(m).unwrap()[4..]).is_ok());
         }
+    }
+
+    /// The owner's word about the log goes only to an app that reads it, after every older message.
+    #[test]
+    fn the_log_notice_is_last_and_waits_for_an_app_that_knows_it() {
+        assert_eq!((needs(&Msg::Log(true)), WIRE), (8, 8));
+        assert_eq!(postcard::to_allocvec(&Msg::Log(true)).unwrap(), [18, 1]);
+        assert!(matches!(decode(&encode(&Msg::Log(false)).unwrap()[4..]), Ok(Msg::Log(false))));
+    }
+
+    /// The log gets the kind of an input and nothing of it: typed text, keys and pastes can't reach
+    /// the file, the export or the window, and moving or scrolling isn't counted.
+    #[test]
+    fn the_log_learns_only_that_someone_typed() {
+        let secret = "hunter2";
+        let desk = |ev: rdp::Input| Hands::Desktop(serde_json::to_vec(&ev).unwrap());
+        let mouse = |kind| Hands::Mouse(term::Mouse { kind, button: 0, x: 1.0, y: 1.0, lines: 0, ctrl: false, alt: false, shift: false, clicks: 1 }, 8.0, 16.0);
+        let all = [
+            (Hands::Text(secret.into()), Some(Event::Typed)),
+            (Hands::Key(term::Key { key: secret.into(), ctrl: false, alt: false, shift: false, meta: false }), Some(Event::Typed)),
+            (Hands::Doc(secret.into()), Some(Event::Typed)),
+            (Hands::Paste(secret.into()), Some(Event::Pasted)),
+            (desk(rdp::Input::Text { text: secret.into() }), Some(Event::Typed)),
+            (desk(rdp::Input::Key { code: secret.into(), down: true }), Some(Event::Typed)),
+            (desk(rdp::Input::Key { code: secret.into(), down: false }), None),
+            (desk(rdp::Input::Button { button: 0, down: true, x: 1, y: 1 }), Some(Event::Clicked)),
+            (desk(rdp::Input::Move { x: 1, y: 1 }), None),
+            (mouse(term::MouseKind::Down), Some(Event::Clicked)),
+            (mouse(term::MouseKind::Move), None),
+            (mouse(term::MouseKind::Wheel), None),
+        ];
+        crate::config::set_key([7; 32]);
+        for (hands, is) in all {
+            let what = acted(&hands);
+            assert_eq!(what, is);
+            if let Some(what) = what {
+                let row = serde_json::to_string(&Row { account: "u1".into(), ..Row::new(what) }).unwrap();
+                assert!(!row.contains(secret), "{row}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_servers_list_says_who_asks_and_who_left() {
+        let old = vec![member("in", "approved", "a"), member("waits", "pending", "b"), member("out", "approved", "c"), member("no", "pending", "d")];
+        let new = vec![member("in", "approved", "a"), member("waits", "pending", "b"), member("new", "pending", "e"), member("no", "kicked", "d")];
+        let got: Vec<_> = list_changes(&old, &new).into_iter().map(|(e, m)| (e, m.id.as_str())).collect();
+        assert_eq!(got, [(Event::Asked, "new"), (Event::Left, "out")]);
+        assert!(list_changes(&new, &new).is_empty());
+    }
+
+    #[test]
+    fn a_tab_is_named_by_kind_and_host() {
+        let ssh: crate::config::Kind = serde_json::from_value(serde_json::json!({ "type": "ssh", "host": "web1.lan", "port": 22, "user": "root" })).unwrap();
+        assert_eq!(kind_and_host(&ssh), ("ssh".to_string(), "web1.lan".to_string()));
+        let shell: crate::config::Kind = serde_json::from_value(serde_json::json!({ "type": "shell" })).unwrap();
+        assert_eq!(kind_and_host(&shell), ("shell".to_string(), String::new()));
     }
 
     /// A shared terminal takes everyone's typing; a shared desktop or editor tab only the one

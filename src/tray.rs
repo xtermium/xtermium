@@ -22,6 +22,9 @@ pub struct Task {
     /// The tab's id, 0 while it starts.
     id: u32,
     name: String,
+    /// The name you gave the tab, if you renamed it.
+    #[serde(default)]
+    label: Option<String>,
     background: bool,
     icon: String,
 }
@@ -289,6 +292,11 @@ fn follow_tabs(h: &AppHandle) -> Result<(), String> {
     t.set_menu(Some(menu(h, &tasks, &labels).map_err(|e| e.to_string())?)).map_err(|e| e.to_string())
 }
 
+/// The name you gave tab `id`, from whichever window has it (the ring's log names tabs by it).
+pub fn tab_label(id: u32) -> Option<String> {
+    TASKS.lock().unwrap().values().flatten().find(|t| t.id == id)?.label.clone()
+}
+
 /// The open tabs changed (or the language): the menu follows.
 #[tauri::command]
 pub fn tray_tasks(h: AppHandle, window: tauri::Window, tasks: Vec<Task>, labels: Labels) -> Result<(), String> {
@@ -301,6 +309,14 @@ pub fn tray_tasks(h: AppHandle, window: tauri::Window, tasks: Vec<Task>, labels:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_is_found_by_the_name_you_gave_it() {
+        let task = |id, label: Option<&str>| Task { key: id, id, name: "local".into(), label: label.map(Into::into), background: false, icon: String::new() };
+        TASKS.lock().unwrap().insert("test".into(), vec![task(901, Some("prod-db")), task(902, None)]);
+        assert_eq!((tab_label(901).as_deref(), tab_label(902), tab_label(903)), (Some("prod-db"), None, None));
+        TASKS.lock().unwrap().remove("test");
+    }
 
     /// Swapped files would put white diamonds on a light taskbar, and a background would bring back
     /// the tile that made the icon too small to see.

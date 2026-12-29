@@ -39,7 +39,7 @@ export function panel(close: () => void, x: number, y: number): Attachment<HTMLE
     const back = document.activeElement;
     const unportal = portal(el);
     placeAt(el, x, y);
-    const all = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), input")];
+    const all = () => [...el.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")];
     (el.querySelector<HTMLElement>("[aria-pressed=true]") ?? all()[0])?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" && e.key !== "Tab") return;
