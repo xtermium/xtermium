@@ -1969,7 +1969,7 @@
   "Open a tab to share it here.": "Otwórz kartę, aby ją tu udostępnić.",
   "{n} shared tabs are in other windows.": "Udostępnione karty w innych oknach: {n}.",
   "Options": "Opcje",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.": "Kto dołączył, co udostępniono i kiedy pisano, nigdy co. Dziennik zostaje zaszyfrowany na tym komputerze, a goście są o nim informowani. Dotyczy też następnych pierścieni.",
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.": "Kto dołączył, co udostępniono i kiedy pisano, nigdy co. Dziennik zostaje zaszyfrowany na tym komputerze, a goście z aktualnym xtermium są o nim informowani. Dotyczy też następnych pierścieni.",
   "Keep a log of this ring": "Prowadź dziennik tego pierścienia",
   "You can only watch: nothing you type or click reaches the tabs.": "Możesz tylko patrzeć: nic, co piszesz lub klikasz, nie dociera do kart.",
   "You can type and click in the tabs shared with you.": "Możesz pisać i klikać w udostępnionych Ci kartach.",
@@ -2021,6 +2021,7 @@
   "As CSV (for a spreadsheet)": "Jako CSV (do arkusza kalkulacyjnego)",
   "As JSON": "Jako JSON",
   "Keep a log of each ring you start": "Prowadź dziennik każdego rozpoczętego pierścienia",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.": "Kto dołączył, co udostępniono i kiedy pisano, nigdy co. Dziennik zostaje zaszyfrowany na tym komputerze, a goście są o nim informowani. Przeczytasz go i wyeksportujesz w oknie Co-op.",
-  "That tab is open in another window.": "Ta karta jest otwarta w innym oknie."
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Kto dołączył, co udostępniono i kiedy pisano, nigdy co. Dziennik zostaje zaszyfrowany na tym komputerze, a goście z aktualnym xtermium są o nim informowani. Przeczytasz go i wyeksportujesz w oknie Co-op.",
+  "That tab is open in another window.": "Ta karta jest otwarta w innym oknie.",
+  "not told about the log: their xtermium is older": "bez informacji o dzienniku: starszy xtermium"
 }

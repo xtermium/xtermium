@@ -1969,7 +1969,7 @@
   "Open a tab to share it here.": "यहाँ साझा करने के लिए कोई टैब खोलें।",
   "{n} shared tabs are in other windows.": "{n} साझा टैब दूसरी विंडो में हैं।",
   "Options": "विकल्प",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.": "कौन जुड़ा, क्या साझा हुआ और कब टाइप किया गया, क्या टाइप किया यह कभी नहीं। यह इस कंप्यूटर पर एन्क्रिप्टेड रहता है और आपके मेहमानों को बताया जाता है। अगली रिंग पर भी लागू होता है।",
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.": "कौन जुड़ा, क्या साझा हुआ और कब टाइप किया गया, क्या टाइप किया यह कभी नहीं। यह इस कंप्यूटर पर एन्क्रिप्टेड रहता है और जिन मेहमानों का xtermium नया है उन्हें बताया जाता है। अगली रिंग पर भी लागू होता है।",
   "Keep a log of this ring": "इस रिंग का लॉग रखें",
   "You can only watch: nothing you type or click reaches the tabs.": "आप सिर्फ़ देख सकते हैं: आपका टाइप या क्लिक टैब तक नहीं पहुँचता।",
   "You can type and click in the tabs shared with you.": "आप अपने साथ साझा टैब में टाइप और क्लिक कर सकते हैं।",
@@ -2021,6 +2021,7 @@
   "As CSV (for a spreadsheet)": "CSV (स्प्रेडशीट के लिए)",
   "As JSON": "JSON",
   "Keep a log of each ring you start": "अपनी शुरू की हर रिंग का लॉग रखें",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.": "कौन जुड़ा, क्या साझा हुआ और कब टाइप किया गया, क्या टाइप किया यह कभी नहीं। यह इस कंप्यूटर पर एन्क्रिप्टेड रहता है और आपके मेहमानों को बताया जाता है। इसे Co-op विंडो से पढ़ें और निर्यात करें।",
-  "That tab is open in another window.": "वह टैब दूसरी विंडो में खुला है।"
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "कौन जुड़ा, क्या साझा हुआ और कब टाइप किया गया, क्या टाइप किया यह कभी नहीं। यह इस कंप्यूटर पर एन्क्रिप्टेड रहता है और जिन मेहमानों का xtermium नया है उन्हें बताया जाता है। इसे Co-op विंडो से पढ़ें और निर्यात करें।",
+  "That tab is open in another window.": "वह टैब दूसरी विंडो में खुला है।",
+  "not told about the log: their xtermium is older": "लॉग के बारे में नहीं बताया गया: उनका xtermium पुराना है"
 }

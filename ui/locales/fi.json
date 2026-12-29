@@ -1969,7 +1969,7 @@
   "Open a tab to share it here.": "Avaa välilehti jakaaksesi sen täällä.",
   "{n} shared tabs are in other windows.": "{n} jaettua välilehteä on muissa ikkunoissa.",
   "Options": "Asetukset",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.": "Kuka liittyi, mitä jaettiin ja milloin kirjoitettiin, ei koskaan mitä. Se pysyy salattuna tällä tietokoneella, ja vieraille kerrotaan siitä. Koskee myös seuraavia renkaitasi.",
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.": "Kuka liittyi, mitä jaettiin ja milloin kirjoitettiin, ei koskaan mitä. Se pysyy salattuna tällä tietokoneella, ja vieraille, joilla on ajan tasalla oleva xtermium, kerrotaan siitä. Koskee myös seuraavia renkaitasi.",
   "Keep a log of this ring": "Pidä lokia tästä renkaasta",
   "You can only watch: nothing you type or click reaches the tabs.": "Voit vain katsella: kirjoituksesi ja napsautuksesi eivät tavoita välilehtiä.",
   "You can type and click in the tabs shared with you.": "Voit kirjoittaa ja napsauttaa sinulle jaetuissa välilehdissä.",
@@ -2021,6 +2021,7 @@
   "As CSV (for a spreadsheet)": "CSV-muodossa (taulukkolaskentaan)",
   "As JSON": "JSON-muodossa",
   "Keep a log of each ring you start": "Pidä lokia jokaisesta aloittamastasi renkaasta",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.": "Kuka liittyi, mitä jaettiin ja milloin kirjoitettiin, ei koskaan mitä. Se pysyy salattuna tällä tietokoneella, ja vieraille kerrotaan siitä. Lue ja vie se Co-op-ikkunasta.",
-  "That tab is open in another window.": "Se välilehti on auki toisessa ikkunassa."
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Kuka liittyi, mitä jaettiin ja milloin kirjoitettiin, ei koskaan mitä. Se pysyy salattuna tällä tietokoneella, ja vieraille, joilla on ajan tasalla oleva xtermium, kerrotaan siitä. Lue ja vie se Co-op-ikkunasta.",
+  "That tab is open in another window.": "Se välilehti on auki toisessa ikkunassa.",
+  "not told about the log: their xtermium is older": "ei saanut tietoa lokista: vanhempi xtermium"
 }

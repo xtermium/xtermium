@@ -1969,7 +1969,7 @@
   "Open a tab to share it here.": "افتح تبويبًا لمشاركته هنا.",
   "{n} shared tabs are in other windows.": "{n} تبويبات مشتركة في نوافذ أخرى.",
   "Options": "خيارات",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.": "من انضم وما تمت مشاركته ومتى كُتب، وليس ما كُتب أبدًا. يبقى مشفرًا على هذا الحاسوب ويُبلَّغ ضيوفك. ينطبق على حلقاتك القادمة أيضًا.",
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.": "من انضم وما تمت مشاركته ومتى كُتب، وليس ما كُتب أبدًا. يبقى مشفرًا على هذا الحاسوب ويُبلَّغ الضيوف الذين يستخدمون إصدارًا حديثًا من xtermium. ينطبق على حلقاتك القادمة أيضًا.",
   "Keep a log of this ring": "الاحتفاظ بسجل لهذه الحلقة",
   "You can only watch: nothing you type or click reaches the tabs.": "يمكنك المشاهدة فقط: لا يصل إلى التبويبات شيء مما تكتبه أو تنقره.",
   "You can type and click in the tabs shared with you.": "يمكنك الكتابة والنقر في التبويبات المشتركة معك.",
@@ -2021,6 +2021,8 @@
   "As CSV (for a spreadsheet)": "بصيغة CSV (لجدول البيانات)",
   "As JSON": "بصيغة JSON",
   "Keep a log of each ring you start": "الاحتفاظ بسجل لكل حلقة تبدؤها",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.": "من انضم وما تمت مشاركته ومتى كُتب، وليس ما كُتب أبدًا. يبقى مشفرًا على هذا الحاسوب ويُبلَّغ ضيوفك. اقرأه وصدّره من نافذة Co-op.",
-  "That tab is open in another window.": "هذا التبويب مفتوح في نافذة أخرى."
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "من انضم وما تمت مشاركته ومتى كُتب، وليس ما كُتب أبدًا. يبقى مشفرًا على هذا الحاسوب ويُبلَّغ الضيوف الذين يستخدمون إصدارًا حديثًا من xtermium. اقرأه وصدّره من نافذة Co-op.",
+  "That tab is open in another window.": "هذا التبويب مفتوح في نافذة أخرى.",
+  ", ": "، ",
+  "not told about the log: their xtermium is older": "لم يُبلَّغ بالسجل: إصدار xtermium لديه أقدم"
 }

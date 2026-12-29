@@ -848,7 +848,7 @@ export type Update = { version: string; newer: boolean; page: string; download: 
  *  wait for the owner's yes, "approved" once in, "kicked" when removed or turned down (only the owner
  *  sees those). `you`: this is you. `online`: their app is connected to the owner's now. `image` is
  *  a picture URL or null. */
-export type CoopMember = { id: string; name: string; image: string | null; state: string; owner?: boolean; you?: boolean; online?: boolean; /** Let in to watch only. */ view_only?: boolean; /** How this computer's connection to them goes and its round trip; absent when there is none or nothing is known. */ route?: "direct" | "relay"; ms?: number };
+export type CoopMember = { id: string; name: string; image: string | null; state: string; owner?: boolean; you?: boolean; online?: boolean; /** Let in to watch only. */ view_only?: boolean; /** How this computer's connection to them goes and its round trip; absent when there is none or nothing is known. */ route?: "direct" | "relay"; ms?: number; /** The ring is logged and their app is too old to be told. */ untold?: boolean };
 /** A computer of yours that can be reached now (src/coop.rs `reach_devices`): `os` is "windows", "macos" or "linux";
  *  `paired`: this computer was paired with it, so its tabs open without a code;
  *  `on`: false for a paired one that can't be reached, listed so it can be forgotten. */

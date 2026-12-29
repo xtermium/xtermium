@@ -1325,7 +1325,7 @@ xtermium close 3`}</pre>
       </select>
     </div>
     <label class="check"><input type="checkbox" bind:checked={s.coop_log} />{_("Keep a log of each ring you start")}</label>
-    <p class="weak">{_("Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.")}</p>
+    <p class="weak">{_("Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.")}</p>
     <h3>{_("Your computers")}</h3>
     <label class="check"><input type="checkbox" bind:checked={s.reach} disabled={!s.sync_token} />{_("Let your other computers reach this one")}</label>
     <p class="weak">

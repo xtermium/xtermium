@@ -74,7 +74,9 @@
     let key = SAYS[r.event] ?? r.event;
     if (r.event === "ended") key = ENDED[r.note] ?? key;
     if (r.event === "route" && r.note === "relay") key = N_("{name} is connected through the relay");
-    return _(key, { name: r.name, tab: r.tab?.name || _("a tab"), new: r.note });
+    // Each in a direction of its own (FSI, PDI): a name written right to left stays in its place.
+    const alone = (s: string) => String.fromCharCode(0x2068) + s + String.fromCharCode(0x2069);
+    return _(key, { name: alone(r.name), tab: alone(r.tab?.name || _("a tab")), new: alone(r.note) });
   }
 
   let query = $state("");
@@ -155,7 +157,8 @@
   {/if}
 {/snippet}
 
-<Modal title={_("Ring log")} width={610} top {onclose} {foot}>
+<!-- Escape on the question to delete takes back the question, and the log stays. -->
+<Modal title={_("Ring log")} width={610} top onclose={() => (deleting ? void answered() : onclose())} {foot}>
   <p class="weak">{_("Who joined, what was shared and when people typed, never what they typed. Only this computer has it.")}</p>
   {#if rings === null}
     <p class="row weak"><Icon name="loader-alt" spin />{_("Loading…")}</p>

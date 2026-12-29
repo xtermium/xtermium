@@ -1969,7 +1969,7 @@
   "Open a tab to share it here.": "Ανοίξτε μια καρτέλα για να την κοινοποιήσετε εδώ.",
   "{n} shared tabs are in other windows.": "{n} κοινοποιημένες καρτέλες είναι σε άλλα παράθυρα.",
   "Options": "Επιλογές",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.": "Ποιος μπήκε, τι κοινοποιήθηκε και πότε πληκτρολόγησαν, ποτέ τι. Μένει κρυπτογραφημένη σε αυτόν τον υπολογιστή και οι προσκεκλημένοι σας ενημερώνονται. Ισχύει και για τους επόμενους δακτυλίους.",
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.": "Ποιος μπήκε, τι κοινοποιήθηκε και πότε πληκτρολόγησαν, ποτέ τι. Μένει κρυπτογραφημένη σε αυτόν τον υπολογιστή και όσοι προσκεκλημένοι έχουν ενημερωμένο xtermium ενημερώνονται. Ισχύει και για τους επόμενους δακτυλίους.",
   "Keep a log of this ring": "Καταγραφή αυτού του δακτυλίου",
   "You can only watch: nothing you type or click reaches the tabs.": "Μπορείτε μόνο να παρακολουθείτε: ό,τι πληκτρολογείτε ή πατάτε δεν φτάνει στις καρτέλες.",
   "You can type and click in the tabs shared with you.": "Μπορείτε να πληκτρολογείτε και να κάνετε κλικ στις καρτέλες που κοινοποιήθηκαν σε εσάς.",
@@ -2021,6 +2021,7 @@
   "As CSV (for a spreadsheet)": "Ως CSV (για υπολογιστικό φύλλο)",
   "As JSON": "Ως JSON",
   "Keep a log of each ring you start": "Καταγραφή κάθε δακτυλίου που ξεκινάτε",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.": "Ποιος μπήκε, τι κοινοποιήθηκε και πότε πληκτρολόγησαν, ποτέ τι. Μένει κρυπτογραφημένη σε αυτόν τον υπολογιστή και οι προσκεκλημένοι σας ενημερώνονται. Τη διαβάζετε και την εξάγετε από το παράθυρο Co-op.",
-  "That tab is open in another window.": "Αυτή η καρτέλα είναι ανοιχτή σε άλλο παράθυρο."
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Ποιος μπήκε, τι κοινοποιήθηκε και πότε πληκτρολόγησαν, ποτέ τι. Μένει κρυπτογραφημένη σε αυτόν τον υπολογιστή και όσοι προσκεκλημένοι έχουν ενημερωμένο xtermium ενημερώνονται. Τη διαβάζετε και την εξάγετε από το παράθυρο Co-op.",
+  "That tab is open in another window.": "Αυτή η καρτέλα είναι ανοιχτή σε άλλο παράθυρο.",
+  "not told about the log: their xtermium is older": "δεν ενημερώθηκε για το αρχείο καταγραφής: παλαιότερο xtermium"
 }

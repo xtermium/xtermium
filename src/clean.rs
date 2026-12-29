@@ -10,6 +10,12 @@ pub fn text(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string()
 }
 
+/// Another person's name or title, to be shown inside a sentence: no control characters, and no
+/// direction marks, which would reorder what is written around it.
+pub fn shown(s: &str) -> String {
+    text(&s.chars().filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect::<String>())
+}
+
 /// Several lines (notes): control characters other than line breaks and tabs go.
 fn lines(s: &str) -> String {
     s.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>().trim().to_string()

@@ -164,12 +164,14 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     picked = { m, x: r.left, y: r.bottom };
   }
+  /** Things in a row, with the language's own comma. */
+  const list = (all: string[]) => all.join(_(", "));
   /** How the connection to someone goes; "" when nothing is known. */
   function link(m: CoopMember) {
     if (m.online === false) return _("not connected");
     if (!m.route) return "";
     const way = m.route === "relay" ? _("through the relay") : _("direct");
-    return m.ms === undefined ? way : `${way}, ${m.ms < 1 ? "<1 ms" : _("{n} ms", { n: m.ms })}`;
+    return m.ms === undefined ? way : list([way, m.ms < 1 ? "<1 ms" : _("{n} ms", { n: m.ms })]);
   }
   const tabName = (id: number) => tabs.find((t) => t.id === id)?.name ?? _("a tab");
   const nameOf = (id: string) => inside.find((m) => m.id === id)?.name ?? _("Someone");
@@ -345,7 +347,7 @@
           <span class="grow who">
             <span dir="auto" class="name" title={m.name}>{m.you ? _("{name} (you)", { name: m.name }) : m.name}</span>
             {#if !m.owner}
-              {@const how = [link(m), ...(typing.length ? [_("typing in {tab}", { tab: typing.join(", ") })] : [])].filter(Boolean).join(" · ")}
+              {@const how = [link(m), ...(typing.length ? [_("typing in {tab}", { tab: list(typing) })] : []), ...(m.untold ? [_("not told about the log: their xtermium is older")] : [])].filter(Boolean).join(" · ")}
               {#if how}<span class="name fact" title={how}>{how}</span>{/if}
             {/if}
           </span>
@@ -396,7 +398,7 @@
                 {#if driver}
                   <span class="name fact">{_("{name} has control", { name: nameOf(driver) })}</span>
                 {:else if typing.length}
-                  <span class="name fact">{_("{name} is typing", { name: typing.join(", ") })}</span>
+                  <span class="name fact">{_("{name} is typing", { name: list(typing) })}</span>
                 {/if}
               </span>
             </label>
@@ -428,7 +430,7 @@
           <option value={0}>{_("Never")}</option>
         </select>
       </div>
-      <label class="check" title={_("Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.")}>
+      <label class="check" title={_("Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.")}>
         <input type="checkbox" bind:checked={s.coop_log} />{_("Keep a log of this ring")}
       </label>
     {/if}

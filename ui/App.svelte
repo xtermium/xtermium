@@ -1613,7 +1613,7 @@
   $effect(() => {
     // The icons are drawn only for a tray that shows; the list goes either way (automation's too, src/wins.rs).
     const shows = !!app.settings?.keep_running;
-    const list = tabs.map((t) => ({ key: t.key, id: t.id, name: titleOf(t), background: !!t.background, look: lookOf(t.session) }));
+    const list = tabs.map((t) => ({ key: t.key, id: t.id, name: titleOf(t), label: t.label, background: !!t.background, look: lookOf(t.session) }));
     const labels = { open: _("Open"), window: _("New window"), tasks: _("Tasks"), none: _("No tasks"), background: _("background"), exit: _("Exit") };
     clearTimeout(trayTimer);
     trayTimer = setTimeout(async () => {

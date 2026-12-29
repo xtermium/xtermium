@@ -1969,7 +1969,7 @@
   "Open a tab to share it here.": "Öppna en flik för att dela den här.",
   "{n} shared tabs are in other windows.": "{n} delade flikar finns i andra fönster.",
   "Options": "Alternativ",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.": "Vem som gick med, vad som delades och när det skrevs, aldrig vad. Loggen ligger krypterad på den här datorn och dina gäster får veta om den. Gäller även dina nästa ringar.",
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.": "Vem som gick med, vad som delades och när det skrevs, aldrig vad. Loggen ligger krypterad på den här datorn och gäster med uppdaterad xtermium får veta om den. Gäller även dina nästa ringar.",
   "Keep a log of this ring": "För logg över den här ringen",
   "You can only watch: nothing you type or click reaches the tabs.": "Du kan bara titta: inget du skriver eller klickar når flikarna.",
   "You can type and click in the tabs shared with you.": "Du kan skriva och klicka i flikarna som delas med dig.",
@@ -2021,6 +2021,7 @@
   "As CSV (for a spreadsheet)": "Som CSV (för ett kalkylblad)",
   "As JSON": "Som JSON",
   "Keep a log of each ring you start": "För logg över varje ring du startar",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.": "Vem som gick med, vad som delades och när det skrevs, aldrig vad. Loggen ligger krypterad på den här datorn och dina gäster får veta om den. Läs och exportera den i Co-op-fönstret.",
-  "That tab is open in another window.": "Den fliken är öppen i ett annat fönster."
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Vem som gick med, vad som delades och när det skrevs, aldrig vad. Loggen ligger krypterad på den här datorn och gäster med uppdaterad xtermium får veta om den. Läs och exportera den i Co-op-fönstret.",
+  "That tab is open in another window.": "Den fliken är öppen i ett annat fönster.",
+  "not told about the log: their xtermium is older": "har inte fått veta om loggen: äldre xtermium"
 }

@@ -106,13 +106,13 @@ pub struct Ring {
 }
 
 impl Ring {
-    /// Adds `row`: typing, pasting and clicking are counted with the same person, tab and minute,
-    /// a person who was here before is back, and nobody leaves twice.
+    /// Adds `row`: typing, pasting, clicking and asking for control are counted with the same person,
+    /// tab and minute, a person who was here before is back, and nobody leaves twice.
     fn add(&mut self, mut row: Row) {
         use Event::*;
         let same = |a: &Row| a.account == row.account;
         match row.event {
-            Typed | Pasted | Clicked => {
+            Typed | Pasted | Clicked | ControlAsked => {
                 let minute = row.at / 60_000;
                 let alike = |a: &&mut Row| same(a) && a.event == row.event && a.tab.as_ref().map(|t| t.id) == row.tab.as_ref().map(|t| t.id);
                 if let Some(a) = self.rows.iter_mut().rev().take_while(|a| a.at / 60_000 == minute).find(alike) {
@@ -131,7 +131,10 @@ impl Ring {
         }
         self.rows.push(row);
         if self.rows.len() > ROWS {
-            self.rows.remove(1); // the first says when it started
+            // What a guest can repeat at will goes first, so that asking for control or reconnecting
+            // over and over never pushes out who was let in, or what was shared and typed.
+            let chatter = self.rows.iter().position(|a| matches!(a.event, ControlAsked | Lost | Back | Left | Route));
+            self.rows.remove(chatter.unwrap_or(1)); // the first says when it started
             self.trimmed += 1;
         }
     }
@@ -145,7 +148,15 @@ struct Log {
 }
 
 impl Log {
-    fn add(&mut self, ring: &str, row: Row) {
+    fn add(&mut self, ring: &str, mut row: Row) {
+        // Names are other people's: a control or direction mark in one would reorder the line it is in.
+        let plain = |s: &mut String| *s = crate::clean::shown(s);
+        plain(&mut row.name);
+        plain(&mut row.note);
+        if let Some(t) = &mut row.tab {
+            plain(&mut t.name);
+            plain(&mut t.host);
+        }
         let at = row.at;
         let i = self.rings.iter().position(|r| r.id == ring).unwrap_or_else(|| {
             self.rings.push(Ring { id: ring.into(), started: at, rows: vec![], trimmed: 0 });
@@ -221,8 +232,11 @@ fn iso(at: u64) -> String {
 }
 
 /// One CSV cell. A spreadsheet runs a cell that starts like a formula, and names are other people's.
+/// Where the list separator is a semicolon or a tab, one inside a name would start a cell of its own
+/// there, so both become commas.
 fn cell(s: &str) -> String {
     let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
+    let s = s.replace([';', '\t'], ",");
     if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
 
@@ -240,11 +254,13 @@ fn written(rings: &[Ring], which: Option<&str>, format: &str) -> Result<String, 
     match format {
         "csv" => {
             // The mark in front tells a spreadsheet the names are UTF-8.
-            let mut out = String::from("\u{feff}time,ring_started,event,name,account,tab,kind,host,note,count\r\n");
+            let mut out = String::from("\u{feff}time,ring_started,event,name,account,tab,tab_number,kind,host,note,count\r\n");
             for r in picked {
                 for x in &r.rows {
                     let t = x.tab.as_ref().unwrap_or(&none);
-                    let row = [&iso(x.at), &iso(r.started), &event_name(x.event), &x.name, &x.account, &t.name, &t.kind, &t.host, &x.note, &x.count.to_string()];
+                    // Two tabs may have one name: the ring's number for each tells them apart.
+                    let number = x.tab.as_ref().map(|t| t.id.to_string()).unwrap_or_default();
+                    let row = [&iso(x.at), &iso(r.started), &event_name(x.event), &x.name, &x.account, &t.name, &number, &t.kind, &t.host, &x.note, &x.count.to_string()];
                     out.push_str(&row.map(|s| cell(s)).join(","));
                     out.push_str("\r\n");
                 }
@@ -259,7 +275,7 @@ fn written(rings: &[Ring], which: Option<&str>, format: &str) -> Result<String, 
                         .rows
                         .iter()
                         .map(|x| {
-                            let t = x.tab.as_ref().map(|t| serde_json::json!({ "name": t.name, "kind": t.kind, "host": t.host }));
+                            let t = x.tab.as_ref().map(|t| serde_json::json!({ "number": t.id, "name": t.name, "kind": t.kind, "host": t.host }));
                             serde_json::json!({ "time": iso(x.at), "event": x.event, "name": x.name, "account": x.account, "tab": t, "note": x.note, "count": x.count })
                         })
                         .collect();
@@ -381,6 +397,34 @@ mod tests {
         assert_eq!(cell("=HYPERLINK(\"x\",\"y\")"), "\"'=HYPERLINK(\"\"x\"\",\"\"y\"\")\"");
         assert_eq!(cell("Maria, ops"), "\"Maria, ops\"");
         assert_eq!(cell("Maria"), "Maria");
+        // Split on semicolons or tabs, a name must not begin a cell of its own.
+        assert_eq!(cell("x;=1+1"), "\"x,=1+1\"");
+        assert_eq!(cell("x\t=1+1"), "\"x,=1+1\"");
+    }
+
+    #[test]
+    fn a_flood_pushes_out_only_itself() {
+        let mut l = Log::default();
+        l.add("r", row(Event::Started, "o", 0));
+        l.add("r", row(Event::Approved, "maria", 1));
+        l.add("r", on(1, row(Event::Pasted, "maria", 2)));
+        for i in 0..50 {
+            l.add("r", on(1, row(Event::ControlAsked, "maria", 3 + i)));
+        }
+        assert_eq!((l.rings[0].rows.len(), l.rings[0].rows[3].count), (4, 50), "gathered by the minute");
+        for i in 0..2 * ROWS as u64 {
+            l.add("r", on(1, row(Event::ControlAsked, "maria", 60_000 * (i + 1))));
+            l.add("r", row(Event::Lost, "maria", 60_000 * (i + 1)));
+        }
+        let kept: Vec<_> = l.rings[0].rows.iter().take(3).map(|x| x.event).collect();
+        assert_eq!(kept, [Event::Started, Event::Approved, Event::Pasted]);
+    }
+
+    #[test]
+    fn direction_marks_in_names_are_left_out() {
+        let mut l = Log::default();
+        l.add("r", row(Event::Asked, "\u{202e}airaM\u{2067}", 1));
+        assert_eq!(l.rings[0].rows[0].name, "airaM");
     }
 
     /// Export is for the computer that holds the log: a guest's holds nothing of the ring it is in.
@@ -392,7 +436,7 @@ mod tests {
         assert_eq!(written(&l.rings, Some("theirs"), "json"), Err(NONE_KEPT.to_string()));
         assert!(written(&l.rings, None, "xml").is_err());
         let csv = written(&l.rings, Some("mine"), "csv").unwrap();
-        assert!(csv.contains(",shared,'=cmd,'=cmd,web1,ssh,web1.lan,,1\r\n"), "{csv}");
+        assert!(csv.contains(",shared,'=cmd,'=cmd,web1,1,ssh,web1.lan,,1\r\n"), "{csv}");
         let json: serde_json::Value = serde_json::from_str(&written(&l.rings, None, "json").unwrap()).unwrap();
         let time = json[0]["rows"][0]["time"].as_str().unwrap();
         assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok() && !time.ends_with('Z'), "{time}");

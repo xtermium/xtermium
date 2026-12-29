@@ -1969,7 +1969,7 @@
   "Open a tab to share it here.": "Abre una pestaña para compartirla aquí.",
   "{n} shared tabs are in other windows.": "{n} pestañas compartidas están en otras ventanas.",
   "Options": "Opciones",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. It applies to your next rings too.": "Quién entró, qué se compartió y cuándo se escribió, nunca lo escrito. Se queda cifrado en este equipo y tus invitados lo saben. También vale para tus próximos anillos.",
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. It applies to your next rings too.": "Quién entró, qué se compartió y cuándo se escribió, nunca lo escrito. Se queda cifrado en este equipo y los invitados con un xtermium al día lo saben. También vale para tus próximos anillos.",
   "Keep a log of this ring": "Guardar un registro de este anillo",
   "You can only watch: nothing you type or click reaches the tabs.": "Solo puedes mirar: nada de lo que escribas o pulses llega a las pestañas.",
   "You can type and click in the tabs shared with you.": "Puedes escribir y hacer clic en las pestañas compartidas contigo.",
@@ -2021,6 +2021,7 @@
   "As CSV (for a spreadsheet)": "Como CSV (para una hoja de cálculo)",
   "As JSON": "Como JSON",
   "Keep a log of each ring you start": "Guardar un registro de cada anillo que inicies",
-  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and your guests are told. Read and export it from the Co-op dialog.": "Quién entró, qué se compartió y cuándo se escribió, nunca lo escrito. Se queda cifrado en este equipo y tus invitados lo saben. Se lee y se exporta desde el diálogo de Co-op.",
-  "That tab is open in another window.": "Esa pestaña está abierta en otra ventana."
+  "Who joined, what was shared and when people typed, never what they typed. It stays on this computer, encrypted, and guests on an up-to-date xtermium are told. Read and export it from the Co-op dialog.": "Quién entró, qué se compartió y cuándo se escribió, nunca lo escrito. Se queda cifrado en este equipo y los invitados con un xtermium al día lo saben. Se lee y se exporta desde el diálogo de Co-op.",
+  "That tab is open in another window.": "Esa pestaña está abierta en otra ventana.",
+  "not told about the log: their xtermium is older": "sin aviso del registro: su xtermium es anterior"
 }
