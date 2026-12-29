@@ -128,13 +128,29 @@ jobs:
       # Signed for xtermium to update itself (src/updater.rs), once the repository has the key: the
       # secret TAURI_SIGNING_PRIVATE_KEY (and its password), whose public half is `pubkey` in
       # tauri.conf.json. Without it the builds are as ever, and offer the download.
-      - run: npx tauri build ${{ matrix.args }} ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config scripts/signed.json' || '' }}
+      - id: tauri
+        run: npx tauri build ${{ matrix.args }} ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config scripts/signed.json' || '' }}
+        continue-on-error: ${{ runner.os == 'macOS' }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Shown in Settings › About, to tell builds apart (src/support.rs).
           XTERMIUM_BUILD: ${{ github.run_number }}
           XTERMIUM_NIGHTLY: ${{ github.sha }}
+
+      # Signing and notarizing ask Apple's servers, which miss an answer now and then. Only that part
+      # again, not the hour of compiling; after a build that didn't compile there is nothing to
+      # bundle, and this fails too.
+      - if: runner.os == 'macOS' && steps.tauri.outcome == 'failure'
+        run: |
+          for wait in 60 300; do
+            sleep "$wait"
+            if npx tauri bundle ${{ matrix.args }} ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config scripts/signed.json' || '' }}; then exit 0; fi
+          done
+          exit 1
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       # As build.yml checks a macOS build: both programs carry both CPUs, the app's signature
       # holds, and xtermium starts on this Mac (its help, which needs no window).
