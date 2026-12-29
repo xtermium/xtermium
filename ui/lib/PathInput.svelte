@@ -18,7 +18,8 @@
     placeholder = "",
     single = false,
     every = false,
-  }: { value: Portable; dirs?: boolean; exec?: boolean; start?: string; placeholder?: string | ((os: System) => string); single?: boolean; every?: boolean } = $props();
+    label,
+  }: { value: Portable; dirs?: boolean; exec?: boolean; start?: string; placeholder?: string | ((os: System) => string); single?: boolean; every?: boolean; /** The field's accessible name. */ label?: string } = $props();
 
   type System = (typeof SYSTEMS)[number][0];
   /** What the fields show: with `every`, one value for all systems is each one's. */
@@ -76,7 +77,7 @@
 
 {#if typeof shown === "string"}
   <div class="row path">
-    {@render field(shown, os)}
+    {@render field(shown, os, label)}
     {@render browseButton()}
     {@render eachButton()}
     <datalist id={list}>{#each options as o (o)}<option value={o}></option>{/each}</datalist>

@@ -124,7 +124,7 @@
           {@const rate = p.traffic.history.at(-1) ?? [0, 0]}
           <div class="row port">
             <div class="grow">
-              <div class="where"><span dir="ltr">localhost:{p.local}</span> <span class="weak">{_("{to} through {name}", { to: p.to, name: of.name })}</span></div>
+              <div class="where"><span dir="ltr">localhost:{p.local}</span> <span class="weak">{Number(p.to) ? _("port {to} on {name}", { to: p.to, name: of.name }) : _("{to} through {name}", { to: p.to, name: of.name })}</span></div>
               {#if p.problem === "refused"}<div class="error small">{_("The server refuses to forward ports.")}</div>
               {:else if p.problem === "closed"}<div class="warn small">{_("Nothing answers on this port.")}</div>
               {:else}

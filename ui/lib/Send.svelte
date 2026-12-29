@@ -36,14 +36,18 @@
     N_("Too many sends started. Wait a minute."),
     N_("You have 20 sends going. Cancel one first."),
     N_("Sign in to send or receive files."),
-    N_("Sending files needs XTermium Pro. Subscribe at xtermium.com/#pricing."),
+    N_("Sending files needs xtermium Pro. Subscribe at xtermium.com/#pricing."),
     N_("The sync server can't be reached right now."),
     N_("That person is not waiting to receive."),
     N_("Someone is already receiving this."),
     N_("Pick a folder to save into."),
     N_("A file in that folder has the name of one of the folders being sent. Pick another folder."),
   ];
-  const said = (m: string) => (SAID.includes(m) ? _(m) : m);
+  const said = (m: string) => {
+    // The sync server may still write the name the old way.
+    const key = m.replace("XTermium", "xtermium");
+    return SAID.includes(key) ? _(key) : m;
+  };
 
   let now = $state(Date.now() / 1000);
   $effect(() => {
@@ -79,6 +83,8 @@
   let errors = $state<Record<string, string>>({});
   let busy = $state<Record<string, boolean>>({});
   async function act(t: SendView, command: string, args: Record<string, unknown> = {}) {
+    // A second press while one is going does nothing (aria-disabled keeps the keyboard on the button).
+    if (busy[t.id]) return false;
     [busy[t.id], errors[t.id]] = [true, ""];
     try {
       await invoke(command, { id: t.id, ...args });
@@ -100,6 +106,7 @@
   /** Files that are there already under an offered name: asked before anything is written. */
   let clash = $state<{ id: string; n: number } | null>(null);
   async function accept(t: SendView) {
+    if (busy[t.id]) return;
     const folder = folderOf(t.id);
     [busy[t.id], errors[t.id]] = [true, ""];
     try {
@@ -117,6 +124,13 @@
 
   /** The transfer whose Cancel is asking first. */
   let asking = $state("");
+  /** The transfer the person just chose to keep going: its Cancel takes the keyboard back. */
+  let kept = "";
+  const keptBack = (id: string) => (el: HTMLElement) => {
+    if (kept !== id) return;
+    kept = "";
+    el.focus();
+  };
   /** A receive that ended and left files half there: it asks what to do with them before it goes. */
   const partial = (t: SendView) => t.role === "receive" && !!t.folder && sendOver(t) && t.state !== "done" && t.bytes_done > 0 && t.bytes_done < t.bytes;
   const drop = (t: SendView, removePartials: boolean) => ((asking = ""), act(t, "send_cancel", { removePartials }));
@@ -160,7 +174,7 @@
 {/snippet}
 
 {#snippet newCode(t: SendView)}
-  <button disabled={busy[t.id]} onclick={() => act(t, "send_passcode")}><Icon name="refresh" />{_("New passcode")}</button>
+  <button aria-disabled={busy[t.id]} onclick={() => act(t, "send_passcode")}><Icon name="refresh" />{_("New passcode")}</button>
 {/snippet}
 
 <Modal title={_("Send and receive files")} width={377} top {onclose}>
@@ -183,7 +197,7 @@
           {#if t.files || t.bytes}<span class="small weak">{[_("{n} files", { n: t.files }), size(t.bytes)].join(" · ")}</span>{/if}
         </span>
         {#if over && !partial(t)}
-          <button class="flat icon-only" disabled={busy[t.id]} title={_("Remove from the list")} aria-label={_("Remove {name} from the list", { name: title(t) })} onclick={() => drop(t, false)}><Icon name="x" /></button>
+          <button class="flat icon-only" aria-disabled={busy[t.id]} title={_("Remove from the list")} aria-label={_("Remove {name} from the list", { name: title(t) })} onclick={() => drop(t, false)}><Icon name="x" /></button>
         {/if}
       </div>
 
@@ -226,9 +240,9 @@
           {/each}
           {#if t.tops > t.top.length}<li class="weak">{_("and {n} more", { n: t.tops - t.top.length })}</li>{/if}
         </ul>
-        <div class="col">
+        <div class="col" data-not-first>
           <span>{_("Save into")}</span>
-          <PathInput bind:value={() => folderOf(t.id), (v) => ((folders[t.id] = v as string), (clash = null))} dirs single />
+          <PathInput label={_("Save into")} bind:value={() => folderOf(t.id), (v) => ((folders[t.id] = v as string), (clash = null))} dirs single />
         </div>
       {:else if t.state === "running"}
         {@render bar(t)}
@@ -290,34 +304,36 @@
       {:else if asking === t.id && !over}
         <p>{sending ? _("Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.", { name: name(t) }) : _("Cancel this transfer? The half-received files are deleted. Files that arrived whole stay.")}</p>
         <div class="row answers">
-          <button {@attach (el) => el.focus()} onclick={() => (asking = "")}>{_("Keep going")}</button>
+          <button {@attach (el) => el.focus()} onclick={() => ((kept = t.id), (asking = ""))}>{_("Keep going")}</button>
           <button class="danger" onclick={() => drop(t, true)}>{_("Cancel the transfer")}</button>
         </div>
       {:else if clash?.id === t.id && t.state === "offered"}
         <p>{_("Already in that folder: {n} files.", { n: clash.n })}</p>
         <div class="row answers">
           <button class="flat" onclick={() => (clash = null)}>{_("Back")}</button>
-          <button disabled={busy[t.id]} onclick={() => resolve(t, "skip")}>{_("Skip them")}</button>
-          <button class="danger" disabled={busy[t.id]} onclick={() => resolve(t, "replace")}>{_("Replace")}</button>
-          <button class="primary" disabled={busy[t.id]} {@attach (el) => el.focus()} onclick={() => resolve(t, "both")}>{_("Keep both")}</button>
+          <button aria-disabled={busy[t.id]} onclick={() => resolve(t, "skip")}>{_("Skip them")}</button>
+          <button class="danger" aria-disabled={busy[t.id]} onclick={() => resolve(t, "replace")}>{_("Replace")}</button>
+          <button class="primary" aria-disabled={busy[t.id]} {@attach (el) => el.focus()} onclick={() => resolve(t, "both")}>{_("Keep both")}</button>
         </div>
       {:else if !over}
         <div class="row answers">
           {#if t.state === "asked" && sending}
             <!-- The keyboard stays where it was: Enter never lets anyone in by itself. -->
-            <button class="flat" disabled={busy[t.id]} onclick={() => act(t, "send_approve", { yes: false })}>{_("Decline")}</button>
-            <button class="primary" disabled={busy[t.id]} onclick={() => act(t, "send_approve", { yes: true })}>{_("Approve")}</button>
+            <button class="flat" aria-disabled={busy[t.id]} onclick={() => act(t, "send_approve", { yes: false })}>{_("Decline")}</button>
+            <button class="primary" aria-disabled={busy[t.id]} onclick={() => act(t, "send_approve", { yes: true })}>{_("Approve")}</button>
           {:else if t.state === "offered" && !sending}
-            <button class="flat" disabled={busy[t.id]} onclick={() => drop(t, true)}>{_("Decline")}</button>
-            <button class="primary" disabled={busy[t.id] || !folderOf(t.id)} onclick={() => accept(t)}>{_("Accept")}</button>
+            <button class="flat" aria-disabled={busy[t.id]} onclick={() => drop(t, true)}>{_("Decline")}</button>
+            <button class="primary" disabled={!folderOf(t.id)} aria-disabled={busy[t.id]} onclick={() => accept(t)}>{_("Accept")}</button>
           {:else}
-            <button class="flat" disabled={busy[t.id]} onclick={() => cancel(t)}>{_("Cancel")}</button>
+            <button class="flat" aria-disabled={busy[t.id]} {@attach keptBack(t.id)} onclick={() => cancel(t)}>{_("Cancel")}</button>
             {#if t.state === "declined" || (t.state === "waiting" && !(t.passcode && t.passcode_until > now))}
               {@render newCode(t)}
-            {:else if t.state === "paused"}
-              <button class="primary" disabled={busy[t.id]} onclick={() => act(t, "send_pause", { on: false })}><Icon name="play" />{_("Resume")}</button>
-            {:else if t.state === "running" || t.state === "connecting"}
-              <button disabled={busy[t.id]} onclick={() => act(t, "send_pause", { on: true })}>{_("Pause")}</button>
+            {:else if t.state === "paused" || t.state === "running" || t.state === "connecting"}
+              {@const paused = t.state === "paused"}
+              <!-- One button for both, so the keyboard stays on it. -->
+              <button class:primary={paused} aria-disabled={busy[t.id]} onclick={() => act(t, "send_pause", { on: !paused })}>
+                {#if paused}<Icon name="play" />{/if}{paused ? _("Resume") : _("Pause")}
+              </button>
             {/if}
           {/if}
         </div>
@@ -361,7 +377,7 @@
       oninput={(e) => (code = e.currentTarget.value = passcode(e.currentTarget.value))}
       onkeydown={(e) => e.key === "Enter" && join()}
     />
-    <button class:primary={intent === "receive" && !app.sends.length} disabled={!signedIn || joining || passcode(code).length !== PASSCODE_LENGTH} onclick={join}>
+    <button class:primary={intent === "receive" && !app.sends.length} disabled={!signedIn || passcode(code).length !== PASSCODE_LENGTH} aria-disabled={joining} onclick={join}>
       {#if joining}<Icon name="loader-alt" spin />{/if}{_("Receive")}
     </button>
   </div>

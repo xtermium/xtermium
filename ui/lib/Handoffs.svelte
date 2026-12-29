@@ -165,6 +165,10 @@
     min-height: 0;
     overflow: hidden;
   }
+  /* a folder's path has no spaces to break at */
+  section > p {
+    overflow-wrap: anywhere;
+  }
   ul {
     list-style: none;
     margin: 0;
@@ -243,6 +247,6 @@
     padding: 8px;
     border: 1px solid var(--line);
     border-radius: var(--r-control);
-    background: var(--bg);
+    background: rgba(var(--deep-rgb), 1);
   }
 </style>

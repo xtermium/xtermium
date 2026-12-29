@@ -79,6 +79,7 @@
 
   // ---- the app icon (Appearance): any picture, drawn into a square PNG ----
   let iconFile = $state<HTMLInputElement>();
+  let restorePicker = $state<HTMLInputElement>();
   async function pickAppIcon() {
     const f = iconFile?.files?.[0];
     if (iconFile) iconFile.value = ""; // the same file again is a change too
@@ -1951,7 +1952,12 @@ xtermium close 3`}</pre>
     <div class="row"><button disabled={!backupOk || backup.busy} onclick={backupSave}><Icon name="download" />{_("Back up everything…")}</button></div>
     <h3>{_("Restore everything")}</h3>
     <p class="warn">{_("Replaces everything here with the backup. This device's account sign-in and automation token stay.")}</p>
-    <input type="file" accept=".xtermium" disabled={backup.busy} onchange={(e) => (backup.file = (e.target as HTMLInputElement).files?.[0] ?? null)} />
+    <div class="row">
+      <button disabled={backup.busy} onclick={() => restorePicker?.click()}><Icon name="upload" />{_("Choose a file…")}</button>
+      <span class="grow weak picked">{backup.file?.name ?? _("No file chosen")}</span>
+      <!-- emptied after each pick, so that the same file can be picked again -->
+      <input bind:this={restorePicker} type="file" accept=".xtermium" disabled={backup.busy} hidden onchange={(e) => ((backup.file = e.currentTarget.files?.[0] ?? null), (e.currentTarget.value = ""))} />
+    </div>
     {#if backup.file}
       <div class="form">
         <span>{_("Passphrase for {name}", { name: backup.file.name })}</span>
@@ -2388,6 +2394,14 @@ xtermium close 3`}</pre>
   .chord {
     min-width: 150px;
     justify-content: flex-end;
+  }
+  /* the key cap fits in the row's control height */
+  .chord kbd {
+    margin-block: -3px;
+  }
+  .picked {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .keys {
     display: flex;

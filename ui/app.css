@@ -441,25 +441,6 @@ p {
   margin: 0;
 }
 
-/* a file field's own button, as ours are drawn */
-input[type="file"] {
-  color: var(--weak);
-}
-input[type="file"]::file-selector-button {
-  min-height: var(--control);
-  margin: 0;
-  margin-inline-end: 8px;
-  padding: 3px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--r-control);
-  background: var(--raised);
-  color: var(--fg);
-  font: inherit;
-  cursor: pointer;
-}
-input[type="file"]:hover:not(:disabled)::file-selector-button {
-  background: var(--hover);
-}
 
 button {
   display: inline-flex;
