@@ -235,6 +235,10 @@ a command and the login shell's environment read from the host. Not seen yet:
   client, US-International and Dvorak, an input method, and that neither a Windows host (NLA off
   too) nor GNOME is taken for xrdp. A paste by Shift+Insert or Ctrl+Shift+V is typed, so xrdp
   drops what its keymap lacks: paste such text with Ctrl+V or the program's Paste menu.
+- Typing to FreeRDP's shadow server (2026-12-29): keys alone, pasted text as a US keyboard types it.
+  Seen from the helper against 3.33.1 sharing a real KDE X11 desktop (Ubuntu 26.04) over TLS: English,
+  Greek after Alt+Shift there, digits, symbols, a paste. Still to see: through the window with a real
+  keyboard, and that server with NLA, where it can't be told from GNOME and drops what is typed.
 - A desktop with both scripts needs both layouts on the xrdp server (`us,gr` in
   `/etc/xrdp/xrdp_keyboard.ini`): every rejoin loads only what that file maps the announced
   layout to.

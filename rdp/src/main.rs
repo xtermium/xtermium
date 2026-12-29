@@ -510,8 +510,8 @@ async fn connect(
         ConnectionOutcome::Redirected(pdu) => return Ok(Next::Redirect(pdu)),
     };
 
-    let mut keys = Keys { xrdp: is_xrdp(res.selected_protocol, res.server_rdp_version, res.input_flags), layout: keyboard_layout(), dead: false };
-    tracing::debug!(xrdp = keys.xrdp, protocol = ?res.selected_protocol, version = ?res.server_rdp_version, input = ?res.input_flags, "keys");
+    let mut keys = Keys { takes: takes(res.selected_protocol, res.server_rdp_version, res.input_flags), layout: keyboard_layout(), dead: false };
+    tracing::debug!(takes = ?keys.takes, protocol = ?res.selected_protocol, version = ?res.server_rdp_version, input = ?res.input_flags, "keys");
     let (w, h) = (res.desktop_size.width, res.desktop_size.height);
     send(&FromHelper::Size { width: w, height: h })?;
     *up = true;
@@ -810,10 +810,21 @@ fn paste_at(x: u16, y: u16) -> [Step; 9] {
     [Step::Input(ToHelper::ReleaseAll), at, key(CTRL, true), button(true), button(false), Step::Wait(None), key(V, true), key(V, false), key(CTRL, false)]
 }
 
+/// What a server types from.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Takes {
+    /// Any character.
+    Characters,
+    /// xrdp: the characters of the layout announced, and keys.
+    ItsLayout,
+    /// FreeRDP's shadow server: keys alone. It says it takes characters and drops every one.
+    Keys,
+}
+
 /// How a typed key goes to this server.
 #[derive(Clone, Copy)]
 struct Keys {
-    xrdp: bool,
+    takes: Takes,
     layout: Layout,
     /// The last typed key was a dead one sent as a key: the server composes with the next.
     dead: bool,
@@ -832,12 +843,16 @@ impl Keys {
     fn as_key(self, c: char) -> bool {
         let other_script = ('\u{370}'..'\u{2000}').contains(&c);
         let Layout { id, plain } = self.layout;
-        self.xrdp
-            && match id {
+        match self.takes {
+            Takes::Characters => false,
+            // A variant's letters go as US keys (`us_key`): its own keys type others there.
+            Takes::Keys => plain || us_key(c).is_none(),
+            Takes::ItsLayout => match id {
                 0 => other_script,
                 _ if !latin(id) => plain || c.is_ascii(),
                 _ => plain && (other_script || c == '\0' || self.dead),
-            }
+            },
+        }
     }
 }
 
@@ -850,9 +865,29 @@ fn latin(id: u32) -> bool {
 
 /// xrdp as it shows itself: TLS without NLA, the server version RDP 5 to 8.1 have, which it
 /// hardcodes, and fast-path input. A Windows that old with NLA off would pass too, and be typed
-/// on as mstsc types: no harm.
-fn is_xrdp(protocol: SecurityProtocol, version: gcc::RdpVersion, input: InputFlags) -> bool {
-    protocol == SecurityProtocol::SSL && version == gcc::RdpVersion::V5_PLUS && input.contains(InputFlags::FASTPATH_INPUT)
+/// on as mstsc types: no harm. FreeRDP's shadow server repeats the version it is told (ours, the
+/// same) and has one flag xrdp lacks. With NLA it can't be told from GNOME, which takes characters.
+fn takes(protocol: SecurityProtocol, version: gcc::RdpVersion, input: InputFlags) -> Takes {
+    if protocol != SecurityProtocol::SSL || version != gcc::RdpVersion::V5_PLUS || !input.contains(InputFlags::FASTPATH_INPUT) {
+        Takes::Characters
+    } else if input.contains(InputFlags::TS_QOE_TIMESTAMPS) {
+        Takes::Keys
+    } else {
+        Takes::ItsLayout
+    }
+}
+
+/// The key of a US keyboard that types `c`, and whether with Shift.
+fn us_key(c: char) -> Option<(u16, bool)> {
+    const ROWS: [(u16, &str, &str); 4] =
+        [(0x02, "1234567890-=", "!@#$%^&*()_+"), (0x10, "qwertyuiop[]", "QWERTYUIOP{}"), (0x1E, "asdfghjkl;'`", "ASDFGHJKL:\"~"), (0x2B, "\\zxcvbnm,./", "|ZXCVBNM<>?")];
+    if c == ' ' {
+        return Some((0x39, false));
+    }
+    ROWS.iter().find_map(|&(first, plain, shifted)| {
+        let at = |row: &str| row.chars().position(|k| k == c).map(|i| first + i as u16);
+        at(plain).map(|k| (k, false)).or_else(|| at(shifted).map(|k| (k, true)))
+    })
 }
 
 /// The input at the front of the queue that may go `now`: everything up to the next typed
@@ -912,6 +947,24 @@ fn events(db: &mut Database, keys: &mut Keys, m: ToHelper) -> Vec<FastPathInputE
                 .filter(|&s| db.is_key_pressed(s))
                 .map(Operation::KeyReleased)
                 .collect();
+            // Pasted, or written by an input method: what a US keyboard has can still be typed.
+            // ponytail: right on a desktop whose layout is US just then; the rest is dropped there.
+            if keys.takes == Takes::Keys {
+                let Some((key, shift)) = us_key(c) else { return db.apply(ops).into_vec() };
+                let (key, left, right) = (Scancode::from_u16(key), Scancode::from_u16(0x2A), Scancode::from_u16(0x36));
+                ops.extend([left, right].into_iter().filter(|&s| db.is_key_pressed(s)).map(Operation::KeyReleased));
+                // One apply would see Shift both let go and pressed; each step goes by itself.
+                let mut ev = db.apply(ops).into_vec();
+                if shift {
+                    ev.extend(db.apply([Operation::KeyPressed(left)]));
+                }
+                ev.extend(db.apply([Operation::KeyPressed(key)]));
+                ev.extend(db.apply([Operation::KeyReleased(key)]));
+                if shift {
+                    ev.extend(db.apply([Operation::KeyReleased(left)]));
+                }
+                return ev;
+            }
             ops.extend([Operation::UnicodeKeyPressed(c), Operation::UnicodeKeyReleased(c)]);
             return db.apply(ops).into_vec();
         }
@@ -1393,14 +1446,35 @@ mod tests {
     }
 
     fn windows_server() -> super::Keys {
-        super::Keys { xrdp: false, layout: super::announced(0x0409_0409), dead: false }
+        super::Keys { takes: super::Takes::Characters, layout: super::announced(0x0409_0409), dead: false }
     }
 
     /// The layout announced, what tells xrdp apart, and which of a typed key's character or the
     /// key itself goes to it.
+    /// A server that drops characters gets none: a key typed goes as itself, in any language, and
+    /// pasted text as a US keyboard would type it.
+    #[test]
+    fn a_server_of_keys_alone() {
+        use super::{Database, Keys, Takes, ToHelper, announced, events, us_key};
+        use ironrdp_pdu::input::fast_path::{FastPathInputEvent as E, KeyboardFlags as F};
+        assert_eq!([us_key('a'), us_key('A'), us_key('?'), us_key('1'), us_key(' '), us_key('α')], [Some((0x1E, false)), Some((0x1E, true)), Some((0x35, true)), Some((0x02, false)), Some((0x39, false)), None]);
+        assert!((' '..='~').all(|c| us_key(c).is_some()), "all of ASCII");
+        for handle in [0x0409_0409, 0x0408_0408, 0x0407_0407] {
+            let (mut db, mut keys) = (Database::new(), Keys { takes: Takes::Keys, layout: announced(handle), dead: false });
+            for c in ['a', 'α', '1', '@'] {
+                let ev = events(&mut db, &mut keys, ToHelper::Typed { scancode: 0x1E, c });
+                assert!(matches!(ev[..], [E::KeyboardEvent(_, 0x1E)]), "{c} on {handle:x}: {ev:?}");
+                events(&mut db, &mut keys, ToHelper::Key { scancode: 0x1E, pressed: false });
+            }
+            let ev = events(&mut db, &mut keys, ToHelper::Unicode('A'));
+            assert!(matches!(ev[..], [E::KeyboardEvent(_, 0x2A), E::KeyboardEvent(_, 0x1E), E::KeyboardEvent(F::RELEASE, 0x1E), E::KeyboardEvent(F::RELEASE, 0x2A)]), "{ev:?}");
+            assert!(events(&mut db, &mut keys, ToHelper::Unicode('α')).is_empty(), "no key for it");
+        }
+    }
+
     #[test]
     fn typed_keys() {
-        use super::{Database, InputFlags as In, Keys, Layout, SecurityProtocol as S, ToHelper, announced, events, gcc::RdpVersion as V, is_xrdp};
+        use super::{Database, InputFlags as In, Keys, Layout, SecurityProtocol as S, ToHelper, announced, events, gcc::RdpVersion as V, Takes, takes};
         use ironrdp_pdu::input::fast_path::{FastPathInputEvent as E, KeyboardFlags as F};
         let plain = |id| Layout { id, plain: true };
         assert_eq!(announced(0x0409_0409), plain(0x409));
@@ -1411,12 +1485,13 @@ mod tests {
         assert_eq!(announced(0), Layout { id: 0, plain: false });
 
         let fast = In::SCANCODES | In::FASTPATH_INPUT;
-        assert!(is_xrdp(S::SSL, V::V5_PLUS, fast));
-        assert!(!is_xrdp(S::HYBRID_EX, V::V5_PLUS, fast), "NLA");
-        assert!(!is_xrdp(S::SSL, V::V10_12, fast), "a newer server");
-        assert!(!is_xrdp(S::SSL, V::V5_PLUS, In::SCANCODES | In::FASTPATH_INPUT_2));
+        assert_eq!(takes(S::SSL, V::V5_PLUS, fast), Takes::ItsLayout);
+        assert_eq!(takes(S::SSL, V::V5_PLUS, fast | In::TS_QOE_TIMESTAMPS), Takes::Keys, "FreeRDP's shadow server");
+        assert_eq!(takes(S::HYBRID_EX, V::V5_PLUS, fast | In::TS_QOE_TIMESTAMPS), Takes::Characters, "NLA");
+        assert_eq!(takes(S::SSL, V::V10_12, fast), Takes::Characters, "a newer server");
+        assert_eq!(takes(S::SSL, V::V5_PLUS, In::SCANCODES | In::FASTPATH_INPUT_2), Takes::Characters);
 
-        let to = |xrdp, handle| Keys { xrdp, layout: announced(handle), dead: false };
+        let to = |xrdp, handle| Keys { takes: if xrdp { Takes::ItsLayout } else { Takes::Characters }, layout: announced(handle), dead: false };
         // Which characters go as their keys, by the layout announced: US, Greek, Hungarian (a
         // server without it falls back to US), US-International, none.
         for (c, us, el, hu, intl, none) in [
