@@ -309,21 +309,26 @@ pub struct Settings {
     pub high_priority: bool,
     /// Hex SHA-256 of the custom.css the user kept; a different one asks again (support.rs `custom_css`).
     pub custom_css: String,
-    /// The outline on terminals broadcast types into: a style from `OUTLINES` and its colour,
-    /// `#rrggbb` or "" for the accent.
+    /// The outline on terminals broadcast types into: a style from `OUTLINES`, its colour (`#rrggbb`
+    /// or "" for the accent) and how much of it shows (0.3 to 1: they must never lose it).
     pub broadcast_outline: String,
     pub broadcast_outline_color: String,
+    pub broadcast_outline_opacity: f32,
     /// The focused pane's ring glides to the next pane when the focus moves; false: it jumps.
     pub focus_animated: bool,
     /// The layout that takes over when a closed tab leaves side by side, stacked or the grid with
     /// fewer tabs than panes: one of `FALLBACKS`.
     pub layout_fallback: String,
-    /// Whether the focused pane has a ring at all while broadcast is off.
-    pub focus_ring: bool,
-    /// The focused pane's ring while broadcast is on: a style from `OUTLINES` and its colour,
-    /// `#rrggbb` or "" for the text's.
+    /// The focused pane's ring while broadcast is off: a style from `OUTLINES`, its colour (`#rrggbb`
+    /// or "" for the accent) and how much of it shows (0.1 to 1; "off" is for none).
+    pub focus_outline: String,
+    pub focus_color: String,
+    pub focus_opacity: f32,
+    /// The focused pane's ring while broadcast is on: a style from `OUTLINES`, its colour (`#rrggbb`
+    /// or "" for the text's) and how much of it shows (0.1 to 1).
     pub broadcast_focus: String,
     pub broadcast_focus_color: String,
+    pub broadcast_focus_opacity: f32,
     /// The interface's accent colour (`#rrggbb`); "" = the built-in gold.
     pub accent: String,
     /// The app's own icon (Settings › Appearance): a square `data:image/png` URL shown on the
@@ -649,11 +654,15 @@ impl Default for Settings {
             custom_css: String::new(),
             broadcast_outline: "static".into(),
             broadcast_outline_color: String::new(),
+            broadcast_outline_opacity: 1.0,
             focus_animated: true,
             layout_fallback: "single".into(),
-            focus_ring: true,
+            focus_outline: "static".into(),
+            focus_color: String::new(),
+            focus_opacity: 1.0,
             broadcast_focus: "dashed".into(),
             broadcast_focus_color: String::new(),
+            broadcast_focus_opacity: 1.0,
             accent: String::new(),
             app_icon: String::new(),
             logo_link: String::new(),
