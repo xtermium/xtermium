@@ -355,6 +355,9 @@ export type Settings = {
   sidebar_sort: Record<string, "name" | "date">;
   /** The size of the sidebar's session and folder names, in pixels. */
   sidebar_font_size: number;
+  /** How the sidebar lays its tree out: top-level folders as headings in "sections", each session's
+   *  address under its name in "detailed". */
+  sidebar_layout: "calm" | "sections" | "detailed";
   /** Tips turned off with "Don't remind me again" (Hint.svelte), by id. */
   quiet_hints: string[];
   /** A ui/locales file name; "" follows the system. */

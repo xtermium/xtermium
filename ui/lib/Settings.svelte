@@ -656,7 +656,7 @@
     // Saving only the defaults resets everything else (missing fields take their defaults).
     // Only appearance and terminal settings go back: defaults, automation, sync and the rest stay.
     // Everything with its own reset button (`back`) on those pages is in this list too.
-    const { theme, ui_scale, corner_radius, panel_spacing, border_color, border_opacity, sidebars, scrollbars, less_motion, sidebar_font_size, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, broadcast_outline_opacity, focus_animated, focus_outline, focus_color, focus_opacity, broadcast_focus, broadcast_focus_color, broadcast_focus_opacity, ...keep } =
+    const { theme, ui_scale, corner_radius, panel_spacing, border_color, border_opacity, sidebars, scrollbars, less_motion, sidebar_font_size, sidebar_layout, effect, opacity, accent, scheme, font, font_size, override_sessions, cursor, cursor_blink, line_height, pane_padding, pane_step, scrollback, scroll_on_output, copy_on_select, right_click_paste, strip_paste, broadcast_outline, broadcast_outline_color, broadcast_outline_opacity, focus_animated, focus_outline, focus_color, focus_opacity, broadcast_focus, broadcast_focus_color, broadcast_focus_opacity, ...keep } =
       $state.snapshot(s);
     // The backgrounds' strengths have reset buttons too (BackgroundPicker); the pictures stay.
     const show = defaults?.background.show;

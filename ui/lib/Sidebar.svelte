@@ -2,14 +2,15 @@
   // Sessions: a folder tree. Double-click opens (one click, if set), right-click for more.
   // Folders can be renamed, tagged, coloured, exported and deleted. The field on top narrows the
   // tree to the sessions that match (the command palette searches everything else too), and the
-  // menu beside it orders it: as dragged, by name or by date, kept per workspace. The list is
-  // one stop for Tab; arrow keys walk it.
-  // Sessions with a tab open have a dot on their icon. Ctrl+click (Cmd on macOS) and Shift+click
+  // menu beside it lays it out (Calm, Sections or Detailed, a setting) and orders it: as dragged,
+  // by name or by date, kept per workspace. The list is one stop for Tab; arrow keys walk it.
+  // Sessions with a tab open have a dot at their row's end. Ctrl+click (Cmd on macOS) and Shift+click
   // pick several sessions and folders, to drag, colour, delete or move to another workspace together.
   import { tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { _, N_ } from "./i18n.svelte";
   import { byName, COLORS, ENGINES, here, host, KVM_VENDORS, marked, newId, newSession, openUrl, sshSessions, type Folder, type Session, type Workspaces } from "./api";
+  import { bare } from "./address";
   import Appearance from "./Appearance.svelte";
   import Export from "./Export.svelte";
   import Icon from "./Icon.svelte";
@@ -162,6 +163,8 @@
   // keeps its own (Settings `sidebar_sort`), on this computer ----
   const order = $derived(app.settings?.sidebar_sort[app.store.id] ?? "");
   let sortMenu = $state<{ x: number; y: number } | null>(null);
+  /** How the one tree is drawn (Settings `sidebar_layout`): classes and CSS, not another tree. */
+  const layout = $derived(app.settings?.sidebar_layout ?? "calm");
   function sortBy(by: "" | "name" | "date") {
     const s = app.settings;
     if (!s) return;
@@ -659,6 +662,7 @@
     oncontextmenu={(e) => contextMenu(e, { i })}
   >
     <SessionIcon icon={look.icon} color={look.color} still={look.still} /><span class="name" class:tinted={!!look.tint} style:--tint={look.tint || null}>{s.name}</span>
+    {#if layout === "detailed"}<span class="sub"><bdi>{bare(host(s.kind), s.kind.type === "browser") || _(KIND_NAMES[s.kind.type])}</bdi></span>{/if}
   </button>
 {/snippet}
 
@@ -676,6 +680,7 @@
       class:before={fdrag?.to === p && fdrag.where === "before"}
       class:after={fdrag?.to === p && fdrag.where === "after"}
       class:chosen={chosen.has("f" + p)}
+      class:heading={layout === "sections" && !p.includes("/")}
       data-folder={p}
       tabindex="-1"
       aria-expanded={isOpen(p)}
@@ -687,20 +692,21 @@
       onclick={(e) => !dragged() && !choose(e, "f" + p) && fold(p)}
       oncontextmenu={(e) => contextMenu(e, { folder: p })}
     >
-      <span class="caret" class:down={isOpen(p)}><Icon name="chevron-right" size={14} /></span><SessionIcon {icon} color={iconTint} still={folderOf(p)?.still} /><span class="name grow" class:tinted={!!tint} style:--tint={tint || null}>{name}</span>
-      {#each tags.slice(0, 2) as t (t)}<span class="tag" aria-hidden="true">{t}</span>{/each}
-      {#if tags.length > 2}<span class="tag" aria-hidden="true">+{tags.length - 2}</span>{/if}
+      <span class="caret" class:down={isOpen(p)}><Icon name="chevron-right" size={14} /></span><SessionIcon {icon} color={iconTint} still={folderOf(p)?.still} /><span class="name" class:tinted={!!tint} style:--tint={tint || null}>{name}</span>
+      {#if tags.length}<span class="tags" aria-hidden="true">{#each tags.slice(0, 2) as t (t)}<span class="tag">{t}</span>{/each}{#if tags.length > 2}<span class="tag">+{tags.length - 2}</span>{/if}</span>{/if}
       <span class="count" aria-hidden="true">{child.count}</span>
     </button>
     {#if isOpen(p)}
       <div class="indent" {@attach (el) => unfolds(el, p)}>{@render folder(child)}</div>
     {/if}
   {/each}
+  <!-- in Sections, what is in no folder stands clear of the last one -->
+  {#if layout === "sections" && !n.path && n.children.size && n.items.length}<hr />{/if}
   {#each n.items as i (i)}{@render row(i)}{/each}
 {/snippet}
 
-<nav class="sessions" style:--t-side="{app.settings?.sidebar_font_size ?? 13}px" {@attach (el) => listen(el)}>
-  <!-- The head: a field that narrows the tree as you type, and the order's menu at its end. It
+<nav class="sessions" class:sections={layout === "sections"} class:detailed={layout === "detailed"} style:--t-side="{app.settings?.sidebar_font_size ?? 13}px" {@attach (el) => listen(el)}>
+  <!-- The head: a field that narrows the tree as you type, and the view's menu at its end. It
        comes with the first session or folder: the empty sidebar says what goes here instead. -->
   {#if app.store.session.length || app.store.folder.length}
     <div class="head">
@@ -723,8 +729,8 @@
       <button
         class="flat icon-only"
         class:on={!!order}
-        title={order === "name" ? _("Order: by name") : order === "date" ? _("Order: by date") : _("Order")}
-        aria-label={_("Order")}
+        title={_("Layout and order")}
+        aria-label={_("Layout and order")}
         aria-haspopup="menu"
         aria-expanded={!!sortMenu}
         onclick={(e) => {
@@ -763,11 +769,20 @@
 </nav>
 
 {#if sortMenu}
-  <!-- the order in use is ticked; the first is the order rows were dragged into -->
-  <div class="menu" {@attach menuAt(() => (sortMenu = null), sortMenu.x, sortMenu.y)}>
-    {#each [["", N_("Default order")], ["name", N_("Sort by name")], ["date", N_("Sort by date")]] as const as [by, label] (by)}
-      <button role="menuitemradio" aria-checked={order === by} onclick={() => sortBy(by)}>{#if order === by}<Icon name="check" />{/if}{_(label)}</button>
-    {/each}
+  <!-- the layout and the order in use are ticked; the first order is the one rows were dragged into -->
+  <div class="menu view" aria-label={_("Layout and order")} {@attach menuAt(() => (sortMenu = null), sortMenu.x, sortMenu.y)}>
+    <div role="group" aria-label={_("Layout")}>
+      <span class="weak" aria-hidden="true">{_("Layout")}</span>
+      {#each [["calm", N_("Calm")], ["sections", N_("Sections")], ["detailed", N_("Detailed")]] as const as [id, label] (id)}
+        <button role="menuitemradio" aria-checked={layout === id} onclick={() => app.settings && (app.settings.sidebar_layout = id)}>{#if layout === id}<Icon name="check" />{/if}{_(label)}</button>
+      {/each}
+    </div>
+    <div class="sep" role="group" aria-label={_("Order")}>
+      <span class="weak" aria-hidden="true">{_("Order")}</span>
+      {#each [["", N_("Default order")], ["name", N_("Sort by name")], ["date", N_("Sort by date")]] as const as [by, label] (by)}
+        <button role="menuitemradio" aria-checked={order === by} onclick={() => sortBy(by)}>{#if order === by}<Icon name="check" />{/if}{_(label)}</button>
+      {/each}
+    </div>
   </div>
 {/if}
 
@@ -984,69 +999,85 @@
     justify-content: center;
     gap: var(--gap);
   }
-  /* where a dragged session or folder would land */
-  .into {
-    background: color-mix(in srgb, var(--gold-fill) 18%, transparent);
-  }
-  .item.before {
-    box-shadow: inset 0 2px 0 var(--gold);
-  }
-  .item.after {
-    box-shadow: inset 0 -2px 0 var(--gold);
-  }
   .item {
     flex: none;
     justify-content: flex-start;
-    /* the names in the size set in Settings › Appearance, the row as tall as it needs (21px at 13) */
+    /* the names in the size set in Settings › Appearance, the row as tall as it needs (23px at 13) */
     font-size: var(--t-side);
-    min-height: max(var(--row), calc(var(--t-side) * var(--phi)));
+    min-height: calc(max(var(--row), calc(var(--t-side) * var(--phi))) + 2px);
     padding: 0 5px;
     padding-inline-start: var(--lead);
     gap: var(--gap);
     text-align: start;
+    /* a tab's corners: they follow Settings › Appearance, square where that is square */
+    border-radius: min(var(--r-window), 8px);
     /* rows out of view aren't laid out or drawn: a folder of thousands opens at once */
     content-visibility: auto;
-    contain-intrinsic-size: auto var(--row);
+    contain-intrinsic-size: auto calc(var(--row) + 2px);
     /* room before the row's first thing: a folder's caret, or a session's icon */
     --lead: 5px;
   }
   /* In the tree a session leaves room for the caret folders have, so the icons of one level
-     line up, and each level sits one caret further in (VS Code's explorer does the same). */
+     line up, and each level sits one caret further in (VS Code's explorer does the same). Its end
+     is the column the folders' counts are in: the open tab's dot goes there. */
   .item.leaf {
     --lead: calc(5px + 14px + 5px);
+    padding-inline-end: calc(5px + 13px + var(--gap));
   }
-  /* a session with a tab open: a dot on its icon's corner, hollow once the connection is gone */
+  /* a session with a tab open: a dot at its row's end, hollow once the connection is gone */
   .item:is(.live, .idle) {
     position: relative;
   }
   .item:is(.live, .idle)::after {
     content: "";
     position: absolute;
-    inset-inline-start: calc(var(--lead) + 18px - 6px); /* over the icon's corner */
+    /* under the middle of the counts: 5px from the edge, half of their 13px, less half the dot */
+    inset-inline-end: 8px;
     top: 50%;
-    translate: 0 1px;
-    /* 7px whole, the hollow one's ring included, so with its 1.5px halo it ends inside the 21px
-       row: the row's paint containment (`content-visibility`) cut a larger one off */
+    translate: 0 -50%;
     box-sizing: border-box;
     width: 7px;
     height: 7px;
     border-radius: 50%;
     background: var(--ok);
-    box-shadow: 0 0 0 1.5px rgb(var(--panel-rgb));
   }
   .item.idle::after {
-    background: rgb(var(--panel-rgb));
+    background: none;
     border: 1.5px solid var(--weak);
   }
   .list:focus {
     outline: none;
   }
-  .item.chosen {
-    background: var(--gold-soft);
+  .item:hover {
+    background-color: var(--raised);
   }
   /* a search's first hit, the one Enter opens */
   .item.hit {
-    background: var(--raised);
+    background-color: var(--raised);
+  }
+  /* the session whose tab has the keyboard: filled and edged as the focused tab is */
+  .item.current {
+    background-color: var(--hover);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .item.chosen {
+    background-color: var(--gold-soft);
+  }
+  /* where a dragged session or folder would land */
+  .list.into,
+  .item.into {
+    background-color: color-mix(in srgb, var(--gold-fill) 18%, transparent);
+  }
+  /* (a straight line: a shadow would bend round the row's corners) */
+  .item.before,
+  .item.after {
+    background-image: linear-gradient(var(--gold), var(--gold));
+    background-repeat: no-repeat;
+    background-size: 100% 2px;
+    background-position: top;
+  }
+  .item.after {
+    background-position: bottom;
   }
   /* a new session's row as it is first seen: the picked rows' amber wash swells and ebbs twice
      (App.svelte clears `arrived` after); under reduced motion the wash just shows while it lasts */
@@ -1055,24 +1086,127 @@
   }
   @keyframes arrived {
     50% {
-      background: var(--gold-soft);
+      background-color: var(--gold-soft);
       box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent);
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .item.arrived {
-      background: var(--gold-soft);
+      background-color: var(--gold-soft);
     }
   }
-  /* the session whose tab has the keyboard: a lifted row with the focus ring's amber at its edge,
-     as the focused pane wears it */
-  .item.current {
-    background: var(--raised);
-    color: var(--fg);
-    box-shadow: inset 2px 0 0 var(--gold);
+  /* folders are told from sessions by weight, not size */
+  .item:not(.leaf) .name {
+    font-weight: 600;
   }
-  :global([dir="rtl"]) .item.current {
-    box-shadow: inset -2px 0 0 var(--gold);
+  /* A folder's tags, quiet here (amber only under a pane). They give way before its name does,
+     each whole or not at all: one that doesn't fit wraps onto a second line, which is cut off. */
+  .tags {
+    flex: 0 1000 auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: var(--gap);
+    min-width: 0;
+    height: 16px; /* one `.tag` line (app.css) */
+    overflow: hidden;
+  }
+  /* (so that the first tag can wrap away too) */
+  .tags::before {
+    content: "";
+    height: 100%;
+    margin-inline-end: calc(0px - var(--gap)); /* it takes no room of its own */
+  }
+  .item .tag {
+    padding: 0;
+    background: none;
+    color: var(--weak);
+  }
+  /* ---- Sections: top-level folders are headings, with no folder icon and nothing indented under
+     them ---- */
+  .item.heading {
+    color: var(--weak);
+  }
+  .item.heading .name {
+    flex: 0 1 auto;
+    font-size: 0.9em;
+    font-weight: 700;
+  }
+  /* a folder inside a section stands below its heading */
+  .sections .item:not(.leaf):not(.heading) .name {
+    font-weight: 500;
+  }
+  .heading :global(.session-icon) {
+    display: none;
+  }
+  /* the chevron follows the name, and shows when it says something: closed, pointed at or focused */
+  .heading .caret {
+    order: 1;
+    margin-inline-end: auto;
+  }
+  .heading:not(:hover, :focus-visible) .caret.down {
+    opacity: 0;
+  }
+  .heading .tags,
+  .heading .count {
+    order: 2;
+  }
+  .heading + .indent {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  /* The room above a heading is the heading's own (a margin would be a gap to drop into), and no
+     fill paints it; the taller vertical radius leaves the fill's top corners as round as the rest. */
+  .list > .item.heading:not(:first-child) {
+    border-block-start: 8px solid transparent;
+    min-height: calc(max(var(--row), calc(var(--t-side) * var(--phi))) + 10px);
+    background-clip: padding-box;
+    border-top-left-radius: min(var(--r-window), 8px) calc(min(var(--r-window), 8px) + 8px);
+    border-top-right-radius: min(var(--r-window), 8px) calc(min(var(--r-window), 8px) + 8px);
+  }
+  .list > hr {
+    flex: none;
+    margin: 8px 5px 5px;
+    border: 0;
+    border-block-start: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  }
+  /* ---- Detailed: a session's address under its name ---- */
+  .detailed .item.leaf {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+    row-gap: 0;
+    padding-block: 3px;
+    line-height: var(--dense);
+    contain-intrinsic-size: auto calc(var(--row) * 2);
+  }
+  .detailed .leaf > :global(:first-child) {
+    grid-row: 1 / 3;
+  }
+  /* the dot beside the name, as the icon is */
+  .detailed .item.leaf::after {
+    top: calc(3px + 0.7em);
+  }
+  .sub {
+    grid-column: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.85em;
+    color: var(--weak);
+  }
+  /* the view's menu: two named groups */
+  .view [role="group"] {
+    display: flex;
+    flex-direction: column;
+  }
+  .view [role="group"] > span {
+    padding: 3px 8px;
+    padding-inline-start: calc(8px + var(--icon) + var(--gap));
+    font-size: var(--t-s);
+  }
+  .view button:not(:has(:global(.icon))) {
+    padding-inline-start: calc(8px + var(--icon) + var(--gap));
   }
   /* the selection menu's colour row, lined up with the items' text */
   .tints {
@@ -1104,10 +1238,18 @@
     justify-content: flex-start;
   }
   .name {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* the end column: counts sit in the middle of it, as the dots below them do */
   .count {
+    flex: none;
+    /* apart from the tags before it, which are as quiet */
+    margin-inline-start: 3px;
+    min-width: 13px;
+    text-align: center;
     font-size: var(--t-s);
     color: var(--weak);
     font-variant-numeric: tabular-nums;
@@ -1118,7 +1260,8 @@
     flex-direction: column;
     /* under the middle of the folder's caret */
     margin-inline-start: calc(5px + 7px - 1px);
-    border-inline-start: 1px solid var(--line);
+    padding-inline-start: 2px;
+    border-inline-start: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
   }
   .caret {
     display: inline-flex;

@@ -207,7 +207,10 @@ components:
   rack-row:
     textColor: "{colors.fg}"
     padding: "0 5px"
-    height: "{spacing.row}"
+    height: "calc({spacing.row} + 2px)"
+    rounded: "the tabs' (min of the panels' radius and 8px)"
+  rack-row-current:
+    backgroundColor: "{colors.hover}"
   rack-row-chosen:
     backgroundColor: "{colors.gold-soft}"
   panel:
@@ -442,8 +445,9 @@ enough to hold 4.5:1 on it, keeping its hue, with yellows taking `warn`'s orange
 
 ### Named Rules
 **The One Accent Rule.** Amber says "you are here" or "you picked this", and nothing else. Two
-exceptions: the fill of a dialog's single primary button, and a folder's tag (`.tag`, `prod`,
-`lab`…), which is a fact about where you are and shows on the folder's row and under a pane. No
+exceptions: the fill of a dialog's single primary button, and a folder's tag under a pane (`.tag`, `prod`,
+`lab`…), which is a fact about where you are. On the folder's own row in the rack the same tags are
+plain `weak` text: a list of amber chips shouted louder than the names. No
 amber headings, icons or decorative strokes. The start screen's prompt sigil and block cursor are
 the website's: they say where you type.
 
@@ -597,7 +601,7 @@ vertical three-dot button for the order's menu (Default order, Sort by name, Sor
 one in use ticked; the button is amber while the tree is sorted). The head's middle sits level
 with the tab strip's beside it. The empty sidebar has no head. Session and folder names are in
 `--t-side` (Settings › Appearance › Sidebar text size, 10 to 20px, 13 by default), their rows
-`max(--row, --t-side × φ)` high. With the sidebar
+`max(--row, --t-side × φ) + 2px` high (the Session rack, below). With the sidebar
 hidden, a message waits behind a button on the activity bar that shows it. The palette still
 finds sessions from anywhere (names, addresses, folders and folder tags).
 
@@ -916,13 +920,24 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   tab in strip order: its icon in its kind hue and its name, the tab in use on the `picked` wash and
   holding the keyboard. It is as tall as the window allows, then scrolls; a click shows that tab.
 - **Rack top:** no head: the list starts at the top of the rack's panel.
-- **Session rack:** 21px rows, folders with a rotating caret (0.12s) and a hairline guide under
-  each level. Leaves indent past the caret so icons in one level line up. A session with an open
-  tab gets a 7px green dot on its icon's corner, hollow once the connection is gone. Chosen rows
-  take the amber wash; the keyboard's row (`.current`) is `raised` with a 2px amber inset edge on
-  its leading side. A marked session's or folder's name is in its mark. Over a sidebar picture,
-  the `.current` row and a row under the pointer are `raised` at 60%, so the picture shows
-  through rather than a solid slab standing on it.
+- **Session rack:** one tree, drawn one of three ways (`sidebar_layout`, picked in the head's ⋮
+  menu above the order; synced like the other looks, reset with appearance).
+  - *Calm* (the default): rows of `--row` + 2px (23px at 13px text) with the tabs' corners (the
+    panels' radius, 8px at most, square at 0). Folder names are 600, told from sessions by weight,
+    not size. A folder's tags are `weak` text before its count; where room runs out they leave
+    whole, before the name is cut. Counts sit in a 13px column at the row's end, and a session with
+    an open tab has its 7px green dot in the same column, hollow once the connection is gone.
+    Leaves indent past the caret so icons in one level line up; the guide under each level is the
+    hairline at 60%.
+  - *Sections:* top-level folders are headings: 0.9em, 700, `weak`, no folder icon, 8px above, the
+    chevron after the name and only while closed, pointed at or focused. Nothing is indented under
+    them; folders inside stay a tree (names at 500). Sessions in no folder follow a hairline.
+  - *Detailed:* Calm, with each session's address (no password, no website query; the kind's name
+    when it has none) as a second line in `weak` at 0.85em. The dot stays beside the name.
+  The row whose tab has the keyboard (`.current`) is filled and edged as the focused tab is
+  (`hover` and a 1px line), the row under the pointer is `raised`, chosen rows take the amber wash,
+  and a drag's drop line is a straight 2px of amber. A marked session's or folder's name is in its
+  mark.
 - **Empty rack:** with nothing saved (no session, no folder) the rack opens with one line, "No saved sessions
   yet" in semibold (what goes there is its tooltip), then New session (the gold
   primary) and Import sessions, full width, in an `8px 13px` block. It goes with the first save.
@@ -1033,7 +1048,8 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   like `prd` for `prod`), never letters scattered across it.
 
 ### Tags, Keys and Toasts
-- **Tag:** amber text on the amber wash, 3px corners, `0 5px`, label size, at most 80px wide.
+- **Tag:** amber text on the amber wash, 3px corners, `0 5px`, label size, at most 80px wide; on a
+  folder's row in the rack, plain `weak` text.
 - **Key cap (`kbd`):** an inset well with a hairline and a 2px bottom border so it reads as a
   key, in the mono at label size, without ligatures (the two pluses of `Ctrl+Shift++` stay two). The
   arrows are signs on every system (`Alt+↓`); macOS writes the modifiers as signs too.

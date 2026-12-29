@@ -498,6 +498,9 @@ impl Settings {
         self.sync_email = host(&self.sync_email);
         self.sidebar_width = self.sidebar_width.clamp(180, 640);
         self.sidebar_font_size = self.sidebar_font_size.clamp(10, 20);
+        if !matches!(self.sidebar_layout.as_str(), "sections" | "detailed") {
+            self.sidebar_layout = "calm".into();
+        }
         self.close_grace = self.close_grace.min(120);
         // Both are kept by workspace id (32 hex digits).
         let id = |k: &String| !k.is_empty() && k.len() <= 64 && k.bytes().all(|b| b.is_ascii_hexdigit());
