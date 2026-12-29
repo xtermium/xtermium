@@ -17,7 +17,8 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # An Intel Mac, as nightly.yml: GitHub is often out of Apple silicon ones.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
 

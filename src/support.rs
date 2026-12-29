@@ -327,6 +327,13 @@ pub struct Update {
 
 const RELEASES: &str = "https://github.com/xtermium/xtermium/releases/latest";
 
+/// Whether the nightly build whose notes these are is the one made from `commit`. On a night GitHub
+/// had no Mac to build on, they name the commit the macOS build is still from, by seven digits.
+pub fn is_latest_nightly(notes: &str, commit: &str, os: &str) -> bool {
+    let short = commit.get(..7).unwrap_or(commit);
+    notes.contains(commit) || os == "macos" && notes.contains(&format!("macOS build is still the one of main at {short}"))
+}
+
 /// What a release on GitHub is called here and whether it is later than this build. A release
 /// is tagged v<version> (release.yml) and compared by semver. A nightly build (`nightly`: its
 /// commit) looks at the one rolling `nightly` pre-release instead, whose notes name the commit it
@@ -337,7 +344,7 @@ fn latest(v: &serde_json::Value, nightly: &str) -> (String, bool) {
         (version.into(), semver(version) > semver(env!("CARGO_PKG_VERSION")))
     } else {
         let name = v["name"].as_str().unwrap_or("nightly").trim_start_matches("xtermium ");
-        (name.into(), !v["body"].as_str().unwrap_or_default().contains(nightly))
+        (name.into(), !is_latest_nightly(v["body"].as_str().unwrap_or_default(), nightly, std::env::consts::OS))
     }
 }
 
@@ -657,7 +664,7 @@ pub async fn pick_background(window: tauri::Window) -> Res<Option<(String, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{Personal, latest, outside, semver, shell_env_lines, zip};
+    use super::{is_latest_nightly, Personal, latest, outside, semver, shell_env_lines, zip};
 
     /// What an AppImage set for its own program stays there; the person's own values come through.
     #[test]
@@ -736,6 +743,10 @@ A B=c
         let nightly = serde_json::json!({ "tag_name": "nightly", "name": "xtermium nightly 2026-11-07", "body": "Nightly build of main at 0123abc0123abc." });
         assert_eq!(latest(&nightly, "0123abc0123abc"), ("nightly 2026-11-07".into(), false));
         assert!(latest(&nightly, "fedcba9fedcba9").1, "another night's commit");
+        let no_mac = "Nightly build of main at 0123abc0123abc.\nThe macOS build is still the one of main at fedcba9: GitHub had no Mac free for this one.";
+        assert!(is_latest_nightly(no_mac, "fedcba9fedcba9", "macos"), "there is no later one for it");
+        assert!(!is_latest_nightly(no_mac, "fedcba9fedcba9", "windows"));
+        assert!(!is_latest_nightly(no_mac, "aaaaaaaaaaaaaa", "macos"));
     }
 
     /// The bundle's text loses the home folder, the user and computer names, email and IP

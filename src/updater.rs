@@ -143,8 +143,8 @@ pub async fn update_download(handle: AppHandle) -> Res<String> {
     let mut builder = handle.updater_builder().pubkey(key(&handle)).endpoints(vec![url]).map_err(|e| e.to_string())?;
     if !nightly.is_empty() {
         // Nightly builds all have the last release's version: another commit is a later night's
-        // (`support::latest`).
-        builder = builder.version_comparator(move |_, new| !new.notes.unwrap_or_default().contains(nightly));
+        // (`support::is_latest_nightly`).
+        builder = builder.version_comparator(move |_, new| !support::is_latest_nightly(&new.notes.unwrap_or_default(), nightly, std::env::consts::OS));
     }
     let found = builder.build().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
     let update = found.ok_or("There is no newer version.")?;
