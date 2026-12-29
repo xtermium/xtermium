@@ -35,6 +35,13 @@
     N_("Too many tries at a passcode. Wait a minute."),
     N_("Too many sends started. Wait a minute."),
     N_("You have 20 sends going. Cancel one first."),
+    N_("Sign in to send or receive files."),
+    N_("Sending files needs XTermium Pro. Subscribe at xtermium.com/#pricing."),
+    N_("The sync server can't be reached right now."),
+    N_("That person is not waiting to receive."),
+    N_("Someone is already receiving this."),
+    N_("Pick a folder to save into."),
+    N_("A file in that folder has the name of one of the folders being sent. Pick another folder."),
   ];
   const said = (m: string) => (SAID.includes(m) ? _(m) : m);
 
@@ -108,14 +115,13 @@
     if (await act(t, "send_accept", { folder: folderOf(t.id), conflict })) clash = null;
   }
 
-  /** The transfer whose Cancel or Remove is asking first. */
+  /** The transfer whose Cancel is asking first. */
   let asking = $state("");
-  /** A receive that left files half there. */
-  const partial = (t: SendView) => t.role === "receive" && !!t.folder && t.state !== "done" && t.bytes_done < t.bytes;
+  /** A receive that ended and left files half there: it asks what to do with them before it goes. */
+  const partial = (t: SendView) => t.role === "receive" && !!t.folder && sendOver(t) && t.state !== "done" && t.bytes_done > 0 && t.bytes_done < t.bytes;
   const drop = (t: SendView, removePartials: boolean) => ((asking = ""), act(t, "send_cancel", { removePartials }));
   /** Cancel asks once bytes have moved; before that nothing is lost by it. */
   const cancel = (t: SendView) => (t.bytes_done ? (asking = t.id) : drop(t, true));
-  const remove = (t: SendView) => (partial(t) ? (asking = t.id) : drop(t, false));
 
   const title = (t: SendView) =>
     !t.top.length ? (t.peer ? _("Files from {name}", { name: t.peer }) : _("Waiting for the sender")) : t.tops === 1 ? t.top[0].name : _("{name} and {n} more", { name: t.top[0].name, n: t.tops - 1 });
@@ -176,8 +182,8 @@
           <span dir="auto" class="name" title={title(t)}>{title(t)}</span>
           {#if t.files || t.bytes}<span class="small weak">{[_("{n} files", { n: t.files }), size(t.bytes)].join(" · ")}</span>{/if}
         </span>
-        {#if over}
-          <button class="flat icon-only" disabled={busy[t.id]} title={_("Remove from the list")} aria-label={_("Remove {name} from the list", { name: title(t) })} onclick={() => remove(t)}><Icon name="x" /></button>
+        {#if over && !partial(t)}
+          <button class="flat icon-only" disabled={busy[t.id]} title={_("Remove from the list")} aria-label={_("Remove {name} from the list", { name: title(t) })} onclick={() => drop(t, false)}><Icon name="x" /></button>
         {/if}
       </div>
 
@@ -233,6 +239,11 @@
       {:else if t.state === "paused"}
         {#if t.bytes}{@render bar(t)}{/if}
         <p class:error={!!t.message} class:weak={!t.message}>{t.message ? said(t.message) : _("Paused.")}</p>
+      {:else if t.state === "done" && t.failures}
+        <p class="row">
+          <Icon name="error" color="var(--error)" />
+          <span class="grow">{sending ? _("Not everything reached {name}.", { name: name(t) }) : _("Not everything from {name} arrived.", { name: name(t) })}</span>
+        </p>
       {:else if t.state === "done"}
         <p class="row">
           <Icon name="check-circle" color="var(--ok)" />
@@ -251,34 +262,37 @@
       {/if}
       {#if t.skips}
         <details>
-          <summary>{_("Left out, as links and special files aren't sent: {n}", { n: t.skips })}</summary>
+          <summary>{_("Left out and not sent: {n}", { n: t.skips })}</summary>
           <ul>{#each t.skipped as s, i (i)}<li dir="auto">{s}</li>{/each}</ul>
         </details>
       {/if}
       {#if t.failures}
-        <details class="error">
+        <details class="error" open={t.state === "done"}>
           <summary>{_("Didn't arrive: {n} files", { n: t.failures })}</summary>
           <ul>{#each t.failed as s, i (i)}<li dir="auto">{s}</li>{/each}</ul>
         </details>
       {/if}
       <!-- A connecting sender's line already says what the engine says; every other state shows it here. -->
       {#if t.message && t.state !== "connecting" && t.state !== "paused"}<p class="error" role="alert">{said(t.message)}</p>{/if}
-      {#if errors[t.id]}<p class="error" role="alert">{said(errors[t.id])}</p>{/if}
+      {#if errors[t.id]}
+        <p class="error" role="alert">
+          {said(errors[t.id])}
+          {#if /\bPro\b/.test(errors[t.id])}<button class="link" onclick={() => openUrl(CHECKOUT).catch(failed)}>{_("Get Pro")}</button>{/if}
+        </p>
+      {/if}
 
-      {#if asking === t.id}
-        {#if over}
-          <p>{_("Some files are only half here. Delete the half-received ones too?")}</p>
-          <div class="row answers">
-            <button {@attach (el) => el.focus()} onclick={() => drop(t, false)}>{_("Keep them")}</button>
-            <button class="danger" onclick={() => drop(t, true)}>{_("Delete them")}</button>
-          </div>
-        {:else}
-          <p>{sending ? _("Cancel this send? {name} keeps only the files that have already arrived.", { name: name(t) }) : _("Cancel this transfer? The half-received files are deleted. Files that arrived whole stay.")}</p>
-          <div class="row answers">
-            <button {@attach (el) => el.focus()} onclick={() => (asking = "")}>{_("Keep going")}</button>
-            <button class="danger" onclick={() => drop(t, true)}>{_("Cancel the transfer")}</button>
-          </div>
-        {/if}
+      {#if partial(t)}
+        <p>{_("Some files are only half here. Delete the half-received ones too?")}</p>
+        <div class="row answers">
+          <button onclick={() => drop(t, false)}>{_("Keep them")}</button>
+          <button class="danger" onclick={() => drop(t, true)}>{_("Delete them")}</button>
+        </div>
+      {:else if asking === t.id && !over}
+        <p>{sending ? _("Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.", { name: name(t) }) : _("Cancel this transfer? The half-received files are deleted. Files that arrived whole stay.")}</p>
+        <div class="row answers">
+          <button {@attach (el) => el.focus()} onclick={() => (asking = "")}>{_("Keep going")}</button>
+          <button class="danger" onclick={() => drop(t, true)}>{_("Cancel the transfer")}</button>
+        </div>
       {:else if clash?.id === t.id && t.state === "offered"}
         <p>{_("Already in that folder: {n} files.", { n: clash.n })}</p>
         <div class="row answers">
@@ -307,7 +321,7 @@
             {/if}
           {/if}
         </div>
-      {:else if t.state === "done" && !sending}
+      {:else if t.state === "done" && !sending && t.files > t.failures}
         <div class="row answers"><button onclick={() => invoke("send_reveal", { id: t.id }).catch(failed)}><Icon name="folder-open" />{_("Open the folder")}</button></div>
       {/if}
     </section>

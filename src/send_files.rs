@@ -61,7 +61,7 @@ pub fn walk(paths: &[PathBuf]) -> Result<Picked, String> {
             // A drive's root has no name.
             return Err(format!("{} can't be sent as a whole. Pick what is in it instead.", p.display()));
         };
-        let name = free_in(name, |n| taken.contains(&n.to_lowercase()));
+        let name = free_in(name, &mut 2, |n| taken.contains(&n.to_lowercase()));
         taken.insert(name.to_lowercase());
         out.roots.insert(name.clone(), p.clone());
         todo.push((p.clone(), name));
@@ -82,6 +82,11 @@ pub fn walk(paths: &[PathBuf]) -> Result<Picked, String> {
         }
         if !kind.is_file() && !kind.is_dir() {
             out.skipped.push(format!("{rel}: not a file or a folder"));
+            continue;
+        }
+        // The receiver refuses a list with anything deeper.
+        if rel.split('/').count() > MAX_DEPTH {
+            out.skipped.push(format!("{rel}: too deep"));
             continue;
         }
         bytes += rel.len();
@@ -143,24 +148,38 @@ pub fn source(roots: &BTreeMap<String, PathBuf>, path: &str) -> Option<PathBuf> 
     Some(p)
 }
 
+/// How much of a file system's limit on a name `c` takes: Windows counts UTF-16 units, the others bytes.
+fn units(c: char) -> usize {
+    if cfg!(windows) { c.len_utf16() } else { c.len_utf8() }
+}
+
+fn long(s: &str) -> usize {
+    s.chars().map(units).sum()
+}
+
+/// A reason from the other app as it may be shown: no control or direction characters, and short.
+pub fn plain(s: &str) -> String {
+    s.chars().filter(|&c| !c.is_control() && !direction(c)).take(200).collect()
+}
+
+fn direction(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// One name from the other side as it may be written here, on Windows, macOS and Linux alike: no
 /// separators, drive colons, reserved characters or device names, no control or direction
 /// characters, no trailing dot or space, and not too long.
 pub fn safe_name(s: &str) -> String {
     let bad = |c: char| {
-        c.is_control()
-            || "<>:\"/\\|?*".contains(c)
-            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        c.is_control() || "<>:\"/\\|?*".contains(c) || direction(c)
     };
     let mut name: String = s.chars().map(|c| if bad(c) { '_' } else { c }).collect();
-    if name.len() > MAX_NAME {
+    if long(&name) > MAX_NAME {
         let (stem, ext) = split_ext(&name);
-        let ext = if ext.len() <= 24 { ext.to_string() } else { String::new() };
-        let mut end = MAX_NAME - ext.len();
-        while !stem.is_char_boundary(end.min(stem.len())) {
-            end -= 1;
-        }
-        name = format!("{}{ext}", &stem[..end.min(stem.len())]);
+        let ext = if ext.len() <= 24 { ext } else { "" };
+        let mut room = MAX_NAME - long(ext);
+        let cut: String = stem.chars().take_while(|&c| room.checked_sub(units(c)).map(|left| room = left).is_some()).collect();
+        name = cut + ext;
     }
     name.truncate(name.trim_end_matches(['.', ' ']).len());
     if name.is_empty() {
@@ -184,10 +203,20 @@ fn split_ext(name: &str) -> (&str, &str) {
     }
 }
 
-/// `name`, or the first of `name (2)`, `name (3)`… that isn't taken.
-fn free_in(name: &str, taken: impl Fn(&str) -> bool) -> String {
+/// `name`, or the first of `name (2)`, `name (3)`… that isn't taken, counting from `next` and
+/// leaving it past the one given, so that the same name asked for again and again stays cheap.
+fn free_in(name: &str, next: &mut u64, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.into();
+    }
     let (stem, ext) = split_ext(name);
-    std::iter::once(name.to_string()).chain((2..).map(|i| format!("{stem} ({i}){ext}"))).find(|n| !taken(n)).unwrap_or_default()
+    loop {
+        let n = format!("{stem} ({next}){ext}");
+        *next += 1;
+        if !taken(&n) {
+            return n;
+        }
+    }
 }
 
 /// Checks the list the other side sent and gives each entry its path under the chosen folder. A
@@ -202,6 +231,8 @@ pub fn targets(entries: &[Entry]) -> Result<Vec<PathBuf>, String> {
     let mut dirs: HashMap<&str, PathBuf> = HashMap::from([("", PathBuf::new())]);
     let mut seen = HashSet::new();
     let mut taken = HashSet::new();
+    // The next number to try for each name that was asked for twice.
+    let mut numbers: HashMap<String, u64> = HashMap::new();
     let mut total: u64 = 0;
     let mut out = Vec::with_capacity(entries.len());
     for e in entries {
@@ -214,7 +245,10 @@ pub fn targets(entries: &[Entry]) -> Result<Vec<PathBuf>, String> {
         }
         total = total.checked_add(e.size).ok_or_else(bad)?;
         let parent = dirs.get(parent).ok_or_else(bad)?.clone();
-        let name = free_in(&safe_name(name), |n| taken.contains(&parent.join(n).to_string_lossy().to_lowercase()));
+        let lower = |n: &str| parent.join(n).to_string_lossy().to_lowercase();
+        let name = safe_name(name);
+        let next = numbers.entry(lower(&name)).or_insert(2);
+        let name = free_in(&name, next, |n| taken.contains(&lower(n)));
         let target = parent.join(name);
         taken.insert(target.to_string_lossy().to_lowercase());
         if e.dir {
@@ -414,6 +448,15 @@ impl Sink {
         Ok(p)
     }
 
+    /// Whether `rel` under `dest` is a folder, reached through folders only.
+    fn real_folder(&self, rel: &Path) -> bool {
+        let mut p = self.dest.clone();
+        rel.components().all(|c| {
+            p.push(c);
+            fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir())
+        })
+    }
+
     fn start(&mut self, index: u32, offset: u64) -> Result<(), std::io::Error> {
         let rel = &self.targets[index as usize];
         self.folder(rel.parent().unwrap_or(Path::new("")))?;
@@ -513,8 +556,7 @@ impl Sink {
                 // What came of it so far is of no use.
                 let _ = self.open.take_if(|o| o.index == index).map(|o| fs::remove_file(o.part));
                 self.drain = None;
-                let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
-                Ok(Some(Ack::Failed(index, why)))
+                Ok(Some(Ack::Failed(index, plain(&why))))
             }
         }
     }
@@ -525,6 +567,8 @@ impl Sink {
         if e.size >= SYNC_FROM {
             o.file.sync_all()?;
         }
+        // Before the time is set: marking a file changes it.
+        mark(&o.part);
         if e.mtime > 0 {
             let _ = o.file.set_modified(UNIX_EPOCH + Duration::from_secs(e.mtime as u64));
         }
@@ -551,18 +595,23 @@ impl Sink {
         }
         let parent = to.parent().unwrap_or(&self.dest).to_path_buf();
         let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        to = parent.join(free_in(&name, |n| fs::symlink_metadata(parent.join(n)).is_ok()));
-        // A hard link never replaces what appeared meanwhile; where the disk has none (FAT), rename.
-        match fs::hard_link(&o.part, &to) {
-            Ok(()) => fs::remove_file(&o.part),
-            Err(_) => fs::rename(&o.part, &to),
+        let mut next = 2;
+        loop {
+            to = parent.join(free_in(&name, &mut next, |n| fs::symlink_metadata(parent.join(n)).is_ok()));
+            // A hard link never replaces what appeared meanwhile; where the disk has none (FAT), rename.
+            match fs::hard_link(&o.part, &to) {
+                Ok(()) => return fs::remove_file(&o.part),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return fs::rename(&o.part, &to),
+            }
         }
     }
 
     /// The folders' own times, set last so that writing into them doesn't move them.
     pub fn finish_dirs(&self) {
         for (i, e) in self.entries.iter().enumerate().rev() {
-            if e.dir && e.mtime > 0 {
+            // Only a folder of its own, never through a link or onto a file that was in the way.
+            if e.dir && e.mtime > 0 && self.real_folder(&self.targets[i]) {
                 let mut open = File::options();
                 #[cfg(windows)]
                 {
@@ -578,6 +627,30 @@ impl Sink {
     }
 }
 
+/// Says of a received file what a browser says of a download, so that the system asks before
+/// running it: the Mark of the Web on Windows, the quarantine flag on macOS. A disk that can't keep
+/// it (FAT) keeps the file without.
+fn mark(path: &Path) {
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let value = format!("0081;{now:08x};xtermium;");
+        if let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+            // SAFETY: both strings end in a zero and the value's length is its own.
+            unsafe { libc::setxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) };
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = path;
+}
+
 fn full(e: &std::io::Error) -> bool {
     matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded)
 }
@@ -585,6 +658,11 @@ fn full(e: &std::io::Error) -> bool {
 /// How many of the files to come are already there, for the question before writing.
 pub fn existing(dest: &Path, entries: &[Entry], targets: &[PathBuf]) -> BTreeSet<u32> {
     (0..entries.len()).filter(|&i| !entries[i].dir && fs::symlink_metadata(dest.join(&targets[i])).is_ok()).map(|i| i as u32).collect()
+}
+
+/// Whether something that isn't a folder is where a listed folder goes: nothing in it could be saved.
+pub fn blocked(dest: &Path, entries: &[Entry], targets: &[PathBuf]) -> bool {
+    entries.iter().zip(targets).any(|(e, t)| e.dir && fs::symlink_metadata(dest.join(t)).is_ok_and(|m| !m.is_dir()))
 }
 
 /// Takes away the partial files of a send that was cancelled.
@@ -686,8 +764,11 @@ mod tests {
             assert_eq!(safe_name(from), to, "{from:?}");
         }
         let long = safe_name(&format!("{}.tar.gz", "é".repeat(300)));
-        assert!(long.len() <= MAX_NAME && long.ends_with(".gz"), "{long}");
+        assert!(super::long(&long) <= MAX_NAME && long.ends_with(".gz"), "{long}");
         assert!(safe_name(&"x".repeat(1000)).len() <= MAX_NAME);
+        // A name NTFS holds keeps all of itself there.
+        let greek = format!("{}.txt", "δ".repeat(125));
+        assert_eq!(safe_name(&greek) == greek, cfg!(windows));
     }
 
     #[test]
@@ -707,6 +788,16 @@ mod tests {
         let t = targets(&[dir("d"), file("d/a:b", 1), file("d/a_b", 1), file("d/A_B", 1), dir("D"), file("D/a_b", 1)]).unwrap();
         let t: Vec<String> = t.iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect();
         assert_eq!(t, ["d", "d/a_b", "d/a_b (2)", "d/A_B (3)", "D (2)", "D (2)/a_b"]);
+    }
+
+    /// Every one of these becomes the same name; numbering them may not start over each time.
+    #[test]
+    fn thousands_of_colliding_names_are_numbered_at_once() {
+        let list: Vec<Entry> = (0..20_000u32).map(|i| file(&(0..15).map(|b| if i >> b & 1 == 1 { ':' } else { '?' }).collect::<String>(), 1)).collect();
+        let start = Instant::now();
+        let t = targets(&list).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(t[19_999], PathBuf::from(format!("{} (20000)", "_".repeat(15))));
     }
 
     #[test]
@@ -745,6 +836,8 @@ mod tests {
         assert_eq!((s.bytes, s.left.is_empty()), (size, true));
         assert_eq!(fs::read(to.join("f.bin")).unwrap(), data);
         assert_eq!(names(&to), ["f.bin"]);
+        #[cfg(windows)]
+        assert!(fs::read_to_string(to.join("f.bin:Zone.Identifier")).unwrap().contains("ZoneId=3"), "marked as from elsewhere");
         assert_eq!(mtime(&fs::metadata(to.join("f.bin")).unwrap()), 1_700_000_000);
         fs::remove_dir_all(d).unwrap();
     }
@@ -868,6 +961,18 @@ mod tests {
         assert_eq!(s.take(Frame::Data(vec![1])), Ok(None), "its data is dropped");
         assert_eq!(s.take(Frame::End { hash: [0; 32] }), Ok(None));
         assert_eq!(names(&elsewhere), ["secret"]);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_file_where_a_folder_goes_is_told_and_keeps_its_time() {
+        let d = temp("blocked");
+        fs::write(d.join("d"), "mine").unwrap();
+        let before = mtime(&fs::metadata(d.join("d")).unwrap());
+        let entries = vec![dir("d"), file("d/f", 1)];
+        assert!(blocked(&d, &entries, &targets(&entries).unwrap()));
+        sink(&d, entries, Conflict::Both).finish_dirs();
+        assert_eq!(mtime(&fs::metadata(d.join("d")).unwrap()), before);
         fs::remove_dir_all(d).unwrap();
     }
 

@@ -205,17 +205,25 @@ invoke<CoopEvent>("coop_state")
 export const sendOver = (t: SendView) => t.state === "done" || t.state === "cancelled" || t.state === "ended" || (t.state === "declined" && t.role === "receive");
 
 /** The list as the backend now has it. What needs the person, or ended while the window was closed, is said once. */
+/** The notes about a transfer that waits for a yes, by its id: gone once it was answered. */
+const sendAsks = new Map<string, number>();
 function takeSends(list: SendView[]) {
   const was = app.sends;
   app.sends = list;
+  for (const [id, note] of sendAsks) {
+    if (list.some((t) => t.id === id && (t.state === "asked" || t.state === "offered"))) continue;
+    dismiss(note);
+    sendAsks.delete(id);
+  }
   if (!wins.leads || app.showSend) return;
   const show = { label: _("Show"), run: () => void (app.showSend = "send") };
   for (const t of list) {
     const before = was.find((w) => w.id === t.id);
     if (!before || before.state === t.state) continue;
     const name = t.peer || _("Someone");
-    if (t.role === "send" && t.state === "asked") toast(_("{name} wants to receive your files.", { name }), show, true);
-    else if (t.role === "receive" && t.state === "offered") toast(_("{name} wants to send you files.", { name }), show, true);
+    if (t.role === "send" && t.state === "asked") sendAsks.set(t.id, toast(_("{name} wants to receive your files.", { name }), show, true));
+    else if (t.role === "receive" && t.state === "offered") sendAsks.set(t.id, toast(_("{name} wants to send you files.", { name }), show, true));
+    else if (t.state === "done" && t.failures) toast(t.role === "send" ? _("Not everything reached {name}.", { name }) : _("Not everything from {name} arrived.", { name }), show);
     else if (t.state === "done") toast(t.role === "send" ? _("Files sent to {name}.", { name }) : _("Files received from {name}.", { name }), show);
     else if (t.state === "paused" && t.message) toast(_(t.message), show);
   }

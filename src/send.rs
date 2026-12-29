@@ -17,7 +17,7 @@ use crate::config;
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
 use iroh::{Endpoint, RelayProtocolVersion, SecretKey};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -67,6 +67,8 @@ const LIED: &str = "The other side sent something that isn't allowed, so the tra
 const GONE: &str = "That send isn't in the list any more.";
 /// The sentence the server answers with for a send that is over (a 404).
 const ENDED_THERE: &str = "That send has ended.";
+const SIGN_IN: &str = "Sign in to send or receive files.";
+const BLOCKED: &str = "A file in that folder has the name of one of the folders being sent. Pick another folder.";
 
 /// Development and test builds can be held to the relay, as a network that lets nothing through
 /// directly would, and be told their disk is nearly full. Release builds read neither.
@@ -117,6 +119,15 @@ struct Index {
 struct State {
     saved: Saved,
     entries: Arc<Vec<Entry>>,
+    /// The list as it is shown: each entry's path as the receiver writes it (never the other side's
+    /// raw names), the picked things, how many there are, and the files and bytes in all.
+    names: Arc<Vec<String>>,
+    tops: Vec<Top>,
+    tops_n: usize,
+    files: usize,
+    total: u64,
+    /// The message a failed look at the server left, to take back once one works.
+    lost: String,
     done: BTreeSet<u32>,
     /// "waiting", "asked", "declined", "connecting", "offered" or "running" (`Saved::over` and
     /// `paused` go before it, see `view`).
@@ -129,6 +140,33 @@ struct State {
     receiver: Option<String>,
     current: String,
     seen: VecDeque<(Instant, u64)>,
+}
+
+impl State {
+    /// Takes the list, with `send_files::targets` of it.
+    fn list(&mut self, entries: Vec<Entry>, targets: &[PathBuf]) {
+        let names: Vec<String> = targets.iter().map(|t| t.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/")).collect();
+        // By name, not by neighbours: the other side's list may be in any order.
+        let mut at: HashMap<&str, usize> = HashMap::new();
+        let mut tops: Vec<Top> = vec![];
+        for (e, name) in entries.iter().zip(&names) {
+            let name = name.split('/').next().unwrap_or_default();
+            let next = at.len();
+            let i = *at.entry(name).or_insert(next);
+            if i == tops.len() && i < 200 {
+                tops.push(Top { name: name.into(), dir: e.dir, size: 0 });
+            }
+            if let Some(t) = tops.get_mut(i) {
+                t.size += e.size;
+            }
+        }
+        self.tops_n = at.len();
+        self.tops = tops;
+        self.files = entries.iter().filter(|e| !e.dir).count();
+        self.total = entries.iter().fold(0, |n, e| n.saturating_add(e.size));
+        self.names = Arc::new(names);
+        self.entries = Arc::new(entries);
+    }
 }
 
 struct Session {
@@ -153,7 +191,8 @@ impl Session {
         let done = files::unranged(&saved.done, entries.len());
         let bytes = saved.reached.max(done.iter().map(|&i| entries[i as usize].size).sum());
         let message = saved.why.clone();
-        Arc::new(Self {
+        let targets = files::targets(&entries).unwrap_or_default();
+        let s = Arc::new(Self {
             id: saved.id.clone(),
             send: saved.send,
             wake: Notify::new(),
@@ -162,7 +201,13 @@ impl Session {
             task: Mutex::new(None),
             st: Mutex::new(State {
                 saved,
-                entries: Arc::new(entries),
+                entries: Arc::default(),
+                names: Arc::default(),
+                tops: vec![],
+                tops_n: 0,
+                files: 0,
+                total: 0,
+                lost: String::new(),
                 done,
                 phase,
                 passcode: None,
@@ -173,7 +218,9 @@ impl Session {
                 current: String::new(),
                 seen: VecDeque::new(),
             }),
-        })
+        });
+        s.st().list(entries, &targets);
+        s
     }
 
     fn st(&self) -> MutexGuard<'_, State> {
@@ -401,25 +448,8 @@ fn view(s: &Session) -> View {
     let speed = st.seen.front().filter(|f| running && at - f.0 >= Duration::from_secs(1)).map_or(0, |f| ((wire - f.1) as f64 / (at - f.0).as_secs_f64()) as u64);
     let saved = &st.saved;
     let state = if !saved.over.is_empty() { saved.over.clone() } else if saved.paused { "paused".into() } else { st.phase.to_string() };
-    let mut tops: Vec<Top> = vec![];
-    let (mut n, mut bytes, mut count) = (0, 0, 0);
-    let mut top = String::new();
-    for e in st.entries.iter() {
-        let name = e.path.split('/').next().unwrap_or_default();
-        if name != top {
-            top = name.to_string();
-            n += 1;
-            if tops.len() < 200 {
-                tops.push(Top { name: name.into(), dir: e.dir, size: 0 });
-            }
-        }
-        if let Some(t) = tops.last_mut().filter(|t| t.name == name) {
-            t.size += e.size;
-        }
-        bytes += e.size;
-        count += usize::from(!e.dir);
-    }
-    let failed = saved.failed.iter().take(50).map(|(i, why)| format!("{}: {why}", st.entries.get(*i as usize).map_or("", |e| &e.path))).collect();
+    let bytes = st.total;
+    let failed = saved.failed.iter().take(50).map(|(i, why)| format!("{}: {why}", st.names.get(*i as usize).map_or("", |n| n))).collect();
     View {
         id: s.id.clone(),
         role: if s.send { "send" } else { "receive" },
@@ -431,9 +461,9 @@ fn view(s: &Session) -> View {
         passcode: st.passcode.as_ref().map(|p| p.0.clone()),
         passcode_until: st.passcode.as_ref().map_or(0, |p| p.1),
         expires: saved.expires,
-        top: tops,
-        tops: n,
-        files: count,
+        top: st.tops.clone(),
+        tops: st.tops_n,
+        files: st.files,
         bytes,
         files_done: st.done.iter().filter(|&&i| st.entries.get(i as usize).is_some_and(|e| !e.dir)).count(),
         bytes_done: done_bytes.min(bytes),
@@ -536,7 +566,7 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Res<Frame> {
 /// A fresh endpoint: our relay and nothing else, no discovery. The sender's listens.
 async fn open(handle: &AppHandle, listen: bool) -> Res<(Endpoint, Node)> {
     let key = SecretKey::generate();
-    coop::register(handle, &key).await?;
+    coop::register(handle, &key).await.map_err(ours)?;
     // The newest relay protocol only, as Co-op's (`coop::bind`).
     let mut b = Endpoint::builder(presets::Minimal)
         .secret_key(key)
@@ -561,7 +591,12 @@ async fn register_again(handle: &AppHandle, ep: &Endpoint, at: &mut Instant) {
 }
 
 async fn api(handle: &AppHandle, method: reqwest::Method, path: String, body: Option<serde_json::Value>) -> Res<serde_json::Value> {
-    coop::call(handle, method, &path, body).await.map_err(|e| coop::said(&e))
+    coop::call(handle, method, &path, body).await.map_err(|e| ours(coop::said(&e)))
+}
+
+/// Co-op's own sentence for "signed out" doesn't fit here.
+fn ours(e: String) -> String {
+    if e == coop::SIGN_IN { SIGN_IN.into() } else { e }
 }
 
 #[derive(Deserialize)]
@@ -601,7 +636,9 @@ async fn poll(handle: &AppHandle, s: &Session) -> Option<ApiSend> {
             if now() > s.st().saved.expires {
                 ended(s);
             } else {
-                s.tell(&e);
+                let mut st = s.st();
+                st.message = e.clone();
+                st.lost = e;
             }
             return None;
         }
@@ -609,6 +646,10 @@ async fn poll(handle: &AppHandle, s: &Session) -> Option<ApiSend> {
     let a: ApiSend = serde_json::from_value(v).ok()?;
     let other = if s.send { a.receiver.as_ref() } else { Some(&a.sender) };
     let mut st = s.st();
+    if !st.lost.is_empty() && st.message == st.lost {
+        st.message.clear();
+    }
+    st.lost.clear();
     if let Some(p) = other {
         st.saved.peer = coop::line(&p.name);
         st.saved.peer_image = p.image.clone();
@@ -624,7 +665,8 @@ async fn poll(handle: &AppHandle, s: &Session) -> Option<ApiSend> {
 fn ended(s: &Session) {
     let all_in = {
         let st = s.st();
-        !st.entries.is_empty() && (0..st.entries.len() as u32).all(|i| st.entries[i as usize].dir || st.done.contains(&i))
+        // With folders only there is nothing to tell done from turned down.
+        st.files > 0 && (0..st.entries.len() as u32).all(|i| st.entries[i as usize].dir || st.done.contains(&i))
     };
     s.finish(if all_in { "done" } else { "ended" });
 }
@@ -662,8 +704,7 @@ async fn sending(handle: AppHandle, s: Arc<Session>, mut ep: Option<Endpoint>) {
             continue;
         };
         register_again(&handle, e, &mut registered).await;
-        let connected = s.st().conn.as_ref().is_some_and(|c| c.close_reason().is_none());
-        if polled.is_none_or(|t| t.elapsed() >= if connected { POLL_CONNECTED } else { POLL }) {
+        if polled.is_none_or(|t| t.elapsed() >= every(&s)) {
             polled = Some(Instant::now());
             look(&handle, &s).await;
             continue;
@@ -690,6 +731,21 @@ async fn sending(handle: AppHandle, s: Arc<Session>, mut ep: Option<Endpoint>) {
         let _ = tokio::time::timeout(Duration::from_secs(3), e.close()).await;
     }
     drop(serving);
+}
+
+/// How often a send is asked about. Often only while someone may be about to act (a passcode that
+/// works, a person asking), and less often with many going: the server limits an address to 300
+/// requests a minute.
+fn every(s: &Session) -> Duration {
+    let soon = {
+        let st = s.st();
+        st.phase == "asked" || (st.phase == "waiting" && st.passcode.as_ref().is_some_and(|p| p.1 > now()))
+    };
+    if !soon {
+        return POLL_CONNECTED;
+    }
+    let going = all().iter().filter(|s| s.send && !s.over()).count();
+    POLL * going.div_ceil(4).max(1) as u32
 }
 
 /// One look at the server while sending.
@@ -835,12 +891,13 @@ async fn send_over(s: &Arc<Session>, conn: &Connection) -> Res<()> {
         }
     });
     // The answers are read by a task of their own: a half-read message must not be dropped.
-    let (answers, mut answer_rx) = mpsc::unbounded_channel::<Res<Ctl>>();
+    // Bounded, so a receiver that floods answers while not reading the files is held back.
+    let (answers, mut answer_rx) = mpsc::channel::<Res<Ctl>>(8);
     let listener = spawn(async move {
         loop {
             let m = read_ctl(&mut rx).await;
             let end = m.is_err() || matches!(m, Ok(Ctl::Finished));
-            if answers.send(m).is_err() || end {
+            if answers.send(m).await.is_err() || end {
                 break;
             }
         }
@@ -850,6 +907,8 @@ async fn send_over(s: &Arc<Session>, conn: &Connection) -> Res<()> {
     let mut out: Option<SendStream> = None;
     let mut tries: BTreeMap<u32, u8> = BTreeMap::new();
     let mut way_at: Option<Instant> = None;
+    // The file on the wire, and those sent whole: only these can be answered with "send it again".
+    let (mut on_wire, mut sent) = (0, BTreeSet::new());
     let result = loop {
         tokio::select! {
             biased;
@@ -866,11 +925,11 @@ async fn send_over(s: &Arc<Session>, conn: &Connection) -> Res<()> {
                     Ctl::Failed(i, why) if left.remove(&i) => {
                         let mut st = s.st();
                         st.done.insert(i);
-                        st.saved.failed.push((i, coop::line(&why)));
+                        st.saved.failed.push((i, files::plain(&why)));
                     }
-                    Ctl::Bad(i) if left.contains(&i) => {
+                    Ctl::Bad(i) if left.contains(&i) && sent.remove(&i) => {
                         let n = tries.entry(i).or_default();
-                        *n += 1;
+                        *n = n.saturating_add(1);
                         let job = if *n > AGAIN { Job::Give(i) } else { Job::File(i, 0) };
                         s.bytes.fetch_sub(entries[i as usize].size.min(s.bytes.load(Relaxed)), Relaxed);
                         if jobs.send(job).is_err() {
@@ -892,10 +951,16 @@ async fn send_over(s: &Arc<Session>, conn: &Connection) -> Res<()> {
                     s.st().way = coop::route(conn).map(|r| r.0);
                 }
                 if let Frame::Start { index, .. } = f {
-                    s.st().current = entries[index as usize].path.clone();
+                    on_wire = index;
+                    let mut st = s.st();
+                    st.current = st.names.get(index as usize).cloned().unwrap_or_default();
                 }
+                let end = matches!(f, Frame::End { .. });
                 if let Err(e) = put(s, w, f).await {
                     break Err(e);
+                }
+                if end {
+                    sent.insert(on_wire);
                 }
             }
         }
@@ -1022,11 +1087,11 @@ async fn receive(s: &Arc<Session>, conn: &Connection) -> Res<()> {
         return Err(LIED.into());
     }
     let entries = read_list(&mut rx).await?;
-    let targets = files::targets(&entries).map_err(|_| LIED.to_string())?;
+    let (entries, targets) = spawn_blocking(move || files::targets(&entries).map(|t| (entries, t))).await.map_err(|e| e.to_string())?.map_err(|_| LIED.to_string())?;
     let known = s.st().entries.clone();
     if known.is_empty() {
         keep_list(&s.id, &entries)?;
-        s.st().entries = Arc::new(entries);
+        s.st().list(entries, &targets);
     } else if *known != entries {
         return Err(LIED.into());
     }
@@ -1139,7 +1204,7 @@ fn write_down(s: &Session, mut sink: Sink, mut frames: mpsc::Receiver<Frame>, ac
         // One lock at a time: a guard taken in an `if let`'s condition lives through its block.
         if let Frame::Start { index, .. } = f {
             let mut st = s.st();
-            st.current = st.entries.get(index as usize).map(|e| e.path.clone()).unwrap_or_default();
+            st.current = st.names.get(index as usize).cloned().unwrap_or_default();
         }
         let ack = sink.take(f)?;
         s.bytes.store(sink.bytes, Relaxed);
@@ -1252,6 +1317,8 @@ pub async fn send_passcode(handle: AppHandle, id: String) -> Res<()> {
     st.phase = "waiting";
     st.saved.peer.clear();
     st.saved.peer_image = None;
+    drop(st);
+    s.wake.notify_one();
     Ok(())
 }
 
@@ -1282,15 +1349,22 @@ pub async fn send_join(handle: AppHandle, passcode: String) -> Res<String> {
     let (ep, node) = open(&handle, false).await?;
     let v = api(&handle, reqwest::Method::POST, "/v1/send/join".into(), Some(serde_json::json!({ "passcode": code, "node": node }))).await?;
     let id = v["id"].as_str().filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("The sync server's answer wasn't understood.")?.to_string();
-    // The same code typed again while waiting is the same send.
-    if find(&id).is_err() {
-        let saved = Saved { id: id.clone(), expires: now() + 7 * 86400, ..Saved::default() };
-        let s = Session::new(saved, vec![], "asked");
-        poll(&handle, &s).await;
-        add(s.clone());
-        save();
-        s.start(handle, Some(ep));
+    // Typed again while waiting, or a new code after a no: the server now has this new address for
+    // the same send, so what was here for it (never accepted: such a send takes no code) starts over.
+    if let Ok(old) = find(&id) {
+        if let Some(t) = old.task.lock().unwrap().take() {
+            t.abort();
+        }
+        old.close(BROKEN);
+        ALL.lock().unwrap().retain(|x| x.id != id);
+        config::remove(&list_name(&id));
     }
+    let saved = Saved { id: id.clone(), expires: now() + 7 * 86400, ..Saved::default() };
+    let s = Session::new(saved, vec![], "asked");
+    poll(&handle, &s).await;
+    add(s.clone());
+    save();
+    s.start(handle, Some(ep));
     Ok(id)
 }
 
@@ -1312,7 +1386,20 @@ fn offered(s: &Session, folder: &str) -> Res<(PathBuf, Arc<Vec<Entry>>)> {
 pub async fn send_check(id: String, folder: String) -> Res<usize> {
     let s = find(&id)?;
     let (dest, entries) = offered(&s, &folder)?;
-    spawn_blocking(move || Ok(files::existing(&dest, &entries, &files::targets(&entries)?).len())).await.map_err(|e| e.to_string())?
+    Ok(there(dest, entries).await?.len())
+}
+
+/// The offered files that are in `dest` already; refused when a file is where a folder goes.
+async fn there(dest: PathBuf, entries: Arc<Vec<Entry>>) -> Res<BTreeSet<u32>> {
+    spawn_blocking(move || {
+        let targets = files::targets(&entries)?;
+        if files::blocked(&dest, &entries, &targets) {
+            return Err(BLOCKED.into());
+        }
+        Ok(files::existing(&dest, &entries, &targets))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The receiver's yes: into `folder`, and what to do with files that are there already.
@@ -1320,12 +1407,10 @@ pub async fn send_check(id: String, folder: String) -> Res<usize> {
 pub async fn send_accept(id: String, folder: String, conflict: Conflict) -> Res<()> {
     let s = find(&id)?;
     let (dest, entries) = offered(&s, &folder)?;
-    let existing = if conflict == Conflict::Skip {
-        let entries = entries.clone();
-        spawn_blocking(move || Ok::<_, String>(files::existing(&dest, &entries, &files::targets(&entries)?))).await.map_err(|e| e.to_string())??
-    } else {
-        BTreeSet::new()
-    };
+    let mut existing = there(dest, entries.clone()).await?;
+    if conflict != Conflict::Skip {
+        existing.clear();
+    }
     {
         let mut st = s.st();
         s.bytes.fetch_add(existing.iter().map(|&i| entries[i as usize].size).sum(), Relaxed);
@@ -1429,6 +1514,17 @@ mod tests {
         a.write_all(&[2, 0, 0, 0, 9, 1]).await.unwrap();
         drop(a);
         assert!(read_frame(&mut b).await.is_err());
+    }
+
+    /// What is shown is what would be written, once per picked thing, in whatever order it was listed.
+    #[test]
+    fn the_offer_shows_safe_names_once_each() {
+        let e = |path: &str, dir| Entry { path: path.into(), dir, size: u64::from(!dir), mtime: 0, exec: false };
+        let list = vec![e("a", true), e("photo\u{202e}gpj.exe", false), e("a/x", false)];
+        let s = Session::new(Saved::default(), list, "offered");
+        let v = view(&s);
+        assert_eq!(v.top.iter().map(|t| (t.name.as_str(), t.size)).collect::<Vec<_>>(), [("a", 1), ("photo_gpj.exe", 1)]);
+        assert_eq!((v.tops, v.files, v.bytes), (2, 2, 2));
     }
 
     /// A kept send comes back from its file as it was.

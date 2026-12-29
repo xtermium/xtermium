@@ -48,7 +48,7 @@ const DEFAULT_RELAY: &str = "https://relay.xtermium.com";
 const MAX_PEERS: usize = 8;
 
 const NEEDS_PRO: &str = "Terminal Co-op needs XTermium Pro. Subscribe at xtermium.com/#pricing.";
-const SIGN_IN: &str = "Sign in to use Terminal Co-op.";
+pub(crate) const SIGN_IN: &str = "Sign in to use Terminal Co-op.";
 const IN_RING: &str = "You are in a ring already. Leave or end it first.";
 const NO_RING: &str = "You aren't in a ring.";
 const NOT_OWNER: &str = "Only the person who started the ring can do that.";
