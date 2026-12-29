@@ -533,6 +533,11 @@ pub fn console(id: u32) -> Option<bool> {
     OPEN.lock().unwrap().get(&id).map(|o| o.kvm)
 }
 
+/// The name a website or BMC console tab was opened with.
+pub fn name_of(id: u32) -> Option<String> {
+    OPEN.lock().unwrap().get(&id).map(|o| o.name.clone())
+}
+
 /// Every open website and BMC console tab.
 pub fn open_ids() -> Vec<u32> {
     OPEN.lock().unwrap().keys().copied().collect()

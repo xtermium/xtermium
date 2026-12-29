@@ -14,6 +14,7 @@ mod cli;
 mod config;
 mod containers;
 mod coop;
+mod coop_log;
 mod explorer;
 mod files;
 mod ftp;
@@ -723,6 +724,7 @@ fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings
         let h = handle.clone();
         let _ = handle.run_on_main_thread(move || tray::show_theme(&h));
     }
+    coop::log_setting(settings.coop_log);
     if settings.restyles(&old) {
         app.restyle();
     }
@@ -3164,6 +3166,9 @@ fn main() {
             tunnel_stats,
             prompt_reply,
             coop::coop_create,
+            coop_log::coop_log,
+            coop_log::coop_log_export,
+            coop_log::coop_log_delete,
             coop::coop_refresh,
             coop::coop_passcode,
             coop::coop_approve,
