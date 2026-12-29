@@ -13,14 +13,17 @@
 # previous build's, and the notes and latest.json say which commit that is.
 # By hand (Actions tab, `gh workflow run nightly.yml`) it builds even when nothing changed.
 # GitHub starts this organisation's scheduled runs hours late or not at all, so the status page's
-# Cloudflare Worker (xtermium/upptime, proxy/) starts the run at 01:30 UTC with `scheduled` set,
+# Cloudflare Worker (xtermium/upptime, proxy/) starts the run at 01:30, 03:30 and 05:30 UTC with `scheduled` set,
 # which behaves as the schedule does; GitHub's own schedule stays as the fallback.
 name: nightly
 
 on:
   schedule:
-    # 01:30 UTC: 03:30 in Athens in winter (04:30 in summer; cron runs on UTC).
+    # 01:30 UTC: 03:30 in Athens in winter (04:30 in summer; cron runs on UTC). Then twice more, for a
+    # night GitHub had no Mac: `changed` ends those in seconds when everything is out.
     - cron: "30 1 * * *"
+    - cron: "30 3 * * *"
+    - cron: "30 5 * * *"
   workflow_dispatch:
     inputs:
       scheduled:
