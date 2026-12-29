@@ -432,6 +432,7 @@ impl Settings {
         self.font_size = finite(self.font_size, 6.0, 48.0, d.font_size);
         self.line_height = finite(self.line_height, 0.8, 2.0, d.line_height);
         self.scrollback = self.scrollback.clamp(100, 200_000);
+        self.server_stats_secs = self.server_stats_secs.clamp(1, 60);
         self.pane_padding = self.pane_padding.min(48);
         self.corner_radius = self.corner_radius.min(21);
         self.panel_spacing = self.panel_spacing.min(21);

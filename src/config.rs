@@ -923,6 +923,10 @@ pub struct Ssh {
     /// Let the server use this computer's SSH agent (ssh -A): for git or hopping on from it.
     #[serde(default)]
     pub agent_forward: bool,
+    /// Don't ask this server for its CPU, memory and disk (stats.rs): one that runs a fixed command
+    /// for the key, or a network device that calls itself OpenSSH.
+    #[serde(default)]
+    pub no_usage: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]

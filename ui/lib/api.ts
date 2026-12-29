@@ -38,6 +38,8 @@ export type Kind =
       keepalive: number | null;
       compression: boolean | null;
       agent_forward: boolean;
+      /** Don't ask this server for its CPU, memory and disk. */
+      no_usage: boolean;
     } & Endpoint)
   /** `dir`: the folder it starts in ("" or none: home), as "Open in xtermium" in File Explorer opens it. */
   | { type: "shell"; program: Portable; dir?: Portable }
@@ -343,6 +345,9 @@ export type Settings = {
   /** The tab strip shows only the tabs opened in the workspace in use. */
   tabs_by_workspace: boolean;
   status_bar: boolean;
+  /** The server's CPU, memory and disk in an SSH tab's status bar (src/settings.rs `ServerStats`), every so many seconds. */
+  server_stats: "off" | "text" | "graphs" | "both";
+  server_stats_secs: number;
   single_click_open: boolean;
   /** With no tabs open, typing on the start screen opens a local shell with what was typed. */
   quick_shell: boolean;
@@ -677,7 +682,7 @@ export const newStyle = (): Style => ({
 export function newKind(t: KindName): Kind {
   switch (t) {
     case "ssh":
-      return { type: "ssh", ...newEndpoint(), jump: null, command: "", ciphers: [], keepalive: null, compression: null, agent_forward: false };
+      return { type: "ssh", ...newEndpoint(), jump: null, command: "", ciphers: [], keepalive: null, compression: null, agent_forward: false, no_usage: false };
     case "shell":
       return { type: "shell", program: "" };
     case "serial":

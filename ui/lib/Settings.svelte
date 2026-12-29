@@ -134,6 +134,7 @@
       N_("Keep running in the tray when the window is closed, so tabs and background tasks go on"),
       N_("Reopen the tabs that were open when xtermium closed"),
       N_("Show a status bar under each pane: connection, uptime, encryption and response time"),
+      N_("Server usage"),
       N_("Open a new window when xtermium is started again while it runs"),
       N_("This computer"),
       N_("Start xtermium when you sign in"),
@@ -644,6 +645,18 @@
 
   /** Puts settings back to their defaults, with an Undo. The button that was clicked hides now,
    *  so the keyboard moves to the first control beside it. */
+  /** A number field of a setting. Emptied, the setting keeps the last number (the backend takes
+   *  nothing else), and the field shows it again once left. */
+  type NumberKey = "close_grace" | "server_stats_secs" | "automation_port" | "scrollback" | "pane_step" | "ssh_keepalive" | "rdp_threads";
+  const number = (key: NumberKey) => (el: HTMLInputElement) => {
+    if (el.value === "" || +el.value !== s[key]) el.value = String(s[key]);
+    el.oninput = () => el.value !== "" && (s[key] = Math.max(0, Math.round(+el.value)));
+    el.onblur = () => (el.value = String(s[key]));
+  };
+
+  /** What an SSH tab's status bar can show of its server. */
+  const SERVER_STATS = [["off", N_("Off")], ["text", N_("Text")], ["graphs", N_("Graphs")], ["both", N_("Both")]] as const;
+
   function resetTo(e: MouseEvent, keys: (keyof Settings)[]) {
     const pick = (from: Settings) => Object.fromEntries(keys.map((k) => [k, from[k]]));
     const before = pick(s);
@@ -1004,7 +1017,7 @@
       </div>
       <span title={_("Keep a closed tab running, to reopen it, for")}>{_("Closed tabs run for")}</span>
       <label class="row" title={_("A closed tab waits under Tasks in the tab bar until its time is up; 0 ends it at once.")}>
-        <input type="number" min="0" max="120" step="1" bind:value={s.close_grace} aria-label={_("Seconds a closed tab keeps running")} />{_("seconds")}
+        <input type="number" min="0" max="120" step="1" {@attach number("close_grace")} aria-label={_("Seconds a closed tab keeps running")} />{_("seconds")}
         {@render back(["close_grace"], (d) => `${d.close_grace} ${_("seconds")}`)}
       </label>
       <span title={_("Layout when too few tabs are left for the panes")}>{_("Layout after a split ends")}</span>
@@ -1030,6 +1043,22 @@
       <label class="check" title={_("Open a new window when xtermium is started again while it runs")}><input type="checkbox" bind:checked={s.start_new_window} />{_("New window on a second start")}</label>
       <label class="check" title={`${_("Reopen the tabs that were open when xtermium closed")}. ${_("Reopened tabs start new connections; what ran in them before is gone.")}`}><input type="checkbox" bind:checked={s.restore_tabs} />{_("Reopen tabs at start")}</label>
     </div>
+    {#if s.status_bar}
+      <div class="form">
+        <span>{_("Server usage")}</span>
+        <div class="row">
+          <div class="seg" role="group" aria-label={_("Server usage")} title={_("An SSH tab's status bar shows the server's CPU, memory and disk. This works with Linux servers that run OpenSSH or Dropbear.")}>
+            {#each SERVER_STATS as [id, name] (id)}
+              <button class:selected={s.server_stats === id} aria-pressed={s.server_stats === id} onclick={() => (s.server_stats = id)}>{_(name)}</button>
+            {/each}
+          </div>
+          {#if s.server_stats !== "off"}
+            <label class="row"><input type="number" min="1" max="60" step="1" {@attach number("server_stats_secs")} aria-label={_("Seconds between updates")} />{_("seconds between updates")}</label>
+          {/if}
+          {@render back(["server_stats", "server_stats_secs"], (d) => `${_(SERVER_STATS.find(([id]) => id === d.server_stats)![1])}, ${d.server_stats_secs} ${_("seconds")}`)}
+        </div>
+      </div>
+    {/if}
     <h3>{_("Sessions")}</h3>
     <div class="checks">
       <label class="check" title={_("Open a session with one click (instead of a double-click)")}><input type="checkbox" bind:checked={s.single_click_open} />{_("Open with one click")}</label>
@@ -1131,7 +1160,7 @@
           <p class="weak">{_("Assistants on other machines use this computer's address instead of 127.0.0.1. Your firewall may ask whether xtermium may accept connections.")}</p>
         {/if}
         <span>{_("Port")}</span>
-        <input type="number" min="1024" max="65535" bind:value={s.automation_port} />
+        <input type="number" min="1024" max="65535" {@attach number("automation_port")} />
         <span>{_("Token")}</span>
         <div class="row">
           <input class="grow" style:min-width="0" type={showToken ? "text" : "password"} readonly value={s.automation_token} />
@@ -1469,10 +1498,10 @@ xtermium close 3`}</pre>
     <h3>{_("Behaviour")}</h3>
     <div class="form pairs">
       <span>{_("Scrollback")}</span>
-      <div class="row"><input type="number" min="500" max="200000" step="500" bind:value={s.scrollback} /> {_("lines")}{@render back(["scrollback"], (d) => `${d.scrollback} ${_("lines")}`)}</div>
+      <div class="row"><input type="number" min="500" max="200000" step="500" {@attach number("scrollback")} /> {_("lines")}{@render back(["scrollback"], (d) => `${d.scrollback} ${_("lines")}`)}</div>
       <span>{_("Pane resize step")}</span>
       <label class="row" title={_("Making a pane bigger or smaller with the keyboard changes it by")}>
-        <input type="number" min="1" max="500" step="1" bind:value={s.pane_step} aria-label={_("Pixels a pane grows or shrinks by")} />{_("pixels")}
+        <input type="number" min="1" max="500" step="1" {@attach number("pane_step")} aria-label={_("Pixels a pane grows or shrinks by")} />{_("pixels")}
         {@render back(["pane_step"], (d) => `${d.pane_step} ${_("pixels")}`)}
       </label>
     </div>
@@ -1802,7 +1831,7 @@ xtermium close 3`}</pre>
     <h3 title={_("For SSH sessions that don't have their own, and for tunnels.")}>{_("SSH connections")}</h3>
     <div class="form pairs">
       <span>{_("Keepalive")}</span>
-      <div class="row" title={_("How often xtermium checks that an SSH connection is still up; after three missed checks it counts as lost. Applies to new connections.")}><input type="number" min="0" max="3600" bind:value={s.ssh_keepalive} />{_("seconds; 0 turns it off")}</div>
+      <div class="row" title={_("How often xtermium checks that an SSH connection is still up; after three missed checks it counts as lost. Applies to new connections.")}><input type="number" min="0" max="3600" {@attach number("ssh_keepalive")} />{_("seconds; 0 turns it off")}</div>
       <span>{_("Reconnect")}</span>
       <label class="check" title={_("Reconnect automatically when a connection drops (up to 8 tries, waiting longer each time)")}><input type="checkbox" bind:checked={s.auto_reconnect} />{_("Automatically when a connection drops")}</label>
       <span>{_("Compression")}</span>
@@ -1818,7 +1847,7 @@ xtermium close 3`}</pre>
       <QualityBar bind:value={s.rdp_quality} />
       <span>{_("Processor threads")}</span>
       <div class="row wrap" title={_("How many processor threads decode an RDP desktop's picture when the server doesn't send H.264. Fewer use less power, but video may play slower. Applies the next time a session connects, on this device only.")}>
-        <input type="number" min="0" max="256" aria-label={_("Processor threads")} bind:value={s.rdp_threads} />{_("0 uses all {n} threads of this computer", { n: navigator.hardwareConcurrency })}
+        <input type="number" min="0" max="256" aria-label={_("Processor threads")} {@attach number("rdp_threads")} />{_("0 uses all {n} threads of this computer", { n: navigator.hardwareConcurrency })}
       </div>
       <span>{_("Shared clipboard")}</span>
       <div

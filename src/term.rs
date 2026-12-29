@@ -1509,7 +1509,8 @@ impl Tab {
     }
 
 
-    pub fn info(&self) -> Info {
+    /// `stats`: see main.rs `tab_info`.
+    pub fn info(&self, stats: Option<u32>) -> Info {
         let i = self.inner.lock().unwrap();
         Info {
             since: self.since.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
@@ -1519,6 +1520,7 @@ impl Tab {
             link: self.is_ssh().then(|| {
                 let mut l = self.link.lock().unwrap();
                 l.asked = Some(std::time::Instant::now());
+                l.watch(stats);
                 l.clone()
             }),
         }
