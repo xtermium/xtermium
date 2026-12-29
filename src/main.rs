@@ -3011,6 +3011,12 @@ fn main() {
     // One xtermium per data folder: a second start shows the running one's window instead (with
     // the folder's shell).
     let Some(_instance) = instance::claim(here.as_deref()) else { return };
+    // Over SSH, say, or in a container. The window's library asks the same a moment later, and panics.
+    #[cfg(target_os = "linux")]
+    if gtk::init().is_err() {
+        cli::refuse("xtermium can't open its window: there is no display here.", &args);
+        std::process::exit(1);
+    }
     profiles::used();
     // Started from a console or script that ignores Ctrl+C (background jobs, some launchers),
     // xtermium would pass that on to every shell it starts, and Ctrl+C would stop nothing in

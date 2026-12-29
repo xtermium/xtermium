@@ -112,6 +112,16 @@ pub fn setup(handle: &AppHandle) {
     }
 }
 
+/// What `xtermium --version` prints: the version, and for a build that isn't a release, which one.
+pub fn version_line() -> String {
+    let version = concat!("xtermium ", env!("CARGO_PKG_VERSION"));
+    match (kind(), nightly().get(..7)) {
+        ("nightly", Some(commit)) => format!("{version} (nightly {commit})"),
+        ("debug", _) => format!("{version} (debug)"),
+        _ => version.into(),
+    }
+}
+
 /// The tray's library says at every start, on the terminal xtermium was started from, that programs
 /// should move to its successor. That is for Tauri to do, and nothing a person can act on.
 #[cfg(target_os = "linux")]
