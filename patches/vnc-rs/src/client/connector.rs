@@ -82,10 +82,16 @@ where
                         return Err(VncError::ConnectError);
                     }
 
-                    if let Some(credentials) = connector.ard.take() {
+                    if let Some(mut credentials) = connector.ard.take() {
                         if security_types.contains(&SecurityType::AppleArd) {
                             SecurityType::write(&SecurityType::AppleArd, &mut connector.stream)
                                 .await?;
+                            // xtermium: no password yet: asked for as the VNC one is, now that it's wanted.
+                            if credentials.password.is_empty() {
+                                if let Some(ask) = connector.auth_methond.take() {
+                                    credentials.password = ask.await?;
+                                }
+                            }
                             let result = super::security::ard::authenticate(
                                 &mut connector.stream,
                                 &credentials,

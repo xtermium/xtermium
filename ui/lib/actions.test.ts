@@ -114,6 +114,7 @@ test("quick connect", () => {
   assert.deepEqual(quickConnect("telnet switch1"), { type: "telnet", host: "switch1", port: 23, user: "" });
   assert.deepEqual(quickConnect("192.0.2.11:23"), { type: "telnet", host: "192.0.2.11", port: 23, user: "" });
   assert.deepEqual(quickConnect("vnc://kiosk:5901"), { type: "vnc", host: "kiosk", port: 5901, user: "" });
+  assert.deepEqual(quickConnect("vnc me@kiosk"), { type: "vnc", host: "kiosk", port: 5900, user: "me" });
   assert.deepEqual(quickConnect("192.0.2.17:5900"), { type: "vnc", host: "192.0.2.17", port: 5900, user: "" });
   assert.equal(quickConnect("prod"), null, "a word is a search");
   assert.equal(quickConnect("open settings"), null);

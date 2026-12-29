@@ -101,7 +101,7 @@ fn session(node: roxmltree::Node) -> Option<Session> {
         }
         "Telnet" => Kind::Telnet { host, port: port(23) },
         "RDP" => Kind::Rdp { host, port: port(3389), user: login, quality: None, credential: String::new(), smb_login: None, no_shares: false, folder: String::new(), microphone: false, kdc: String::new(), rd_gateway: String::new() },
-        "VNC" => Kind::Vnc { host, port: port(5900), credential: String::new(), view_only: get(node, "VNCViewOnly") == "true", tls: false, jpeg: false },
+        "VNC" => Kind::Vnc { host, port: port(5900), user: login, credential: String::new(), view_only: get(node, "VNCViewOnly") == "true", tls: false, jpeg: false },
         p @ ("HTTP" | "HTTPS") => {
             let scheme = p.to_lowercase();
             let def = if p == "HTTP" { 80 } else { 443 };
@@ -181,7 +181,7 @@ fn connection(s: &Session) -> Option<String> {
         Kind::Ssh(x) => ("SSH2", x.target.host.clone(), x.target.port, x.target.user.as_str(), false),
         Kind::Telnet { host, port } => ("Telnet", host.clone(), *port, "", false),
         Kind::Rdp { host, port, user, .. } => ("RDP", host.clone(), *port, user.as_str(), false),
-        Kind::Vnc { host, port, view_only, .. } => ("VNC", host.clone(), *port, "", *view_only),
+        Kind::Vnc { host, port, user, view_only, .. } => ("VNC", host.clone(), *port, user.as_str(), *view_only),
         Kind::Winrm { host, port, user, .. } => ("PowerShell", host.clone(), *port, user.as_str(), false),
         Kind::Browser { url, .. } => {
             let https = url.starts_with("https://");
@@ -236,7 +236,7 @@ mod tests {
             <Node Name="win" Type="Connection" Username="" Domain="" Hostname="192.0.2.19" Protocol="RDP" Port="3390" InheritUsername="false" />
             <Node Name="win2" Type="Connection" Username="x" Domain="" Hostname="192.0.2.20" Protocol="RDP" Port="3389" InheritUsername="true" InheritDomain="true" />
         </Node>
-        <Node Name="vnc" Type="Connection" Hostname="192.0.2.21" Protocol="VNC" Port="5901" VNCViewOnly="true" />
+        <Node Name="vnc" Type="Connection" Username="ann" Hostname="192.0.2.21" Protocol="VNC" Port="5901" VNCViewOnly="true" />
         <Node Name="bmc" Type="Connection" Hostname="192.0.2.22" Protocol="HTTPS" Port="8443" />
         <Node Name="ps" Type="Connection" Username="ops" Domain="CORP" Hostname="192.0.2.23" Protocol="PowerShell" Port="5986" />
         <Node Name="citrix" Type="Connection" Hostname="192.0.2.24" Protocol="ICA" Port="1494" />
@@ -260,7 +260,7 @@ mod tests {
         assert!(matches!(&win.kind, Kind::Rdp { port: 3390, user, .. } if user.is_empty()));
         // Inherited from two containers up.
         assert!(matches!(&find("win2").kind, Kind::Rdp { user, .. } if user == r"CORP\admin"));
-        assert!(matches!(&find("vnc").kind, Kind::Vnc { port: 5901, view_only: true, .. }));
+        assert!(matches!(&find("vnc").kind, Kind::Vnc { port: 5901, view_only: true, user, .. } if user == "ann"));
         assert!(matches!(&find("bmc").kind, Kind::Browser { url, .. } if url == "https://192.0.2.22:8443"));
         assert!(matches!(&find("ps").kind, Kind::Winrm { port: 5986, https: true, user, .. } if user == r"CORP\ops"));
     }

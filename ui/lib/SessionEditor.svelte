@@ -495,6 +495,10 @@
       {@render hostPort(k)}
       {#if k.type === "vnc"}
         <Login bind:value={() => k.credential ?? "", (v) => (k.credential = v)} />
+        {#if !k.credential}
+          {@const why = _("Who to sign in as when the server asks: a Mac's own account, or TLS with a user. The file panel signs in as them too. A server with only a VNC password doesn't need it.")}
+          <span title={why}>{_("User")}</span><input bind:value={() => k.user ?? "", (v) => (k.user = v)} title={why} placeholder={_("Optional")} spellcheck="false" />
+        {/if}
         <span></span>
         <label class="check" title={_("Nothing you type, click or copy goes to the desktop, and it keeps its own size")}>
           <input type="checkbox" checked={!!k.view_only} onchange={(e) => (k.view_only = e.currentTarget.checked)} />{_("View only")}

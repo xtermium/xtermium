@@ -271,7 +271,7 @@ a command and the login shell's environment read from the host. Not seen yet:
   network, 64 of a small one also with 150 ms of delay added: what x0vncserver sends at most.
 - VNC through the page: mouse buttons, the wheel, a drag and Shift+Insert's typed paste (keys,
   pointer moves, resizing and the clipboard were seen; the rest went through the backend only).
-- VNC's Mac sign-in (Apple Remote Desktop, with a shared login's user): compiled and covered by
+- VNC's Mac sign-in (Apple Remote Desktop, with the session's or a shared login's user): compiled and covered by
   the library's tests, never run against a Mac. A Mac that offers it gets the login's password
   as the account's: a login holding the VNC password instead fails there.
 - VNC over TLS: seen with X509Vnc against Xvnc 1.16 and a self-signed certificate (trust, reject,

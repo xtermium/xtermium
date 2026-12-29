@@ -58,7 +58,7 @@
       add(_("Vendor"), KVM_VENDORS.find(([id]) => id === k.vendor)?.[1]);
     } else if (k.type === "rdp" || k.type === "vnc") {
       const c = login(k.credential);
-      add(_("User"), c ? _("{user} (shared login “{name}”)", { user: c.user, name: c.name }) : k.type === "rdp" && (k.user || _("asked when connecting")));
+      add(_("User"), c ? _("{user} (shared login “{name}”)", { user: c.user, name: c.name }) : k.user || (k.type === "rdp" && _("asked when connecting")));
       add(_("Host"), `${k.host}:${k.port}`);
     } else if (k.type === "telnet") add(_("Host"), `${k.host}:${k.port}`);
     else if (k.type === "winrm") {

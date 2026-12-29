@@ -165,12 +165,12 @@ impl Screen {
 
 impl VncTab {
     /// Connects right away; the UI sees "connecting…", then the desktop.
-    /// `password`: a shared login's (Credentials), used instead of the keychain or asking, and
-    /// `user` its user, which a Mac signs in as; `gateway`: its SSH gateway, which the server is
-    /// reached through.
-    pub fn open(session: Session, prompt: Prompter, out: Channel, user: String, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
+    /// `password`: a shared login's (Credentials), used instead of the keychain or asking (its
+    /// user is the session's by now, `Store::resolve`); `gateway`: its SSH gateway, which the
+    /// server is reached through.
+    pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
         let (tx, mut rx) = unbounded_channel();
-        let config::Kind::Vnc { host, port, view_only, tls, jpeg, .. } = session.kind.clone() else { unreachable!("not VNC") };
+        let config::Kind::Vnc { host, port, user, view_only, tls, jpeg, .. } = session.kind.clone() else { unreachable!("not VNC") };
         let (out, last): (Out, Arc<Mutex<Vec<u8>>>) = (Arc::new(Mutex::new(out)), Default::default());
         let tab = Self { session, tx, out: out.clone(), status: last.clone(), sftp: None, files: None };
         tauri::async_runtime::spawn(async move {
@@ -357,11 +357,11 @@ async fn secure(
     for _ in 0..tcp.read_u8().await? {
         offered.push(tcp.read_u32().await?);
     }
-    // A user and password where the login has a user, else the VNC password, else nothing.
+    // A user and password where the session has a user, else the VNC password, else nothing.
     let wanted: &[u32] = if user.is_empty() { &[X509_VNC, X509_NONE] } else { &[X509_PLAIN, X509_VNC, X509_NONE] };
     let Some(way) = wanted.iter().copied().find(|w| offered.contains(w)) else {
         if offered.contains(&X509_PLAIN) {
-            bail!("the server wants a user name: give the session a shared login with one");
+            bail!("the server wants a user name: set User in the session");
         }
         bail!("the server offers TLS only without a certificate (anonymous), which xtermium doesn't speak");
     };
@@ -471,7 +471,8 @@ const RETRIES: u64 = 5;
 
 /// What a session connects with, kept from one connection to the next (a reconnect).
 struct With {
-    /// The shared login's user: a Mac signs in as it (Apple's own way), others don't ask.
+    /// The session's or its shared login's user: a Mac signs in as it (Apple's own way), and a
+    /// server that takes one over TLS; others don't ask.
     user: String,
     /// The shared login's password, then whichever worked.
     password: Option<String>,
@@ -518,15 +519,15 @@ async fn begin(
     says("waiting for the desktop…");
     // The VNC password: the login's or the one that worked, a saved one, else asked for (only
     // if the server wants one).
-    let login_id = format!("vnc:{host}:{port}");
+    let who = if with.user.is_empty() { format!("{host}:{port}") } else { format!("{}@{host}:{port}", with.user) };
+    let login_id = format!("vnc:{who}");
     if with.password.is_none() {
         with.password = crate::config::login(&login_id);
         with.saved = with.password.is_some();
     }
-    let stored = with.password.clone();
     let asked: Arc<Mutex<Option<(String, bool)>>> = Default::default();
     let auth = {
-        let (prompt, asked, stored, who) = (prompt.clone(), asked.clone(), stored.clone(), format!("{host}:{port}"));
+        let (prompt, asked, stored, who) = (prompt.clone(), asked.clone(), with.password.clone(), who);
         async move {
             if let Some(p) = stored {
                 return Ok(p);
@@ -545,10 +546,10 @@ async fn begin(
         }
     } else {
         let mut connector = VncConnector::new(tcp).set_auth_method(auth);
-        // A Mac takes its own account (Apple Remote Desktop's sign-in) where a shared login names
-        // one; any other server is signed in to as before.
-        if let (false, Some(p)) = (with.user.is_empty(), &stored) {
-            connector = connector.set_ard_credentials(with.user.clone(), p.clone());
+        // A Mac takes its own account (Apple Remote Desktop's sign-in) where the session has a
+        // user, its password asked for if there is none yet; any other server is signed in to as before.
+        if !with.user.is_empty() {
+            connector = connector.set_ard_credentials(with.user.clone(), with.password.clone().unwrap_or_default());
         }
         encodings(connector, with.jpeg).build()?.try_start().await.and_then(|s| s.finish())
     };
@@ -1005,6 +1006,34 @@ mod tests {
         tx.send(Ctl::Close).unwrap();
         tokio::time::timeout(soon, session).await.expect("still connecting").unwrap().unwrap();
         assert!(matches!(tokio::time::timeout(soon, conn.read(&mut [0; 16])).await, Ok(Ok(0) | Err(_))));
+    }
+
+    /// A session with a user but no password yet asks for one, naming the user, when a Mac wants its
+    /// account (security type 30), and signs in with the answer.
+    #[tokio::test]
+    async fn a_mac_asks_for_the_users_password() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (prompter, asked) = Prompter::new();
+        let session = tokio::spawn(async move {
+            let mut with = With { user: "ann".into(), password: None, saved: false, view_only: false, tls: false, jpeg: false, up: false, share: None, monitor: Default::default() };
+            begin("127.0.0.1", port, None, &mut with, &prompter, &|_| {}).await.map(|_| ()).map_err(|e| e.to_string())
+        });
+        let (mut conn, _) = server.accept().await.unwrap();
+        conn.write_all(b"RFB 003.889\n").await.unwrap();
+        conn.read_exact(&mut [0; 12]).await.unwrap();
+        conn.write_all(&[1, 30]).await.unwrap();
+        assert_eq!(conn.read_u8().await.unwrap(), 30, "Apple's own sign-in");
+        let ask = tokio::task::spawn_blocking(move || asked.recv_timeout(Duration::from_secs(5))).await.unwrap().expect("nobody was asked");
+        assert!(ask.text.contains(&format!("ann@127.0.0.1:{port}")), "{}", ask.text);
+        ask.reply.send(Some(("secret".into(), false))).ok().unwrap();
+        // Generator 2, a 16-byte prime and the server's key; then the sealed user and password come.
+        conn.write_all(&[&[0, 2, 0, 16, 0x7f][..], &[0xff; 15], &[0; 15], &[2]].concat()).await.unwrap();
+        conn.read_exact(&mut [0; 144]).await.unwrap();
+        conn.write_u32(1).await.unwrap();
+        drop(conn);
+        assert!(session.await.unwrap().is_err(), "the server refused it");
     }
 
     /// A Co-op viewer who joins gets the whole screen as a single frame from the corner.
