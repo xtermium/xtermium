@@ -40,6 +40,26 @@ pub struct Link {
     /// When the status bar last asked: only then is the round trip kept fresh (`shell`).
     #[serde(skip)]
     pub asked: Option<std::time::Instant>,
+    /// What the server calls itself (`SSH-2.0-…`): says whether it's asked for its numbers.
+    #[serde(skip)]
+    pub server: Vec<u8>,
+    /// The server's CPU, memory and disk, while the status bar shows them (stats.rs).
+    pub stats: Option<crate::stats::Stats>,
+    /// Seconds between samples, and when the status bar last asked for them.
+    #[serde(skip)]
+    pub watched: Option<(u32, std::time::Instant)>,
+    /// Wakes stats.rs when `watched` changes.
+    #[serde(skip)]
+    pub wake: Arc<tokio::sync::Notify>,
+}
+
+impl Link {
+    /// The status bar asks for the server's numbers every `secs` seconds, or (None) no longer.
+    pub fn watch(&mut self, secs: Option<u32>) {
+        self.watched = secs.map(|s| (s.clamp(1, 60), std::time::Instant::now()));
+        // Every time: a bar that's shown again asks for the same seconds as the one that went away.
+        self.wake.notify_one();
+    }
 }
 
 /// Aborts a background task when dropped (the session ended, however it ended).
@@ -54,9 +74,10 @@ impl Drop for Task {
 impl client::Handler for Client {
     type Error = anyhow::Error;
 
-    async fn kex_done(&mut self, _: Option<&[u8]>, names: &russh::Names, _: &mut client::Session) -> Result<()> {
+    async fn kex_done(&mut self, _: Option<&[u8]>, names: &russh::Names, session: &mut client::Session) -> Result<()> {
         if let Some(link) = &self.link {
             let mut l = link.lock().unwrap();
+            l.server = session.remote_sshid().to_vec();
             l.cipher = names.client_cipher.as_ref().to_string();
             l.kex = names.kex.as_ref().to_string();
             l.host_key = names.key.to_string();
@@ -954,6 +975,8 @@ async fn session(
             },
         }
     };
+    // The server's CPU, memory and disk for the status bar: a shell's tab only, not a program's.
+    let _stats = command.is_none().then(|| Task(tokio::spawn(crate::stats::watch(conn.clone(), link.clone()))));
     // Pings on the side: waiting for the answer here would hold up typing. Every few seconds while
     // the status bar shows this tab's round trip, seldom while nobody looks.
     let _pinger = {

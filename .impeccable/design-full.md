@@ -972,7 +972,10 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   for SSH), then the session's folder with the folder's
   tags as amber chips (`Production/Web · prod`), so a production box says so under its pane. Then a
   state dot with the uptime ("up 3m"; "connecting…" in amber, "stopped" in red) and, on an SSH
-  session, the cipher (and "+ zlib" when compressed) and the round-trip time, which turns `warn`
+  session, the server's CPU, memory and `/` (`CPU 12%`, `RAM 3.6 / 30 GB`, `/ 14%`; as text,
+  the default, or with a 40×13 sparkline for the first two and a 40×5 bar for the disk, drawn in
+  the item's own colour: `warn` over 85%, `error` over 95%; figures tabular in a fixed width so
+  the row holds still; nothing animates; the rest is in the tooltips), the cipher (and "+ zlib" when compressed) and the round-trip time, which turns `warn`
   past 200 ms. At the end come the amber broadcast marker and the terminal's columns × rows. With
   no tab it says "No tab".
 - **Tab-strip tools** come as the tabs do, at the strip's end: All tabs while tabs don't fit,

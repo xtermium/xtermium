@@ -1953,5 +1953,21 @@
   "Started {name}.": "{name} käynnistettiin.",
   "Stopped {name}.": "{name} pysäytettiin.",
   "Restarted {name}.": "{name} käynnistettiin uudelleen.",
-  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "Paikan oma ohjelma ajetaan, kun sen luettelo luetaan, joten xtermium kysyy sinulta jokaisella tallennuksella, mitä aiemmin onkaan sallittu."
+  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "Paikan oma ohjelma ajetaan, kun sen luettelo luetaan, joten xtermium kysyy sinulta jokaisella tallennuksella, mitä aiemmin onkaan sallittu.",
+  "Measuring…": "Mitataan…",
+  "CPU in use: {p}%": "Suorittimen käyttö: {p}%",
+  "{n} cores": "Ytimiä: {n}",
+  "Load average: {a}, {b}, {c} (1, 5 and 15 minutes)": "Keskikuorma: {a}, {b}, {c} (1, 5 ja 15 minuuttia)",
+  "Memory in use: {used} of {total} ({p}%)": "Muistia käytössä: {used} / {total} ({p}%)",
+  "Swap in use: {used} of {total}": "Sivutustilaa käytössä: {used} / {total}",
+  "CPU": "Suoritin",
+  "Memory": "Muisti",
+  "Disk /": "Levy /",
+  "Disk /: {p}% full, {free} free of {total}": "Levy /: {p}% täynnä, {free} vapaana / {total}",
+  "Server usage": "Palvelimen käyttöaste",
+  "An SSH tab's status bar shows the server's CPU, memory and disk. This works with Linux servers that run OpenSSH or Dropbear.": "SSH-välilehden tilarivi näyttää palvelimen suorittimen, muistin ja levyn. Tämä toimii Linux-palvelimilla, joissa on OpenSSH tai Dropbear.",
+  "Graphs": "Kaaviot",
+  "Both": "Molemmat",
+  "seconds between updates": "sekuntia päivitysten välillä",
+  "Seconds between updates": "Sekunteja päivitysten välillä"
 }

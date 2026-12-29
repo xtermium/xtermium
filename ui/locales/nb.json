@@ -1953,5 +1953,21 @@
   "Started {name}.": "{name} er startet.",
   "Stopped {name}.": "{name} er stoppet.",
   "Restarted {name}.": "{name} er startet på nytt.",
-  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "Et steds eget program kjøres når listen leses, så xtermium spør deg hver gang et slikt program lagres, uansett hva som er tillatt fra før."
+  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "Et steds eget program kjøres når listen leses, så xtermium spør deg hver gang et slikt program lagres, uansett hva som er tillatt fra før.",
+  "Measuring…": "Måler…",
+  "CPU in use: {p}%": "CPU i bruk: {p}%",
+  "{n} cores": "{n} kjerner",
+  "Load average: {a}, {b}, {c} (1, 5 and 15 minutes)": "Gjennomsnittlig belastning: {a}, {b}, {c} (1, 5 og 15 minutter)",
+  "Memory in use: {used} of {total} ({p}%)": "Minne i bruk: {used} av {total} ({p}%)",
+  "Swap in use: {used} of {total}": "Vekselminne i bruk: {used} av {total}",
+  "CPU": "CPU",
+  "Memory": "Minne",
+  "Disk /": "Disk /",
+  "Disk /: {p}% full, {free} free of {total}": "Disk /: {p}% full, {free} ledig av {total}",
+  "Server usage": "Serverbruk",
+  "An SSH tab's status bar shows the server's CPU, memory and disk. This works with Linux servers that run OpenSSH or Dropbear.": "Statuslinjen i en SSH-fane viser serverens CPU, minne og disk. Dette virker med Linux-servere som kjører OpenSSH eller Dropbear.",
+  "Graphs": "Grafer",
+  "Both": "Begge",
+  "seconds between updates": "sekunder mellom oppdateringer",
+  "Seconds between updates": "Sekunder mellom oppdateringer"
 }

@@ -40,6 +40,18 @@ pub enum Cursor {
 /// lasts a week at most: the server keeps it no longer).
 pub const COOP_IDLE: [u32; 7] = [60, 120, 480, 1440, 4320, 10080, 0];
 
+/// What an SSH tab's status bar shows of its server's CPU, memory and disk (stats.rs).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerStats {
+    Off,
+    /// The default: beside the numbers, graphs push the cipher and the round trip out of a bar of usual width.
+    #[default]
+    Text,
+    Graphs,
+    Both,
+}
+
 /// How finely, and how often, a shared website or BMC console's picture goes to a Terminal Co-op
 /// ring (coop.rs `shoot`): the owner's choice for every viewer.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -239,6 +251,9 @@ pub struct Settings {
     pub tabs_by_workspace: bool,
     /// The bar under the panes: the focused tab's connection, uptime, cipher, round trip.
     pub status_bar: bool,
+    /// The server's CPU, memory and disk in an SSH tab's status bar, and the seconds between samples (1 to 60).
+    pub server_stats: ServerStats,
+    pub server_stats_secs: u32,
     /// Open sessions in the sidebar with one click instead of two.
     pub single_click_open: bool,
     /// With no tabs open, what is typed on the start screen shows at its prompt, and Enter runs it
@@ -619,6 +634,8 @@ impl Default for Settings {
             start_new_window: false,
             tabs_by_workspace: false,
             status_bar: true,
+            server_stats: ServerStats::Text,
+            server_stats_secs: 3,
             single_click_open: false,
             quick_shell: true,
             start_shell: Portable::default(),

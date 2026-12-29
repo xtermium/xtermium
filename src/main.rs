@@ -40,6 +40,7 @@ mod sound;
 mod preview;
 mod ssh;
 mod sshkeys;
+mod stats;
 mod support;
 mod sync;
 mod telnet;
@@ -2479,10 +2480,14 @@ fn term_scroll(app: State<App>, id: u32, back: usize) {
 
 
 /// The status bar's facts about a tab (terminal tabs; None for others, the UI knows enough).
+/// `stats` asks for the server's CPU, memory and disk every that many seconds (SSH tabs, stats.rs):
+/// only while the bar asks, its window is on screen and xtermium isn't locked.
 #[tauri::command]
-fn tab_info(app: State<App>, id: u32) -> Option<term::Info> {
+fn tab_info(app: State<App>, window: tauri::Window, id: u32, stats: Option<u32>) -> Option<term::Info> {
+    let seen = window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false);
+    let stats = stats.filter(|_| seen && !lock::is_locked());
     match app.tabs.lock().unwrap().get(&id) {
-        Some(Tab::Term(t)) => Some(t.info()),
+        Some(Tab::Term(t)) => Some(t.info(stats)),
         _ => None,
     }
 }

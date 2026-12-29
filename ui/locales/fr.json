@@ -1953,5 +1953,21 @@
   "Started {name}.": "{name} a démarré.",
   "Stopped {name}.": "{name} est arrêté.",
   "Restarted {name}.": "{name} a redémarré.",
-  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "Le programme propre à un lieu s'exécute quand sa liste est lue : xtermium vous demande donc à chaque enregistrement d'un tel programme, quoi qu'on ait autorisé avant."
+  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "Le programme propre à un lieu s'exécute quand sa liste est lue : xtermium vous demande donc à chaque enregistrement d'un tel programme, quoi qu'on ait autorisé avant.",
+  "Measuring…": "Mesure en cours…",
+  "CPU in use: {p}%": "Processeur utilisé : {p}%",
+  "{n} cores": "{n} cœurs",
+  "Load average: {a}, {b}, {c} (1, 5 and 15 minutes)": "Charge moyenne : {a}, {b}, {c} (1, 5 et 15 minutes)",
+  "Memory in use: {used} of {total} ({p}%)": "Mémoire utilisée : {used} sur {total} ({p}%)",
+  "Swap in use: {used} of {total}": "Swap utilisé : {used} sur {total}",
+  "CPU": "Processeur",
+  "Memory": "Mémoire",
+  "Disk /": "Disque /",
+  "Disk /: {p}% full, {free} free of {total}": "Disque / : plein à {p}%, {free} libres sur {total}",
+  "Server usage": "Utilisation du serveur",
+  "An SSH tab's status bar shows the server's CPU, memory and disk. This works with Linux servers that run OpenSSH or Dropbear.": "La barre d'état d'un onglet SSH montre le processeur, la mémoire et le disque du serveur. Cela fonctionne avec les serveurs Linux qui utilisent OpenSSH ou Dropbear.",
+  "Graphs": "Graphiques",
+  "Both": "Les deux",
+  "seconds between updates": "secondes entre les mises à jour",
+  "Seconds between updates": "Secondes entre les mises à jour"
 }

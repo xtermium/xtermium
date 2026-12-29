@@ -1953,5 +1953,21 @@
   "Started {name}.": "{name} を起動しました。",
   "Stopped {name}.": "{name} を停止しました。",
   "Restarted {name}.": "{name} を再起動しました。",
-  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "場所に設定した独自のプログラムは、その一覧を読むときに実行されます。そのため、以前に何を許可していても、保存のたびに xtermium が確認します。"
+  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "場所に設定した独自のプログラムは、その一覧を読むときに実行されます。そのため、以前に何を許可していても、保存のたびに xtermium が確認します。",
+  "Measuring…": "測定中…",
+  "CPU in use: {p}%": "CPU 使用率： {p}%",
+  "{n} cores": "コア数： {n}",
+  "Load average: {a}, {b}, {c} (1, 5 and 15 minutes)": "平均負荷： {a}、{b}、{c}（1 分、5 分、15 分）",
+  "Memory in use: {used} of {total} ({p}%)": "使用中のメモリ： {total} 中 {used}（{p}%）",
+  "Swap in use: {used} of {total}": "使用中のスワップ： {total} 中 {used}",
+  "CPU": "CPU",
+  "Memory": "メモリ",
+  "Disk /": "ディスク /",
+  "Disk /: {p}% full, {free} free of {total}": "ディスク /：使用率 {p}%、{total} 中 {free} が空き",
+  "Server usage": "サーバーの使用状況",
+  "An SSH tab's status bar shows the server's CPU, memory and disk. This works with Linux servers that run OpenSSH or Dropbear.": "SSH タブのステータスバーに、サーバーの CPU、メモリ、ディスクを表示します。OpenSSH または Dropbear が動く Linux サーバーで使えます。",
+  "Graphs": "グラフ",
+  "Both": "両方",
+  "seconds between updates": "秒ごとに更新",
+  "Seconds between updates": "更新の間隔（秒）"
 }

@@ -643,6 +643,9 @@
 
   /** Puts settings back to their defaults, with an Undo. The button that was clicked hides now,
    *  so the keyboard moves to the first control beside it. */
+  /** What an SSH tab's status bar can show of its server. */
+  const SERVER_STATS = [["off", N_("Off")], ["text", N_("Text")], ["graphs", N_("Graphs")], ["both", N_("Both")]] as const;
+
   function resetTo(e: MouseEvent, keys: (keyof Settings)[]) {
     const pick = (from: Settings) => Object.fromEntries(keys.map((k) => [k, from[k]]));
     const before = pick(s);
@@ -1042,6 +1045,22 @@
       <label class="check" title={_("Open a new window when xtermium is started again while it runs")}><input type="checkbox" bind:checked={s.start_new_window} />{_("New window on a second start")}</label>
       <label class="check" title={`${_("Reopen the tabs that were open when xtermium closed")}. ${_("Reopened tabs start new connections; what ran in them before is gone.")}`}><input type="checkbox" bind:checked={s.restore_tabs} />{_("Reopen tabs at start")}</label>
     </div>
+    {#if s.status_bar}
+      <div class="form">
+        <span>{_("Server usage")}</span>
+        <div class="row">
+          <div class="seg" role="group" aria-label={_("Server usage")} title={_("An SSH tab's status bar shows the server's CPU, memory and disk. This works with Linux servers that run OpenSSH or Dropbear.")}>
+            {#each SERVER_STATS as [id, name] (id)}
+              <button class:selected={s.server_stats === id} aria-pressed={s.server_stats === id} onclick={() => (s.server_stats = id)}>{_(name)}</button>
+            {/each}
+          </div>
+          {#if s.server_stats !== "off"}
+            <label class="row"><input type="number" min="1" max="60" step="1" bind:value={s.server_stats_secs} aria-label={_("Seconds between updates")} />{_("seconds between updates")}</label>
+          {/if}
+          {@render back(["server_stats", "server_stats_secs"], (d) => `${_(SERVER_STATS.find(([id]) => id === d.server_stats)![1])}, ${d.server_stats_secs} ${_("seconds")}`)}
+        </div>
+      </div>
+    {/if}
     <h3>{_("Sessions")}</h3>
     <div class="checks">
       <label class="check" title={_("Open a session with one click (instead of a double-click)")}><input type="checkbox" bind:checked={s.single_click_open} />{_("Open with one click")}</label>

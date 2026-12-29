@@ -1953,5 +1953,21 @@
   "Started {name}.": "{name} 已启动。",
   "Stopped {name}.": "{name} 已停止。",
   "Restarted {name}.": "{name} 已重启。",
-  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "位置自带的程序会在读取其列表时运行，因此每次保存这样的程序，xtermium 都会问你，无论之前允许过什么。"
+  "A place's own program runs when its list is read, so xtermium asks you each time one is saved, whatever was allowed before.": "位置自带的程序会在读取其列表时运行，因此每次保存这样的程序，xtermium 都会问你，无论之前允许过什么。",
+  "Measuring…": "正在测量…",
+  "CPU in use: {p}%": "CPU 使用率：{p}%",
+  "{n} cores": "核心数：{n}",
+  "Load average: {a}, {b}, {c} (1, 5 and 15 minutes)": "平均负载：{a}、{b}、{c}（1、5、15 分钟）",
+  "Memory in use: {used} of {total} ({p}%)": "内存使用：{used} / {total}（{p}%）",
+  "Swap in use: {used} of {total}": "交换空间使用：{used} / {total}",
+  "CPU": "CPU",
+  "Memory": "内存",
+  "Disk /": "磁盘 /",
+  "Disk /: {p}% full, {free} free of {total}": "磁盘 /：已用 {p}%,可用 {free},共 {total}",
+  "Server usage": "服务器用量",
+  "An SSH tab's status bar shows the server's CPU, memory and disk. This works with Linux servers that run OpenSSH or Dropbear.": "SSH 标签页的状态栏显示服务器的 CPU、内存和磁盘。适用于运行 OpenSSH 或 Dropbear 的 Linux 服务器。",
+  "Graphs": "图表",
+  "Both": "两者",
+  "seconds between updates": "秒更新一次",
+  "Seconds between updates": "更新间隔（秒）"
 }
