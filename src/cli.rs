@@ -25,7 +25,7 @@ Terminals
   xtermium open --url <address>          open a website tab at an http(s) address
                                          --window <name>, with any of them: the window it opens
                                          in, as tabs names them, or new for a new one
-  xtermium close <tab>                   close a tab
+  xtermium close <tab>...                close tabs
   xtermium focus <tab>                   bring a tab to the front
   xtermium reconnect <tab>               connect a tab again; prints its new id
   xtermium run <tab> <command> [--until <regex>] [--wait <ms>] [--lines <n>] [--grep <regex>]
@@ -34,8 +34,12 @@ Terminals
                                          --grep keeps only the output's lines that match;
                                          a command with options of its own goes after --,
                                          like: xtermium run 3 -- ls --all
-  xtermium read <tab> [--lines <n>] [--from <row>] [--grep <regex>]
-                                         the last lines of a tab; --from: only what was printed
+  xtermium run --session <session> [--session <session>]... <command> [--timeout <ms>] [--lines <n>] [--grep <regex>]
+                                         run it on saved SSH sessions without opening a tab, all at
+                                         once: output, errors and exit code of each (no terminal,
+                                         stopped after --timeout, 60000 ms by default)
+  xtermium read <tab>... [--lines <n>] [--from <row>] [--grep <regex>]
+                                         the last lines of tabs; --from: only what was printed
                                          since that row (the \"row\" of an earlier run or read)
   xtermium wait <tab> <regex> [--timeout <ms>] [--lines <n>]
                                          wait until the last lines match
@@ -75,9 +79,12 @@ Files of an SSH tab's host (SFTP), or a file transfer tab's server (SFTP, S3, FT
                                          or the home folder
   xtermium download <tab> <remote> [file|folder]
                                          copy a file here (default: this folder)
-  xtermium file-read <tab> <remote>      print a text file there
+  xtermium file-read <tab> <remote> [--from-line <n>] [--lines <n>] [--grep <regex>]
+                                         print a text file there, or a part of it (--lines -20: the last 20)
   xtermium file-write <tab> <remote> <text>
                                          write a text file there, over the one there is
+  xtermium file-write <tab> <remote> --replace <old> <new>
+                                         change the one place that says <old>
   xtermium mkdir <tab> <remote>          make a folder there
   xtermium rename <tab> <remote> <to>    move or rename something there
   xtermium delete <tab> <remote>         delete a file or an empty folder there
@@ -88,6 +95,11 @@ Containers of a Containers session (Docker; a session by name, folder/name or id
   xtermium container <session> <name> shell|logs
                                          open a terminal in a container, or its logs; prints the tab id
                                          (run, read, type and key work in it as in any terminal)
+  xtermium container <session> <name> logs --lines <n> [--grep <regex>]
+                                         print the last lines of its logs
+  xtermium container <session> <name> exec <command> [--timeout <ms>]
+                                         run a command in it: output, errors and exit code; a command with
+                                         options of its own goes after --, like: exec -- ls --all
   xtermium container <session> <name> start|stop|restart
                                          stop and restart always ask the person at the screen first
                                          (a Kubernetes pod: --namespace <ns> --container <name>; it has no start or stop,
@@ -191,9 +203,11 @@ fn options(cmd: &str) -> &'static [&'static str] {
         "handoff-save" => &["--dir", "--for", "--text"],
         "files" => &["--limit"],
         "containers" => &["--grep", "--limit"],
-        "container" => &["--container", "--namespace"],
+        "container" => &["--container", "--namespace", "--lines", "--grep", "--timeout"],
+        "file-read" => &["--from-line", "--lines", "--grep"],
+        "file-write" => &["--replace"],
         "open" => &["--shell", "--dir", "--address", "--url", "--window"],
-        "run" => &["--until", "--wait", "--lines", "--grep"],
+        "run" => &["--until", "--wait", "--lines", "--grep", "--session", "--timeout"],
         "read" => &["--lines", "--from", "--grep"],
         "wait" => &["--timeout", "--lines"],
         "screenshot" => &["--out", "--max-width", "--region"],
@@ -207,7 +221,7 @@ fn options(cmd: &str) -> &'static [&'static str] {
     }
 }
 /// Flags that take a value; every other `--flag` is on or off.
-const VALUED: &[&str] = &["--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color", "--for", "--container", "--namespace"];
+const VALUED: &[&str] = &["--session", "--wait", "--lines", "--until", "--timeout", "--out", "--max-width", "--region", "--at", "--address", "--url", "--dir", "--chars", "--text", "--grep", "--from", "--limit", "--folder", "--query", "--window", "--name", "--color", "--for", "--container", "--namespace", "--from-line", "--replace"];
 
 fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let cmd = args.first()?.as_str();
@@ -219,8 +233,14 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
     let mut flags: Vec<(&str, Option<&str>)> = vec![];
     let mut plain: Vec<&str> = vec![];
     let mut rest = args[1..].iter().map(String::as_str);
+    // How many words come before the command's own: with `run --session` there is no tab word.
+    let before = match cmd {
+        "container" => 4,
+        "run" if args.iter().any(|a| a == "--session") => 1,
+        _ => 2,
+    };
     while let Some(a) = rest.next() {
-        if a == "--" && plain.len() < 2 {
+        if a == "--" && plain.len() < before {
             // Before the words, or right after the tab. Further on it's the command's (`git checkout -- a`).
             plain.extend(rest.by_ref());
         } else if a.starts_with("--") && a.len() > 2 {
@@ -252,6 +272,15 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
         match parts {
             Ok(p) if p.len() == n => Ok(Some(p)),
             _ => Err(format!("{name} takes {n} numbers separated by commas")),
+        }
+    };
+    // One tab's id, or the ids of several (`close 3 5`, `read 3 5`): `tab` for one, `tabs` for more.
+    let tabs = || -> Result<(&str, Value), String> {
+        let ids = plain.iter().map(|t| t.parse::<u32>().map_err(|_| "give tab ids (see `xtermium tabs`)".to_string())).collect::<Result<Vec<_>, _>>()?;
+        match ids.as_slice() {
+            [] => Err("give a tab id (see `xtermium tabs`)".into()),
+            [one] => Ok(("tab", json!(one))),
+            _ => Ok(("tabs", json!(ids))),
         }
     };
     let tab =
@@ -286,8 +315,30 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
             }
             // The session and the name are one word each: quote one that has spaces.
             "container" => {
-                let [session, name, action] = plain.as_slice() else { return Err("give a session, a container's name and shell, logs, start, stop or restart (quote a name that has spaces)".into()) };
+                let [session, name, action, ref command @ ..] = plain[..] else { return Err("give a session, a container's name and shell, logs, exec, start, stop or restart (quote a name that has spaces)".into()) };
                 let mut a = json!({ "session": session, "name": name, "action": action });
+                if action == "exec" {
+                    if command.is_empty() {
+                        return Err("give the command to run".into());
+                    }
+                    a["command"] = json!(command.join(" "));
+                } else if !command.is_empty() {
+                    return Err(format!("{action} takes no more words (quote a name that has spaces)"));
+                }
+                if !matches!(action, "exec" | "logs") && ["--lines", "--grep", "--timeout"].iter().any(|f| has(f)) {
+                    return Err(format!("--lines, --grep and --timeout go with exec and logs, not {action}"));
+                }
+                if action == "logs" && has("--timeout") && !has("--lines") {
+                    return Err("--timeout goes with --lines".into());
+                }
+                for (flag, key) in [("--lines", "lines"), ("--timeout", "timeout_ms")] {
+                    if let Some(v) = number(flag)? {
+                        a[key] = json!(v);
+                    }
+                }
+                if let Some(g) = value("--grep")? {
+                    a["grep"] = json!(g);
+                }
                 for (flag, key) in [("--container", "container"), ("--namespace", "namespace")] {
                     if let Some(v) = value(flag)? {
                         a[key] = json!(v);
@@ -362,7 +413,34 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
             "open" if has("--address") => ("open", json!({ "address": value("--address")? })),
             "open" if has("--url") => ("open", json!({ "url": value("--url")? })),
             "open" => ("open", json!({ "session": words(0, "a session name")? })),
-            "close" => ("close", json!({ "tab": tab()? })),
+            "close" => {
+                let (key, ids) = tabs()?;
+                ("close", json!({ key: ids }))
+            }
+            // Saved SSH sessions, or a tab: one --session answers flat, several in `results`.
+            "run" if has("--session") && (has("--until") || has("--wait")) => Err("--until and --wait are for a tab; with --session use --timeout".to_string())?,
+            "run" if has("--timeout") && !has("--session") => Err("--timeout goes with --session; with a tab use --wait".to_string())?,
+            "run" if has("--session") => {
+                let sessions: Vec<&str> = flags.iter().filter(|(f, _)| *f == "--session").filter_map(|(_, v)| *v).collect();
+                if sessions.len() != flags.iter().filter(|(f, _)| *f == "--session").count() {
+                    return Err("--session needs a value".into());
+                }
+                let mut a = json!({ "command": words(0, "a command to run")? });
+                match sessions.as_slice() {
+                    [one] => a["session"] = json!(one),
+                    _ => a["sessions"] = json!(sessions),
+                }
+                if let Some(ms) = number("--timeout")? {
+                    a["timeout_ms"] = json!(ms);
+                }
+                if let Some(n) = number("--lines")? {
+                    a["lines"] = json!(n);
+                }
+                if let Some(g) = value("--grep")? {
+                    a["grep"] = json!(g);
+                }
+                ("run", a)
+            }
             "run" => {
                 let mut a = json!({ "tab": tab()?, "command": words(1, "a command to run")? });
                 if let Some(u) = value("--until")? {
@@ -380,7 +458,8 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                 ("run", a)
             }
             "read" => {
-                let mut a = json!({ "tab": tab()?, "lines": number("--lines")?.unwrap_or(50) });
+                let (key, ids) = tabs()?;
+                let mut a = json!({ key: ids, "lines": number("--lines")?.unwrap_or(50) });
                 if let Some(row) = number("--from")? {
                     a["from"] = json!(row);
                 }
@@ -458,10 +537,29 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
                     ("web_fill", a)
                 }
             }
-            "file-read" => ("file_read", json!({ "tab": tab()?, "remote": words(1, "the file's path")? })),
+            "file-read" => {
+                let mut a = json!({ "tab": tab()?, "remote": words(1, "the file's path")? });
+                for (flag, key) in [("--from-line", "from_line"), ("--lines", "lines")] {
+                    if let Some(n) = number(flag)? {
+                        a[key] = json!(n);
+                    }
+                }
+                if let Some(g) = value("--grep")? {
+                    a["grep"] = json!(g);
+                }
+                // Without a part asked for, the whole file, however long.
+                if a.as_object().is_some_and(|o| o.len() == 2) {
+                    a["whole"] = json!(true);
+                }
+                ("file_read", a)
+            }
             "file-write" => {
                 let remote = plain.get(1).ok_or("give the file's path")?;
-                ("file_write", json!({ "tab": tab()?, "remote": remote, "text": plain.get(2..).map(|w| w.join(" ")).unwrap_or_default() }))
+                let words = plain.get(2..).map(|w| w.join(" ")).unwrap_or_default();
+                match value("--replace")? {
+                    Some(old) => ("file_write", json!({ "tab": tab()?, "remote": remote, "replace": { "old": old, "new": words } })),
+                    None => ("file_write", json!({ "tab": tab()?, "remote": remote, "text": words })),
+                }
             }
             "mkdir" => ("file_manage", json!({ "tab": tab()?, "do": "folder", "remote": words(1, "the folder's path")? })),
             "delete" => ("file_manage", json!({ "tab": tab()?, "do": "delete", "remote": words(1, "a path")? })),
@@ -607,6 +705,20 @@ mod tests {
         );
         assert_eq!(p("read 3 --lines 10").unwrap().unwrap(), ("read", json!({ "tab": 3, "lines": 10 })));
         assert_eq!(p("read 3 --from 40 --grep ^err").unwrap().unwrap(), ("read", json!({ "tab": 3, "lines": 50, "from": 40, "grep": "^err" })));
+        assert_eq!(p("run --session Prod/db1 uptime").unwrap().unwrap(), ("run", json!({ "session": "Prod/db1", "command": "uptime" })));
+        assert_eq!(
+            p("run --session a --session b df -h --timeout 5000 --lines 9 --grep ^/").unwrap().unwrap(),
+            ("run", json!({ "sessions": ["a", "b"], "command": "df -h", "timeout_ms": 5000, "lines": 9, "grep": "^/" }))
+        );
+        assert!(p("run --session a").unwrap().is_err() && p("run --session").unwrap().is_err() && p("run 3 ls --timeout 5").unwrap().is_err() && p("run --session a ls --wait 5").unwrap().is_err());
+        assert_eq!(p("run --session a rm -- -rf").unwrap().unwrap().1["command"], "rm -- -rf");
+        assert_eq!(p("run --session a -- ls --all").unwrap().unwrap().1["command"], "ls --all");
+        assert!(p("container web api stop --lines 5").unwrap().is_err());
+        assert_eq!(p("close 3").unwrap().unwrap(), ("close", json!({ "tab": 3 })));
+        assert_eq!(p("close 3 5 7").unwrap().unwrap(), ("close", json!({ "tabs": [3, 5, 7] })));
+        assert_eq!(p("read 3 5 --lines 4").unwrap().unwrap(), ("read", json!({ "tabs": [3, 5], "lines": 4 })));
+        assert!(p("close").unwrap().is_err() && p("close 3 x").unwrap().is_err() && p("read").unwrap().is_err());
+        assert!(USAGE.contains("xtermium run --session") && USAGE.contains("xtermium close <tab>..."));
         assert_eq!(p("sessions --folder Prod --query db").unwrap().unwrap(), ("sessions", json!({ "folder": "Prod", "query": "db" })));
         assert_eq!(p("files 3 /var/log --limit 20").unwrap().unwrap(), ("files", json!({ "tab": 3, "path": "/var/log", "limit": 20 })));
         assert_eq!(p("files 3").unwrap().unwrap(), ("files", json!({ "tab": 3, "path": "" })));
@@ -625,6 +737,12 @@ mod tests {
         assert_eq!(p("containers Prod/web --grep ^api --limit 5").unwrap().unwrap(), ("containers", json!({ "session": "Prod/web", "grep": "^api", "limit": 5 })));
         assert_eq!(p("containers Lab web").unwrap().unwrap(), ("containers", json!({ "session": "Lab web" })));
         assert!(p("containers").unwrap().is_err());
+        assert_eq!(p("file-read 3 /a b").unwrap().unwrap(), ("file_read", json!({ "tab": 3, "remote": "/a b", "whole": true })));
+        assert_eq!(p("file-read 3 /a --lines -20").unwrap().unwrap(), ("file_read", json!({ "tab": 3, "remote": "/a", "lines": -20 })));
+        assert_eq!(p("file-write 3 /a --replace old new words").unwrap().unwrap(), ("file_write", json!({ "tab": 3, "remote": "/a", "replace": { "old": "old", "new": "new words" } })));
+        assert_eq!(p("container web api exec -- ls --all").unwrap().unwrap(), ("container", json!({ "session": "web", "name": "api", "action": "exec", "command": "ls --all" })));
+        assert_eq!(p("container web api logs --lines 9 --grep err").unwrap().unwrap(), ("container", json!({ "session": "web", "name": "api", "action": "logs", "lines": 9, "grep": "err" })));
+        assert!(p("container web api exec").unwrap().is_err());
         assert_eq!(p("container web api stop").unwrap().unwrap(), ("container", json!({ "session": "web", "name": "api", "action": "stop" })));
         assert_eq!(
             p("container web web-1 shell --namespace shop --container sidecar").unwrap().unwrap(),
