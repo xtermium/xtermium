@@ -37,6 +37,12 @@ pub enum ToHelper {
         pressed: bool,
     },
     Unicode(char),
+    /// A key that typed `c` ('\0' for a dead key, which types nothing yet): the helper sends
+    /// the one or the key itself, whichever the server takes.
+    Typed {
+        scancode: u16,
+        c: char,
+    },
     MouseMove {
         x: u16,
         y: u16,
@@ -122,6 +128,9 @@ pub enum FromHelper {
     ClipImage(Vec<u8>),
     /// Answers `ToHelper::Drop`: the desktop took the files and the paste is on its way, or not.
     Dropped(bool),
+    /// The server is xrdp, which types a character only if the keyboard layout told at the
+    /// connect has it: a paste with others goes through the clipboard.
+    Xrdp(bool),
     /// The desktop's pointer: the system arrow, none, or a picture (RGBA, not premultiplied)
     /// with the point that clicks at (`hot_x`, `hot_y`).
     PointerDefault,
@@ -211,6 +220,11 @@ impl ToHelper {
                 o.push(4);
                 o.extend_from_slice(&(*c as u32).to_le_bytes());
             }
+            Self::Typed { scancode, c } => {
+                o.push(19);
+                o.extend_from_slice(&scancode.to_le_bytes());
+                o.extend_from_slice(&(*c as u32).to_le_bytes());
+            }
             Self::MouseMove { x, y } => {
                 o.push(5);
                 o.extend_from_slice(&x.to_le_bytes());
@@ -285,6 +299,7 @@ impl ToHelper {
             16 => Self::ClipImage { dib: bytes(r)?, png: bytes(r)? },
             17 => Self::Drop { x: u16_(r)?, y: u16_(r)?, paths: strings(r)? },
             18 => Self::ClipVirtual,
+            19 => Self::Typed { scancode: u16_(r)?, c: char::from_u32(u32_(r)?).ok_or_else(bad)? },
             _ => return Err(bad()),
         })
     }
@@ -335,6 +350,7 @@ impl FromHelper {
                 put_bytes(&mut o, dib);
             }
             Self::Dropped(ok) => o.extend_from_slice(&[13, *ok as u8]),
+            Self::Xrdp(yes) => o.extend_from_slice(&[14, *yes as u8]),
         }
         w.write_all(&o)?;
         w.flush()
@@ -361,6 +377,7 @@ impl FromHelper {
             }
             12 => Self::ClipImage(bytes(r)?),
             13 => Self::Dropped(u8_(r)? != 0),
+            14 => Self::Xrdp(u8_(r)? != 0),
             _ => return Err(bad()),
         })
     }
@@ -392,6 +409,7 @@ mod tests {
             ToHelper::Trust(true),
             ToHelper::Key { scancode: 0xE048, pressed: true },
             ToHelper::Unicode('é'),
+            ToHelper::Typed { scancode: 0x1E, c: 'α' },
             ToHelper::MouseMove { x: 5, y: 6 },
             ToHelper::MouseButton { button: 2, pressed: false },
             ToHelper::Wheel { vertical: true, units: -120 },
@@ -434,6 +452,7 @@ mod tests {
             FromHelper::ClipImage(vec![9, 8, 7]),
             FromHelper::Dropped(true),
             FromHelper::Dropped(false),
+            FromHelper::Xrdp(true),
         ];
         let mut buf = vec![];
         for m in &from {

@@ -22,7 +22,9 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   stdin/stdout (`src/rdp_proto.rs`); `src/rdp.rs` relays frames to the UI and keeps the picture.
   The helper reconnects by itself after a network loss (same trusted key, no prompt) and keeps
   input in one ordered queue, typed text paced (`PACE`); the UI sends `release` when the view
-  loses the keyboard and lock-key states as `sync`. The picture comes over the graphics pipeline
+  loses the keyboard and lock-key states as `sync`. A typed character goes with its key
+  (`ToHelper::Typed`): to Windows and GNOME as the character, to xrdp (`is_xrdp`), which only
+  types what the announced layout's keymap has, as the key, as mstsc sends it. The picture comes over the graphics pipeline
   (egfx), held to two frames in flight until the view acks `rdp_drawn`; H.264 is decoded by the
   system (`rdp/src/h264.rs`: Media Foundation, VideoToolbox, the distribution's libopenh264) and
   RemoteFX tiles on every core (`rdp/patches/ironrdp-graphics`); the clipboard is

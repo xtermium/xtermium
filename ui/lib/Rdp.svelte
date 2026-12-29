@@ -378,12 +378,13 @@
       else if (down && quit) onexit();
       return;
     }
-    // Shift+Insert / Ctrl+Shift+V: type the local clipboard into the session.
+    // Shift+Insert / Ctrl+Shift+V: type the local clipboard into the session (to xrdp, what it
+    // couldn't type goes there as this chord, for the desktop to paste: src/rdp.rs `pasted`).
     const paste = (e.shiftKey && e.code === "Insert") || (e.ctrlKey && e.shiftKey && e.code === "KeyV");
     // Shared desktops take nothing to or from a clipboard (the owner's app refuses it too, coop.rs
     // `desktop_ok`): a viewer's paste chord only says so.
     if (paste && peer) return void (down && (app.status = _("Copy and paste aren't available in shared desktops.")));
-    if (paste) return down && send({ t: "paste" });
+    if (paste) return down && send({ t: "paste", insert: e.code === "Insert" });
     // Ctrl+V pastes on the desktop: it gets what the clipboard here holds first, if that changed.
     if (down && !e.repeat && e.ctrlKey && e.code === "KeyV") clip();
     // The Windows keys stay this computer's unless the desktop may take them (Settings › Defaults › Remote desktop).
@@ -394,9 +395,11 @@
     if (LOCKS.includes(e.code)) return;
     // A held modifier repeats here; the desktop already has it down.
     if (down && e.repeat && MODIFIERS.has(code)) return;
-    // An accent waiting for its letter: the next key's character comes with it (as "é").
-    if (e.key === "Dead") return;
-    // Plain characters go as Unicode (any layout); everything else as scancodes.
+    // An accent waiting for its letter: the next key's character comes with it (as "é"). RDP is
+    // told of the key too: a server that is typed on by keys composes there (src/rdp.rs `keyed`).
+    if (e.key === "Dead") return void (session.kind.type === "rdp" && send(down ? { t: "text", text: "", key: code } : { t: "key", code, down }));
+    // Plain characters go as themselves (any layout), with the key that typed them for the servers
+    // that are better typed on by key; everything else as scancodes.
     const sign = optionSign(e);
     const chord = (e.ctrlKey || e.altKey || e.metaKey || win.size) && !sign && !e.getModifierState("AltGraph");
     // The desktop has the Option of a Mac's sign ("@", "|") down as Alt, which would make Alt+@ of it. Ctrl
@@ -404,7 +407,7 @@
     // ponytail: Option held on for a chord after the sign (⌥F) is only the letter there until pressed again.
     if (down && sign)
       for (const [code, down] of [["ControlLeft", true], ["AltLeft", false], ["AltRight", false], ["ControlLeft", false]] as const) send({ t: "key", code, down });
-    if (down && [...e.key].length === 1 && !chord) send({ t: "text", text: e.key });
+    if (down && [...e.key].length === 1 && !chord) send({ t: "text", text: e.key, ...(!sign && { key: code }) });
     else send({ t: "key", code, down });
   }
 

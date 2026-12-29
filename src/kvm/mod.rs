@@ -161,7 +161,7 @@ pub fn input_script(evs: &[Input]) -> String {
     let evs: Vec<Input> = evs
         .iter()
         .map(|e| match e {
-            Input::Text { text } => Input::Text { text: text.replace("\r\n", "\n").replace('\r', "\n") },
+            Input::Text { text, .. } => Input::Text { text: text.replace("\r\n", "\n").replace('\r', "\n"), key: None },
             e => e.clone(),
         })
         .collect();
@@ -390,7 +390,7 @@ mod tests {
     fn scripts_quote_what_they_carry() {
         let s = login_script("supermicro", "bmc:8443", "ad\"min", "p'w</script>", "");
         assert!(s.contains(r#"location.host !== "bmc:8443""#) && s.contains(r#""ad\"min""#));
-        let typed = input_script(&[Input::Text { text: "a\"b\r\nc".into() }]);
+        let typed = input_script(&[Input::Text { text: "a\"b\r\nc".into(), key: None }]);
         assert!(typed.ends_with(r#"})([{"t":"text","text":"a\"b\nc"}])"#), "{typed}");
     }
 }

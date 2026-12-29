@@ -225,9 +225,20 @@ a command and the login shell's environment read from the host. Not seen yet:
   which sends up to 60, and a pane as large as the screen.
 - Ctrl+Alt+End as Ctrl+Alt+Del: seen against xrdp (XFCE's log-out dialog came up). Still to see:
   a Windows host's security screen, and the tab menu's item on a VNC desktop.
-- The keyboard layout told to an RDP server (Windows only): xrdp logged the one in use here
-  (0x408). Still to see: a Windows host starting a session with it, and a layout other than a
-  language's plain one.
+- The keyboard layout told to an RDP server (Windows only): that of the window with the keyboard.
+  Not seen following a real Win+Space (test builds announce `XTERMIUM_RDP_LAYOUT`, a layout
+  handle in hex such as `04080408`), nor xrdp with a layout changed while connected.
+- Typing to xrdp as keys (2026-12-29). Seen in a test build against xrdp 0.10.1 with KDE, keys
+  sent to the view as events: Latin, Greek, digits, symbols, the tonos dead key, AltGr, Ctrl+C
+  and the arrows, US and Greek announced, and a rejoin with the other one. Still to see: real
+  typing (AltGr above all), a Linux or macOS client, US-International and Dvorak, an input
+  method, and that neither a Windows host (NLA off too) nor GNOME is taken for xrdp. A paste by
+  Shift+Insert or Ctrl+Shift+V of more than ASCII goes as that chord: seen with the helper
+  alone, not from the app. An input method's characters outside the announced keymap are still
+  dropped by xrdp.
+- A desktop with both scripts needs both layouts on the xrdp server (`us,gr` in
+  `/etc/xrdp/xrdp_keyboard.ini`): every rejoin loads only what that file maps the announced
+  layout to.
 - RDP at this screen's scaling: the numbers are checked by a test; no screen scaled above 100%
   and no server that honours it (Windows) were at hand.
 - A shared folder (RDP drive redirection): seen from Windows against xrdp 0.9 with FUSE: reading,

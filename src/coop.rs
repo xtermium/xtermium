@@ -629,8 +629,8 @@ fn clip(mut s: String) -> (String, bool) {
 /// have no way in at all: a desktop's input carries none.)
 fn desktop_ok(ev: &rdp::Input) -> bool {
     match ev {
-        rdp::Input::Paste | rdp::Input::Clip | rdp::Input::Resize { .. } | rdp::Input::Sync { .. } => false,
-        rdp::Input::Text { text } => text.chars().count() <= KEY_TEXT,
+        rdp::Input::Paste { .. } | rdp::Input::Clip | rdp::Input::Resize { .. } | rdp::Input::Sync { .. } => false,
+        rdp::Input::Text { text, .. } => text.chars().count() <= KEY_TEXT,
         _ => true,
     }
 }
@@ -4431,7 +4431,7 @@ mod tests {
         assert!(!key_ok(&key("PageUp", false, true, false)));
         assert!(!key_ok(&key("v", false, false, true)));
         assert!(desktop_ok(&rdp::Input::Wheel { dx: 0.0, dy: 1.0 }));
-        assert!(!desktop_ok(&rdp::Input::Paste));
+        assert!(!desktop_ok(&rdp::Input::Paste { insert: false }));
         assert!(!desktop_ok(&rdp::Input::Resize { width: 1, height: 1, scale: 0 }));
         assert!(desktop_ok(&rdp::Input::Release));
     }
@@ -4440,14 +4440,14 @@ mod tests {
     /// no paste typed out either (more text than a key types); a key's character still goes.
     #[test]
     fn shared_desktops_take_no_paste() {
-        assert!(!desktop_ok(&rdp::Input::Paste));
-        assert!(desktop_ok(&rdp::Input::Text { text: "a".into() }));
-        assert!(desktop_ok(&rdp::Input::Text { text: "e\u{301}".into() }), "an accent with its letter");
-        assert!(!desktop_ok(&rdp::Input::Text { text: "rm -rf /".into() }));
+        assert!(!desktop_ok(&rdp::Input::Paste { insert: false }));
+        assert!(desktop_ok(&rdp::Input::Text { text: "a".into(), key: None }));
+        assert!(desktop_ok(&rdp::Input::Text { text: "e\u{301}".into(), key: None }), "an accent with its letter");
+        assert!(!desktop_ok(&rdp::Input::Text { text: "rm -rf /".into(), key: None }));
         assert!(desktop_ok(&rdp::Input::Key { code: "KeyV".into(), down: true }));
         assert!(desktop_ok(&rdp::Input::Button { button: 0, down: true, x: 1, y: 1 }));
         // What a modified viewer would send instead, as the owner reads it: nothing gets through.
-        for ev in [rdp::Input::Paste, rdp::Input::Text { text: "x".repeat(KEY_TEXT + 1) }] {
+        for ev in [rdp::Input::Paste { insert: false }, rdp::Input::Text { text: "x".repeat(KEY_TEXT + 1), key: None }] {
             let json = serde_json::to_vec(&ev).unwrap();
             let back = serde_json::from_slice::<rdp::Input>(&json).unwrap();
             assert!(!desktop_ok(&back));
@@ -4534,7 +4534,7 @@ mod tests {
             (Hands::Key(term::Key { key: secret.into(), ctrl: false, alt: false, shift: false, meta: false }), Some(Event::Typed)),
             (Hands::Doc(secret.into()), Some(Event::Typed)),
             (Hands::Paste(secret.into()), Some(Event::Pasted)),
-            (desk(rdp::Input::Text { text: secret.into() }), Some(Event::Typed)),
+            (desk(rdp::Input::Text { text: secret.into(), key: None }), Some(Event::Typed)),
             (desk(rdp::Input::Key { code: secret.into(), down: true }), Some(Event::Typed)),
             (desk(rdp::Input::Key { code: secret.into(), down: false }), None),
             (desk(rdp::Input::Button { button: 0, down: true, x: 1, y: 1 }), Some(Event::Clicked)),
