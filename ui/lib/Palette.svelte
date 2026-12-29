@@ -3,7 +3,7 @@
   // ("me@host:2222", "rdp 192.0.2.19") offers to connect to it directly. One of the filters above
   // the list (Sessions, Snippets, Tunnels…) narrows the search to its own items. A tunnel's and a
   // snippet's row has buttons of its own at its end: start or stop, and edit.
-  import { onDestroy, tick, untrack } from "svelte";
+  import { flushSync, onDestroy, tick, untrack } from "svelte";
   import { _ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { ACTIONS, addressLabel, OS, type Filter, find, isWheel, keysOf, passwordIn, quickConnect, shown as keysShown } from "./actions";
@@ -44,6 +44,17 @@
   type Item = { label: string; hint: string; tags?: string; icon: string; color: string; keys?: string; in?: Filter[]; run: () => void; acts?: Act[] };
   /** A button at a row's end. `stay`: the palette stays open and shows what came of it. */
   type Act = { label: string; icon: string; off?: string; stay?: boolean; run: () => void };
+
+  /** What had the keyboard before the palette took it. */
+  const had = document.activeElement as HTMLElement | null;
+  /** Closes, and gives the keyboard back there before anything runs: a dialog opened next takes it
+   *  from there and returns it on closing. The palette leaves the page first, or a terminal would
+   *  hand the keyboard back to it. */
+  function leave() {
+    onclose();
+    flushSync();
+    if (had?.isConnected) had.focus();
+  }
 
   let query = $state("");
   let sel = $state(0);
@@ -142,14 +153,14 @@
 
   function pick(it: Item | undefined) {
     if (!it) return;
-    onclose();
+    leave();
     it.run();
   }
 
   /** A row's own button: what it opens takes the palette's place, unless it stays. */
   function act(a: Act) {
     if (a.off) return;
-    if (!a.stay) onclose();
+    if (!a.stay) leave();
     a.run();
   }
 

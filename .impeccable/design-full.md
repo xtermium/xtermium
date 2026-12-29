@@ -1122,6 +1122,31 @@ editor's bar. A saved File session says where its file is with a segment (This c
 server) and, on a server, which saved session's. A session's own choice is a segment in its editor, File
 transfer: Default (SFTP or SMB by kind), SFTP, SMB, Off.
 
+### Containers Tab
+What runs on a Docker, Podman or Kubernetes place, as one list (`Containers.svelte`): a head with the
+session's icon, its name, the context and namespace pickers (Kubernetes), a search field and Refresh.
+A row opens a shell or the logs as a tab of its own; its menu groups Restart… behind a line with
+Stop… last, and both ask first. A read that fails says so in `error` with Try again, and the last list
+stays with the time it was read.
+
+### File Transfer Tab
+Two `FileList` columns (`FilesTab.svelte`), This computer and the server, with the copy button
+between them (F5) and one transfers list under both. A narrow pane shows one column, with a segment to
+switch; the server's long name gives way with an ellipsis. A connection that isn't encrypted says
+"Unencrypted" in `warn`.
+
+### Handoffs Panel
+The second view of an agent tab's side panel (`Handoffs.svelte`): the notes agents left in its folder,
+"All folders" to see every one. A row is the name over a `--t-s` `weak` line (from, to, age, Reviewed
+or Unreviewed in `warn`); the open one unrolls the note as plain text, one primary (Continue in…),
+Mark as reviewed, then Edit and Delete as icon buttons at the end.
+
+### Colour Panel
+A colour setting is a swatch button (34px by `--row`, over a chequered ground so opacity reads) that
+opens a `.menu` 233px wide (`ColorPick.svelte`): a row of round swatches with the default first and the
+system's picker last under a small plus, the colour code field, an opacity slider where the setting has
+one, and "Back to the default".
+
 ### Kind Glyph (signature)
 A 21px tile with 3px corners, the kind's hue as the icon colour on 15% of the same hue (`.glyph`
 in `ui/app.css`). It sits beside each way to start on the start screen and makes a connection
@@ -1144,6 +1169,9 @@ shows on a light terminal without becoming a heavy frame. Lightness clamps on a 
 (`.tinted`, the outline) go through `oklab(from …)`, not `oklch(from …)`: Chromium drops a greyish
 colour's hue in the latter and draws it pink. All animated styles stop under reduced motion, and
 the preview in Settings › Appearance holds still while it is scrolled out of view.
+
+Each of the three lines (Focused pane, Broadcast outline, Broadcast focus) has its own opacity in its
+colour panel, never below 30% for the broadcast outline and 10% for the others.
 
 ### Send and Receive Files
 A 377px `Modal` hung from the top, like the ring's. Transfers come first, the newest on top, each set

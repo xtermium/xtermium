@@ -535,6 +535,8 @@ button.selected {
   white-space: normal;
   text-align: start;
   min-height: calc(var(--control) - 2px);
+  /* a step less than a button's, or the well stands taller than the controls beside it */
+  padding-block: 2px;
   border-radius: calc(var(--r-control) - 1px);
 }
 .seg button:not(.selected, :hover) {
@@ -589,6 +591,12 @@ button.primary.danger {
 
 button.primary.danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--error) 86%, white);
+}
+
+/* A button that ends or deletes something, beside its safe neighbours. A menu's turns red only
+   when pointed at (below), an icon alone says it by its glyph. */
+button.danger:not(.primary, .icon-only, .menu > *) {
+  color: var(--error);
 }
 
 /* A name marked with a colour (a session's or its folder's, `--tint`), its lightness held where
@@ -1110,6 +1118,10 @@ progress:indeterminate {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  /* on its own: an engine without ::details-content would drop a whole list that names it */
+  *::details-content {
+    transition-duration: 0.01ms !important;
+  }
 }
 /* the same, asked for in Settings › Appearance */
 :root[data-still] * {
@@ -1121,6 +1133,9 @@ progress:indeterminate {
 :root[data-still] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+:root[data-still] *::details-content {
   transition-duration: 0.01ms !important;
 }
 

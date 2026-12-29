@@ -32,6 +32,8 @@
   }
   /* the person's ring colour, round a photo as well as behind a letter */
   .ringed {
+    /* ink on the person's colour, on both themes: the colours are all light ones */
+    color: #050506;
     box-shadow: 0 0 0 2px var(--c);
   }
   .small {

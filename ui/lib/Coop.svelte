@@ -636,10 +636,6 @@
     gap: 8px;
     color: var(--weak);
   }
-  /* the end of the dialog, as far from the safe buttons as it goes */
-  button.danger {
-    color: var(--error);
-  }
   p {
     margin: 0;
   }

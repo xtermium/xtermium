@@ -230,7 +230,4 @@
   .count {
     direction: ltr;
   }
-  button.danger:not(.primary) {
-    color: var(--error);
-  }
 </style>

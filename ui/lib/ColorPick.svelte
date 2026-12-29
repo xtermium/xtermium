@@ -3,6 +3,7 @@
   // panel with the default, ready ones, any other (the system's picker, or its code typed or pasted) and
   // the opacity. The opacity is ours because the system's picker has none on Windows and Linux.
   import { _ } from "./i18n.svelte";
+  import Icon from "./Icon.svelte";
   import { panel } from "./menu";
   import { filled } from "./slider";
 
@@ -51,7 +52,7 @@
       {#each ready as [c, label] (c)}
         <button class="swatch" class:selected={value === c} aria-pressed={value === c} title={label} aria-label={label} style:--c={c} onclick={() => (value = c)}></button>
       {/each}
-      <input type="color" title={_("Any colour")} aria-label={_("Any colour")} value={value || start} oninput={(e) => (value = (e.target as HTMLInputElement).value)} />
+      <span class="any"><input type="color" title={_("Any colour")} aria-label={_("Any colour")} value={value || start} oninput={(e) => (value = (e.target as HTMLInputElement).value)} /><span aria-hidden="true"><Icon name="plus" size={13} /></span></span>
     </div>
     <label class="line"><span>{_("Colour code")}</span><input value={value} maxlength="9" placeholder={start} spellcheck="false" autocomplete="off" oninput={(e) => typed((e.target as HTMLInputElement).value)} onblur={(e) => ((e.target as HTMLInputElement).value = value)} /></label>
     {#if alpha !== undefined}
@@ -82,6 +83,20 @@
   }
   .color-panel {
     width: 233px;
+  }
+  /* a plus on the system's picker, or it reads as one more swatch */
+  .any {
+    display: grid;
+    place-items: center;
+  }
+  .any > * {
+    grid-area: 1 / 1;
+  }
+  .any > span {
+    display: grid;
+    border-radius: 50%;
+    background: rgb(var(--panel-rgb));
+    pointer-events: none;
   }
   .line {
     display: flex;

@@ -465,9 +465,6 @@
     letter-spacing: normal;
     text-align: start;
   }
-  button.danger {
-    color: var(--error);
-  }
   .section {
     margin-top: 13px;
   }
