@@ -2659,7 +2659,7 @@
                   title={tipOf(t)}
                 >
                   {#if t.alive}<SessionIcon icon={look.icon} size={15} still={look.still} />{:else}<span class="ended" role="img" title={_("Disconnected")} aria-label={_("Disconnected")}><Icon name="error" size={15} /></span>{/if}
-                  <span class="title">{titleOf(t)}</span>
+                  <span class="title" class:tinted={t.alive && !!(t.color || look.tint)}>{titleOf(t)}</span>
                   {#if t.unsaved}<span class="unsaved" role="img" title={_("Not saved")} aria-label={_("Not saved")}></span>{/if}
                   {#if t.logging}<span class="logging" role="img" title={_("Its output is being saved to a file")} aria-label={_("Its output is being saved to a file")}><Icon name="file" size={13} /></span>{/if}
                   {#if t.id && agents[t.id]}{@const w = agents[t.id]}{@const what = _("{who}: {does}", { who: w.who, does: agentDoes(w.tool) })}<span class="agent" class:busy={w.busy || w.typing} role="img" title={what} aria-label={what}><Icon name="bot" size={14} /></span>{/if}
@@ -3099,7 +3099,7 @@
           <div class="row wrap chips" role="group" aria-label={_("File browsers")}>
             {#each withFiles as t (t.key)}
               <button class="flat chip" class:on={fileTabs.includes(t)} title={_("Show the files of {name}", { name: titleOf(t) })} onclick={() => (pickedFiles = t.key)}>
-                <SessionIcon icon={lookOf(t.session).icon} color={t.color ?? lookOf(t.session).color} size={13} still />{titleOf(t)}
+                <SessionIcon icon={lookOf(t.session).icon} color={lookOf(t.session).color} size={13} still />{titleOf(t)}
               </button>
             {/each}
           </div>
@@ -4140,9 +4140,13 @@
   .tab .label:hover:not(:disabled) {
     background: transparent;
   }
-  /* the icon in the tab's mark (its own colour, its session's or folder's), else its kind's */
+  /* the icon in its kind's colour, as in the sidebar; a mark (the tab's own colour, its session's or
+     folder's) is on the name (app.css `.tinted`), quieter on a tab no pane shows */
   .tab .label :global(.icon) {
-    color: var(--tint, var(--kind));
+    color: var(--kind);
+  }
+  .tab:not(.visible) .title.tinted {
+    color: color-mix(in oklab, oklab(from var(--tint) clamp(var(--tint-lo), l, var(--tint-hi)) a b) 65%, var(--weak));
   }
   .tab .title {
     max-width: 180px;
