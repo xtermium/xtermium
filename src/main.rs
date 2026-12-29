@@ -2242,11 +2242,11 @@ fn ports_all(app: State<App>) -> Vec<TabPorts> {
 fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, height: u16, scale: u16) -> Res<u32> {
     let (password, gateway, sftp) = {
         let store = app.store.lock().unwrap();
-        // A VNC tab's file panel: SFTP to the same host, as its shared login's user (with its key
-        // and password, then the usual ways).
+        // A VNC tab's file panel: SFTP to the same host, as its user (a shared login's with
+        // its key and password, then the usual ways).
         let sftp = match &session.kind {
-            Kind::Vnc { host, credential, .. } => {
-                let mut ep = config::Endpoint { host: host.clone(), port: 22, credential: credential.clone(), ..Default::default() };
+            Kind::Vnc { host, user, credential, .. } => {
+                let mut ep = config::Endpoint { host: host.clone(), port: 22, user: user.clone(), credential: credential.clone(), ..Default::default() };
                 store.resolve_endpoint(&mut ep);
                 Some(ep)
             }
@@ -2258,8 +2258,7 @@ fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, hei
         Kind::Rdp { quality: Some(q), .. } => q,
         Kind::Rdp { quality: None, .. } => app.settings.lock().unwrap().rdp_quality,
         Kind::Vnc { .. } => {
-            let user = sftp.as_ref().map(|ep| ep.user.clone()).unwrap_or_default();
-            let mut tab = vnc::VncTab::open(session, app.prompter.clone(), out, user, password, gateway.clone());
+            let mut tab = vnc::VncTab::open(session, app.prompter.clone(), out, password, gateway.clone());
             tab.sftp = sftp.map(|ep| (ep, gateway));
             let id = app.next_id.fetch_add(1, Relaxed);
             app.tabs.lock().unwrap().insert(id, Tab::Vnc(Box::new(tab)));

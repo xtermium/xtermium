@@ -58,7 +58,7 @@ export type Kind =
   /** PowerShell remoting: `https` 5986, `insecure` skips the certificate check; no `user`: the Windows login;
    *  `credential`: a shared login, whose user and password are used. */
   | { type: "winrm"; host: string; port: number; user: string; https: boolean; insecure: boolean; credential?: string }
-  | { type: "vnc"; host: string; port: number; credential?: string; /** Looking only: nothing typed, clicked or copied goes to the desktop. */ view_only?: boolean; /** Over TLS, the server known by its certificate (VeNCrypt X509). */ tls?: boolean; /** Busy areas may come as JPEG, for slow links. */ jpeg?: boolean }
+  | { type: "vnc"; host: string; port: number; /** Who to sign in as where the server asks (a Mac, TLS with a user), and whose files the file panel shows. */ user?: string; credential?: string; /** Looking only: nothing typed, clicked or copied goes to the desktop. */ view_only?: boolean; /** Over TLS, the server known by its certificate (VeNCrypt X509). */ tls?: boolean; /** Busy areas may come as JPEG, for slow links. */ jpeg?: boolean }
   /** A BMC's console (`vendor` from KVM_VENDORS), signed in with the shared login. */
   | { type: "kvm"; vendor: string; host: string; port: number; credential?: string }
   /** An AI agent's command line in folder `dir` ("" = home): `tool` from AGENTS, run with the flags for `mode`
@@ -446,7 +446,7 @@ export type Settings = {
   workspace: string;
 };
 /** A password saved with "Remember the password" (Settings > Saved logins): `id` is
- *  `user@host:port` (SSH), `rdp:user@host:port` or `vnc:host:port`. */
+ *  `user@host:port` (SSH), `rdp:user@host:port` or `vnc:host:port` (`vnc:user@host:port`). */
 export type Login = { id: string; password: string };
 /** Workspaces besides the default one (""), the one in use, and its data. */
 /** A workspace as listed: the default one's name is "". */
@@ -719,7 +719,7 @@ export function newKind(t: KindName): Kind {
     case "winrm":
       return { type: "winrm", host: "", port: 5985, user: "", https: false, insecure: false };
     case "vnc":
-      return { type: "vnc", host: "", port: 5900 };
+      return { type: "vnc", host: "", port: 5900, user: "" };
     case "kvm":
       return { type: "kvm", vendor: "supermicro", host: "", port: 443, credential: "" };
     case "agent":

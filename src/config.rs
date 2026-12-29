@@ -639,7 +639,11 @@ pub enum Kind {
         host: String,
         #[serde(default = "vnc_port")]
         port: u16,
-        /// A shared login's id: its password is used.
+        /// Who to sign in as, where the server asks (a Mac's account, TLS with a user), and whose files
+        /// the file panel shows; empty: nobody in particular.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        user: String,
+        /// A shared login's id: its user and password are used.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         credential: String,
         /// Looking only: no keys, pointer, clipboard or resizing go to the desktop.
@@ -1599,12 +1603,11 @@ impl Store {
                 }
                 None
             }
-            Kind::Rdp { user, credential, .. } => {
+            Kind::Rdp { user, credential, .. } | Kind::Vnc { user, credential, .. } => {
                 let c = self.credential(credential)?;
                 *user = c.user.clone();
                 Some(c.password.clone()).filter(|p| !p.is_empty())
             }
-            Kind::Vnc { credential, .. } => self.credential(credential).map(|c| c.password.clone()).filter(|p| !p.is_empty()),
             Kind::Winrm { user, credential, password, .. } => {
                 let c = self.credential(credential)?;
                 *user = c.user.clone();
@@ -2016,7 +2019,7 @@ pub fn set_workspace(name: &str) {
 /// workspace.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 pub struct Login {
-    /// What it opens: `user@host:port` (SSH), `rdp:user@host:port`, `vnc:host:port`.
+    /// What it opens: `user@host:port` (SSH), `rdp:user@host:port`, `vnc:host:port` or `vnc:user@host:port`.
     pub id: String,
     pub password: String,
 }
@@ -2274,8 +2277,12 @@ mod tests {
             Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false, folder: String::new(), microphone: false, kdc: String::new(), rd_gateway: String::new() };
         assert_eq!(store.resolve(&mut rdp).as_deref(), Some("s3cret"));
         assert!(matches!(&rdp, Kind::Rdp { user, .. } if user == "admin"));
-        let mut own = Kind::Vnc { host: "v".into(), port: 5900, credential: "gone".into(), view_only: false, tls: false, jpeg: false };
+        let mut own = Kind::Vnc { host: "v".into(), port: 5900, user: "old".into(), credential: "gone".into(), view_only: false, tls: false, jpeg: false };
         assert_eq!(store.resolve(&mut own), None, "an unknown login changes nothing");
+        assert!(matches!(&own, Kind::Vnc { user, .. } if user == "old"));
+        let mut vnc = Kind::Vnc { host: "v".into(), port: 5900, user: "old".into(), credential: "c1".into(), view_only: false, tls: false, jpeg: false };
+        assert_eq!(store.resolve(&mut vnc).as_deref(), Some("s3cret"));
+        assert!(matches!(&vnc, Kind::Vnc { user, .. } if user == "admin"), "the login's user wins, as for RDP");
         assert!(store.gateway(&rdp).is_none());
 
         // A login's gateway: the jump host of SSH sessions without one, the way in for the rest.
@@ -2728,7 +2735,7 @@ mod tests {
     #[test]
     fn moving_between_workspaces() {
         let s = |name: &str, folder: &str, credential: &str| {
-            Session::new(name, folder, Kind::Vnc { host: "h".into(), port: 5900, credential: credential.into(), view_only: false, tls: false, jpeg: false })
+            Session::new(name, folder, Kind::Vnc { host: "h".into(), port: 5900, user: String::new(), credential: credential.into(), view_only: false, tls: false, jpeg: false })
         };
         let names = |st: &Store| st.sessions.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
         let login = |id: &str| Credential { id: id.into(), name: id.into(), ..Default::default() };

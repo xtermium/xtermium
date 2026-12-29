@@ -173,8 +173,9 @@ impl Store {
                     }
                     tool.clone()
                 }
-                Kind::Vnc { host: h, port, .. } => {
+                Kind::Vnc { host: h, port, user, .. } => {
                     *h = host(h);
+                    *user = text(user);
                     if *port == 0 {
                         *port = 5900;
                     }

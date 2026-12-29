@@ -392,7 +392,7 @@ fn icon_shown(icon: &str) -> &str {
 const SESSION_SAVE: &str = "Create a saved session, or change the one with the same folder and name: only the fields given change, nested ones included (null: the default). \
 Fields: name, folder (\"Prod/Web\"), kind, color (#rrggbb), icon (as folder_save's), still, notes, style {font, font_size, term, fg, bg, cursor, palette}. `kind` is one of: \
 {type: \"ssh\", host, port, user, key, credential, jump: {host, port, user, key, credential}, command (typed after login), ciphers, keepalive, compression, agent_forward}; \
-{type: \"rdp\", host, port, user, quality (0 quality, 1 balanced, 2 speed), credential, smb_login, no_shares}; {type: \"vnc\", host, port, credential}; \
+{type: \"rdp\", host, port, user, quality (0 quality, 1 balanced, 2 speed), credential, smb_login, no_shares}; {type: \"vnc\", host, port, user, credential}; \
 {type: \"kvm\", vendor: \"supermicro\", \"idrac\", \"ilo\" or \"megarac\", host, port, credential}; {type: \"telnet\", host, port}; {type: \"serial\", port, baud}; \
 {type: \"shell\", program}; {type: \"browser\", url, credential}. `credential` is a login's id (see logins): sessions hold no passwords.";
 
@@ -705,7 +705,7 @@ fn quick_connect(q: &str) -> Option<Session> {
     let kind = match proto {
         "rdp" => Kind::Rdp { host, port, user: user.into(), quality: None, credential: String::new(), smb_login: None, no_shares: false, folder: String::new(), microphone: false, kdc: String::new(), rd_gateway: String::new() },
         "telnet" => Kind::Telnet { host, port },
-        "vnc" => Kind::Vnc { host, port, credential: String::new(), view_only: false, tls: false, jpeg: false },
+        "vnc" => Kind::Vnc { host, port, user: user.into(), credential: String::new(), view_only: false, tls: false, jpeg: false },
         _ => Kind::Ssh(crate::config::Ssh { target: crate::config::Endpoint { host, port, user: user.into(), ..Default::default() }, ..Default::default() }),
     };
     Some(Session::new(label, "", kind))
@@ -3070,7 +3070,7 @@ mod tests {
                 Kind::Ssh(s) => format!("ssh {}", s.target.label()),
                 Kind::Rdp { host, port, user, .. } => format!("rdp {user}@{host}:{port}"),
                 Kind::Telnet { host, port } => format!("telnet {host}:{port}"),
-                Kind::Vnc { host, port, .. } => format!("vnc {host}:{port}"),
+                Kind::Vnc { host, port, user, .. } => format!("vnc {user}@{host}:{port}"),
                 Kind::Files { how, target, bucket, start, tls, .. } => format!("{how:?} {} {}:{} {bucket} {start} {tls:?}", target.user, target.host, target.port),
                 _ => unreachable!(),
             })
@@ -3081,8 +3081,9 @@ mod tests {
         assert_eq!(at("ssh://[::1]:22").as_deref(), Some("ssh ::1:22"));
         assert_eq!(at("telnet switch1").as_deref(), Some("telnet switch1:23"));
         assert_eq!(at("192.0.2.11:23").as_deref(), Some("telnet 192.0.2.11:23"));
-        assert_eq!(at("vnc://kiosk:5901").as_deref(), Some("vnc kiosk:5901"));
-        assert_eq!(at("192.0.2.17:5900").as_deref(), Some("vnc 192.0.2.17:5900"));
+        assert_eq!(at("vnc://kiosk:5901").as_deref(), Some("vnc @kiosk:5901"));
+        assert_eq!(at("vnc me@kiosk").as_deref(), Some("vnc me@kiosk:5900"));
+        assert_eq!(at("192.0.2.17:5900").as_deref(), Some("vnc @192.0.2.17:5900"));
         assert!(at("prod").is_none() && at("open settings").is_none() && at("host:99999").is_none());
         assert_eq!(at("192.0.2.11:21").as_deref(), Some("ssh 192.0.2.11:21"), "21 doesn't pick FTP");
         // A File transfer address (ui/lib/actions.test.ts has the same cases); a path is where the server's column opens.
