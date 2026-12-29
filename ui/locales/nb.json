@@ -1969,5 +1969,7 @@
   "Graphs": "Grafer",
   "Both": "Begge",
   "seconds between updates": "sekunder mellom oppdateringer",
-  "Seconds between updates": "Sekunder mellom oppdateringer"
+  "Seconds between updates": "Sekunder mellom oppdateringer",
+  "Show its CPU, memory and disk in the status bar": "Vis CPU, minne og disk for den i statuslinjen",
+  "Turn this off for a server that runs one fixed command for your key, or a network device that says it runs OpenSSH.": "Slå dette av for en server som kjører én fast kommando for nøkkelen din, eller en nettverksenhet som sier at den kjører OpenSSH."
 }

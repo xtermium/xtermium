@@ -61,6 +61,9 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   time and the loop ends with the channel. Only for servers calling themselves OpenSSH or Dropbear,
   only while that tab's status bar asks (`tab_info`'s `stats`; not minimised, hidden or locked), and
   never again on a connection after one refusal or answer not understood: the terminal comes first.
+  Nothing is sent before the script says hello, a session can turn it off (`no_usage`), and the
+  channel is given up when the server has no room for another (`Conn::session`, which every
+  later session channel on a tab's connection goes through).
 - **Broadcast** (`src/broadcast.rs`), **file panel** SFTP/SMB (`src/files.rs`), **tunnels** with
   traffic (`src/ssh.rs`, `src/flow.rs`), **automation** = MCP over HTTP on 127.0.0.1 with a token
   (`src/automation.rs`; on the network, HTTPS with a self-signed certificate kept in

@@ -1969,5 +1969,7 @@
   "Graphs": "Diagram",
   "Both": "Båda",
   "seconds between updates": "sekunder mellan uppdateringarna",
-  "Seconds between updates": "Sekunder mellan uppdateringarna"
+  "Seconds between updates": "Sekunder mellan uppdateringarna",
+  "Show its CPU, memory and disk in the status bar": "Visa dess CPU, minne och disk i statusfältet",
+  "Turn this off for a server that runs one fixed command for your key, or a network device that says it runs OpenSSH.": "Stäng av detta för en server som kör ett enda fast kommando för din nyckel, eller en nätverksenhet som säger att den kör OpenSSH."
 }

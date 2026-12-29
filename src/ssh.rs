@@ -186,6 +186,29 @@ impl client::Handler for Client {
 pub struct Conn {
     pub handle: Handle<Client>,
     _jump: Option<Handle<Client>>,
+    /// Set once the server had no room for another channel: the status bar's numbers (stats.rs),
+    /// which hold a receiver while their channel is open, give it up for good.
+    pub crowded: tokio::sync::watch::Sender<bool>,
+}
+
+impl Conn {
+    /// A session channel. A server that refuses one (`MaxSessions`) may be full because of the
+    /// status bar's numbers: they close theirs, and it's asked again.
+    pub async fn session(&self) -> Result<russh::Channel<client::Msg>, russh::Error> {
+        let mut answer = self.handle.channel_open_session().await;
+        // More than once: OpenSSH may read the next request before it has let go of the closed one.
+        for wait in [0, 100, 500] {
+            let numbers = self.crowded.receiver_count() > 0 || *self.crowded.borrow();
+            if !numbers || !matches!(answer, Err(russh::Error::ChannelOpenFailure(_))) {
+                break;
+            }
+            self.crowded.send_replace(true);
+            self.crowded.closed().await;
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            answer = self.handle.channel_open_session().await;
+        }
+        answer
+    }
 }
 
 pub async fn connect(
@@ -212,7 +235,7 @@ pub async fn connect(
         }
     };
     authenticate(&mut handle, target, prompt).await?;
-    Ok(Conn { handle, _jump: jump })
+    Ok(Conn { handle, _jump: jump, crowded: Default::default() })
 }
 
 async fn connect_auth(ep: &Endpoint, cfg: Arc<client::Config>, prompt: &Prompter) -> Result<Handle<Client>> {
@@ -744,7 +767,7 @@ impl Shell {
         let Some(conn) = self.conn.upgrade() else { return false };
         // In `sh`, whatever the login shell is.
         let cmd = format!("exec sh -c 'cat <\"$1\" >\"$2\" && echo {DONE}' sh {} {}", quoted(from), quoted(to));
-        said(&conn.handle, &cmd).await.is_ok_and(|out| String::from_utf8_lossy(&out).lines().any(|l| l == DONE))
+        said(&conn, &cmd).await.is_ok_and(|out| String::from_utf8_lossy(&out).lines().any(|l| l == DONE))
     }
 }
 
@@ -754,8 +777,8 @@ fn quoted(s: &str) -> String {
 }
 
 /// What the server prints when it runs `cmd`, on a channel of its own.
-async fn said(h: &Handle<Client>, cmd: &str) -> Result<Vec<u8>> {
-    let mut ch = h.channel_open_session().await?;
+async fn said(conn: &Conn, cmd: &str) -> Result<Vec<u8>> {
+    let mut ch = conn.session().await?;
     ch.exec(true, cmd).await?;
     // Nothing to read here: a program that waits for some ends.
     ch.eof().await?;
@@ -801,7 +824,7 @@ impl std::error::Error for TimedOut {}
 pub async fn run_on(conn: &Conn, words: &[String], limit: Duration) -> Result<(Vec<u8>, Vec<u8>, u32)> {
     // `exec`: the shell is replaced by the program, so the signal at the limit reaches the program.
     let line = format!("exec {}", words.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(" "));
-    let mut ch = conn.handle.channel_open_session().await?;
+    let mut ch = conn.session().await?;
     ch.exec(true, line).await?;
     ch.eof().await?;
     let (mut out, mut err, mut code) = (vec![], vec![], None);
@@ -832,8 +855,8 @@ pub async fn run_on(conn: &Conn, words: &[String], limit: Duration) -> Result<(V
     Ok((out, err, code.ok_or_else(|| anyhow!("the server closed the channel without saying how the program ended"))?))
 }
 
-async fn open_sftp(h: &Handle<Client>) -> Result<russh_sftp::client::SftpSession> {
-    let ch = h.channel_open_session().await?;
+async fn open_sftp(conn: &Conn) -> Result<russh_sftp::client::SftpSession> {
+    let ch = conn.session().await?;
     ch.request_subsystem(true, "sftp").await?;
     Ok(russh_sftp::client::SftpSession::new(ch.into_stream()).await?)
 }
@@ -845,13 +868,13 @@ async fn open_sftp(h: &Handle<Client>) -> Result<russh_sftp::client::SftpSession
 /// (`sudo -i`, `bash`); elsewhere the home folder opens.
 const SHELL_DIR: &str = r#"exec sh -c 'for d in /proc/[0-9]*; do read -r s < $d/stat || continue; set -- ${s##*) }; [ "$2" = "$PPID" ] && { [ "$5" = 0 ] || readlink $d/cwd; }; done 2>/dev/null'"#;
 
-/// The folder the shell on `h` is in, asked on a channel of its own ([`SHELL_DIR`]); its home
+/// The folder the shell on `conn` is in, asked on a channel of its own ([`SHELL_DIR`]); its home
 /// folder, over SFTP, when that finds none.
-async fn shell_dir(h: &Handle<Client>) -> Result<String> {
-    let ask = async { anyhow::Ok(String::from_utf8_lossy(&said(h, SHELL_DIR).await?).lines().next().unwrap_or_default().to_string()) };
+async fn shell_dir(conn: &Conn) -> Result<String> {
+    let ask = async { anyhow::Ok(String::from_utf8_lossy(&said(conn, SHELL_DIR).await?).lines().next().unwrap_or_default().to_string()) };
     match tokio::time::timeout(Duration::from_secs(5), ask).await {
         Ok(Ok(dir)) if dir.starts_with('/') => Ok(dir),
-        _ => Ok(open_sftp(h).await?.canonicalize(".").await?),
+        _ => Ok(open_sftp(conn).await?.canonicalize(".").await?),
     }
 }
 
@@ -859,7 +882,7 @@ async fn shell_dir(h: &Handle<Client>) -> Result<String> {
 /// desktop's host. The connection has to live as long as the SFTP session (files.rs `Fs::Sftp`).
 pub async fn sftp_alone(target: &Endpoint, jump: Option<&Endpoint>, prompt: &Prompter) -> Result<(russh_sftp::client::SftpSession, Shell)> {
     let conn = connect(target, jump, &Options::carrier(), prompt, None).await.with_context(|| format!("SSH to {}", target.label()))?;
-    let s = open_sftp(&conn.handle).await?;
+    let s = open_sftp(&conn).await?;
     let conn = Arc::new(conn);
     Ok((s, Shell { conn: Arc::downgrade(&conn), _own: Some(conn) }))
 }
@@ -975,12 +998,10 @@ async fn session(
             },
         }
     };
-    // The server's CPU, memory and disk for the status bar: a shell's tab only, not a program's.
-    let _stats = command.is_none().then(|| Task(tokio::spawn(crate::stats::watch(conn.clone(), link.clone()))));
     // Pings on the side: waiting for the answer here would hold up typing. Every few seconds while
     // the status bar shows this tab's round trip, seldom while nobody looks.
     let _pinger = {
-        let conn = conn.clone();
+        let (conn, link) = (conn.clone(), link.clone());
         Task(tokio::spawn(async move {
             loop {
                 let t = std::time::Instant::now();
@@ -1015,6 +1036,9 @@ async fn session(
             }
         }
     }
+    // The server's CPU, memory and disk for the status bar: a shell's tab only, not a program's.
+    // Only now that the shell has its channel: the numbers never take its place.
+    let _stats = (command.is_none() && !ssh.no_usage).then(|| Task(tokio::spawn(crate::stats::watch(conn.clone(), link.clone()))));
     // Nothing may hold up the loop below: output it doesn't take fills the channel's queue, and russh
     // then stops reading the whole connection, the answer being waited for with it. So the typing
     // goes out in a task of its own (a long paste waits for the server), and so does anything asked
@@ -1038,12 +1062,12 @@ async fn session(
             let conn = conn.clone();
             tokio::spawn(async move {
                 let shell = Shell { conn: Arc::downgrade(&conn), _own: None };
-                reply.send(open_sftp(&conn.handle).await.map(|s| (s, shell)))
+                reply.send(open_sftp(&conn).await.map(|s| (s, shell)))
             });
         }
         Ctl::Cwd(reply) => {
             let conn = conn.clone();
-            tokio::spawn(async move { reply.send(shell_dir(&conn.handle).await) });
+            tokio::spawn(async move { reply.send(shell_dir(&conn).await) });
         }
         c => drop(keys.send(c)),
     };
@@ -1528,6 +1552,24 @@ pub(crate) mod tests {
         let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), key: Default::default(), ..Default::default() };
         let conn = connect(&target, None, &Options::of(None), &yes_prompter(), None).await.unwrap();
         (Arc::new(conn), config::Ssh { target, ..Default::default() })
+    }
+
+    /// A server with no room left (`MaxSessions`): whoever holds a channel for the status bar is
+    /// asked to close it, and the refused one is opened once more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_channel_takes_the_numbers_room() {
+        let _home = test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let target = Endpoint { host: "127.0.0.1".into(), port, user: "crowded".into(), key: Default::default(), ..Default::default() };
+        let conn = Arc::new(connect(&target, None, &Options::of(None), &yes_prompter(), None).await.unwrap());
+        let held = conn.session().await.unwrap();
+        let mut asked = conn.crowded.subscribe();
+        let holder = tokio::spawn(async move {
+            asked.changed().await.unwrap();
+            held.close().await.unwrap();
+        });
+        conn.session().await.expect("opened once the other was given up");
+        holder.await.unwrap();
     }
 
     /// A command's output, error text and exit code come back; every word is quoted for the server's shell,
@@ -2058,6 +2100,9 @@ pub(crate) mod tests {
     /// in-memory SFTP subsystem.
     #[derive(Default)]
     struct Echo {
+        /// The user "crowded": the second session channel asked for is refused.
+        crowded: bool,
+        opened: u32,
         channels: std::collections::HashMap<russh::ChannelId, russh::Channel<russh::server::Msg>>,
         sftp: std::collections::HashSet<russh::ChannelId>,
     }
@@ -2149,6 +2194,7 @@ pub(crate) mod tests {
             })
         }
         async fn auth_password(&mut self, user: &str, pw: &str) -> Result<russh::server::Auth> {
+            self.crowded = user == "crowded";
             if user.ends_with("-code") {
                 let partial_success = user == "password-code" && pw == "pw";
                 return Ok(russh::server::Auth::Reject { proceed_with_methods: None, partial_success });
@@ -2172,6 +2218,11 @@ pub(crate) mod tests {
             reply: russh::server::ChannelOpenHandle,
             _: &mut russh::server::Session,
         ) -> Result<()> {
+            self.opened += 1;
+            if self.crowded && self.opened == 2 {
+                reply.reject(russh::ChannelOpenFailure::ResourceShortage).await;
+                return Ok(());
+            }
             self.channels.insert(ch.id(), ch);
             reply.accept().await;
             Ok(())

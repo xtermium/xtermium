@@ -1969,5 +1969,7 @@
   "Graphs": "Graphiques",
   "Both": "Les deux",
   "seconds between updates": "secondes entre les mises à jour",
-  "Seconds between updates": "Secondes entre les mises à jour"
+  "Seconds between updates": "Secondes entre les mises à jour",
+  "Show its CPU, memory and disk in the status bar": "Afficher son processeur, sa mémoire et son disque dans la barre d’état",
+  "Turn this off for a server that runs one fixed command for your key, or a network device that says it runs OpenSSH.": "Désactivez ceci pour un serveur qui exécute une seule commande imposée à votre clé, ou pour un équipement réseau qui dit utiliser OpenSSH."
 }

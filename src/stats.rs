@@ -4,11 +4,12 @@
 //! prints a block for every line it is sent, so there is no new channel, sign-in or log line per
 //! sample, and no `sleep` process on the server: the app keeps the time, and the loop ends when
 //! the channel closes (its input ends). It runs only while the tab's status bar is on screen.
-//! Everything the server prints is bounded and distrusted.
+//! Everything the server prints is bounded and distrusted. Nothing is sent to it until the script
+//! has said hello (a forced command in its place gets no input), and the channel is given up for
+//! good when the server has no room for another one ([`Conn::session`]).
 
-use crate::ssh::{Client, Conn, Link};
+use crate::ssh::{Conn, Link};
 use russh::ChannelMsg;
-use russh::client::Handle;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,7 +31,7 @@ const UNWATCHED: Duration = Duration::from_secs(5);
 ///
 /// ponytail: nothing on macOS and the BSDs: they have no cheap CPU counter, and `df /` on macOS is
 /// the sealed system volume. Add a branch per system when someone asks and can check the numbers.
-const SCRIPT: &str = r#"exec sh -c '[ -r /proc/stat ] || exit; while read -r x; do echo @xt; n=0; while read -r k r; do case $k in cpu) echo "cpu $r";; cpu[0-9]*) n=$((n+1));; *) break;; esac; done </proc/stat; echo "cores $n"; while read -r k v r; do case $k in MemTotal:|MemFree:|MemAvailable:|Buffers:|Cached:|SwapTotal:|SwapFree:) echo "$k $v";; esac; done </proc/meminfo; read -r l </proc/loadavg && echo "load $l"; df -Pk / 2>/dev/null; echo @end; done'"#;
+const SCRIPT: &str = r#"exec sh -c '[ -r /proc/stat ] || exit; echo @hi; while read -r x; do echo @xt; n=0; while read -r k r; do case $k in cpu) echo "cpu $r";; cpu[0-9]*) n=$((n+1));; *) break;; esac; done </proc/stat; echo "cores $n"; while read -r k v r; do case $k in MemTotal:|MemFree:|MemAvailable:|Buffers:|Cached:|SwapTotal:|SwapFree:) echo "$k $v";; esac; done </proc/meminfo; read -r l </proc/loadavg && echo "load $l"; df -Pk / 2>/dev/null; echo @end; done'"#;
 
 /// What the status bar is told. Sizes are in bytes.
 #[derive(Clone, Default, PartialEq, Debug, serde::Serialize)]
@@ -127,9 +128,10 @@ impl Stats {
     /// Takes in a sample; `before` holds the CPU ticks of the one before.
     fn take(&mut self, s: Sample, before: &mut Option<(u64, u64)>) {
         self.cpu = match (*before, s.cpu) {
-            (Some((all, idle)), Some((now, now_idle))) if now > all && now_idle >= idle => {
+            // The kernel lets the disk-wait count step back a little, so idle may seem to too.
+            (Some((all, idle)), Some((now, now_idle))) if now > all => {
                 let passed = now - all;
-                Some(percent(passed - (now_idle - idle).min(passed), passed))
+                Some(percent(passed - now_idle.saturating_sub(idle).min(passed), passed))
             }
             _ => None,
         };
@@ -167,7 +169,7 @@ pub async fn watch(conn: Arc<Conn>, link: Arc<Mutex<Link>>) {
             wake.notified().await;
             continue;
         }
-        let more = collect(&conn.handle, &link, &wake).await;
+        let more = collect(&conn, &link, &wake).await;
         link.lock().unwrap().stats = None;
         if !more {
             return;
@@ -176,9 +178,14 @@ pub async fn watch(conn: Arc<Conn>, link: Arc<Mutex<Link>>) {
 }
 
 /// One channel, from opening to closing. False: no more tries on this connection.
-async fn collect(h: &Handle<Client>, link: &Mutex<Link>, wake: &Notify) -> bool {
+async fn collect(conn: &Conn, link: &Mutex<Link>, wake: &Notify) -> bool {
+    // Held while the channel is open: [`Conn::session`] asks for the room back through it.
+    let mut crowded = conn.crowded.subscribe();
+    if *crowded.borrow() {
+        return false;
+    }
     let open = async {
-        let ch = h.channel_open_session().await?;
+        let ch = conn.handle.channel_open_session().await?;
         ch.exec(true, SCRIPT).await?;
         Ok::<_, russh::Error>(ch)
     };
@@ -186,10 +193,12 @@ async fn collect(h: &Handle<Client>, link: &Mutex<Link>, wake: &Notify) -> bool 
     let (mut read, write) = ch.split();
     let mut buf = vec![];
     let (mut stats, mut before) = (Stats::default(), None);
-    // When the last line went, until when its answer may take, and how many came.
-    let (mut sent, mut deadline, mut answers) = (Instant::now(), None::<Instant>, 0u32);
+    // When the last line went, until when its answer (first, the hello) may take, and how many came.
+    let (mut sent, mut deadline, mut answers) = (Instant::now(), Some(Instant::now() + FIRST), 0u32);
+    let mut greeted = false;
     let more = loop {
-        let Some(secs) = wanted(link) else { break true };
+        // A bar hidden before the hello is waited out: only then is it known what runs here.
+        let Some(secs) = wanted(link).or((!greeted).then_some(1)) else { break true };
         // The second sample follows after a second: the CPU needs two to show.
         let gap = match answers {
             0 => 0,
@@ -207,7 +216,12 @@ async fn collect(h: &Handle<Client>, link: &Mutex<Link>, wake: &Notify) -> bool 
                         break false;
                     }
                     let text = String::from_utf8_lossy(&buf);
-                    if let Some((_, rest)) = text.split_once("@xt\n")
+                    if !greeted {
+                        if text.contains("@hi\n") {
+                            (greeted, deadline) = (true, None);
+                            buf.clear();
+                        }
+                    } else if let Some((_, rest)) = text.split_once("@xt\n")
                         && let Some((block, _)) = rest.split_once("@end\n")
                     {
                         let Some(sample) = parse(block) else { break false };
@@ -220,6 +234,7 @@ async fn collect(h: &Handle<Client>, link: &Mutex<Link>, wake: &Notify) -> bool 
                 None | Some(ChannelMsg::Failure | ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. }) => break false,
                 _ => {}
             },
+            _ = crowded.changed() => break false,
             _ = wake.notified() => {}
             _ = sleep_until(due) => {}
         }
@@ -235,7 +250,13 @@ async fn collect(h: &Handle<Client>, link: &Mutex<Link>, wake: &Notify) -> bool 
             _ => {}
         }
     };
-    // The reading half goes first, so nothing waits on what is still to come.
+    // The end of the input ends the loop; the server then closes, which gives the room back. What
+    // still comes is read and dropped, so nothing waits on it.
+    let _ = timeout(FIRST, async {
+        let _ = write.eof().await;
+        while !matches!(read.wait().await, None | Some(ChannelMsg::Close)) {}
+    })
+    .await;
     drop(read);
     let _ = timeout(FIRST, write.close()).await;
     more
@@ -316,7 +337,9 @@ mod tests {
         assert_eq!(stats.cpu, None, "no time passed");
         stats.take(at(5, 1), &mut before);
         assert_eq!(stats.cpu, None, "the counters started again");
-        assert_eq!(stats.cpu_history, [75]);
+        stats.take(at(105, 0), &mut before);
+        assert_eq!(stats.cpu, Some(100), "the disk-wait count stepped back on a busy server");
+        assert_eq!(stats.cpu_history, [75, 100]);
         for _ in 0..50 {
             stats.take(at(1, 1), &mut before);
         }

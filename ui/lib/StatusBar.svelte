@@ -138,40 +138,40 @@
 <footer class="bar row">
   {#if tab && look}
     <!-- What doesn't fit wraps out of sight, whole, from the end: a narrow pane shows less, never half a word. -->
-    <div class="facts">
+    <div class="facts" class:usage={!!stats}>
     <span class="item" title={tab.session.name}><SessionIcon icon={look.icon} color={look.color} size={14} /><span class="host">{host(tab.session.kind) || tab.session.name}</span></span>
     {#if tab.session.folder}
-      <span class="item" title={_("Folder")}>{tab.session.folder}{#each tags as t (t)}<span class="tag">{t}</span>{/each}</span>
+      <span class="item folder" class:bare={!tags.length} title={_("Folder")}><span class="name">{tab.session.folder}</span>{#each tags as t (t)}<span class="tag">{t}</span>{/each}</span>
     {/if}
     {#if info}
-      <span class="item">
+      <span class="item later">
         <span class="dot" class:up={info.alive && !connecting} class:wait={connecting} class:down={!info.alive}></span>
         {#if !info.alive}{_("stopped")}{:else if connecting}{_("connecting…")}{:else}{_("up {time}", { time: age(now / 1000 - info.since) })}{/if}
       </span>
       {#if stats}
-        {#snippet cpuValue()}<span class="num" style="min-width: 4ch">{stats!.cpu === null ? "…" : `${stats!.cpu}%`}</span>{/snippet}
+        {#snippet cpuValue()}<span class="num" data-widest="100%"><span>{stats!.cpu === null ? "…" : `${stats!.cpu}%`}</span></span>{/snippet}
         {@render meter(_("CPU"), "CPU", stats.cpu, cpuTip(stats), stats.cpu_history, cpuValue)}
         {#if stats.mem}
           {@const m = memory(stats.mem)}
-          {#snippet memValue()}<span class="num" style="min-width: {m.total.length + 2}ch">{m.used}</span> / {m.total} {m.unit}{/snippet}
+          {#snippet memValue()}<span class="long"><span class="num" data-widest="{Number(m.total).toFixed(1)} / {m.total} {m.unit}"><span>{m.used} / {m.total} {m.unit}</span></span></span><span class="short"><span class="num" data-widest="100%"><span>{percent(stats!.mem!)}%</span></span></span>{/snippet}
           {@render meter(_("Memory"), "RAM", percent(stats.mem), memTip(stats, stats.mem), stats.mem_history, memValue)}
         {/if}
         {#if stats.disk}
           {@const [full, total, free] = stats.disk}
-          {#snippet diskValue()}<span class="num" style="min-width: 4ch">{full}%</span>{/snippet}
-          {@render meter(_("Disk /"), "/", full, _("Disk /: {p}% full, {free} free of {total}", { p: full, free: human(free), total: human(total) }), null, diskValue)}
+          {#snippet diskValue()}<span class="num" data-widest="100%"><span>{full}%</span></span>{/snippet}
+          {@render meter(_("Disk /"), _("Disk"), full, _("Disk /: {p}% full, {free} free of {total}", { p: full, free: human(free), total: human(total) }), null, diskValue)}
         {/if}
       {/if}
       {#if info.link?.cipher && info.alive}
-        <span class="item" title={_("Key exchange {kex}, host key {key}", { kex: info.link.kex, key: info.link.host_key })}>{info.link.cipher}{info.link.compression ? " + zlib" : ""}</span>
+        <span class="item later" title={_("Key exchange {kex}, host key {key}", { kex: info.link.kex, key: info.link.host_key })}>{info.link.cipher}{info.link.compression ? " + zlib" : ""}</span>
         {#if info.link.rtt_ms !== null}
-          <span class="item" class:slow={info.link.rtt_ms > 200} title={_("Round trip of the last ping")}>{info.link.rtt_ms ? `${info.link.rtt_ms} ms` : "<1 ms"}</span>
+          <span class="item later" class:slow={info.link.rtt_ms > 200} title={_("Round trip of the last ping")}>{info.link.rtt_ms ? `${info.link.rtt_ms} ms` : "<1 ms"}</span>
         {/if}
       {/if}
     {/if}
     </div>
     {#if broadcast}<span class="item broadcast">{_("broadcast")}</span>{/if}
-    {#if info && info.cols}<span class="item" title={_("Columns × rows")}>{info.cols} × {info.rows}</span>{/if}
+    {#if info && info.cols}<span class="item size" title={_("Columns × rows")}>{info.cols} × {info.rows}</span>{/if}
   {:else}
     <span class="item weak">{_("No tab")}</span>
   {/if}
@@ -180,6 +180,7 @@
 <style>
   .bar {
     position: relative;
+    container-type: inline-size;
     flex: none;
     height: var(--row);
     gap: 13px;
@@ -240,9 +241,17 @@
   .use bdi {
     font-variant-numeric: tabular-nums;
   }
+  /* as wide as the widest it can say, and it starts beside its own name */
   .num {
-    display: inline-block;
-    text-align: end;
+    display: inline-grid;
+  }
+  .num > span,
+  .num::after {
+    grid-area: 1 / 1;
+  }
+  .num::after {
+    content: attr(data-widest);
+    visibility: hidden;
   }
   .spark,
   .gauge {
@@ -270,6 +279,42 @@
   }
   .gauge .track {
     opacity: 0.25;
+  }
+  .short {
+    display: none;
+  }
+  /* A split pane with the server's numbers: they come before what doesn't change (the uptime, the
+     cipher), and give the folder's name and the memory's size to their tooltips, so they're seen. */
+  @container (width < 600px) {
+    .facts.usage {
+      column-gap: 8px;
+    }
+    .facts.usage .host {
+      max-width: 110px;
+    }
+    .facts.usage .folder .name,
+    .facts.usage .folder.bare,
+    .facts.usage .long {
+      display: none;
+    }
+    .facts.usage .short {
+      display: inline;
+    }
+    /* with both, the numbers are what stays */
+    .facts.usage .use:has(bdi) svg {
+      display: none;
+    }
+    /* the terminal's size goes too: the disk needs its room */
+    .facts.usage ~ .size {
+      display: none;
+    }
+    .facts.usage .later {
+      order: 1;
+    }
+    .spark,
+    .gauge {
+      width: 21px;
+    }
   }
   .broadcast {
     color: var(--broadcast);

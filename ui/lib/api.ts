@@ -38,6 +38,8 @@ export type Kind =
       keepalive: number | null;
       compression: boolean | null;
       agent_forward: boolean;
+      /** Don't ask this server for its CPU, memory and disk. */
+      no_usage: boolean;
     } & Endpoint)
   /** `dir`: the folder it starts in ("" or none: home), as "Open in xtermium" in File Explorer opens it. */
   | { type: "shell"; program: Portable; dir?: Portable }
@@ -674,7 +676,7 @@ export const newStyle = (): Style => ({
 export function newKind(t: KindName): Kind {
   switch (t) {
     case "ssh":
-      return { type: "ssh", ...newEndpoint(), jump: null, command: "", ciphers: [], keepalive: null, compression: null, agent_forward: false };
+      return { type: "ssh", ...newEndpoint(), jump: null, command: "", ciphers: [], keepalive: null, compression: null, agent_forward: false, no_usage: false };
     case "shell":
       return { type: "shell", program: "" };
     case "serial":
