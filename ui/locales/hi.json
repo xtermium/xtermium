@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "इन्हें फिर से खुलवाने के लिए इस पते को सत्र के रूप में सहेजें।",
   "Open ports": "खुले पोर्ट",
   "{to} through {name}": "{name} के ज़रिए {to}",
-  "Stop forwarding localhost:{port}": "localhost:{port} को फ़ॉरवर्ड करना रोकें"
+  "Stop forwarding localhost:{port}": "localhost:{port} को फ़ॉरवर्ड करना रोकें",
+  "Stop, and untick it on its tab": "रोकें और उसके टैब में सही का निशान हटाएँ"
 }

@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "次回も開くには、このアドレスをセッションとして保存してください。",
   "Open ports": "開いているポート",
   "{to} through {name}": "{name} 経由の {to}",
-  "Stop forwarding localhost:{port}": "localhost:{port} の転送を停止"
+  "Stop forwarding localhost:{port}": "localhost:{port} の転送を停止",
+  "Stop, and untick it on its tab": "停止して、タブのチェックを外す"
 }

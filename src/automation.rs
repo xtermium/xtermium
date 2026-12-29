@@ -2059,6 +2059,10 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 from = t.cursor_row();
                 // A tab that was disconnected takes nothing more: its `r` connects it.
                 let alive = t.alive();
+                // Nothing a tool calls opens a port: the tab's ticked ones stay closed.
+                if let Some(ports) = t.ports().filter(|_| !alive) {
+                    ports.leave_closed();
+                }
                 for c in &chords {
                     let k = crate::term::Key { key: c.key.clone(), ctrl: c.ctrl, alt: c.alt, shift: c.shift, meta: c.meta };
                     match t.key(&k) {

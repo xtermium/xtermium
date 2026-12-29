@@ -17,7 +17,7 @@ use russh::{ChannelMsg, ChannelOpenFailure};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpSocket};
 
@@ -28,10 +28,11 @@ use tokio::net::{TcpListener, TcpSocket};
 ///
 /// ponytail: Linux's formats only. A BSD or macOS server's `netstat` lines aren't understood, and
 /// its list reads as empty; typed ports work everywhere.
-const SCRIPT: &str = r#"exec sh -c 'PATH=$PATH:/usr/sbin:/sbin; echo @ports; ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null || grep -h " 0A " /proc/net/tcp /proc/net/tcp6 2>/dev/null; echo; echo @end'"#;
+const SCRIPT: &str = r#"exec sh -c 'PATH=$PATH:/usr/sbin:/sbin; echo @ports; echo @ssh $SSH_CONNECTION; ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null || grep -h " 0A " /proc/net/tcp /proc/net/tcp6 2>/dev/null; echo; echo @end'"#;
 
-/// The most the answer may take. `ss` writes about 100 bytes a port.
-const LIST_CAP: usize = 256 * 1024;
+/// The most the answer may take. `ss` writes about 100 bytes a port, and another 24 for each more
+/// process holding it: a web server with a worker per core has long lines.
+const LIST_CAP: usize = 1024 * 1024;
 /// The most ports listed.
 const LISTED: usize = 200;
 /// The kernel hands these out by itself (Linux's default range): noise more often than a service.
@@ -131,11 +132,14 @@ fn program(name: &str) -> String {
 }
 
 /// The listening ports in what `ss -ltnp`, `netstat -ltnp` or /proc/net/tcp printed. One row a
-/// port; the SSH server's own is left out (`ssh_port`: the one the session connects to), and the
-/// kernel's own range comes last.
+/// port; the SSH server's own is left out, and the kernel's own range comes last. The server says
+/// its port in `$SSH_CONNECTION`; `ssh_port`, the one the session connects to, is only for a server
+/// that doesn't, as behind a port map it is another one.
 pub fn listeners(text: &str, ssh_port: u16) -> Vec<Listening> {
     let mut ports = BTreeMap::<(bool, u16), Listening>::new();
-    for line in text.lines().filter(|l| l.len() <= 1024) {
+    let told = text.lines().find_map(|l| l.strip_prefix("@ssh ")?.split_whitespace().nth(3)?.parse().ok());
+    let ssh_port = told.unwrap_or(ssh_port);
+    for line in text.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
         let found = match words.as_slice() {
             // ss: State Recv-Q Send-Q Local Peer [users:(("name",pid=1,fd=3),…)]
@@ -183,9 +187,10 @@ pub fn listeners(text: &str, ssh_port: u16) -> Vec<Listening> {
 }
 
 /// A listener on 127.0.0.1:`port` that nothing else here answers for. Windows lets a program take
-/// 127.0.0.1 while another has the port on every address, and `localhost` may mean `::1` to a
-/// browser, so those are tried first (bound, never listened on).
-fn listener(port: u16) -> std::io::Result<TcpListener> {
+/// 127.0.0.1 while another has the port on every address, so that is tried first. `localhost` may
+/// mean `::1` to a browser: the same port there stays bound for as long as this one is open, never
+/// listened on, so a program started later can't answer in the server's place.
+fn listener(port: u16) -> std::io::Result<Here> {
     let socket = |at: SocketAddr| {
         let s = if at.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
         // Elsewhere than Windows this only lets a port whose old connections are still closing be
@@ -204,12 +209,22 @@ fn listener(port: u16) -> std::io::Result<TcpListener> {
             }
         }
     }
-    socket(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port))?.listen(128)
+    let v4 = socket(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port))?.listen(128)?;
+    // Without `reuseaddr`: on Linux two sockets that both set it may share a port until one listens.
+    let port = v4.local_addr()?.port();
+    let v6 = TcpSocket::new_v6().ok().and_then(|s| s.bind((Ipv6Addr::LOCALHOST, port).into()).is_ok().then_some(s));
+    Ok(Here { v4, _v6: v6 })
+}
+
+/// A port held on this computer: the listener, and `::1` kept from others.
+struct Here {
+    v4: TcpListener,
+    _v6: Option<TcpSocket>,
 }
 
 /// A listener for remote port `port`: on `want`, else the next free one. A port below 1024 that
 /// this computer won't give goes 8000 higher (80 to 8080).
-fn take_port(want: u16) -> std::io::Result<TcpListener> {
+fn take_port(want: u16) -> std::io::Result<Here> {
     if let Ok(l) = listener(want) {
         return Ok(l);
     }
@@ -228,6 +243,7 @@ fn problem(e: &russh::Error) -> &'static str {
 /// One open port; dropping it closes its listener and its connections.
 struct Open {
     local: u16,
+    traffic: Arc<Traffic>,
     /// The number the person chose here, if they did.
     chosen: Option<u16>,
     running: flow::Running,
@@ -286,10 +302,17 @@ struct Inner {
     /// The saved session this tab is of, by its id.
     session: Option<String>,
     reopen: bool,
+    /// The tab is closed and waits out its grace time: nothing listens until it's reopened.
+    held: bool,
     tell: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub struct Forwards(Mutex<Inner>);
+
+/// Every tab's ports, so the tabs of one saved session can tell what the others have.
+static TABS: Mutex<Vec<Weak<Forwards>>> = Mutex::new(Vec::new());
+/// Held while ticked ports are opened, so two tabs connecting at once don't both open them.
+static OPENING: Mutex<()> = Mutex::new(());
 
 impl Default for Forwards {
     fn default() -> Self {
@@ -327,6 +350,11 @@ impl Forwards {
     /// What a new tab starts with: the saved session it is of (None: an address that was typed),
     /// that session's switch, and the ports it remembers. `tell` is called at every change.
     pub fn begin(self: &Arc<Self>, session: Option<String>, reopen: bool, ports: &[config::Port], tell: impl Fn() + Send + Sync + 'static) {
+        {
+            let mut tabs = TABS.lock().unwrap();
+            tabs.retain(|t| t.strong_count() > 0);
+            tabs.push(Arc::downgrade(self));
+        }
         let connected = {
             let mut i = self.0.lock().unwrap();
             i.session = session;
@@ -364,12 +392,53 @@ impl Forwards {
         Connected { of: self.clone(), epoch }
     }
 
+    /// The other tabs of the same saved session.
+    fn siblings(&self) -> Vec<Arc<Forwards>> {
+        let Some(session) = self.0.lock().unwrap().session.clone() else { return vec![] };
+        let all: Vec<_> = TABS.lock().unwrap().iter().filter_map(Weak::upgrade).collect();
+        all.into_iter().filter(|t| !std::ptr::eq(t.as_ref(), self) && t.0.lock().unwrap().session.as_ref() == Some(&session)).collect()
+    }
+
+    /// Opens what is ticked, but for what another tab of the session has open already: that one is
+    /// unticked here (a tick by hand still opens a second one, on another number).
     fn open_wanted(self: &Arc<Self>) {
-        let wanted: Vec<_> = self.0.lock().unwrap().wanted.iter().map(|(to, local)| (to.clone(), *local)).collect();
+        let one = OPENING.lock().unwrap();
+        let wanted: Vec<_> = {
+            let i = self.0.lock().unwrap();
+            i.wanted.iter().filter(|_| !i.held).map(|(to, local)| (to.clone(), *local)).collect()
+        };
+        let others = self.siblings();
         for (to, local) in wanted {
-            let _ = self.open(&to, local);
+            if others.iter().any(|t| t.0.lock().unwrap().open.contains_key(&to)) {
+                self.0.lock().unwrap().wanted.remove(&to);
+            } else {
+                let _ = self.open(&to, local);
+            }
         }
+        drop(one);
         self.changed();
+    }
+
+    /// The tab was closed and runs on for its grace time (`on`), or was reopened.
+    pub fn hold(self: &Arc<Self>, on: bool) {
+        {
+            let mut i = self.0.lock().unwrap();
+            i.held = on;
+            if on {
+                i.open.clear();
+            }
+        }
+        if on {
+            self.changed();
+        } else {
+            self.open_wanted();
+        }
+    }
+
+    /// An assistant or a script connects the tab again: what was ticked stays closed, as after its
+    /// `reconnect`.
+    pub fn leave_closed(&self) {
+        self.0.lock().unwrap().wanted.clear();
     }
 
     /// Ticks `to` and listens for it here: on `local` if the person chose one.
@@ -383,23 +452,31 @@ impl Forwards {
             if i.open.get(&to).is_some_and(|o| local.is_none_or(|l| l == o.local)) {
                 return Ok(());
             }
-            // The old one first, so its own number is free to take.
-            let old = i.open.remove(&to);
-            drop(old);
-            let listener = take_port(local.unwrap_or(port)).map_err(|e| format!("No port here could be opened: {e}"))?;
-            let here = listener.local_addr().map_err(|e| e.to_string())?.port();
+            // A new number for an open port is that number or none: the old one stays otherwise.
+            let listener = match local {
+                Some(n) if i.open.contains_key(&to) => listener(n).map_err(|_| "That number isn't free here.".to_string())?,
+                _ => take_port(local.unwrap_or(port)).map_err(|e| format!("No port here could be opened: {e}"))?,
+            };
+            let here = listener.v4.local_addr().map_err(|e| e.to_string())?.port();
             let traffic = Arc::new(Traffic::default());
             let status = Arc::new(Mutex::new(String::new()));
             let task = tauri::async_runtime::spawn(serve(self.clone(), listener, conn.clone(), host.clone(), port, status.clone(), traffic.clone()));
             let running = flow::Running::new(task, status.clone(), traffic.clone(), Arc::new(AtomicBool::new(false)));
-            i.open.insert(to.clone(), Open { local: here, chosen: local, running });
+            i.open.insert(to.clone(), Open { local: here, traffic: traffic.clone(), chosen: local, running });
             i.wanted.insert(to, local);
             (conn, traffic, status)
         };
-        // A channel opened and closed at once: a server that allows no forwarding says so now, not
-        // at the first program that tries.
+        self.probe(conn, host, port, status, traffic);
+        self.changed();
+        Ok(())
+    }
+
+    /// A channel opened and closed at once, to say by the port what stops it: a server that allows
+    /// no forwarding says so now, not at the first program that tries.
+    fn probe(self: &Arc<Self>, conn: Arc<Conn>, host: String, port: u16, status: Arc<Mutex<String>>, traffic: Arc<Traffic>) {
         let of = self.clone();
         tauri::async_runtime::spawn(async move {
+            let before = traffic.total.load(std::sync::atomic::Ordering::Relaxed);
             let found = match conn.handle.channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0).await {
                 Ok(ch) => {
                     let _ = ch.close().await;
@@ -407,14 +484,11 @@ impl Forwards {
                 }
                 Err(e) => problem(&e),
             };
-            // A connection through the port has had its say by now, if there was one.
-            if traffic.total.load(std::sync::atomic::Ordering::Relaxed) == 0 && !found.is_empty() {
-                *status.lock().unwrap() = found.into();
+            // A connection through the port since then has had its say.
+            if traffic.total.load(std::sync::atomic::Ordering::Relaxed) == before && std::mem::replace(&mut *status.lock().unwrap(), found.into()) != found {
                 of.changed();
             }
         });
-        self.changed();
-        Ok(())
     }
 
     /// Unticks `to`. When this returns, its port here is free again.
@@ -435,21 +509,47 @@ impl Forwards {
 
     /// The saved session, if any, and what it should remember: the switch and, while that's on,
     /// the ticks.
+    /// The ticks are those of all the session's tabs, this one's numbers first.
     pub fn memory(&self) -> (Option<String>, bool, Vec<config::Port>) {
-        let i = self.0.lock().unwrap();
-        let ports = i.wanted.iter().filter(|_| i.reopen).map(|(to, local)| config::Port { to: to.clone(), local: *local }).collect();
-        (i.session.clone(), i.reopen, ports)
+        let others = self.siblings();
+        let (session, reopen, mut ticks) = {
+            let i = self.0.lock().unwrap();
+            (i.session.clone(), i.reopen, i.wanted.clone())
+        };
+        for t in others {
+            for (to, local) in &t.0.lock().unwrap().wanted {
+                ticks.entry(to.clone()).or_insert(*local);
+            }
+        }
+        let ports = ticks.into_iter().filter(|_| reopen).map(|(to, local)| config::Port { to, local }).collect();
+        (session, reopen, ports)
     }
 
+    /// The switch is the session's: every tab of it shows the same.
     pub fn set_reopen(&self, on: bool) {
         self.0.lock().unwrap().reopen = on;
         self.changed();
+        for t in self.siblings() {
+            t.0.lock().unwrap().reopen = on;
+            t.changed();
+        }
     }
 
-    /// Asks the server what it listens on, unless it isn't one to ask or didn't answer before.
-    pub async fn refresh(&self) {
-        let (conn, ssh_port, epoch) = {
+    /// Asks the server what it listens on, unless it isn't one to ask. One that didn't answer as
+    /// understood is asked again only when the person asks (`again`), not by the panel's timer.
+    /// Ports that nothing answered are tried once more too: the service may have started.
+    pub async fn refresh(self: &Arc<Self>, again: bool) {
+        let silent: Vec<_> = {
             let i = self.0.lock().unwrap();
+            let closed = i.open.iter().filter(|(_, o)| *o.running.status.lock().unwrap() == "closed");
+            closed.filter_map(|(to, o)| Some((i.live.clone()?, parse_to(to)?, o.running.status.clone(), o.traffic.clone()))).collect()
+        };
+        for (conn, (host, port), status, traffic) in silent {
+            self.probe(conn, host, port, status, traffic);
+        }
+        let (conn, ssh_port, epoch) = {
+            let mut i = self.0.lock().unwrap();
+            i.failed &= !again;
             match &i.live {
                 Some(c) if i.unasked.is_none() && !i.failed => (c.clone(), i.ssh_port, i.epoch),
                 _ => return,
@@ -459,7 +559,7 @@ impl Forwards {
         let mut i = self.0.lock().unwrap();
         if i.epoch == epoch {
             match answer {
-                Some(text) => i.listed = Some(listeners(&text, ssh_port)),
+                Some(text) => (i.listed, i.failed) = (Some(listeners(&text, ssh_port)), false),
                 None => (i.listed, i.failed) = (None, true),
             }
         }
@@ -526,10 +626,10 @@ async fn ask(conn: &Conn) -> Option<String> {
 }
 
 /// Each connection to `listener` goes to `host`:`port` as the server reaches it.
-async fn serve(of: Arc<Forwards>, listener: TcpListener, conn: Arc<Conn>, host: String, port: u16, status: Arc<Mutex<String>>, traffic: Arc<Traffic>) {
+async fn serve(of: Arc<Forwards>, listener: Here, conn: Arc<Conn>, host: String, port: u16, status: Arc<Mutex<String>>, traffic: Arc<Traffic>) {
     let _cut = ssh::Cut(traffic.clone());
     loop {
-        let Ok((tcp, peer)) = listener.accept().await else {
+        let Ok((tcp, peer)) = listener.v4.accept().await else {
             // Out of descriptors, or a client gone before it was taken: not the end of the port.
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
@@ -643,6 +743,15 @@ mod tests {
     }
 
     #[test]
+    fn long_lines_and_the_servers_own_port() {
+        let workers: String = (0..200).map(|p| format!("(\"nginx\",pid={p},fd=6),")).collect();
+        let text = format!("@ssh 10.0.0.9 50000 10.0.0.2 2200\nLISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:({workers})\nLISTEN 0 1 0.0.0.0:2200 0.0.0.0:*\nLISTEN 0 1 0.0.0.0:8080 0.0.0.0:*\n");
+        // Reached through a router's 8080, which is not where the server's SSH listens.
+        let ports: Vec<_> = listeners(&text, 8080).into_iter().map(|l| (l.port, l.program)).collect();
+        assert_eq!(ports, [(80, "nginx".to_string()), (8080, String::new())]);
+    }
+
+    #[test]
     fn typed_ports() {
         for (typed, to) in [(" 8080 ", "8080"), ("localhost:80", "80"), ("127.0.0.1:80", "80"), ("[::1]:80", "80"), ("db:5432", "db:5432"), ("10.0.0.5:80", "10.0.0.5:80"), ("[fd00::1]:80", "[fd00::1]:80")] {
             let (h, p) = parse_to(typed).unwrap();
@@ -662,13 +771,13 @@ mod tests {
         for at in ["127.0.0.1:0", "0.0.0.0:0"] {
             let other = std::net::TcpListener::bind(at).unwrap();
             let port = other.local_addr().unwrap().port();
-            let got = take_port(port).unwrap().local_addr().unwrap();
+            let got = take_port(port).unwrap().v4.local_addr().unwrap();
             assert!(got.port() != port && got.ip().is_loopback(), "{at}: {got}");
         }
         let low = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         drop(low);
         let other = listener(917).ok();
-        let got = take_port(917).unwrap().local_addr().unwrap().port();
+        let got = take_port(917).unwrap().v4.local_addr().unwrap().port();
         assert!(other.is_none() || got >= 8917, "a low port that can't be had goes high: {got}");
     }
 
@@ -728,9 +837,17 @@ mod tests {
         }
         assert_eq!(of.open_ports()[0].traffic_total(), 50);
         // A number the person chose, kept with the tick.
-        let free = listener(0).unwrap().local_addr().unwrap().port();
+        let free = listener(0).unwrap().v4.local_addr().unwrap().port();
+        // Nobody takes `::1` behind an open port, or `localhost` would answer with theirs.
+        if std::net::TcpListener::bind("[::1]:0").is_ok() {
+            assert!(std::net::TcpListener::bind(("::1", local)).is_err());
+        }
         of.open("db:5432", Some(free)).unwrap();
         assert_eq!(of.memory().2, [config::Port { to: "7".into(), local: None }, config::Port { to: "db:5432".into(), local: Some(free) }]);
+        // A new number that can't be had leaves the port where it is.
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(of.open("db:5432", Some(taken.local_addr().unwrap().port())).is_err());
+        assert!(of.open_ports().iter().any(|p| p.to == "db:5432" && p.local == free));
         of.close("db:5432").await;
         assert!(listener(free).is_ok(), "closed, its port is free at once");
         assert_eq!(of.memory().2.len(), 1);
@@ -749,12 +866,23 @@ mod tests {
         let again = of.connected(conn.clone(), OPENSSH, false, 22);
         drop(up);
         assert_eq!(of.open_ports().len(), 1);
+        // A closed tab listens to nothing until it's reopened.
+        of.hold(true);
+        assert!(of.open_ports().is_empty() && of.state().wanted == ["7"]);
+        of.hold(false);
+        assert_eq!(of.open_ports().len(), 1);
         drop(again);
         // Switched off: nothing is remembered, and nothing comes back.
         of.set_reopen(false);
         assert!(of.memory().2.is_empty());
         let _up = of.connected(conn, OPENSSH, false, 22);
         assert!(of.open_ports().is_empty() && of.state().wanted.is_empty());
+        // An assistant connecting the tab again opens nothing.
+        let _up = of.connected(connection("tester").await, OPENSSH, false, 22);
+        of.open("7", None).unwrap();
+        of.leave_closed();
+        let _up = of.connected(connection("tester").await, OPENSSH, false, 22);
+        assert!(of.open_ports().is_empty());
         assert!(told.load(std::sync::atomic::Ordering::Relaxed) > 3);
     }
 
@@ -762,6 +890,22 @@ mod tests {
         fn traffic_total(&self) -> u64 {
             serde_json::to_value(&self.traffic).unwrap()["total"].as_u64().unwrap()
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tabs_of_one_session_share_the_ticks_and_the_switch() {
+        let conn = connection("tester").await;
+        let ticked = [config::Port { to: "7".into(), local: None }];
+        let (a, b) = (Arc::new(Forwards::default()), Arc::new(Forwards::default()));
+        a.begin(Some("twice".into()), true, &ticked, || ());
+        let _a = a.connected(conn.clone(), OPENSSH, false, 22);
+        b.begin(Some("twice".into()), true, &ticked, || ());
+        let _b = b.connected(conn, OPENSSH, false, 22);
+        assert!(a.open_ports().len() == 1 && b.open_ports().is_empty() && b.state().wanted.is_empty(), "not opened twice");
+        b.open("8", None).unwrap();
+        assert_eq!(a.memory().2.len(), 2, "both tabs' ticks are remembered");
+        b.set_reopen(false);
+        assert!(!a.state().reopen && a.memory().2.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -783,12 +927,17 @@ mod tests {
         let conn = connection("tester").await;
         let of = Arc::new(Forwards::default());
         let _up = of.connected(conn.clone(), OPENSSH, true, 22);
-        of.refresh().await;
+        of.refresh(false).await;
         assert_eq!(of.state().listing, "off");
         let _up = of.connected(conn, OPENSSH, false, 22);
         assert_eq!(of.state().listing, "unasked");
-        of.refresh().await;
+        of.refresh(false).await;
         // The test server only repeats the command line.
         assert_eq!(of.state().listing, "failed");
+        of.0.lock().unwrap().listed = Some(vec![]);
+        of.refresh(false).await;
+        assert!(of.0.lock().unwrap().listed.is_some(), "the timer doesn't ask again");
+        of.refresh(true).await;
+        assert!(of.0.lock().unwrap().listed.is_none(), "the person's Refresh does");
     }
 }

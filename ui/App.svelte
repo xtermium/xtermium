@@ -51,7 +51,7 @@
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
   import Ports from "./lib/Ports.svelte";
-  import { portCount } from "./lib/forwards.svelte";
+  import { forwardedSession, portCount } from "./lib/forwards.svelte";
   import TextFile from "./lib/TextFile.svelte";
   import Web from "./lib/Web.svelte";
 
@@ -519,9 +519,7 @@
   /** A forwarded port in a website tab, or in the browser, as Settings says. */
   function openForwarded(url: string) {
     portsAt = null;
-    const session = newSession("browser", "", url.replace(/^\w+:\/\//, ""));
-    (session.kind as Extract<Session["kind"], { type: "browser" }>).url = url;
-    open(session);
+    open(forwardedSession(url));
   }
 
   /** Set while what an assistant or a script asked for is opening. */
@@ -1009,6 +1007,7 @@
     if (!t) return void toast(_("No closed tab is left to reopen."));
     clearTimeout(t.closeTimer);
     dismiss(closeNote);
+    if (t.id && t.session.kind.type === "ssh") invoke("ports_hold", { id: t.id, on: false });
     Object.assign(t, { closed: undefined, closeTimer: undefined, workspace: app.store.id });
     toPane(t.key);
   }
@@ -1034,6 +1033,8 @@
     if (t && !now && !grace && app.settings?.close_grace && !t.closed && !t.detached && !coopTab(t)) sayClosed(_("Closed {name}.", { name: titleOf(t) }), () => void openAgain(t));
     if (t && !now && grace && !t.closed && !t.detached && !coopTab(t)) {
       t.closed = Date.now() + grace;
+      // Closed, it listens to nothing on this computer, though the connection is kept a while.
+      if (t.id && t.session.kind.type === "ssh") invoke("ports_hold", { id: t.id, on: true });
       // By the tab, not its key: connecting again gives it a new one.
       t.closeTimer = setTimeout(() => close(t.key, true, true), grace);
       unpane(key, heir);

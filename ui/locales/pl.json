@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "Zapisz ten adres jako sesję, aby otwierały się ponownie.",
   "Open ports": "Otwarte porty",
   "{to} through {name}": "{to} przez {name}",
-  "Stop forwarding localhost:{port}": "Zatrzymaj przekierowanie localhost:{port}"
+  "Stop forwarding localhost:{port}": "Zatrzymaj przekierowanie localhost:{port}",
+  "Stop, and untick it on its tab": "Zatrzymaj i odznacz na karcie"
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Pager from "./Pager.svelte";
   import { _, N_ } from "./i18n.svelte";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { human, newEndpoint, type Tunnel, type TunnelKind, type TunnelStats } from "./api";
   import Endpoint from "./Endpoint.svelte";
@@ -34,6 +34,16 @@
       .filter(([t]) => only === "all" || !!stats[t.name]?.live === (only === "on"))
       .filter(([t]) => !query.trim() || `${t.name} ${t.ssh.host} ${t.dest_host} ${t.listen_port} ${t.dest_port}`.toLowerCase().includes(query.trim().toLowerCase())),
   );
+
+  /** Stops one, and leaves the keyboard on the next one's button (the row it was on is gone). */
+  async function stopPort(id: number, to: string, button: HTMLElement) {
+    const dialog = button.closest<HTMLElement>("[role=dialog]");
+    const at = [...(dialog?.querySelectorAll(".port button") ?? [])].indexOf(button);
+    await invoke("port_close", { id, to }).then(readPorts, (e) => (error = String(e)));
+    await tick();
+    const left = dialog?.querySelectorAll<HTMLElement>(".port button") ?? [];
+    (left[Math.min(at, left.length - 1)] ?? dialog?.querySelector<HTMLElement>("button, input"))?.focus();
+  }
 
   async function poll() {
     stats = await invoke<Record<string, TunnelStats>>("tunnel_stats");
@@ -125,7 +135,7 @@
                 </div>
               {/if}
             </div>
-            <button aria-label={_("Stop forwarding localhost:{port}", { port: p.local })} onclick={() => invoke("port_close", { id: of.tab, to: p.to }).then(readPorts, (e) => (error = String(e)))}><Icon name="stop" />{_("Stop")}</button>
+            <button title={_("Stop, and untick it on its tab")} aria-label={_("Stop forwarding localhost:{port}", { port: p.local })} onclick={(e) => stopPort(of.tab, p.to, e.currentTarget)}><Icon name="stop" />{_("Stop")}</button>
           </div>
         {/each}
       {/each}

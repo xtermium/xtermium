@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "Enregistrez cette adresse comme session pour qu’ils soient rouverts.",
   "Open ports": "Ports ouverts",
   "{to} through {name}": "{to} via {name}",
-  "Stop forwarding localhost:{port}": "Arrêter le transfert de localhost:{port}"
+  "Stop forwarding localhost:{port}": "Arrêter le transfert de localhost:{port}",
+  "Stop, and untick it on its tab": "Arrêter et le décocher dans son onglet"
 }

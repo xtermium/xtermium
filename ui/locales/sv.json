@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "Spara adressen som en session för att få dem öppnade igen.",
   "Open ports": "Öppna portar",
   "{to} through {name}": "{to} via {name}",
-  "Stop forwarding localhost:{port}": "Sluta vidarebefordra localhost:{port}"
+  "Stop forwarding localhost:{port}": "Sluta vidarebefordra localhost:{port}",
+  "Stop, and untick it on its tab": "Stoppa och avmarkera den i fliken"
 }

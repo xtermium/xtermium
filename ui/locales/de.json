@@ -1988,11 +1988,12 @@
   "Copy the address": "Adresse kopieren",
   "The server refuses to forward ports.": "Der Server erlaubt keine Portweiterleitung.",
   "Nothing answers on this port.": "Auf diesem Port antwortet nichts.",
-  "That number isn't free here, so this one is used.": "Diese Nummer ist hier nicht frei, deshalb wird die folgende benutzt.",
+  "That number isn't free here, so this one is used.": "Diese Nummer ist hier nicht frei, deshalb wird diese benutzt.",
   "Port, or host:port": "Port oder Host:Port",
   "Open these again next time": "Beim nächsten Mal wieder öffnen",
   "Save this address as a session to have them opened again.": "Speichere diese Adresse als Sitzung, damit sie wieder geöffnet werden.",
   "Open ports": "Offene Ports",
   "{to} through {name}": "{to} über {name}",
-  "Stop forwarding localhost:{port}": "Weiterleitung von localhost:{port} stoppen"
+  "Stop forwarding localhost:{port}": "Weiterleitung von localhost:{port} stoppen",
+  "Stop, and untick it on its tab": "Stoppen und im Tab abwählen"
 }

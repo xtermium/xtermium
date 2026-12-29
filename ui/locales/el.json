@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "Αποθηκεύστε αυτή τη διεύθυνση ως συνεδρία για να ανοίγουν ξανά.",
   "Open ports": "Ανοιχτές θύρες",
   "{to} through {name}": "{to} μέσω {name}",
-  "Stop forwarding localhost:{port}": "Διακοπή προώθησης του localhost:{port}"
+  "Stop forwarding localhost:{port}": "Διακοπή προώθησης του localhost:{port}",
+  "Stop, and untick it on its tab": "Διακοπή και αποεπιλογή στην καρτέλα του"
 }

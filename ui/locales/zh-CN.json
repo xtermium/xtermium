@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "将此地址保存为会话，即可下次重新打开。",
   "Open ports": "已打开的端口",
   "{to} through {name}": "经由 {name} 的 {to}",
-  "Stop forwarding localhost:{port}": "停止转发 localhost:{port}"
+  "Stop forwarding localhost:{port}": "停止转发 localhost:{port}",
+  "Stop, and untick it on its tab": "停止并在标签页中取消勾选"
 }

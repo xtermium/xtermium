@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "Tallenna osoite istunnoksi, niin ne avataan uudelleen.",
   "Open ports": "Avoimet portit",
   "{to} through {name}": "{to} palvelimen {name} kautta",
-  "Stop forwarding localhost:{port}": "Lopeta osoitteen localhost:{port} välitys"
+  "Stop forwarding localhost:{port}": "Lopeta osoitteen localhost:{port} välitys",
+  "Stop, and untick it on its tab": "Pysäytä ja poista valinta sen välilehdellä"
 }

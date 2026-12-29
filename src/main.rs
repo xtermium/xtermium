@@ -2147,17 +2147,17 @@ fn remember(handle: &AppHandle, of: &ports::Forwards, change: impl FnOnce(&mut c
 
 /// What a tab's ports panel shows. `ask`: ask the server what it listens on first.
 #[tauri::command]
-async fn ports_state(app: State<'_, App>, id: u32, ask: bool) -> Res<Option<ports::State>> {
+async fn ports_state(app: State<'_, App>, id: u32, ask: bool, again: Option<bool>) -> Res<Option<ports::State>> {
     let Some(of) = forwards(&app, id) else { return Ok(None) };
     if ask && !lock::is_locked() {
-        of.refresh().await;
+        of.refresh(again == Some(true)).await;
     }
     Ok(Some(of.state()))
 }
 
 /// Opens `to` ("8080", "db:5432") of the tab's server here, on `local` if the person chose one.
 #[tauri::command]
-async fn port_open(app: State<'_, App>, handle: AppHandle, id: u32, to: String, local: Option<u16>) -> Res<()> {
+async fn port_open(app: State<'_, App>, handle: AppHandle, id: u32, to: String, local: Option<u16>) -> Res<String> {
     let of = forwards(&app, id).ok_or("no such tab")?;
     of.open(&to, local)?;
     let (_, reopen, ticks) = of.memory();
@@ -2169,7 +2169,17 @@ async fn port_open(app: State<'_, App>, handle: AppHandle, id: u32, to: String, 
                 None => ssh.ports.push(port),
             }
         }
-    })
+    })?;
+    Ok(opened.unwrap_or_default())
+}
+
+/// A closed tab that still runs for its grace time listens to nothing (`on`), and again once reopened.
+#[tauri::command]
+async fn ports_hold(app: State<'_, App>, id: u32, on: bool) -> Res<()> {
+    if let Some(of) = forwards(&app, id) {
+        of.hold(on);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -3300,6 +3310,7 @@ fn main() {
             port_open,
             port_close,
             ports_reopen,
+            ports_hold,
             ports_all,
             prompt_reply,
             coop::coop_create,

@@ -27,12 +27,16 @@
   /** Ports shown once stay while the panel is open: a typed one unticked doesn't vanish under the keyboard. */
   let seen = $state<string[]>([]);
 
-  async function read(ask = false) {
+  /** `ask` the server too; `again`: the person asked, so also one that didn't answer before. */
+  async function read(ask = false, again = false) {
     if (ask) asking = true;
-    const now = await invoke<PortsState | null>("ports_state", { id: tab, ask }).catch(() => null);
+    const now = await invoke<PortsState | null>("ports_state", { id: tab, ask, again }).catch(() => null);
     if (ask) asking = false;
     if (!now) return onclose();
+    // Connected while the panel was open: the server is asked now, not at the timer's next turn.
+    const came = ports?.listing === "offline" && now.listing === "unasked";
     ports = now;
+    if (came) read(true);
     const more = now.wanted.filter((to) => !seen.includes(to));
     if (more.length) seen = [...seen, ...more];
   }
@@ -40,7 +44,7 @@
   read().then(async () => {
     await tick();
     if (!box?.contains(document.activeElement)) box?.querySelector<HTMLElement>("input:not(:disabled)")?.focus({ preventScroll: true });
-    read(true);
+    read(true, true);
   });
   const timer = setInterval(() => !document.hidden && read(true), 10000);
   const heard = listen<number>("ports", (e) => e.payload === tab && read());
@@ -63,12 +67,14 @@
           ok: ports.listed.length ? "" : _("No listening ports were found. Add a port below."),
         }[ports.listing],
   );
-  const askable = $derived(!!ports && (ports.listing === "ok" || ports.listing === "unasked"));
+  const askable = $derived(!!ports && ["ok", "unasked", "failed"].includes(ports.listing));
 
+  /** The port's name as it's written, if it opened. */
   async function open(to: string, local?: number) {
     error = "";
-    await invoke("port_open", { id: tab, to, local }).catch((e) => (error = String(e)));
+    const written = await invoke<string>("port_open", { id: tab, to, local }).catch((e) => void (error = String(e)));
     await read();
+    return written;
   }
   async function close(to: string) {
     error = "";
@@ -81,15 +87,20 @@
     const to = typed.trim();
     const port = Number(to.match(/^(?:(?:\[[0-9a-fA-F:.%]+\]|[A-Za-z0-9._-]+):)?(\d{1,5})$/)?.[1]);
     if (!(port >= 1 && port <= 65535)) return void (error = _("Enter a port number, or host:port."));
-    await open(to);
-    if (!error) typed = "";
+    const written = await open(to);
+    if (!written) return;
+    typed = "";
+    // Under a long list its row may be out of sight: brought into view, as the proof it opened.
+    await tick();
+    box.querySelector(`li[data-to="${CSS.escape(written)}"]`)?.scrollIntoView({ block: "nearest" });
   }
 
   /** The number typed over the one a port has here. */
-  function renumber(o: OpenPort, input: HTMLInputElement) {
+  async function renumber(o: OpenPort, input: HTMLInputElement) {
     const n = input.valueAsNumber;
-    if (Number.isInteger(n) && n >= 1 && n <= 65535 && n !== o.local) open(o.to, n);
-    else input.value = String(o.local);
+    if (Number.isInteger(n) && n >= 1 && n <= 65535 && n !== o.local) await open(o.to, n);
+    // What it really has now: the old number stays when the new one can't be had.
+    input.value = String(ports?.open.find((p) => p.to === o.to)?.local ?? o.local);
   }
 
   const copy = (o: OpenPort) => navigator.clipboard.writeText(`localhost:${o.local}`).then(() => toast(_("Copied to clipboard")), failed);
@@ -101,7 +112,7 @@
 <div bind:this={box} class="menu ports-panel" tabindex="-1" role="dialog" aria-label={_("Ports on {name}", { name })} style:max-height="calc(100vh - {y}px - 8px)" {@attach panel(onclose, x, y)}>
   <div class="row head">
     <h3 class="grow" title={name}>{_("Ports on {name}", { name })}</h3>
-    <button class="icon-only" title={_("Refresh")} aria-label={_("Refresh")} disabled={!askable} onclick={() => read(true)}><Icon name={asking ? "loader-alt" : "refresh"} spin={asking} size={15} /></button>
+    <button class="icon-only" title={_("Refresh")} aria-label={_("Refresh")} disabled={!askable} onclick={() => read(true, true)}><Icon name={asking ? "loader-alt" : "refresh"} spin={asking} size={15} /></button>
   </div>
   <div class="list">
     {#if note}<p class="weak note" role="status">{note}</p>{/if}
@@ -109,7 +120,7 @@
       {#each rows as r (r.to)}
         {@const ticked = !!ports?.wanted.includes(r.to)}
         {@const o = ports?.open.find((o) => o.to === r.to)}
-        <li class:open={!!o}>
+        <li class:open={!!o} data-to={r.to}>
           <label class="check">
             <input type="checkbox" checked={ticked} disabled={!ports?.connected && !ticked} aria-label={_("Open {port} on this computer", { port: r.program ? `${r.to} (${r.program})` : r.to })} onchange={(e) => (e.currentTarget.checked ? open(r.to) : close(r.to))} />
             <span class="to" dir="ltr">{r.to}</span>
@@ -123,9 +134,9 @@
               <button class="icon-only" title={openTitle} aria-label={`${openTitle}: localhost:${o.local}`} onclick={() => onopen(o.url)}><Icon name="globe" size={15} /></button>
               <button class="icon-only" title={_("Copy the address")} aria-label={`${_("Copy the address")}: localhost:${o.local}`} onclick={() => copy(o)}><Icon name="copy" size={15} /></button>
             </div>
+            {#if o.moved}<p class="under weak">{_("That number isn't free here, so this one is used.")}</p>{/if}
             {#if o.problem === "refused"}<p class="under error" role="alert">{_("The server refuses to forward ports.")}</p>
-            {:else if o.problem === "closed"}<p class="under warn" role="status">{_("Nothing answers on this port.")}</p>
-            {:else if o.moved}<p class="under weak">{_("That number isn't free here, so this one is used.")}</p>{/if}
+            {:else if o.problem === "closed"}<p class="under warn" role="status">{_("Nothing answers on this port.")}</p>{/if}
           {/if}
         </li>
       {/each}

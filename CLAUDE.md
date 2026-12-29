@@ -68,10 +68,12 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   127.0.0.1 and each connection is a `direct-tcpip` channel on the tab's own connection, for as long
   as it is up (`Link::ports`, one `Forwards` a tab, kept through a restart). Never opened by itself:
   only the person's ticks, remembered in the saved session (`Ssh::ports`, `ports_off`), which the
-  backend writes. A tab an assistant opened (`open_term`'s `assistant`) leaves them closed, and
-  `session_save` can't set them. The listing is one command on a `Conn::session` channel, only while
+  backend writes; the switch and the ticks are the session's, so a second tab of it doesn't open
+  them again. `::1` stays bound beside each listener, so no later program takes `localhost`. A closed
+  tab holds nothing open (`ports_hold`). A tab an assistant opened (`open_term`'s `assistant`) or
+  connected again (`key` r) leaves them closed, and `session_save` can't set them. The listing is one command on a `Conn::session` channel, only while
   the panel asks, only of OpenSSH and Dropbear. Commands `ports_state`, `port_open`, `port_close`,
-  `ports_reopen`, `ports_all`; the event `ports` (the tab's id) says a tab's have changed.
+  `ports_reopen`, `ports_hold`, `ports_all`; the event `ports` (the tab's id) says a tab's have changed.
   UI: `Ports.svelte` (the panel under a tab), `forwards.svelte.ts` (every tab's open ports, for the
   tab icons and the Tunnels window).
 - **Broadcast** (`src/broadcast.rs`), **file panel** SFTP/SMB (`src/files.rs`), **tunnels** with

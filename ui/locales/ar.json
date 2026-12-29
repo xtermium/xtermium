@@ -1994,5 +1994,6 @@
   "Save this address as a session to have them opened again.": "احفظ هذا العنوان جلسةً لتُفتح مجددًا.",
   "Open ports": "المنافذ المفتوحة",
   "{to} through {name}": "{to} عبر {name}",
-  "Stop forwarding localhost:{port}": "إيقاف إعادة توجيه localhost:{port}"
+  "Stop forwarding localhost:{port}": "إيقاف إعادة توجيه localhost:{port}",
+  "Stop, and untick it on its tab": "إيقاف وإلغاء تحديده في تبويبه"
 }
