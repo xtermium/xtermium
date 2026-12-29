@@ -2897,6 +2897,13 @@ fn files(app: State<App>, id: u32, cmd: files::Cmd) -> Res<()> {
     Ok(())
 }
 
+/// Where files dropped or pasted on VNC tab `id`'s desktop go: the desktop folder of the login its file
+/// panel uses, once that is signed in (a sign-in that failed is tried again).
+#[tauri::command]
+async fn files_desktop(app: State<'_, App>, handle: AppHandle, id: u32) -> Res<String> {
+    files_browser(&app, handle, id)?.ok_or("no such tab")?.desktop().await
+}
+
 /// The names among `paths` that are taken in a panel's folder `to` (`files::Browser::clashes`).
 #[tauri::command]
 async fn files_clash(app: State<'_, App>, id: u32, to: String, paths: Vec<String>, local: bool) -> Res<Vec<String>> {
@@ -3305,6 +3312,7 @@ fn main() {
             rdp_drop,
             rdp_drawn,
             rdp::desktop_keys,
+            rdp::clipboard_files,
             automation_opened,
             automation_status,
             files_open,
@@ -3314,6 +3322,7 @@ fn main() {
             smb_connect,
             files,
             files_clash,
+            files_desktop,
             files_tab,
             files_tab_close,
             containers_tab,

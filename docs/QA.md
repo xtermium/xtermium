@@ -258,6 +258,17 @@ a command and the login shell's environment read from the host. Not seen yet:
 - VNC to a real desktop with the new session loop: TigerVNC's `w0vncserver` sharing GNOME 50
   on Wayland was connected to once with the old loop (picture seen); every new connection
   waits for a click at that screen, so it wasn't repeated.
+- Files on a VNC desktop (2026-12-29). Seen from Windows against TigerVNC's x0vncserver 1.15 sharing a KDE X11
+  screen, with the drop and the clipboard's answer made up: uploaded to ~/Desktop with the panel closed or
+  showing another folder, a name that was taken asked about, a cancelled sign-in asked again at the next drop,
+  the same files pasted twice going up once. Still to see: a real drag from Explorer, Finder and a Linux file
+  manager, a real copied file, a desktop folder of another name, and the panel hidden during a sign-in that asks
+  nothing.
+- A VNC server that shares a real monitor (x0vncserver) switches it to its nearest mode when asked for the pane's
+  size: seen given back 0.3 s later, and left alone after. Still to see again since: a virtual desktop (Xvnc),
+  which should go on following the pane.
+- VNC's motion (2026-12-29): the window drew 63 frames a second of a 1500 x 820 animation at 1920 x 1080 on a wired
+  network, 64 of a small one also with 150 ms of delay added: what x0vncserver sends at most.
 - VNC through the page: mouse buttons, the wheel, a drag and Shift+Insert's typed paste (keys,
   pointer moves, resizing and the clipboard were seen; the rest went through the backend only).
 - VNC's Mac sign-in (Apple Remote Desktop, with a shared login's user): compiled and covered by

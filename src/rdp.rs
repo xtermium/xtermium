@@ -223,6 +223,19 @@ fn clipboard_now() -> Option<(Clipped, ToHelper)> {
     virtual_files().then_some((Clipped::Virtual, ToHelper::ClipVirtual))
 }
 
+/// The files this computer's clipboard holds, for a paste on a VNC desktop: VNC carries none, so the
+/// view hands them to the tab's file panel. None when Settings › Defaults › Remote desktop › Shared
+/// clipboard keeps this computer's to itself.
+/// Async: on X11 a read waits for the clipboard's owner, which may be our own page.
+#[tauri::command]
+pub async fn clipboard_files() -> Vec<String> {
+    if !clipboard_allows(TO_DESKTOP) {
+        return vec![];
+    }
+    let files = crate::term::clipboard(|c| c.get().file_list()).unwrap_or_default();
+    files.iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 /// RGBA pixels as a PNG file ("" if that fails): the desktop's programs that take pictures with
 /// transparency (and GNOME's, which take nothing else) paste it.
 fn to_png(w: usize, h: usize, rgba: &[u8]) -> Vec<u8> {

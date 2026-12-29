@@ -21,8 +21,10 @@
     session,
     rdp,
     cwd = "",
+    bring = null,
+    onbrought,
     onedit,
-  }: { tab: number; session: Session; rdp: { host: string; user: string; connected: boolean } | null; cwd?: string; /** Edit this file of the server in a tab. */ onedit: (path: string) => void } = $props();
+  }: { tab: number; session: Session; rdp: { host: string; user: string; connected: boolean } | null; cwd?: string; /** Files given to the tab's desktop, to upload (FileList.svelte). */ bring?: string[] | null; onbrought?: () => void; /** Edit this file of the server in a tab. */ onedit: (path: string) => void } = $props();
 
   /** Raw: each event replaces it whole (ten a second during a transfer), nothing edits it. */
   let snap = $state.raw<Snapshot | null>(null);
@@ -122,7 +124,7 @@
     <div class="row"><button class="primary" disabled={(login.who === "other" || !rdp) && !login.user} onclick={connect}>{_("Connect")}</button></div>
   {/if}
   <!-- Always here, so it hears the first state; shown unless a login or the off notice is. -->
-  <FileList {tab} title={_("Files")} how={how === "off" ? "sftp" : how} {cwd} bind:snap hidden={off || !opened} {onedit} onreauth={how === "smb" || rdp ? () => (opened = false) : undefined} />
+  <FileList {tab} title={_("Files")} how={how === "off" ? "sftp" : how} {cwd} {bring} {onbrought} bind:snap hidden={off || !opened} {onedit} onreauth={how === "smb" || rdp ? () => (opened = false) : undefined} />
   {#if !off && opened && snap?.connected && snap.transfers.length}
     <Transfers lists={[{ of: tab, transfers: snap.transfers }]} onerror={(_of, e) => problem(e)} />
   {/if}

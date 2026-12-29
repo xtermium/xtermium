@@ -36,6 +36,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   grab, on macOS by turning the system's shortcuts off, on Windows by a low-level hook, which
   Windows calls while our own window is in front only because main.rs sets
   `device_event_filter(Always)` (tao's raw input otherwise silences it): keep that line.
+  VNC carries no files: those dropped or pasted on its desktop go to the tab's file panel (`Rdp.svelte` `onfiles`,
+  `FileList.svelte` `bring`), which uploads them over SFTP to the login's desktop folder (`files_desktop`).
   VNC is in-process (`src/vnc.rs`), and so is telnet (`src/telnet.rs`, with RFC 854 option
   negotiation). Websites and BMC consoles are native child webviews laid over
   the tab (`src/web.rs`, `src/kvm/`), hidden while a dialog/menu overlaps them; for iDRAC

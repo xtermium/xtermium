@@ -2161,6 +2161,28 @@ impl Browser {
         Err("the files didn't open in time".into())
     }
 
+    /// The login's desktop folder there, else its home folder: where files dropped on a VNC desktop
+    /// go. Waits for the sign-in as long as its questions take (`fs` gives up after 20 seconds).
+    pub async fn desktop(&self) -> Result<String, String> {
+        loop {
+            {
+                let st = self.state.lock().unwrap();
+                if st.fs.is_some() || !st.error.is_empty() {
+                    break;
+                }
+            }
+            if self.closed() {
+                return Err("the tab was closed".into());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let fs = self.fs().await?;
+        let home = fs.home().await;
+        let dirs = self.text(&fs.join(&home, ".config/user-dirs.dirs")).await.unwrap_or_default();
+        let desktop = desktop_in(&dirs, &home).unwrap_or_else(|| fs.join(&home, "Desktop"));
+        Ok(if fs.stat(&desktop, true).await?.is_some_and(|e| e.dir) { desktop } else { home })
+    }
+
     /// A folder's entries (the home folder for ""), at most `limit` of them.
     pub async fn listed(&self, path: &str, limit: usize) -> Result<serde_json::Value, String> {
         let fs = self.fs().await?;
@@ -2845,9 +2867,25 @@ pub fn date(secs: u32) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
 }
 
+/// The desktop folder a Linux login's `~/.config/user-dirs.dirs` names (`XDG_DESKTOP_DIR="$HOME/Bureau"`).
+fn desktop_in(dirs: &str, home: &str) -> Option<String> {
+    let v = dirs.lines().rev().find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR="))?.trim().trim_matches('"');
+    match v.strip_prefix("$HOME") {
+        Some(rest) => Some(format!("{}{rest}", home.trim_end_matches('/'))),
+        None => v.starts_with('/').then(|| v.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_names_its_desktop_folder() {
+        assert_eq!(desktop_in("# comment\nXDG_DESKTOP_DIR=\"$HOME/Schreibtisch\"\nXDG_MUSIC_DIR=\"$HOME/Musik\"\n", "/home/me").as_deref(), Some("/home/me/Schreibtisch"));
+        assert_eq!(desktop_in("XDG_DESKTOP_DIR=\"/data/desk\"", "/home/me").as_deref(), Some("/data/desk"));
+        assert_eq!((desktop_in("", "/home/me"), desktop_in("XDG_DESKTOP_DIR=\"desk\"", "/home/me")), (None, None));
+    }
 
     #[test]
     fn names_sort_as_a_person_counts() {
