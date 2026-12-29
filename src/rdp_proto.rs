@@ -128,9 +128,6 @@ pub enum FromHelper {
     ClipImage(Vec<u8>),
     /// Answers `ToHelper::Drop`: the desktop took the files and the paste is on its way, or not.
     Dropped(bool),
-    /// The server is xrdp, which types a character only if the keyboard layout told at the
-    /// connect has it: a paste with others goes through the clipboard.
-    Xrdp(bool),
     /// The desktop's pointer: the system arrow, none, or a picture (RGBA, not premultiplied)
     /// with the point that clicks at (`hot_x`, `hot_y`).
     PointerDefault,
@@ -350,7 +347,6 @@ impl FromHelper {
                 put_bytes(&mut o, dib);
             }
             Self::Dropped(ok) => o.extend_from_slice(&[13, *ok as u8]),
-            Self::Xrdp(yes) => o.extend_from_slice(&[14, *yes as u8]),
         }
         w.write_all(&o)?;
         w.flush()
@@ -377,7 +373,6 @@ impl FromHelper {
             }
             12 => Self::ClipImage(bytes(r)?),
             13 => Self::Dropped(u8_(r)? != 0),
-            14 => Self::Xrdp(u8_(r)? != 0),
             _ => return Err(bad()),
         })
     }
@@ -452,7 +447,6 @@ mod tests {
             FromHelper::ClipImage(vec![9, 8, 7]),
             FromHelper::Dropped(true),
             FromHelper::Dropped(false),
-            FromHelper::Xrdp(true),
         ];
         let mut buf = vec![];
         for m in &from {

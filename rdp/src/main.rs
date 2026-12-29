@@ -510,9 +510,8 @@ async fn connect(
         ConnectionOutcome::Redirected(pdu) => return Ok(Next::Redirect(pdu)),
     };
 
-    let keys = Keys { xrdp: is_xrdp(res.selected_protocol, res.server_rdp_version, res.input_flags), layout: keyboard_layout() };
+    let mut keys = Keys { xrdp: is_xrdp(res.selected_protocol, res.server_rdp_version, res.input_flags), layout: keyboard_layout(), dead: false };
     tracing::debug!(xrdp = keys.xrdp, protocol = ?res.selected_protocol, version = ?res.server_rdp_version, input = ?res.input_flags, "keys");
-    send(&FromHelper::Xrdp(keys.xrdp))?;
     let (w, h) = (res.desktop_size.width, res.desktop_size.height);
     send(&FromHelper::Size { width: w, height: h })?;
     *up = true;
@@ -588,7 +587,7 @@ async fn connect(
                         queue.remove(i);
                     }
                 }
-                let ev = drain(&mut queue, &mut input, keys, &mut next_char, Instant::now());
+                let ev = drain(&mut queue, &mut input, &mut keys, &mut next_char, Instant::now());
                 if ev.is_empty() {
                     continue;
                 }
@@ -698,7 +697,7 @@ async fn connect(
                     if held.is_some() {
                         continue;
                     }
-                    let ev = drain(&mut queue, &mut input, keys, &mut next_char, Instant::now());
+                    let ev = drain(&mut queue, &mut input, &mut keys, &mut next_char, Instant::now());
                     // Nothing changed (a release of a key that isn't down): nothing to send.
                     if ev.is_empty() {
                         continue;
@@ -816,24 +815,37 @@ fn paste_at(x: u16, y: u16) -> [Step; 9] {
 struct Keys {
     xrdp: bool,
     layout: Layout,
+    /// The last typed key was a dead one sent as a key: the server composes with the next.
+    dead: bool,
 }
 
 impl Keys {
-    /// Whether the key that typed `c` goes, rather than the character. Windows and GNOME type
-    /// any character. xrdp looks one up in the keymap of the layout announced at the connect and
-    /// drops it if it isn't there, or presses that keymap's key for it whatever layout the
-    /// desktop is on: so to xrdp the key goes, as mstsc sends every key, and the desktop's own
-    /// layout says what it types. Except where the announced layout isn't the one typed on: a
-    /// variant of it (Dvorak, US-International), whose keys type something else there; and an
-    /// unannounced one (Linux, macOS), where only a non-Latin character, which xrdp's default
-    /// keymap lacks for sure, goes as its key.
+    /// Whether the key that typed `c` goes, rather than the character ('\0': a dead key).
+    /// Windows and GNOME type any character. xrdp looks one up in the keymap of the layout
+    /// announced at the connect (US if it has none for it) and drops it if it isn't there: so
+    /// what that keymap lacks goes as its key, as mstsc sends every key, and the desktop's own
+    /// layout says what it types. That is another script than Latin, or, with a non-Latin
+    /// layout announced, ASCII too. The rest of Latin goes as the character, which stays right
+    /// when the server has no such keymap or the layout here has been switched since. Unannounced
+    /// (Linux, macOS) only another script goes as its key; and nothing does for a Latin variant
+    /// (Dvorak, US-International), whose keys type something else there.
     fn as_key(self, c: char) -> bool {
+        let other_script = ('\u{370}'..'\u{2000}').contains(&c);
+        let Layout { id, plain } = self.layout;
         self.xrdp
-            && match self.layout {
-                Layout { id: 0, .. } => ('\u{370}'..'\u{2000}').contains(&c),
-                l => l.plain,
+            && match id {
+                0 => other_script,
+                _ if !latin(id) => plain || c.is_ascii(),
+                _ => plain && (other_script || c == '\0' || self.dead),
             }
     }
+}
+
+/// Whether a layout (Windows' identifier) types Latin letters: by its language, the Cyrillic
+/// Serbian apart.
+fn latin(id: u32) -> bool {
+    const OTHERS: [u32; 17] = [0x01, 0x02, 0x08, 0x0D, 0x19, 0x1E, 0x20, 0x22, 0x23, 0x29, 0x2B, 0x2F, 0x37, 0x39, 0x3F, 0x40, 0x50];
+    id != 0x0C1A && !OTHERS.contains(&(id & 0x3FF))
 }
 
 /// xrdp as it shows itself: TLS without NLA, the server version RDP 5 to 8.1 have, which it
@@ -846,7 +858,7 @@ fn is_xrdp(protocol: SecurityProtocol, version: gcc::RdpVersion, input: InputFla
 /// The input at the front of the queue that may go `now`: everything up to the next typed
 /// character, and that character too if its turn has come. Order is kept: an Enter after a line
 /// of text goes after the line.
-fn drain(queue: &mut VecDeque<Step>, db: &mut Database, keys: Keys, next_char: &mut Instant, now: Instant) -> Vec<FastPathInputEvent> {
+fn drain(queue: &mut VecDeque<Step>, db: &mut Database, keys: &mut Keys, next_char: &mut Instant, now: Instant) -> Vec<FastPathInputEvent> {
     let mut ev = vec![];
     loop {
         match queue.front_mut() {
@@ -878,7 +890,7 @@ fn drain(queue: &mut VecDeque<Step>, db: &mut Database, keys: Keys, next_char: &
 }
 
 /// The RDP events for one input message; `db` keeps what is held down.
-fn events(db: &mut Database, keys: Keys, m: ToHelper) -> Vec<FastPathInputEvent> {
+fn events(db: &mut Database, keys: &mut Keys, m: ToHelper) -> Vec<FastPathInputEvent> {
     let op = match m {
         ToHelper::Key { scancode, pressed } => {
             let s = Scancode::from_u16(scancode);
@@ -904,7 +916,14 @@ fn events(db: &mut Database, keys: Keys, m: ToHelper) -> Vec<FastPathInputEvent>
             return db.apply(ops).into_vec();
         }
         ToHelper::Typed { scancode, c } => {
-            if !keys.as_key(c) {
+            // AltGr typed as Ctrl+Alt (the left one): the key alone would be the letter under
+            // it, the character is what was meant.
+            let ctrl_alt = db.is_key_pressed(Scancode::from_u16(0x38))
+                && [0x1D, 0xE01D].iter().any(|&s| db.is_key_pressed(Scancode::from_u16(s)))
+                && !db.is_key_pressed(Scancode::from_u16(ALT_GR));
+            let as_key = keys.as_key(c) && !(ctrl_alt && c != '\0');
+            keys.dead = as_key && c == '\0';
+            if !as_key {
                 // A dead key types nothing by itself: its character comes with the next one.
                 return if c == '\0' { vec![] } else { events(db, keys, ToHelper::Unicode(c)) };
             }
@@ -1297,18 +1316,18 @@ mod tests {
     #[test]
     fn a_drop_clicks_then_pastes() {
         use super::{Database, FRONT, Step, ToHelper, drain};
-        let keys = windows_server();
+        let mut keys = windows_server();
         use ironrdp_pdu::input::fast_path::FastPathInputEvent as E;
         use tokio::time::Instant;
         let mut db = Database::new();
         let t0 = Instant::now();
         let mut next = t0;
         let mut q: std::collections::VecDeque<Step> = [Step::Drop { x: 10, y: 20 }, Step::Input(ToHelper::Unicode('z'))].into();
-        let first = drain(&mut q, &mut db, keys, &mut next, t0);
+        let first = drain(&mut q, &mut db, &mut keys, &mut next, t0);
         assert!(matches!(first[..], [E::MouseEvent(_), E::KeyboardEvent(_, 0x1D), E::MouseEvent(_), E::MouseEvent(_)]), "{first:?}");
         assert_eq!(next, t0 + FRONT);
-        assert!(drain(&mut q, &mut db, keys, &mut next, t0 + FRONT / 2).is_empty(), "the window comes to the front first");
-        let rest = drain(&mut q, &mut db, keys, &mut next, t0 + FRONT);
+        assert!(drain(&mut q, &mut db, &mut keys, &mut next, t0 + FRONT / 2).is_empty(), "the window comes to the front first");
+        let rest = drain(&mut q, &mut db, &mut keys, &mut next, t0 + FRONT);
         assert!(matches!(rest[..], [E::KeyboardEvent(_, 0x2F), E::KeyboardEvent(_, 0x2F), E::KeyboardEvent(_, 0x1D), E::UnicodeKeyboardEvent(..), E::UnicodeKeyboardEvent(..)]), "{rest:?}");
         assert!(q.is_empty());
     }
@@ -1317,7 +1336,7 @@ mod tests {
     #[test]
     fn typed_text_is_paced_in_order() {
         use super::{Database, PACE, Step, ToHelper, drain};
-        let keys = windows_server();
+        let mut keys = windows_server();
         use tokio::time::Instant;
         let mut db = Database::new();
         let t0 = Instant::now();
@@ -1325,18 +1344,18 @@ mod tests {
         let enter = |pressed| ToHelper::Key { scancode: 0x1C, pressed };
         let mut q: std::collections::VecDeque<Step> =
             [ToHelper::Unicode('a'), ToHelper::Unicode('b'), enter(true), enter(false)].map(Step::Input).into();
-        assert_eq!(drain(&mut q, &mut db, keys, &mut next, t0).len(), 2, "a goes (press, release), b waits");
+        assert_eq!(drain(&mut q, &mut db, &mut keys, &mut next, t0).len(), 2, "a goes (press, release), b waits");
         assert_eq!((q.len(), next), (3, t0 + PACE));
-        assert!(drain(&mut q, &mut db, keys, &mut next, t0).is_empty(), "not b's turn yet");
-        assert_eq!(drain(&mut q, &mut db, keys, &mut next, t0 + PACE).len(), 4, "b, then Enter down and up");
+        assert!(drain(&mut q, &mut db, &mut keys, &mut next, t0).is_empty(), "not b's turn yet");
+        assert_eq!(drain(&mut q, &mut db, &mut keys, &mut next, t0 + PACE).len(), 4, "b, then Enter down and up");
         assert!(q.is_empty());
 
         // A late wake-up catches up, a few characters at once and no more.
         q.extend("abcdefghij".chars().map(|c| Step::Input(ToHelper::Unicode(c))));
         let late = t0 + PACE * 100;
-        assert_eq!(drain(&mut q, &mut db, keys, &mut next, late).len(), 2 * 5, "five characters");
+        assert_eq!(drain(&mut q, &mut db, &mut keys, &mut next, late).len(), 2 * 5, "five characters");
         assert_eq!(q.len(), 5);
-        assert_eq!(drain(&mut q, &mut db, keys, &mut next, late + PACE * 3).len(), 2 * 3, "three more, at the pace");
+        assert_eq!(drain(&mut q, &mut db, &mut keys, &mut next, late + PACE * 3).len(), 2 * 3, "three more, at the pace");
     }
 
     /// Characters let go of Ctrl/Alt first; held keys repeat without a release; a big wheel
@@ -1344,20 +1363,20 @@ mod tests {
     #[test]
     fn input_events() {
         use super::{Database, ToHelper, events};
-        let keys = windows_server();
+        let mut keys = windows_server();
         use ironrdp_pdu::input::fast_path::{FastPathInputEvent as E, KeyboardFlags as F};
         let mut db = Database::new();
         let ctrl = ToHelper::Key { scancode: 0x1D, pressed: true };
-        assert!(matches!(events(&mut db, keys, ctrl)[..], [E::KeyboardEvent(f, 0x1D)] if f.is_empty()));
-        let ev = events(&mut db, keys, ToHelper::Unicode('@'));
+        assert!(matches!(events(&mut db, &mut keys, ctrl)[..], [E::KeyboardEvent(f, 0x1D)] if f.is_empty()));
+        let ev = events(&mut db, &mut keys, ToHelper::Unicode('@'));
         assert!(matches!(ev[0], E::KeyboardEvent(f, 0x1D) if f == F::RELEASE), "Ctrl let go first: {ev:?}");
         assert_eq!(ev.len(), 3);
 
         let alt = || ToHelper::Key { scancode: 0x38, pressed: true };
-        events(&mut db, keys, alt());
-        assert!(matches!(events(&mut db, keys, alt())[..], [E::KeyboardEvent(f, 0x38)] if f.is_empty()), "a repeat is a press alone");
+        events(&mut db, &mut keys, alt());
+        assert!(matches!(events(&mut db, &mut keys, alt())[..], [E::KeyboardEvent(f, 0x38)] if f.is_empty()), "a repeat is a press alone");
 
-        let wheel = events(&mut db, keys, ToHelper::Wheel { vertical: true, units: 300 });
+        let wheel = events(&mut db, &mut keys, ToHelper::Wheel { vertical: true, units: 300 });
         let units: Vec<i16> = wheel
             .iter()
             .map(|e| match e {
@@ -1367,14 +1386,14 @@ mod tests {
             .collect();
         assert_eq!(units, [120, 120, 60]);
 
-        assert!(matches!(events(&mut db, keys, ToHelper::MouseButton { button: 3, pressed: true })[..], [E::MouseEventEx(_)]));
-        let released = events(&mut db, keys, ToHelper::ReleaseAll);
+        assert!(matches!(events(&mut db, &mut keys, ToHelper::MouseButton { button: 3, pressed: true })[..], [E::MouseEventEx(_)]));
+        let released = events(&mut db, &mut keys, ToHelper::ReleaseAll);
         assert_eq!(released.len(), 2, "Alt and the back button: {released:?}");
-        assert!(events(&mut db, keys, ToHelper::ReleaseAll).is_empty());
+        assert!(events(&mut db, &mut keys, ToHelper::ReleaseAll).is_empty());
     }
 
     fn windows_server() -> super::Keys {
-        super::Keys { xrdp: false, layout: super::announced(0x0409_0409) }
+        super::Keys { xrdp: false, layout: super::announced(0x0409_0409), dead: false }
     }
 
     /// The layout announced, what tells xrdp apart, and which of a typed key's character or the
@@ -1397,29 +1416,54 @@ mod tests {
         assert!(!is_xrdp(S::SSL, V::V10_12, fast), "a newer server");
         assert!(!is_xrdp(S::SSL, V::V5_PLUS, In::SCANCODES | In::FASTPATH_INPUT_2));
 
-        let to = |xrdp, handle| Keys { xrdp, layout: announced(handle) };
-        for c in ['h', '7', 'é', 'α'] {
+        let to = |xrdp, handle| Keys { xrdp, layout: announced(handle), dead: false };
+        // Which characters go as their keys, by the layout announced: US, Greek, Hungarian (a
+        // server without it falls back to US), US-International, none.
+        for (c, us, el, hu, intl, none) in [
+            ('z', false, true, false, false, false),
+            ('7', false, true, false, false, false),
+            ('é', false, false, false, false, false),
+            ('€', false, false, false, false, false),
+            ('α', true, true, true, false, true),
+            ('ж', true, true, true, false, true),
+        ] {
             assert!(!to(false, 0x0409_0409).as_key(c), "{c}: Windows and GNOME take characters");
-            assert!(to(true, 0x0409_0409).as_key(c) && to(true, 0x0408_0408).as_key(c), "{c}");
-            assert!(!to(true, 0xF001_0409).as_key(c), "{c}: a variant");
-        }
-        for (c, key) in [('h', false), ('é', false), ('€', false), ('α', true), ('ж', true), ('א', true)] {
-            assert_eq!(to(true, 0).as_key(c), key, "{c}: no layout announced");
+            let got = [0x0409_0409, 0x0408_0408, 0x040E_040E, 0xF001_0409, 0].map(|h| to(true, h).as_key(c));
+            // A plain non-Latin layout sends every character as its key.
+            assert_eq!(got, [us, el || (c != '\0'), hu, intl, none], "{c}");
         }
 
         let typed = |c| ToHelper::Typed { scancode: 0x12, c };
-        let ev = events(&mut Database::new(), to(false, 0x0409_0409), typed('ε'));
-        assert!(matches!(ev[..], [E::UnicodeKeyboardEvent(..), E::UnicodeKeyboardEvent(..)]), "{ev:?}");
-        assert!(events(&mut Database::new(), to(false, 0x0409_0409), typed('\0')).is_empty(), "a dead key");
-        // AltGr as Windows reports it: its Ctrl goes before the key does, the Alt and Shift stay.
-        let (mut db, xrdp) = (Database::new(), to(true, 0x0409_0409));
-        for scancode in [0x2A, 0x1D, 0xE038] {
-            events(&mut db, xrdp, ToHelper::Key { scancode, pressed: true });
+        let unicode = |ev: &[E]| matches!(ev, [.., E::UnicodeKeyboardEvent(..), E::UnicodeKeyboardEvent(..)]);
+        let ev = events(&mut Database::new(), &mut to(false, 0x0409_0409), typed('ε'));
+        assert!(unicode(&ev) && ev.len() == 2, "{ev:?}");
+        assert!(events(&mut Database::new(), &mut to(false, 0x0409_0409), typed('\0')).is_empty(), "a dead key");
+        // To xrdp a dead key goes as its key, and so does what it composes, and no more.
+        let (mut db, mut de) = (Database::new(), to(true, 0x0407_0407));
+        let press = |ev: Vec<E>| matches!(ev[..], [E::KeyboardEvent(f, 0x12)] if f.is_empty());
+        assert!(press(events(&mut db, &mut de, typed('\0'))));
+        events(&mut db, &mut de, ToHelper::Key { scancode: 0x12, pressed: false });
+        assert!(press(events(&mut db, &mut de, typed('é'))));
+        events(&mut db, &mut de, ToHelper::Key { scancode: 0x12, pressed: false });
+        assert!(unicode(&events(&mut db, &mut de, typed('é'))));
+        // AltGr typed as Ctrl+left Alt: the character, with both let go.
+        for handle in [0x0407_0407, 0x0408_0408] {
+            let (mut db, mut keys) = (Database::new(), to(true, handle));
+            for scancode in [0x1D, 0x38] {
+                events(&mut db, &mut keys, ToHelper::Key { scancode, pressed: true });
+            }
+            let ev = events(&mut db, &mut keys, typed('@'));
+            assert!(unicode(&ev) && ev.len() == 4, "{ev:?}");
         }
-        let ev = events(&mut db, xrdp, typed('€'));
+        // AltGr as Windows reports it: its Ctrl goes before the key does, the Alt and Shift stay.
+        let (mut db, mut xrdp) = (Database::new(), to(true, 0x0408_0408));
+        for scancode in [0x2A, 0x1D, 0xE038] {
+            events(&mut db, &mut xrdp, ToHelper::Key { scancode, pressed: true });
+        }
+        let ev = events(&mut db, &mut xrdp, typed('€'));
         assert!(matches!(ev[..], [E::KeyboardEvent(r, 0x1D), E::KeyboardEvent(f, 0x12)] if r == F::RELEASE && f.is_empty()), "{ev:?}");
-        assert!(matches!(events(&mut db, xrdp, typed('€'))[..], [E::KeyboardEvent(f, 0x12)] if f.is_empty()), "a repeat");
-        let up = events(&mut db, xrdp, ToHelper::Key { scancode: 0x12, pressed: false });
+        assert!(matches!(events(&mut db, &mut xrdp, typed('€'))[..], [E::KeyboardEvent(f, 0x12)] if f.is_empty()), "a repeat");
+        let up = events(&mut db, &mut xrdp, ToHelper::Key { scancode: 0x12, pressed: false });
         assert!(matches!(up[..], [E::KeyboardEvent(f, 0x12)] if f == F::RELEASE), "{up:?}");
     }
 

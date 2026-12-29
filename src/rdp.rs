@@ -62,12 +62,8 @@ pub enum Input {
         dx: f32,
         dy: f32,
     },
-    /// Type the local clipboard into the session. `insert`: asked with Shift+Insert, else with
-    /// Ctrl+Shift+V.
-    Paste {
-        #[serde(default)]
-        insert: bool,
-    },
+    /// Type the local clipboard into the session.
+    Paste,
     /// The pane's size in device pixels: the remote desktop follows it if the server can.
     Resize {
         width: u16,
@@ -358,8 +354,6 @@ pub struct RdpTab {
     pub gateway: Option<config::Endpoint>,
     /// The Windows key held down on the desktop (its scancode), 0 for none.
     win: std::sync::atomic::AtomicU16,
-    /// The server is xrdp, as the helper found it (`FromHelper::Xrdp`).
-    xrdp: Arc<std::sync::atomic::AtomicBool>,
     /// Where messages go: the window showing the tab (it can move to another, `attach`).
     out: Arc<Mutex<Channel>>,
     /// The last status message, sent again to a window the tab moves to.
@@ -413,7 +407,6 @@ impl RdpTab {
             picture: Default::default(),
             gateway: gateway.clone(),
             win: Default::default(),
-            xrdp: Default::default(),
             out: Arc::new(Mutex::new(out)),
             status: Default::default(),
             sink: Default::default(),
@@ -426,7 +419,7 @@ impl RdpTab {
         let config::Kind::Rdp { host, port, user, folder, microphone, kdc, rd_gateway, .. } = tab.session.kind.clone() else { unreachable!("not RDP") };
         let (stdin, child, login, picture) = (tab.stdin.clone(), tab.child.clone(), tab.login.clone(), tab.picture.clone());
         let (out, last_status, sink, clipped) = (tab.out.clone(), tab.status.clone(), tab.sink.clone(), tab.clipped.clone());
-        let (last_pointer, dropped, xrdp) = (tab.pointer.clone(), tab.dropped.clone(), tab.xrdp.clone());
+        let (last_pointer, dropped) = (tab.pointer.clone(), tab.dropped.clone());
         std::thread::spawn(move || {
             // A window gone (the tab moving to another) misses messages until `attach` catches it up.
             // A Co-op sink gets a copy of each message; without one nothing is copied.
@@ -601,7 +594,6 @@ impl RdpTab {
                             }
                         }
                     }
-                    FromHelper::Xrdp(yes) => xrdp.store(yes, Relaxed),
                     FromHelper::Dropped(ok) => {
                         if let Some(tx) = dropped.lock().unwrap().take() {
                             let _ = tx.send(ok);
@@ -711,22 +703,13 @@ impl RdpTab {
                     self.send(ToHelper::Wheel { vertical: false, units: (dx * 120.0) as i16 });
                 }
             }
-            Input::Paste { insert } => {
+            Input::Paste => {
                 // Release the Shift / Ctrl of the paste chord first, or the text arrives shifted.
                 for scancode in [0x2A, 0x36, 0x1D, 0xE01D] {
                     self.send(ToHelper::Key { scancode, pressed: false });
                 }
                 if let Some(s) = crate::term::clipboard(|c| c.get_text()) {
-                    let chord = self.xrdp.load(Relaxed) && clipboard_allows(TO_DESKTOP);
-                    if chord && !s.is_ascii() {
-                        // Offered whether or not it crossed before: the desktop may hold its own.
-                        let mut c = self.clipped.lock().unwrap();
-                        c.last = None;
-                        if let Some(m) = c.offer(sequence(), clipboard_now()) {
-                            self.send(m);
-                        }
-                    }
-                    pasted(&s, insert, chord).into_iter().for_each(|m| _ = self.send(m));
+                    typing(&s).into_iter().for_each(|m| _ = self.send(m));
                 }
             }
             Input::Resize { width, height, scale } => _ = self.send(ToHelper::Resize { width, height, scale: scale.max(100) }),
@@ -786,18 +769,6 @@ fn keyed(text: &str, key: Option<&str>) -> Vec<ToHelper> {
         Some(scancode) if more.is_none() && !matches!(c, Some('\n' | '\r' | '\t')) => vec![ToHelper::Typed { scancode, c: c.unwrap_or('\0') }],
         _ => typing(text),
     }
-}
-
-/// A paste with the paste chord. Typed out, except to xrdp (`chord`: and the desktop may have
-/// the clipboard) when the text holds more than ASCII, which xrdp would drop: then the chord
-/// goes to the desktop as keys, for it to paste what it was just offered.
-fn pasted(text: &str, insert: bool, chord: bool) -> Vec<ToHelper> {
-    if !chord || text.is_ascii() {
-        return typing(text);
-    }
-    let keys: &[u16] = if insert { &[0x2A, 0xE052] } else { &[0x1D, 0x2A, 0x2F] };
-    let down = keys.iter().map(|&scancode| ToHelper::Key { scancode, pressed: true });
-    down.chain(keys.iter().rev().map(|&scancode| ToHelper::Key { scancode, pressed: false })).collect()
 }
 
 /// Text for the desktop: characters as themselves, line breaks and tabs as the Enter and Tab keys
@@ -1550,24 +1521,15 @@ mod tests {
         assert_eq!(super::typing("a\r\nb\n\t\r"), want);
     }
 
-    /// A key's character goes with its key; composed, broadcast and tool text as characters; a
-    /// paste as typing, or to xrdp as the chord itself when typing would lose some of it.
+    /// A key's character goes with its key; composed, broadcast and tool text as characters.
     #[test]
-    fn what_typing_and_pasting_send() {
-        use crate::rdp_proto::ToHelper::{Key, Typed, Unicode};
+    fn what_typing_sends() {
+        use crate::rdp_proto::ToHelper::{Typed, Unicode};
         assert_eq!(super::keyed("α", Some("KeyA")), [Typed { scancode: 0x1E, c: 'α' }]);
         assert_eq!(super::keyed("", Some("Semicolon")), [Typed { scancode: 0x27, c: '\0' }], "a dead key");
         assert_eq!(super::keyed("é", None), [Unicode('é')], "an input method's");
         assert_eq!(super::keyed("é", Some("")), [Unicode('é')], "a key with no code");
         assert_eq!(super::keyed("ab", Some("KeyA")), [Unicode('a'), Unicode('b')]);
 
-        assert_eq!(super::pasted("aé", false, false), [Unicode('a'), Unicode('é')]);
-        assert_eq!(super::pasted("ab", false, true), [Unicode('a'), Unicode('b')]);
-        let chord = |v: Vec<crate::rdp_proto::ToHelper>| v.into_iter().map(|m| match m {
-            Key { scancode, pressed } => (scancode, pressed),
-            m => panic!("{m:?}"),
-        });
-        assert!(chord(super::pasted("é", true, true)).eq([(0x2A, true), (0xE052, true), (0xE052, false), (0x2A, false)]));
-        assert!(chord(super::pasted("é", false, true)).eq([(0x1D, true), (0x2A, true), (0x2F, true), (0x2F, false), (0x2A, false), (0x1D, false)]));
     }
 }

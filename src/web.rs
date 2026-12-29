@@ -1434,7 +1434,7 @@ mod tests {
         let (_, p) = d.event(Input::Key { code: "KeyB".into(), down: true }).remove(0);
         let p: serde_json::Value = serde_json::from_str(&p).unwrap();
         assert_eq!((p["key"].as_str(), p["modifiers"].as_u64()), (Some("B"), Some(8)));
-        assert!(d.event(Input::Paste { insert: false }).is_empty());
+        assert!(d.event(Input::Paste).is_empty());
         assert_eq!(d.event(Input::Text { text: "é".into(), key: None })[0].0, "Input.insertText");
         // Whoever held them lost control: the page hears of every key and button let go, once.
         let mut up = || -> Vec<String> {

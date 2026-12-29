@@ -856,7 +856,7 @@ fn events(ev: Input, h: &mut Held) -> Vec<X11Event> {
             }
             v
         }
-        Input::Paste { .. } => {
+        Input::Paste => {
             // Let go of the paste chord's Shift and Ctrl first, or the text arrives shifted.
             let mods = [0xffe1, 0xffe2, 0xffe3, 0xffe4];
             mods.iter().for_each(|k| _ = h.keys.remove(k));

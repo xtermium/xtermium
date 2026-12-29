@@ -378,13 +378,12 @@
       else if (down && quit) onexit();
       return;
     }
-    // Shift+Insert / Ctrl+Shift+V: type the local clipboard into the session (to xrdp, what it
-    // couldn't type goes there as this chord, for the desktop to paste: src/rdp.rs `pasted`).
+    // Shift+Insert / Ctrl+Shift+V: type the local clipboard into the session.
     const paste = (e.shiftKey && e.code === "Insert") || (e.ctrlKey && e.shiftKey && e.code === "KeyV");
     // Shared desktops take nothing to or from a clipboard (the owner's app refuses it too, coop.rs
     // `desktop_ok`): a viewer's paste chord only says so.
     if (paste && peer) return void (down && (app.status = _("Copy and paste aren't available in shared desktops.")));
-    if (paste) return down && send({ t: "paste", insert: e.code === "Insert" });
+    if (paste) return down && send({ t: "paste" });
     // Ctrl+V pastes on the desktop: it gets what the clipboard here holds first, if that changed.
     if (down && !e.repeat && e.ctrlKey && e.code === "KeyV") clip();
     // The Windows keys stay this computer's unless the desktop may take them (Settings › Defaults › Remote desktop).
