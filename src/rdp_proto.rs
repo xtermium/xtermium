@@ -126,6 +126,8 @@ pub enum FromHelper {
     ClipText(String),
     /// The desktop's copied picture (CF_DIB, or a PNG file), after `ToHelper::ClipFetch`.
     ClipImage(Vec<u8>),
+    /// Whether the desktop's clipboard takes and gives files (KDE's server doesn't), as it says when connected.
+    TakesFiles(bool),
     /// Answers `ToHelper::Drop`: the desktop took the files and the paste is on its way, or not.
     Dropped(bool),
     /// The desktop's pointer: the system arrow, none, or a picture (RGBA, not premultiplied)
@@ -303,6 +305,13 @@ impl ToHelper {
 }
 
 impl FromHelper {
+    /// What goes before a frame's `len` bytes: `Frame` without copying them.
+    #[allow(dead_code)] // the helper's alone
+    pub fn frame_head(len: usize) -> [u8; 5] {
+        let n = (len as u32).to_le_bytes();
+        [3, n[0], n[1], n[2], n[3]]
+    }
+
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
         let mut o = vec![];
         match self {
@@ -347,6 +356,7 @@ impl FromHelper {
                 put_bytes(&mut o, dib);
             }
             Self::Dropped(ok) => o.extend_from_slice(&[13, *ok as u8]),
+            Self::TakesFiles(yes) => o.extend_from_slice(&[14, *yes as u8]),
         }
         w.write_all(&o)?;
         w.flush()
@@ -373,6 +383,7 @@ impl FromHelper {
             }
             12 => Self::ClipImage(bytes(r)?),
             13 => Self::Dropped(u8_(r)? != 0),
+            14 => Self::TakesFiles(u8_(r)? != 0),
             _ => return Err(bad()),
         })
     }
@@ -447,11 +458,13 @@ mod tests {
             FromHelper::ClipImage(vec![9, 8, 7]),
             FromHelper::Dropped(true),
             FromHelper::Dropped(false),
+            FromHelper::TakesFiles(true),
         ];
         let mut buf = vec![];
         for m in &from {
             m.write(&mut buf).unwrap();
         }
+        assert!(buf.windows(6).any(|w| w[..5] == FromHelper::frame_head(12) && w[5] == 1), "a frame's head");
         let mut r = &buf[..];
         for m in &from {
             assert_eq!(&FromHelper::read(&mut r).unwrap(), m);

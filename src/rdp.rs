@@ -3,13 +3,14 @@
 //! and pane size to the helper.
 
 use crate::config::{self, Session};
+use crate::pane::Pane;
 use crate::prompt::Prompter;
 use crate::rdp_proto::{FromHelper, ToHelper};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{BufReader, BufWriter};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc::UnboundedSender;
@@ -29,6 +30,9 @@ const PACK_FROM: usize = 16 << 10;
 /// The desktop's pointer, which the view makes its own (6 is coop.rs' `MSG_JPEG`): `[7][0]` the
 /// system arrow, `[7][1]` none, `[7][2][w][h][hot x][hot y: u16][w*h RGBA]` a picture.
 const MSG_POINTER: u8 = 7;
+// (9 and 10 are pane.rs's.)
+/// Whether the desktop's clipboard takes files (`[1]` or `[0]`); where it doesn't, the page has them uploaded.
+const MSG_TAKES_FILES: u8 = 11;
 
 /// Input from the UI. Coordinates are remote desktop pixels.
 #[derive(Deserialize, Serialize, Clone)]
@@ -369,6 +373,8 @@ pub struct RdpTab {
     win: std::sync::atomic::AtomicU16,
     /// Where messages go: the window showing the tab (it can move to another, `attach`).
     out: Arc<Mutex<Channel>>,
+    /// The memory it shares with this process for big frames, swapped with it.
+    pane: Arc<Mutex<Pane>>,
     /// The last status message, sent again to a window the tab moves to.
     status: Arc<Mutex<Vec<u8>>>,
     /// Terminal Co-op (coop.rs): a second place the messages go, while the tab is shared.
@@ -379,6 +385,8 @@ pub struct RdpTab {
     dropped: Arc<Mutex<Option<std::sync::mpsc::Sender<bool>>>>,
     /// The last pointer message, sent again to a window the tab moves to.
     pointer: Arc<Mutex<Vec<u8>>>,
+    /// Whether the desktop's clipboard takes files, as it said when it connected.
+    takes_files: Arc<AtomicBool>,
     /// Told once the tab closes: whatever it was still doing to connect stops.
     closed: tokio::sync::watch::Sender<bool>,
 }
@@ -404,6 +412,7 @@ impl RdpTab {
         session: Session,
         prompt: Prompter,
         out: Channel,
+        view: Option<tauri::Webview>,
         size: [u16; 3],
         quality: u8,
         sound: u8,
@@ -421,11 +430,13 @@ impl RdpTab {
             gateway: gateway.clone(),
             win: Default::default(),
             out: Arc::new(Mutex::new(out)),
+            pane: Arc::new(Mutex::new(Pane::new(view))),
             status: Default::default(),
             sink: Default::default(),
             clipped: Default::default(),
             dropped: Default::default(),
             pointer: Default::default(),
+            takes_files: Arc::new(AtomicBool::new(true)),
             closed: tokio::sync::watch::Sender::new(false),
         };
         let closed = tab.closed.subscribe();
@@ -433,6 +444,7 @@ impl RdpTab {
         let (stdin, child, login, picture) = (tab.stdin.clone(), tab.child.clone(), tab.login.clone(), tab.picture.clone());
         let (out, last_status, sink, clipped) = (tab.out.clone(), tab.status.clone(), tab.sink.clone(), tab.clipped.clone());
         let (last_pointer, dropped) = (tab.pointer.clone(), tab.dropped.clone());
+        let (pane, takes_files) = (tab.pane.clone(), tab.takes_files.clone());
         std::thread::spawn(move || {
             // A window gone (the tab moving to another) misses messages until `attach` catches it up.
             // A Co-op sink gets a copy of each message; without one nothing is copied.
@@ -555,17 +567,29 @@ impl RdpTab {
                         let mut p = picture.lock().unwrap();
                         *p = Picture::new(width as usize, height as usize);
                         ui(size_msg(width, height));
+                        if let Some(m) = pane.lock().unwrap().fit(p.w, p.h) {
+                            let _ = out.lock().unwrap().send(InvokeResponseBody::Raw(m));
+                        }
                         drop(p);
                         last.clear();
                         status("", false);
                     }
                     FromHelper::Frame(body) => {
-                        let m = frame_msg(&body);
+                        // Deflated only for who needs it: a ring, and the window where it has no shared
+                        // memory. Before the picture's lock, as it takes a while.
+                        let direct = body.len() >= PACK_FROM && pane.lock().unwrap().usable();
+                        let mut packed = (!direct || sink.lock().unwrap().is_some()).then(|| frame_msg(&body));
                         // Painted and sent under one lock: `attach` sends the whole picture
                         // between frames, never half of one.
                         let mut p = picture.lock().unwrap();
                         p.paint(&body);
-                        ui(m);
+                        // (Shared, moved or full since the look above: then it is deflated here.)
+                        if let Some(s) = sink.lock().unwrap().as_ref() {
+                            let _ = s.send(packed.get_or_insert_with(|| frame_msg(&body)).clone());
+                        }
+                        let placed = if direct { pane.lock().unwrap().put(&body) } else { None };
+                        let m = placed.or(packed).unwrap_or_else(|| frame_msg(&body));
+                        let _ = out.lock().unwrap().send(InvokeResponseBody::Raw(m));
                         drop(p);
                     }
                     FromHelper::Closed(reason) => {
@@ -607,6 +631,10 @@ impl RdpTab {
                             }
                         }
                     }
+                    FromHelper::TakesFiles(yes) => {
+                        takes_files.store(yes, Relaxed);
+                        let _ = out.lock().unwrap().send(InvokeResponseBody::Raw(vec![MSG_TAKES_FILES, yes as u8]));
+                    }
                     FromHelper::Dropped(ok) => {
                         if let Some(tx) = dropped.lock().unwrap().take() {
                             let _ = tx.send(ok);
@@ -626,11 +654,16 @@ impl RdpTab {
 
     /// Another window shows the tab from now on, on `out`: it gets the status, the desktop's size
     /// and the whole picture, then the changes as they come.
-    pub fn attach(&self, out: Channel) {
+    pub fn attach(&self, out: Channel, view: tauri::Webview) {
         let p = self.picture.lock().unwrap();
-        for m in catch_up(&self.status.lock().unwrap(), &p).into_iter().chain(self.last_pointer()) {
+        // Memory shared with the new window: a frame in the old one's is lost with it, and is in the picture.
+        let pane = Pane::new(Some(view));
+        let shared = if p.w > 0 { pane.fit(p.w, p.h) } else { None };
+        let files = vec![MSG_TAKES_FILES, self.takes_files.load(Relaxed) as u8];
+        for m in catch_up(&self.status.lock().unwrap(), &p).into_iter().chain(self.last_pointer()).chain(shared).chain([files]) {
             let _ = out.send(InvokeResponseBody::Raw(m));
         }
+        *self.pane.lock().unwrap() = pane;
         *self.out.lock().unwrap() = out;
     }
 
@@ -642,6 +675,11 @@ impl RdpTab {
     /// The window took a frame: the helper may send the next (`ToHelper::Drawn`).
     pub fn drawn(&self) {
         self.send(ToHelper::Drawn);
+    }
+
+    /// The window has the memory of `token` (pane.rs).
+    pub fn shared(&self, token: u32) {
+        self.pane.lock().unwrap().ready(token);
     }
 
     /// Terminal Co-op: from now on the messages the window gets go to `sink` as well (None stops
@@ -1359,7 +1397,7 @@ mod tests {
         let via = crate::config::Endpoint { host: "127.0.0.1".into(), port: gateway.local_addr().unwrap().port(), user: "u".into(), ..Default::default() };
         let (prompt, _asked) = crate::prompt::Prompter::new();
         let out = tauri::ipc::Channel::new(|_| Ok(()));
-        let tab = super::RdpTab::open(session, prompt, out, [800, 600, 100], 0, 2, 0, Some("p".into()), Some(via));
+        let tab = super::RdpTab::open(session, prompt, out, None, [800, 600, 100], 0, 2, 0, Some("p".into()), Some(via));
         let (mut conn, _) = gateway.accept().unwrap();
         conn.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
         drop(tab);

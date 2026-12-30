@@ -163,6 +163,15 @@ a command and the login shell's environment read from the host. Not seen yet:
 - H.264 (since 2026-12-14). Seen against xrdp 0.10 with x264, on Windows and on Ubuntu 26.04, and a
   test stream on Ubuntu 22.04 to 26.04, Debian 12, Fedora and Arch. Still to see: a Windows host that
   sends it (AVC444 too), GNOME with a graphics card that encodes it, and a Mac showing a desktop.
+- RDP's big frames through memory shared with the page (pane.rs, Windows, since 2026-12-30): seen against xrdp
+  0.10.8 at 2210 x 1273, 7 ms from the helper to the screen where a message took 46, and KDE's own server
+  with H.264 (36 frames a second, 24 before), also in a window of its own and back. Still to see: a desktop
+  resized over and over for its memory, a WebView2 from before shared buffers, and a tab shared in a ring.
+- Files from an RDP desktop read ahead (ole.rs, since 2026-12-30): 9.9 MB/s of a 10.7 MB/s link from xrdp
+  through Explorer, 7.7 before. Still to see: a faster link, a Windows host, a paste cancelled half way.
+- Files for a desktop whose clipboard takes none (KDE's own RDP server) go over SFTP by the file panel: seen
+  from Windows with KRdp 6.8, a 400 MB file at 118 MB/s and a folder of 200, also while the host key was
+  still asked about. Still to see: a drop by a real mouse, and files copied here and pasted with Ctrl+V there.
 - RDP sound from a real Windows host. From GNOME 50 on Ubuntu 26.04 it was recorded at the client's
   speakers on 2026-12-14: whole with ordinary video, a few short gaps with the heaviest.
 - The shared clipboard on macOS and Linux (text and pictures both ways, files to the desktop),

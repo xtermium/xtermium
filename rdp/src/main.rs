@@ -116,6 +116,11 @@ fn main() {
         Err(e) => format!("{e:#}"),
     };
     let _ = send(&FromHelper::Closed(reason));
+    // Everything said goes out before the process ends.
+    if let Some((tx, thread)) = OUT.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        drop(tx);
+        let _ = thread.join();
+    }
 }
 
 /// Signed out, or chose Disconnect, from inside the session. IronRDP passes the server's
@@ -128,8 +133,44 @@ fn signed_out(reason: &GracefulDisconnectReason) -> bool {
         .any(|c| *text == ErrorInfo::ProtocolIndependentCode(c).description())
 }
 
+/// What goes to xtermium, in order, written by a thread of its own: a full-screen frame takes several
+/// milliseconds to go through the pipe, and the session meanwhile reads the next and answers.
+/// (`IN_FLIGHT` keeps frames from piling up here.)
+static OUT: std::sync::Mutex<Option<(Parts, std::thread::JoinHandle<()>)>> = std::sync::Mutex::new(None);
+/// Messages to the thread, each in its parts.
+type Parts = std::sync::mpsc::Sender<Vec<Vec<u8>>>;
+
 fn send(m: &FromHelper) -> std::io::Result<()> {
-    m.write(&mut std::io::stdout().lock())
+    let mut bytes = vec![];
+    m.write(&mut bytes)?;
+    put(vec![bytes])
+}
+
+/// Hands over a message, in as many parts as it is in. Fails once xtermium stopped listening.
+fn put(parts: Vec<Vec<u8>>) -> std::io::Result<()> {
+    let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
+    let (tx, _) = out.get_or_insert_with(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<Vec<u8>>>();
+        let thread = std::thread::spawn(move || {
+            use std::io::Write as _;
+            for parts in rx {
+                let mut stdout = std::io::stdout().lock();
+                if parts.iter().try_for_each(|p| stdout.write_all(p)).and_then(|()| stdout.flush()).is_err() {
+                    return;
+                }
+            }
+        });
+        (tx, thread)
+    });
+    tx.send(parts).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+}
+
+/// `sleep_until`, but at once for a time that has come: a timer wakes up to 15 ms late on Windows,
+/// which every typed letter's echo would wait.
+async fn until(t: Instant) {
+    if t > Instant::now() {
+        sleep_until(t).await;
+    }
 }
 
 /// An error with what is behind it: IronRDP names the step alone ("custom error"), which says nothing.
@@ -531,6 +572,9 @@ async fn connect(
         pointer_software_rendering: res.pointer_software_rendering,
     }
     .build();
+    if keys.takes == Takes::ItsLayout {
+        clip::plain(&mut stage);
+    }
     let mut input = Database::new();
     // Input waiting its turn behind typed text, which goes at `PACE`; and when the next
     // character may go (or what follows a drop's click).
@@ -569,7 +613,7 @@ async fn connect(
                 send(&FromHelper::Status("connected, waiting for the desktop's picture (a locked GNOME screen shares none: unlock it there)…".into()))?;
                 continue;
             }
-            _ = sleep_until(if credits > 0 { due } else { due.max(sent + STALL) }), if !dirty.is_empty() => {
+            _ = until(if credits > 0 { due } else { due.max(sent + STALL) }), if !dirty.is_empty() => {
                 tracing::debug!(credits, waited_ms = sent.elapsed().as_millis() as u64, areas = dirty.len(), "frame to the window");
                 send_frame(&image, &mut dirty)?;
                 credits = credits.saturating_sub(1);
@@ -1103,15 +1147,18 @@ fn send_frame(image: &DecodedImage, dirty: &mut Vec<InclusiveRectangle>) -> Resu
     }
     let rects = merge(dirty.drain(..).map(|r| (r.left, r.top, r.right.min(iw - 1), r.bottom.min(ih - 1))).collect());
     let stride = iw as usize * 4;
-    let mut body = vec![];
+    let size = |&(l, t, r, b): &Rect| 8 + (r as usize + 1 - l as usize) * (b as usize + 1 - t as usize) * 4;
+    let mut body = Vec::with_capacity(rects.iter().map(size).sum());
+    // (Its pixels go as they are, not copied once more into a message.)
+    let frame = |body: Vec<u8>| put(vec![FromHelper::frame_head(body.len()).to_vec(), body]);
     for r in rects {
         copy_area(image.data(), stride, r, &mut body);
         if body.len() > MAX_FRAME {
-            send(&FromHelper::Frame(std::mem::take(&mut body)))?;
+            frame(std::mem::take(&mut body))?;
         }
     }
     if !body.is_empty() {
-        send(&FromHelper::Frame(body))?;
+        frame(body)?;
     }
     Ok(())
 }

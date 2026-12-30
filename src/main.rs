@@ -27,6 +27,7 @@ mod kvm;
 mod lock;
 mod ports;
 mod broadcast;
+mod pane;
 mod paths;
 mod certs;
 mod fido;
@@ -2239,7 +2240,7 @@ fn ports_all(app: State<App>) -> Vec<TabPorts> {
 
 /// A remote desktop tab: RDP or VNC.
 #[tauri::command]
-fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, height: u16, scale: u16) -> Res<u32> {
+fn open_rdp(app: State<App>, view: tauri::Webview, mut session: Session, out: Channel, width: u16, height: u16, scale: u16) -> Res<u32> {
     let (password, gateway, sftp) = {
         let store = app.store.lock().unwrap();
         // A VNC tab's file panel: SFTP to the same host, as its user (a shared login's with
@@ -2272,7 +2273,7 @@ fn open_rdp(app: State<App>, mut session: Session, out: Channel, width: u16, hei
         let s = app.settings.lock().unwrap();
         (s.rdp_sound, s.rdp_threads)
     };
-    let tab = rdp::RdpTab::open(session, app.prompter.clone(), out, size, quality, sound, threads, password, gateway);
+    let tab = rdp::RdpTab::open(session, app.prompter.clone(), out, Some(view), size, quality, sound, threads, password, gateway);
     let id = app.next_id.fetch_add(1, Relaxed);
     app.tabs.lock().unwrap().insert(id, Tab::Rdp(Box::new(tab)));
     Ok(id)
@@ -2544,13 +2545,13 @@ async fn detach_tab(handle: AppHandle, id: u32, title: String, state: serde_json
 /// A window shows tab `id` (a terminal or remote desktop) from now on, on `out`; false if the tab is gone.
 /// Back in a window with tabs, the window it was detached to closes.
 #[tauri::command]
-fn tab_attach(app: State<App>, window: tauri::Window, id: u32, out: Channel) -> bool {
+fn tab_attach(app: State<App>, window: tauri::Window, view: tauri::Webview, id: u32, out: Channel) -> bool {
     match app.tabs.lock().unwrap().get(&id) {
         Some(Tab::Term(t)) => t.attach(out),
         Some(Tab::Rdp(t)) => {
             // The view it leaves may be gone without letting go of the keyboard.
             rdp::let_go(id);
-            t.attach(out)
+            t.attach(out, view)
         }
         Some(Tab::Vnc(t)) => t.attach(out),
         // Its columns speak through `files` events, which every window hears.
@@ -2711,6 +2712,15 @@ async fn rdp_drawn(app: State<'_, App>, id: u32) -> Res<()> {
     Ok(())
 }
 
+/// The page has the memory of `token` for an RDP tab's big frames (pane.rs).
+#[tauri::command]
+async fn rdp_shared(app: State<'_, App>, id: u32, token: u32) -> Res<()> {
+    if let Some(Tab::Rdp(t)) = app.tabs.lock().unwrap().get(&id) {
+        t.shared(token);
+    }
+    Ok(())
+}
+
 /// Opens a tab's file panel and publishes its state. SSH tabs get SFTP on first use; an RDP
 /// tab's panel needs `smb_connect` first. Returns whether the panel has something to show.
 #[tauri::command]
@@ -2791,7 +2801,13 @@ fn sftp_connect(app: State<App>, handle: AppHandle, id: u32, user: String) -> Re
     if how(&app, id, &t.session) != "sftp" {
         return Err(FILES_OFF.into());
     }
-    let target = config::Endpoint { host: t.host(), port: 22, user: clean::text(&user), ..Default::default() };
+    let mut target = config::Endpoint { host: t.host(), port: 22, user: clean::text(&user), ..Default::default() };
+    // As the desktop's own login, its password is tried before one is asked for.
+    if let Some((own, password)) = t.login()
+        && own.rsplit('\\').next() == Some(target.user.as_str())
+    {
+        target.password = Some(password);
+    }
     t.files = Some(files::Browser::sftp_alone(target, t.gateway.clone(), String::new(), app.prompter.clone(), handle, id));
     Ok(())
 }
@@ -3310,6 +3326,7 @@ fn main() {
             rdp_input,
             rdp_drop,
             rdp_drawn,
+            rdp_shared,
             rdp::desktop_keys,
             rdp::clipboard_files,
             automation_opened,
