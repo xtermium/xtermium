@@ -284,6 +284,39 @@ pub fn apply(h: &AppHandle, keep_running: bool) {
     }
 }
 
+/// Whether the desktop has a place for the icon. Some on Linux have none (plain GNOME, Hyprland or Sway without a
+/// bar): a window hidden there would leave xtermium running with nothing to open or exit it by.
+#[cfg(target_os = "linux")]
+pub fn has_place() -> bool {
+    use gtk::{gio, prelude::*};
+    // X11 has an older kind of tray too, which the icon falls back to.
+    // ponytail: X11 is taken to have one; asking who owns _NET_SYSTEM_TRAY_S0 would tell.
+    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "x11") {
+        return true;
+    }
+    // Asked of the bus itself, which answers at once. No answer: as if there were one, so no session is ended by it.
+    let has = || {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+        let name = ("org.kde.StatusNotifierWatcher",).to_variant();
+        bus.call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            Some(&name),
+            None,
+            gio::DBusCallFlags::NONE,
+            500,
+            gio::Cancellable::NONE,
+        )
+    };
+    has().ok().and_then(|r| r.child_value(0).get::<bool>()).unwrap_or(true)
+}
+#[cfg(not(target_os = "linux"))]
+pub fn has_place() -> bool {
+    true
+}
+
 /// Gives the icon the menu of every window's tabs.
 fn follow_tabs(h: &AppHandle) -> Result<(), String> {
     let Some(t) = h.tray_by_id(ID) else { return Ok(()) };
