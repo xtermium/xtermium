@@ -5,8 +5,8 @@
 //!
 //! The page gets `[MSG_SHARED][token: u32]`, takes the buffers of that token (`sharedbufferreceived`,
 //! ui/lib/shared.ts) and answers with the command `rdp_shared`; from then on a frame is
-//! `[MSG_FRAME_SHARED][token: u32][slot][length: u32]`. A slot starts with a word that is 1 from when
-//! its frame is written here until the page has drawn it.
+//! `[MSG_FRAME_SHARED][token: u32][slot][length: u32]`. A slot starts with a word that says whose turn
+//! it is (turn.rs).
 
 use tauri::Webview;
 #[cfg(windows)]
@@ -161,10 +161,10 @@ impl Pane {
         }
         // SAFETY: each buffer is `HEAD + size` bytes, aligned to a page, and stays until `clear`, which needs this lock.
         let turn = |slot: &Slot| unsafe { AtomicU32::from_ptr(slot.at.cast()) };
-        let (i, slot) = s.each.iter().enumerate().find(|(_, slot)| turn(slot).load(Ordering::Acquire) == 0)?;
+        let (i, slot) = s.each.iter().enumerate().find(|(_, slot)| crate::turn::ours(turn(slot)))?;
         // SAFETY: as above, `areas` fits, and the page doesn't read a slot whose turn is ours.
         unsafe { std::ptr::copy_nonoverlapping(areas.as_ptr(), slot.at.add(HEAD), areas.len()) };
-        turn(slot).store(1, Ordering::Release);
+        crate::turn::give(turn(slot));
         let mut m = vec![MSG_FRAME_SHARED];
         m.extend_from_slice(&s.token.to_le_bytes());
         m.push(i as u8);
@@ -181,7 +181,9 @@ impl Pane {
 /// The buffers, handed to the page of `w` as they're made. On the main thread.
 #[cfg(windows)]
 fn make(w: &tauri::webview::PlatformWebview, token: u32, size: usize) -> windows::core::Result<Vec<Slot>> {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, ICoreWebView2_17, ICoreWebView2Environment12};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, ICoreWebView2_17, ICoreWebView2Environment12,
+    };
     use windows::core::{HSTRING, Interface};
     // SAFETY: the view's own objects, used on their thread.
     unsafe {

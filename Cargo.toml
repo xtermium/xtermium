@@ -129,6 +129,14 @@ objc2-core-audio-types = "0.3"
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }
 
+# vnc-rs is used by its library's name, `vnc`.
+[package.metadata.cargo-machete]
+ignored = ["vnc-rs"]
+
+# turn.rs is also built under loom (checks/).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
 [profile.release]
 lto = "thin"
 # No symbol tables in what ships: a third smaller, and it starts sooner.

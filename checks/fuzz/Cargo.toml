@@ -1,0 +1,37 @@
+# What servers send, fuzzed: `cargo +nightly fuzz run <target>` in this folder's parent, on Linux or macOS
+# (`sh scripts/check.sh fuzz` runs each for a while, in Docker on Windows).
+[package]
+name = "xtermium-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+xtermium-checks = { path = ".." }
+
+[[bin]]
+name = "picture"
+path = "fuzz_targets/picture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "messages"
+path = "fuzz_targets/messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "telnet"
+path = "fuzz_targets/telnet.rs"
+test = false
+doc = false
+bench = false

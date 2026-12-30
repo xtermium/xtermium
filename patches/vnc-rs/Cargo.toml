@@ -109,3 +109,7 @@ version = "0.4"
 
 [profile.release]
 opt-level = "s"
+
+# Vendored: its unused dependencies are its author's.
+[package.metadata.cargo-machete]
+ignored = ["async_io_stream", "md-5"]

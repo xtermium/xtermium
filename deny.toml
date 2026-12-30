@@ -1,0 +1,33 @@
+# cargo deny, for the app and (with --manifest-path rdp/Cargo.toml) its RDP helper: which licences may ship,
+# where crates may come from, and known holes. The licences are about.toml's.
+[graph]
+targets = ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+[advisories]
+ignore = [
+    # As in .cargo/audit.toml, where the reasons are.
+    "RUSTSEC-2023-0071",
+    "RUSTSEC-2026-0253",
+    # chrono is no longer maintained; nothing is wrong with it, and iroh (Co-op) brings it in any case.
+    "RUSTSEC-2026-0543",
+]
+# Only of what xtermium names itself: Tauri's and wezterm's own are theirs to replace.
+unmaintained = "workspace"
+
+[licenses]
+allow = [
+    "0BSD", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0",
+    "CDLA-Permissive-2.0", "ISC", "MIT", "MIT-0", "MPL-2.0", "Unicode-3.0", "Unicode-DFS-2016", "Unlicense", "WTFPL", "Zlib",
+]
+unused-allowed-license = "allow"
+
+[bans]
+# Two versions of a crate are its users' business: the terminal, Tauri and russh each pin their own.
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# The terminal engine, and the one crate it takes from its author's fork.
+allow-git = ["https://github.com/wezterm/wezterm", "https://github.com/wez/finl_unicode"]
+unused-allowed-source = "allow"
