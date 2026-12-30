@@ -2688,7 +2688,7 @@
             {@const i = strip.indexOf(t)}
             {@const look = lookOf(t.session)}
             {@const g = groupOf(t)}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
             <div
               class="tab"
               class:grouped={!!g}
