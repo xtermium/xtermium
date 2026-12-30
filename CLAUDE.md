@@ -349,6 +349,11 @@ cargo clippy --all-targets && cargo test
 CARGO_TARGET_DIR=target/work npm run tauri build -- --debug --no-bundle   # a test exe: target/work/debug/xtermium.exe
 ```
 
+- `sh scripts/check.sh` runs the lint and all tests, `all` every stage (its top lists them): coverage, Miri and
+  fuzzing go through Docker (`checks/Dockerfile`). `checks/` is a crate of its own that builds some of `src/` as a
+  library (`picture.rs`, `rdp_proto.rs`, `telnet.rs`, `turn.rs`, `vault.rs`) for property tests, fuzzing, loom and
+  criterion: what reads bytes from outside belongs in a file that needs nothing else of the app, and there. Never `cargo fmt`
+  in `checks/`: it follows the paths into `src/`. `checks/baselines.txt` may only get better.
 - Build and test in `CARGO_TARGET_DIR=target/work`. The owner uses the Scoop install, not a
   local build, so no rebuild follows a merge.
 - Visual checks: launch the target/work exe with its own `XTERMIUM_HOME` (a scratch folder),

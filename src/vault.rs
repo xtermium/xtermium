@@ -134,15 +134,61 @@ pub fn hex(b: &[u8]) -> String {
 }
 
 pub fn unhex(s: &str) -> Result<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
+    // By bytes: the text may be anyone's, and a letter of several bytes can't be cut in two.
+    let (pairs, odd) = s.as_bytes().as_chunks::<2>();
+    if !odd.is_empty() {
         bail!("bad hex");
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| anyhow!("bad hex"))).collect()
+    let digit = |b: u8| char::from(b).to_digit(16).map(|d| d as u8);
+    pairs.iter().map(|&[a, b]| Some(digit(a)? << 4 | digit(b)?)).collect::<Option<_>>().context("bad hex")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lock's passwords: the right one alone opens, and what is kept is never the same twice.
+    #[test]
+    #[cfg_attr(miri, ignore = "deriving a key takes Miri hours")]
+    fn secrets_check() {
+        let kept = hash_secret("1234").unwrap();
+        assert!(check_secret("1234", &kept) && !check_secret("1235", &kept));
+        assert_ne!(kept, hash_secret("1234").unwrap());
+        // Two bytes off by the same bits don't make up for each other.
+        let (salt, hash) = kept.split_once(':').unwrap();
+        let mut off = unhex(hash).unwrap();
+        off[3] ^= 1;
+        off[9] ^= 1;
+        assert!(!check_secret("1234", &format!("{salt}:{}", hex(&off))));
+        // Cut short, empty or no hash at all: nothing opens.
+        assert!(![&kept[..kept.len() - 2], &kept[..33], "", ":"].iter().any(|k| check_secret("1234", k)));
+    }
+
+    /// A file can't ask for absurd memory or time, nor for next to none.
+    #[test]
+    #[cfg_attr(miri, ignore = "deriving a key takes Miri hours")]
+    fn derivation_has_bounds() {
+        let ok = |m, t| derive("p", &[7; 16], m, t).is_ok();
+        assert!(ok(8 * 1024, 1));
+        assert!(!ok(8 * 1024 - 1, 1) && !ok(1024 * 1024 + 1, 1) && !ok(8 * 1024, 0) && !ok(8 * 1024, 11));
+    }
+
+    /// Cut anywhere, a sealed file is refused, not read past its end.
+    #[test]
+    fn cut_short_is_refused() {
+        let sealed = seal(&[7; 32], "a", b"text");
+        assert!((0..sealed.len()).all(|n| open(&[7; 32], "a", &sealed[..n]).is_err()));
+        assert!(unhex("0").is_err() && unhex("0g").is_err() && unhex("a\u{e9}b").is_err());
+    }
+
+    /// So is an export. (With the quickest derivation a file may ask for.)
+    #[test]
+    #[cfg_attr(miri, ignore = "deriving a key takes Miri hours")]
+    fn a_cut_export_is_refused() {
+        let export =
+            [EXPORT_MAGIC.as_slice(), &[0; 16], &(8 * 1024u32).to_le_bytes(), &1u32.to_le_bytes(), &[0; 40]].concat();
+        assert!((0..=export.len()).all(|n| export_open("p", &export[..n]).is_err()));
+    }
 
     #[test]
     fn files_round_trip_and_reject_tampering() {
@@ -158,6 +204,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "deriving a key takes Miri hours")]
     fn passphrases_unlock_keys_and_exports() {
         let key = random::<32>();
         let r = wrap("correct horse", &key).unwrap();

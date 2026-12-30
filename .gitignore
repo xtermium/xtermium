@@ -38,3 +38,10 @@ node_modules
 .codex/
 .impeccable/critique/
 .claude/settings.local.json
+
+# The checks: fuzzing leaves what it learned and found here
+/checks/target
+/checks/fuzz/target
+/checks/fuzz/corpus
+/checks/fuzz/artifacts
+/checks/fuzz/coverage

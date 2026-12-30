@@ -1,0 +1,45 @@
+# Some of xtermium's own source files, built as a library: a program's can't be reached by benchmarks,
+# fuzzers, loom or Miri. Nothing here ships. `sh scripts/check.sh` runs it all.
+[package]
+name = "xtermium-checks"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Used by the files of ../src, which cargo machete doesn't follow.
+[package.metadata.cargo-machete]
+ignored = ["anyhow", "argon2", "chacha20poly1305", "getrandom", "image", "serde", "tokio"]
+
+[workspace]
+exclude = ["fuzz"]
+
+[lib]
+bench = false
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+getrandom = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+proptest = { version = "1", default-features = false, features = ["std"] }
+toml = "1"
+
+[[bench]]
+name = "speed"
+harness = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+# Slow cryptography and picture decoding would else be most of a test run.
+[profile.dev.package."*"]
+opt-level = 3

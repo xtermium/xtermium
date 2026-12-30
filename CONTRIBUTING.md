@@ -25,10 +25,12 @@ abuse@xtermium.com.
   run `npm run rdp` first.
 
   ```sh
-  npm run check && npm test
-  cargo clippy --all-targets && cargo test
-  (cd rdp && cargo clippy --all-targets)   # when rdp/ changed
+  sh scripts/check.sh        # on Windows from Git Bash; its top names the tools it needs
   ```
+
+  That is the lint and every test. `sh scripts/check.sh all` adds coverage, mutants, audits, Miri, fuzzing,
+  benchmarks and the built app end to end; run the stage your change touches (`security` with a new
+  dependency, `fuzz` with what reads a server's bytes, `performance` with a busy path).
 
 - Have a Mac, Linux, two Pro accounts or an xrdp host? `docs/QA.md` lists what has shipped
   but hasn't been tested on those yet.
