@@ -11,11 +11,12 @@
 
 use crate::clip::{Event, Read, RemoteFile};
 use ironrdp_cliprdr::pdu::{ClipboardFileAttributes, FileContentsFlags, FileContentsRequest, FileContentsResponse, FileDescriptor};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -33,8 +34,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Error, HRESULT, Ref, Result, implement, w};
 
-/// One read asks the desktop for this much at most.
-const CHUNK: u32 = 1 << 20;
+/// One read asks the desktop for this much at most. Smaller pieces, several on their way at once
+/// (`Ahead`), so the picture and what is typed get their turn between them.
+const CHUNK: u32 = 256 << 10;
+/// Pieces of a file asked for at once: from the first, to the last.
+const PIECES: (usize, usize) = (2, 32);
+/// More pieces are asked for at once while an answer takes no longer than this over the quickest one:
+/// past that they only wait in line, and the picture behind them.
+const QUEUED: Duration = Duration::from_millis(80);
+/// Small files are asked for before Explorer comes to them, this many and this many bytes in all: a
+/// folder of them would else wait for the network once a file.
+const NEXT_FILES: usize = 32;
+const NEXT_BYTES: u64 = 2 << 20;
 /// A read the desktop hasn't answered in this long fails (the paste stops with an error).
 const WAIT: Duration = Duration::from_secs(60);
 /// A file's size before it is known.
@@ -89,7 +100,7 @@ impl Ole {
                         while let Ok(job) = todo.try_recv() {
                             match job {
                                 Job::Offer(list, files) => {
-                                    let obj: IDataObject = Files { list, files, formats, events: events.clone() }.into();
+                                    let obj: IDataObject = Files { list, files, formats, events: events.clone(), next: Mutex::default() }.into();
                                     let _ = OleSetClipboard(&obj);
                                 }
                                 Job::Look => {
@@ -320,9 +331,30 @@ struct Files {
     files: Vec<RemoteFile>,
     formats: Formats,
     events: UnboundedSender<Event>,
+    /// Small files asked for ahead (`NEXT_FILES`), by index, and the first index not yet looked at.
+    next: Mutex<(HashMap<usize, Piece>, usize)>,
 }
 
 impl Files_Impl {
+    /// Asks for file `index` whole if it's small, and for the small ones after it; what came of `index`.
+    fn small(&self, index: usize) -> Option<Piece> {
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let (coming, seen) = &mut *next;
+        // Files passed over won't be read any more (one skipped in Explorer's question).
+        coming.retain(|&i, _| i >= index);
+        let size = |i: usize| self.files[i].size.filter(|&s| !self.files[i].dir && s > 0 && s <= u64::from(CHUNK));
+        let mut bytes: u64 = coming.keys().filter_map(|&i| size(i)).sum();
+        *seen = (*seen).max(index);
+        while *seen < self.files.len() && coming.len() < NEXT_FILES && bytes < NEXT_BYTES {
+            if let Some(s) = size(*seen) {
+                bytes += s;
+                coming.insert(*seen, Piece::ask(&self.events, self.list, *seen as u32, 0, s as u32)?);
+            }
+            *seen += 1;
+        }
+        coming.remove(&index)
+    }
+
     /// Which of the formats `f` asks for, if it's one of them in a medium offered.
     fn which(&self, f: *const FORMATETC) -> Option<(u16, i32)> {
         // SAFETY: COM hands a valid FORMATETC or null.
@@ -397,6 +429,7 @@ impl IDataObject_Impl for Files_Impl {
             size: AtomicU64::new(self.files[index].size.unwrap_or(UNKNOWN)),
             pos: AtomicU64::new(0),
             events: self.events.clone(),
+            ahead: Mutex::new(Ahead::new(self.small(index))),
         }
         .into();
         Ok(STGMEDIUM { tymed: TYMED_ISTREAM.0 as u32, u: STGMEDIUM_0 { pstm: ManuallyDrop::new(Some(stream)) }, pUnkForRelease: ManuallyDrop::new(None) })
@@ -450,7 +483,42 @@ impl IDataObject_Impl for Files_Impl {
     }
 }
 
-/// One desktop file's bytes, read from the desktop as they're asked for.
+/// Part of a desktop file, asked for and on its way.
+struct Piece {
+    at: u64,
+    size: u32,
+    asked: Instant,
+    answer: mpsc::Receiver<Option<Vec<u8>>>,
+}
+
+impl Piece {
+    fn ask(events: &UnboundedSender<Event>, list: u32, index: u32, at: u64, size: u32) -> Option<Self> {
+        let (tx, answer) = mpsc::channel();
+        events.send(Event::Read(Read { list, index, position: at, size, reply: tx })).ok()?;
+        Some(Self { at, size, asked: Instant::now(), answer })
+    }
+}
+
+/// What a stream has of its file beyond what was read: Explorer reads a file from start to end, a piece
+/// at a time, and would wait for the network at each.
+struct Ahead {
+    /// The piece being read, the place in the file it is from, and what of it was read.
+    got: Vec<u8>,
+    at: u64,
+    read: usize,
+    coming: VecDeque<Piece>,
+    /// Pieces to have on their way, and the quickest answer so far (`QUEUED`).
+    pieces: usize,
+    quickest: Duration,
+}
+
+impl Ahead {
+    fn new(first: Option<Piece>) -> Self {
+        Self { got: vec![], at: 0, read: 0, coming: first.into_iter().collect(), pieces: PIECES.0, quickest: Duration::MAX }
+    }
+}
+
+/// One desktop file's bytes, read from the desktop as they're asked for, and a little ahead.
 #[implement(IStream)]
 struct Stream {
     list: u32,
@@ -458,14 +526,43 @@ struct Stream {
     size: AtomicU64,
     pos: AtomicU64,
     events: UnboundedSender<Event>,
+    ahead: Mutex<Ahead>,
 }
 
 impl Stream_Impl {
     /// Asks the session for a part of the file (`size` 0: its length); None if that failed.
     fn ask(&self, position: u64, size: u32) -> Option<Vec<u8>> {
-        let (tx, rx) = mpsc::channel();
-        self.events.send(Event::Read(Read { list: self.list, index: self.index, position, size, reply: tx })).ok()?;
-        rx.recv_timeout(WAIT).ok().flatten()
+        Piece::ask(&self.events, self.list, self.index, position, size)?.answer.recv_timeout(WAIT).ok().flatten()
+    }
+
+    /// Up to `out.len()` bytes from `pos` in a file of `size`, and more asked for behind them. None if
+    /// the desktop gave none.
+    fn part(&self, pos: u64, size: u64, out: &mut [u8]) -> Option<usize> {
+        let a = &mut *self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+        if a.at + a.read as u64 != pos || a.read == a.got.len() {
+            // Read on, or from somewhere else (`Seek`): what was asked for there is of no use.
+            if a.coming.front().is_some_and(|p| p.at != pos) {
+                a.coming.clear();
+            }
+            let mut from = a.coming.back().map_or(pos, |p| p.at + u64::from(p.size));
+            while from < size && a.coming.len() < a.pieces {
+                let n = (size - from).min(u64::from(CHUNK)) as u32;
+                a.coming.push_back(Piece::ask(&self.events, self.list, self.index, from, n)?);
+                from += u64::from(n);
+            }
+            let p = a.coming.pop_front()?;
+            let got = p.answer.recv_timeout(WAIT).ok().flatten()?;
+            let took = p.asked.elapsed();
+            a.quickest = a.quickest.min(took);
+            a.pieces = if took <= a.quickest + QUEUED { a.pieces + 1 } else { a.pieces / 2 }.clamp(PIECES.0, PIECES.1);
+            // (A piece that came short leaves a gap before the next: that one is asked for again.)
+            (a.got, a.at, a.read) = (got, pos, 0);
+            a.got.truncate(p.size as usize);
+        }
+        let n = out.len().min(a.got.len() - a.read);
+        out[..n].copy_from_slice(&a.got[a.read..a.read + n]);
+        a.read += n;
+        Some(n)
     }
 
     fn size(&self) -> Option<u64> {
@@ -485,22 +582,20 @@ impl ISequentialStream_Impl for Stream_Impl {
         let mut got = 0u32;
         while got < cb {
             let pos = self.pos.load(Relaxed);
-            let n = (cb - got).min(CHUNK).min(size.saturating_sub(pos).min(u64::from(u32::MAX)) as u32);
-            if n == 0 {
+            if pos >= size {
                 break;
             }
-            let Some(data) = self.ask(pos, n) else {
+            // SAFETY: the caller's buffer holds `cb` bytes, and `got < cb` of them are filled.
+            let out = unsafe { std::slice::from_raw_parts_mut(pv.cast::<u8>().add(got as usize), (cb - got) as usize) };
+            let Some(k) = self.part(pos, size, out) else {
                 if got == 0 {
                     return E_FAIL;
                 }
                 break;
             };
-            let k = data.len().min(n as usize);
             if k == 0 {
                 break;
             }
-            // SAFETY: the caller's buffer holds `cb` bytes and `got + k <= cb`.
-            unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), pv.cast::<u8>().add(got as usize), k) };
             got += k as u32;
             self.pos.store(pos + k as u64, Relaxed);
         }
@@ -587,5 +682,58 @@ mod tests {
         assert_eq!(got, [(None, "top", None, t), (Some("top\\sub"), "é.txt", Some(5_000_000_000), t), (None, "b", None, t)]);
         assert_eq!(at, [0, 2, 3]);
         assert!(described(&bytes[..3]).0.is_empty());
+    }
+
+    /// A desktop whose every answer takes `DELAY`: files read as Explorer does come whole, also after a
+    /// seek and when an answer is short, and far sooner than one wait a read.
+    #[test]
+    fn files_are_read_ahead() {
+        const DELAY: Duration = Duration::from_millis(20);
+        let byte = |index: u32, at: u64| (at.wrapping_mul(31) >> 3) as u8 ^ index as u8;
+        let (events, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            while let Some(e) = asked.blocking_recv() {
+                let Event::Read(r) = e else { continue };
+                std::thread::spawn(move || {
+                    std::thread::sleep(DELAY);
+                    // One answer comes short, as a desktop may give less than it was asked for.
+                    let n = if r.position == u64::from(CHUNK) { r.size / 2 } else { r.size };
+                    let _ = r.reply.send(Some((0..u64::from(n)).map(|i| byte(r.index, r.position + i)).collect()));
+                });
+            }
+        });
+        const BIG: usize = 10 * CHUNK as usize + 123;
+        let file = |size: usize| RemoteFile { path: "f".into(), dir: false, size: Some(size as u64), written: None };
+        let files: Vec<_> = std::iter::once(file(BIG)).chain((0..64).map(|_| file(3000))).chain([file(0)]).collect();
+        // SAFETY: registering format names; the streams are used on this thread alone.
+        let formats = Formats::get();
+        let data: IDataObject = Files { list: 1, files, formats, events, next: Mutex::default() }.into();
+        let open = |i: i32| match content(&data, formats, i) {
+            Some(Content::Stream(s)) => s,
+            _ => panic!("no stream"),
+        };
+        let all = |s: &IStream| {
+            let (mut out, mut buf) = (vec![], vec![0u8; 100_000]);
+            loop {
+                let mut n = 0;
+                unsafe { s.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n)) }.ok().unwrap();
+                if n == 0 {
+                    return out;
+                }
+                out.extend_from_slice(&buf[..n as usize]);
+            }
+        };
+        let want = |index: u32, from: u64, size: usize| (from..size as u64).map(|i| byte(index, i)).collect::<Vec<_>>();
+        let start = Instant::now();
+        let big = open(0);
+        assert!(all(&big) == want(0, 0, BIG));
+        unsafe { big.Seek(777, STREAM_SEEK_SET, None) }.unwrap();
+        assert!(all(&big) == want(0, 777, BIG));
+        for i in 1..65 {
+            assert!(all(&open(i)) == want(i as u32, 0, 3000), "file {i}");
+        }
+        assert!(all(&open(65)).is_empty());
+        let (took, one_by_one) = (start.elapsed(), DELAY * 88);
+        assert!(took < one_by_one / 3, "{took:?}, one by one {one_by_one:?}");
     }
 }

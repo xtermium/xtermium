@@ -17,6 +17,7 @@
   import { dialogTakesKeys } from "./Modal.svelte";
   import { app, failed } from "./state.svelte";
   import { retype } from "./ime";
+  import { areasIn, letGo, received } from "./shared";
   import { surface, type Surface } from "./surface";
 
   let {
@@ -112,7 +113,7 @@
     const b = bytes(m);
     // A frame drawn: the backend may send the next (it holds them back while we're behind), so
     // frames never pile up here waiting to be inflated and drawn.
-    const frame = (b[0] === 3 || b[0] === 8) && id && !peer;
+    const frame = (b[0] === 3 || b[0] === 8 || b[0] === 10) && id && !peer;
     inbox = inbox
       .then(() => handle(b))
       .catch(() => {})
@@ -152,7 +153,10 @@
       const inflated = new Blob([b.subarray(1) as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate"));
       const areas = new Uint8Array(await new Response(inflated).arrayBuffer());
       if (!gone) paint(areas);
-    } else if (b[0] === 4) {
+    } else if (b[0] === 9) take(dv.getUint32(1, true));
+    else if (b[0] === 10) areasIn(dv.getUint32(1, true), b[5], dv.getUint32(6, true), paint);
+    else if (b[0] === 11) clipFiles = b[1] === 1;
+    else if (b[0] === 4) {
       closed = b[1] === 1;
       const said = new TextDecoder().decode(b.subarray(2));
       // the word for a password prompt taken back, as a sentence
@@ -243,6 +247,17 @@
       }
     }
     decoding = false;
+  }
+
+  /** The memory the backend puts big frames in (src/pane.rs): its token, 0 before there is any. */
+  let memory = 0;
+  /** Takes the buffers of a new token, and says so once the tab has its number. */
+  async function take(token: number) {
+    if (memory) letGo(memory);
+    memory = token;
+    await received(token);
+    while (!id && !gone && memory === token) await new Promise((r) => setTimeout(r, 20));
+    if (!gone && memory === token) invoke("rdp_shared", { id, token }).catch(() => {});
   }
 
   /** Attached (or opened) once already. */
@@ -387,7 +402,7 @@
     // `desktop_ok`): a viewer's paste chord only says so.
     if (paste && peer) return void (down && (app.status = _("Copy and paste aren't available in shared desktops.")));
     if (paste) return down && send({ t: "paste" });
-    // Files copied here can't cross VNC's clipboard: they're uploaded, and the desktop hears no Ctrl+V,
+    // Files copied here can't cross this desktop's clipboard: they're uploaded, and the desktop hears no Ctrl+V,
     // which would paste what it had before. What is typed next waits for the answer (`queue`).
     if (takesFiles && down && e.ctrlKey && !e.altKey && !e.shiftKey) {
       const to = id;
@@ -468,15 +483,18 @@
    *  desktop since: Ctrl+V is the desktop's again until others are copied here.
    *  ponytail: the same files copied again here look the same; dropping them always uploads. */
   let passed = "";
-  /** A VNC desktop whose tab can upload files (not a guest's, nor one only looked at). */
-  const takesFiles = $derived(session.kind.type === "vnc" && !session.kind.view_only && !peer && !!onfiles);
+  /** The desktop's clipboard takes files (an RDP server says so as it connects; KDE's own doesn't). */
+  let clipFiles = $state(true);
+  /** A desktop files can't be pasted on, whose tab can upload them: VNC's (not a guest's, nor one only
+   *  looked at), and RDP's where the server's clipboard takes none. */
+  const takesFiles = $derived((session.kind.type === "vnc" ? !session.kind.view_only : !clipFiles) && !peer && !!onfiles);
   /** Files are dragged over the desktop and may be dropped there (or, "off", not: the setting says no). */
   let dragging = $state<"" | "on" | "off">("");
   // Files dragged from the file manager onto the desktop are pasted where they're dropped: offered as
   // the shared clipboard, then a Ctrl+click there and Ctrl+V (src/rdp.rs `drop_files`). With several
   // views on screen (and the file panel beside them) the one under the pointer takes the drop.
-  // Not a Co-op guest's (the owner's desktop takes no files from a guest). A VNC desktop's are uploaded
-  // by the tab's file panel (`onfiles`).
+  // Not a Co-op guest's (the owner's desktop takes no files from a guest). Where files can't be pasted
+  // (`takesFiles`) the tab's file panel uploads them (`onfiles`).
   const unlistenDrop = getCurrentWebview().onDragDropEvent((e) => {
     const p = e.payload;
     const r = box.getBoundingClientRect();
@@ -548,6 +566,7 @@
     observer.disconnect();
     clearTimeout(resizeTimer);
     screen?.drop();
+    if (memory) letGo(memory);
     unlistenDrop.then((f) => f());
     if (id && !released && !peer) invoke("close_tab", { id });
     if (peer && channel) invoke("coop_close_remote", { ringTab: peer, channel }).catch(() => {});

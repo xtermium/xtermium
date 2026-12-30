@@ -146,6 +146,7 @@ impl Kit {
             reads: HashMap::new(),
             next_stream: 0,
             ready: false,
+            plain: false,
             #[cfg(windows)]
             ole: self.ole.clone(),
         }))
@@ -227,6 +228,9 @@ struct Clip {
     next_stream: u32,
     /// The channel finished starting: file lists may go.
     ready: bool,
+    /// The server passes text between here and Linux programs without turning its line ends: xrdp and KDE's
+    /// do (GNOME's turns them). Lines pasted in a terminal there would end twice.
+    plain: bool,
     #[cfg(windows)]
     ole: Option<crate::ole::Ole>,
 }
@@ -474,14 +478,30 @@ fn read_at(path: &Path, position: u64, size: u32) -> std::io::Result<Vec<u8>> {
     Ok(v)
 }
 
-/// Text as the desktop has it: Windows ends a line with CR LF (here too, so it goes as it is).
-fn to_crlf(t: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(windows) { t.into() } else { t.replace("\r\n", "\n").replace('\n', "\r\n").into() }
+/// Text as the desktop has it: the clipboard's lines end with CR LF, as Windows' do. A server that hands
+/// them on to Linux programs as they come (`plain`, `Clip::plain`) gets LF alone.
+fn to_desktop(t: &str, plain: bool) -> std::borrow::Cow<'_, str> {
+    match (plain, cfg!(windows)) {
+        (true, _) => t.replace("\r\n", "\n").into(),
+        (false, true) => t.into(),
+        (false, false) => t.replace("\r\n", "\n").replace('\n', "\r\n").into(),
+    }
 }
 
-/// Text as this computer has it: only Windows ends a line with CR LF.
-fn from_crlf(t: String) -> String {
-    if cfg!(windows) { t } else { t.replace("\r\n", "\n") }
+/// Text as this computer has it: only Windows ends a line with CR LF, and a `plain` server doesn't.
+fn from_desktop(t: String, plain: bool) -> String {
+    match (cfg!(windows), plain) {
+        (true, false) => t,
+        (true, true) => t.replace("\r\n", "\n").replace('\n', "\r\n"),
+        (false, _) => t.replace("\r\n", "\n"),
+    }
+}
+
+/// The server is one that leaves line ends as they come (`Clip::plain`): xrdp.
+pub fn plain(stage: &mut ActiveStage) {
+    if let Some(c) = stage.get_svc_processor_mut::<CliprdrClient>() {
+        backend(c).plain = true;
+    }
 }
 
 /// Whether a picture is a PNG file (else it's a CF_DIB).
@@ -524,6 +544,10 @@ impl CliprdrBackend for Clip {
 
     fn on_process_negotiated_capabilities(&mut self, flags: ClipboardGeneralCapabilityFlags) {
         self.locks = flags.contains(ClipboardGeneralCapabilityFlags::CAN_LOCK_CLIPDATA);
+        let files = flags.contains(ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED);
+        // KDE's server alone has text and no files.
+        self.plain |= !files;
+        let _ = send(&FromHelper::TakesFiles(files));
     }
 
     fn on_format_list_response(&mut self, ok: bool) {
@@ -548,8 +572,8 @@ impl CliprdrBackend for Clip {
 
     fn on_format_data_request(&mut self, r: FormatDataRequest) {
         let res = match &*lock(&self.offer) {
-            Offer::Text(t) if r.format == ClipboardFormatId::CF_UNICODETEXT => OwnedFormatDataResponse::new_unicode_string(&to_crlf(t)),
-            Offer::Text(t) if r.format == ClipboardFormatId::CF_TEXT => OwnedFormatDataResponse::new_string(&to_crlf(t)),
+            Offer::Text(t) if r.format == ClipboardFormatId::CF_UNICODETEXT => OwnedFormatDataResponse::new_unicode_string(&to_desktop(t, self.plain)),
+            Offer::Text(t) if r.format == ClipboardFormatId::CF_TEXT => OwnedFormatDataResponse::new_string(&to_desktop(t, self.plain)),
             Offer::Image { dib, .. } if r.format == ClipboardFormatId::CF_DIB => OwnedFormatDataResponse::new_data(dib.clone()),
             Offer::Image { png, .. } if PNG.iter().any(|(id, _)| *id == r.format) => OwnedFormatDataResponse::new_data(png.clone()),
             _ => OwnedFormatDataResponse::new_error(),
@@ -574,7 +598,7 @@ impl CliprdrBackend for Clip {
                 if let Ok(t) = text
                     && t.len() <= MAX_TEXT
                 {
-                    let t = from_crlf(t);
+                    let t = from_desktop(t, self.plain);
                     *lock(&self.offer) = Offer::Text(t.clone());
                     let _ = send(&FromHelper::ClipText(t));
                 }
@@ -656,7 +680,7 @@ mod tests {
     use super::*;
 
     /// Plays the desktop's side of a channel to `c` (its PDUs, encoded as they'd come).
-    fn from_desktop(c: &mut CliprdrClient, pdu: ClipboardPdu<'_>) {
+    fn says(c: &mut CliprdrClient, pdu: ClipboardPdu<'_>) {
         c.process(&ironrdp_core::encode_vec(&pdu).unwrap()).unwrap();
     }
 
@@ -666,11 +690,11 @@ mod tests {
         let kit = Kit::new();
         kit.set(offer);
         let mut c = kit.channel();
-        from_desktop(&mut c, ClipboardPdu::Capabilities(Capabilities::new(ClipboardProtocolVersion::V2, flags)));
-        from_desktop(&mut c, ClipboardPdu::MonitorReady);
+        says(&mut c, ClipboardPdu::Capabilities(Capabilities::new(ClipboardProtocolVersion::V2, flags)));
+        says(&mut c, ClipboardPdu::MonitorReady);
         backend(&mut c).todo.clear();
         announce(&mut c).unwrap();
-        from_desktop(&mut c, ClipboardPdu::FormatListResponse(FormatListResponse::Ok));
+        says(&mut c, ClipboardPdu::FormatListResponse(FormatListResponse::Ok));
         backend(&mut c).todo.clear();
         announce(&mut c).unwrap();
         c
@@ -679,7 +703,7 @@ mod tests {
     /// The file a read under `lock` gets, as text ("" for a refusal).
     fn read(c: &mut CliprdrClient, lock: Option<u32>) -> String {
         let req = FileContentsRequest { stream_id: 1, index: 0, flags: FileContentsFlags::RANGE, position: 0, requested_size: 100, data_id: lock };
-        from_desktop(c, ClipboardPdu::FileContentsRequest(req));
+        says(c, ClipboardPdu::FileContentsRequest(req));
         match backend(c).todo.pop() {
             Some(Todo::Contents(r)) => String::from_utf8_lossy(r.data()).into(),
             _ => String::new(),
@@ -703,7 +727,7 @@ mod tests {
         assert_eq!(read(&mut xrdp, Some(0)), "first");
 
         let mut windows = ready(streams | F::CAN_LOCK_CLIPDATA, Offer::Files(vec![a.clone()]));
-        from_desktop(&mut windows, ClipboardPdu::LockData(LockDataId(7)));
+        says(&mut windows, ClipboardPdu::LockData(LockDataId(7)));
         *lock(&backend(&mut windows).offer) = Offer::Files(vec![b.clone()]);
         announce(&mut windows).unwrap();
         assert_eq!(read(&mut windows, Some(7)), "first");
@@ -714,12 +738,15 @@ mod tests {
     /// Text goes with Windows' line ends and comes back with this computer's.
     #[test]
     fn line_ends() {
-        let there = to_crlf("a\nb\r\nc");
+        assert_eq!(to_desktop("a\nb\r\nc", true), "a\nb\nc");
+        let back = from_desktop("a\nb".into(), true);
+        assert_eq!(back, if cfg!(windows) { "a\r\nb" } else { "a\nb" });
+        let there = to_desktop("a\nb\r\nc", false);
         if cfg!(windows) {
             assert_eq!(there, "a\nb\r\nc");
         } else {
             assert_eq!(there, "a\r\nb\r\nc");
-            assert_eq!(from_crlf(there.into_owned()), "a\nb\nc");
+            assert_eq!(from_desktop(there.into_owned(), false), "a\nb\nc");
         }
     }
 

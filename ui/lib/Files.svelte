@@ -1,6 +1,6 @@
 <script lang="ts">
   // File panel for a tab on screen: SFTP for SSH tabs (and VNC tabs, over an SSH connection of
-  // their own to the desktop's host), the Windows host's shares (SMB) for RDP tabs. The list itself
+  // their own to the desktop's host), the Windows host's shares (SMB) for RDP tabs, or SFTP there too. The list itself
   // is FileList.svelte; this opens the way to the files and keeps the Transfers under it. An RDP
   // tab's panel connects as the desktop's login once that's in (Settings > Defaults, or the
   // session's own choice), else after the user picks the account: the RDP login or another one.
@@ -39,6 +39,8 @@
    *  shared folders over SMB for RDP; its settings can say another, or none at all), or what the
    *  switch here chose for this tab. */
   let how = $state<"sftp" | "smb" | "off">(untrack(() => (session.kind.type === "rdp" ? "smb" : "sftp")));
+  /** `how` and `opened` are the tab's own answers by now, not the guesses above. */
+  let known = $state(false);
   /** SSH and RDP tabs can go either way. */
   const either = $derived(session.kind.type === "ssh" || session.kind.type === "rdp");
   const where = $derived("host" in session.kind ? session.kind.host : "");
@@ -48,13 +50,15 @@
       .then((h) => (how = h))
       .catch(() => {})
       .then(() => invoke<boolean>("files_open", { id: tab }))
-      .then((ok) => (opened = ok), failed);
+      .then((ok) => ((opened = ok), (known = true)), failed);
   });
   /** The other way, for this tab from now on: what was open is let go and the panel signs in again. */
   async function use(method: "sftp" | "smb") {
     if (method === how) return;
     try {
       await invoke("files_use", { id: tab, method });
+      // (An RDP tab signs in anew: until then nothing may be sent this way.)
+      if (rdp) opened = false;
       [how, snap, tried, login.error] = [method, null, false, ""];
       // An SSH tab's shared folders have no login to borrow: the account is asked for.
       login.who = method === "smb" && rdp ? "rdp" : "other";
@@ -77,6 +81,18 @@
       connect();
     }
   });
+
+  /** Files given to an RDP desktop whose clipboard takes none (Rdp.svelte `takesFiles`) go over SFTP, as
+   *  the desktop's login: its shared folders are Windows' way, and those servers aren't Windows. */
+  const overSftp = $derived(!rdp || (known && how === "sftp" && opened));
+  $effect(() => {
+    if (bring?.length && rdp?.connected && known && !off) untrack(sftp);
+  });
+  async function sftp() {
+    if (how !== "sftp") await use("sftp");
+    login.user ||= rdp?.user.split("\\").pop() ?? "";
+    if (how === "sftp" && !opened && login.user) await connect();
+  }
 
   async function connect() {
     const other = login.who === "other" || !rdp;
@@ -124,7 +140,7 @@
     <div class="row"><button class="primary" disabled={(login.who === "other" || !rdp) && !login.user} onclick={connect}>{_("Connect")}</button></div>
   {/if}
   <!-- Always here, so it hears the first state; shown unless a login or the off notice is. -->
-  <FileList {tab} title={_("Files")} how={how === "off" ? "sftp" : how} {cwd} {bring} {onbrought} bind:snap hidden={off || !opened} {onedit} onreauth={how === "smb" || rdp ? () => (opened = false) : undefined} />
+  <FileList {tab} title={_("Files")} how={how === "off" ? "sftp" : how} {cwd} bring={overSftp ? bring : null} {onbrought} bind:snap hidden={off || !opened} {onedit} onreauth={how === "smb" || rdp ? () => (opened = false) : undefined} />
   {#if !off && opened && snap?.connected && snap.transfers.length}
     <Transfers lists={[{ of: tab, transfers: snap.transfers }]} onerror={(_of, e) => problem(e)} />
   {/if}
