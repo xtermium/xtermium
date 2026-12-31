@@ -17,6 +17,7 @@ const SB: u8 = 250;
 const SE: u8 = 240;
 
 const ECHO: u8 = 1;
+const BINARY: u8 = 0;
 const SGA: u8 = 3;
 const TTYPE: u8 = 24;
 const NAWS: u8 = 31;
@@ -38,6 +39,9 @@ pub struct Telnet {
     sub: Vec<u8>,
     /// The server asked for the window size: resizes are sent.
     naws: bool,
+    /// The server takes all eight bits of what is typed. Until it says so many strip the highest, and
+    /// Greek or an é arrives as other letters.
+    binary: bool,
     size: (u16, u16),
     term: String,
     /// Replies already sent, so a server repeating itself doesn't start a loop.
@@ -46,7 +50,15 @@ pub struct Telnet {
 
 impl Telnet {
     pub fn new(term: &str, size: (u16, u16)) -> Self {
-        Self { state: State::Data, sub: vec![], naws: false, size, term: term.to_uppercase(), said: vec![] }
+        Self {
+            state: State::Data,
+            sub: vec![],
+            naws: false,
+            binary: false,
+            size,
+            term: term.to_uppercase(),
+            said: vec![],
+        }
     }
 
     /// Splits what the server sent into terminal output (`out`) and replies to send (`reply`).
@@ -105,7 +117,12 @@ impl Telnet {
     }
 
     fn negotiate(&mut self, verb: u8, opt: u8, reply: &mut Vec<u8>) {
+        // A server that negotiates at all is offered it; one that doesn't is left alone.
+        self.say(WILL, BINARY, reply);
         match (verb, opt) {
+            (DO, BINARY) => self.binary = true,
+            (DONT, BINARY) => self.binary = false,
+            (WILL, BINARY) => self.say(DO, BINARY, reply),
             (DO, NAWS) => {
                 self.say(WILL, NAWS, reply);
                 self.naws = true;
@@ -149,14 +166,14 @@ impl Telnet {
     }
 }
 
-/// Typed bytes as the server expects them: IAC doubled, CR followed by NUL.
-pub fn encode(data: &[u8]) -> Vec<u8> {
+/// Typed bytes as the server expects them: IAC doubled, CR followed by NUL unless it takes them `binary`.
+pub fn encode(data: &[u8], binary: bool) -> Vec<u8> {
     let mut v = Vec::with_capacity(data.len() + 4);
     for &b in data {
         v.push(b);
         match b {
             IAC => v.push(IAC),
-            b'\r' => v.push(0),
+            b'\r' if !binary => v.push(0),
             _ => {}
         }
     }
@@ -195,7 +212,7 @@ pub fn run(
     std::thread::spawn(move || {
         while let Some(c) = rx.blocking_recv() {
             let bytes = match c {
-                Ctl::Input(b) => encode(&b),
+                Ctl::Input(b) => encode(&b, p2.lock().unwrap().binary),
                 Ctl::Resize(cols, rows) => match p2.lock().unwrap().resize(cols, rows) {
                     Some(b) => b,
                     None => continue,
@@ -253,7 +270,8 @@ mod tests {
         }
         assert_eq!(out, b"hi a\xffb");
         let expect = [
-            &[IAC, WILL, NAWS][..],
+            &[IAC, WILL, BINARY][..],
+            &[IAC, WILL, NAWS],
             &[IAC, SB, NAWS, 0, 80, 0, 24, IAC, SE],
             &[IAC, WILL, TTYPE],
             &[IAC, DO, ECHO],
@@ -269,7 +287,8 @@ mod tests {
         assert_eq!(reply, expect);
         // 255 columns: the byte is doubled.
         assert_eq!(t.resize(255, 50).unwrap(), [IAC, SB, NAWS, 0, 255, 255, 0, 50, IAC, SE]);
-        assert_eq!(encode(b"ls\r\xff"), b"ls\r\0\xff\xff");
+        assert_eq!(encode(b"ls\r\xff", false), b"ls\r\0\xff\xff");
+        assert_eq!(encode(b"ls\r\xff", true), b"ls\r\xff\xff");
     }
 
     /// Against a server on a local port: it asks for the window size and greets, gets the size
@@ -302,7 +321,10 @@ mod tests {
         assert!(r.is_ok(), "{r:?}");
         assert!(shown.ends_with(b"\x1b[0m\r\nlogin: "), "{:?}", String::from_utf8_lossy(&shown));
         let got = server.join().unwrap();
-        assert_eq!(got, [&[IAC, WILL, NAWS, IAC, SB, NAWS, 0, 100, 0, 30, IAC, SE][..], b"root\r\0"].concat());
+        assert_eq!(
+            got,
+            [&[IAC, WILL, BINARY, IAC, WILL, NAWS, IAC, SB, NAWS, 0, 100, 0, 30, IAC, SE][..], b"root\r\0"].concat()
+        );
         drop(tx);
     }
 

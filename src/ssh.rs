@@ -45,6 +45,9 @@ pub struct Link {
     /// What the server calls itself (`SSH-2.0-…`): says whether it's asked for its numbers.
     #[serde(skip)]
     pub server: Vec<u8>,
+    /// What the server said before the login, until the terminal shows it.
+    #[serde(skip)]
+    pub banner: String,
     /// The server's CPU, memory and disk, while the status bar shows them (stats.rs).
     pub stats: Option<crate::stats::Stats>,
     /// Seconds between samples, and when the status bar last asked for them.
@@ -91,6 +94,16 @@ impl client::Handler for Client {
             l.kex = names.kex.as_ref().to_string();
             l.host_key = names.key.to_string();
             l.compression = !matches!(names.client_compression, compression::Compression::None);
+        }
+        Ok(())
+    }
+
+    /// What the server says before the login (its owner's notice): shown in the terminal, as text alone.
+    async fn auth_banner(&mut self, banner: &str, _: &mut client::Session) -> Result<()> {
+        if let Some(link) = &self.link {
+            let said: String =
+                banner.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).take(8192).collect();
+            link.lock().unwrap().banner = said.trim_end().replace('\n', "\r\n");
         }
         Ok(())
     }
@@ -222,7 +235,48 @@ impl Conn {
     }
 }
 
+/// The servers this run may use old key exchanges with, `host:port`: asked about each time xtermium starts.
+static OLD_KEX: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+/// Diffie-Hellman with SHA-1, best first: old switches and appliances speak nothing else.
+const SHA1_KEX: [kex::Name; 3] = [kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1];
+
+/// Whether a connection failed only because the server has nothing newer than `SHA1_KEX`.
+fn wants_old_kex(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        matches!(c.downcast_ref(), Some(russh::Error::NoCommonAlgo { kind: russh::AlgorithmKind::Kex, theirs, .. })
+            if theirs.iter().any(|t| SHA1_KEX.iter().any(|k| k.as_ref() == t)))
+    })
+}
+
+/// Connects and logs in. A server that has only old key exchanges is asked about first: whoever records
+/// such a connection and has great means may one day read it.
 pub async fn connect(
+    target: &Endpoint,
+    jump: Option<&Endpoint>,
+    opts: &Options,
+    prompt: &Prompter,
+    forward_to: Option<(String, u16, Arc<Traffic>)>,
+) -> Result<Conn> {
+    // Once for each of the two servers there may be.
+    for _ in 0..2 {
+        let e = match connect_once(target, jump, opts, prompt, forward_to.clone()).await {
+            Err(e) if wants_old_kex(&e) => e,
+            r => return r,
+        };
+        let at = jump.filter(|_| format!("{e:#}").starts_with("jump host")).unwrap_or(target);
+        let id = format!("{}:{}", at.host, at.port);
+        let ask = format!(
+            "{id} offers only old ways of agreeing on an encryption key (SHA-1), which are weak today. Old switches and appliances do.\n\nConnect anyway? xtermium asks again after a restart."
+        );
+        if !prompt.confirm_with("Old encryption", ask, "Connect anyway", "Cancel").await {
+            return Err(e.context("cancelled"));
+        }
+        OLD_KEX.lock().unwrap().insert(id);
+    }
+    connect_once(target, jump, opts, prompt, forward_to).await
+}
+
+async fn connect_once(
     target: &Endpoint,
     jump: Option<&Endpoint>,
     opts: &Options,
@@ -339,10 +393,13 @@ impl Options {
 
 /// russh's own list, with the big Diffie-Hellman groups it stopped offering in 0.67 (a cost to busy
 /// servers, not to us) back ahead of group 14: some network gear speaks nothing else.
-fn key_exchanges() -> Vec<kex::Name> {
+fn key_exchanges(id: &str) -> Vec<kex::Name> {
     let mut all = Preferred::DEFAULT.kex.to_vec();
     let at = all.iter().position(|k| *k == kex::DH_G14_SHA256).unwrap_or(all.len());
     all.splice(at..at, [kex::DH_G18_SHA512, kex::DH_G17_SHA512, kex::DH_G16_SHA512, kex::DH_G15_SHA512]);
+    if OLD_KEX.lock().unwrap().contains(id) {
+        all.extend(SHA1_KEX);
+    }
     all
 }
 
@@ -365,10 +422,10 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
     // Carriers send keepalives at least every 15 s, even with them off in Settings.
     let keepalive = if o.carrier { if o.keepalive == 0 { 15 } else { o.keepalive.min(15) } } else { o.keepalive };
     let mut c = client::Config::default();
-    // Three missed keepalives drop the connection, so a dead link shows in seconds, not hours;
-    // four for carriers, which ride out a mobile handover rather than reconnect through it.
+    // The fourth in a row without an answer drops the connection, so a dead link shows in a minute or two,
+    // not hours: carriers, every 15 s, within a minute.
     c.keepalive_interval = (keepalive > 0).then(|| Duration::from_secs(keepalive.into()));
-    c.keepalive_max = if o.carrier { 4 } else { 3 };
+    c.keepalive_max = 3;
     c.nodelay = true;
     // 16 MB in flight per channel: about 4 Gbit/s at 30 ms. Memory only fills if the local
     // side reads slower than the link brings data.
@@ -386,7 +443,7 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
         key: Cow::Owned(host_keys),
         cipher: Cow::Owned(ciphers),
         compression: Cow::Owned(compression),
-        kex: Cow::Owned(key_exchanges()),
+        kex: Cow::Owned(key_exchanges(&id)),
         host_key_certificates: Cow::Owned(certs::host_algorithms(&to.host, &id)),
         ..Preferred::DEFAULT
     };
@@ -420,6 +477,8 @@ struct Login {
     touched: bool,
     /// A key was accepted, and the server wants something more.
     more: bool,
+    /// Keys and passwords the server turned down.
+    refused: u32,
 }
 
 impl Login {
@@ -434,6 +493,11 @@ async fn authenticate(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter) 
     let mut login = Login::default();
     match log_in(h, ep, prompt, &mut login).await {
         Err(e) if login.touched && !refused(&e) => Err(e.context("authentication failed")),
+        // It hung up on us after its own number of tries, as sshd does.
+        Err(e) if login.refused > 0 && h.is_closed() && !refused(&e) => {
+            let what = format!("authentication failed: the server closed the connection after {} tries", login.refused);
+            Err(login.error(&what))
+        }
         r => r,
     }
 }
@@ -559,6 +623,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
             }
             return Ok(());
         }
+        login.refused += 1;
         // Where a code was asked for too, that may be what was wrong: the password stays.
         if from_store && took == Took::Refused {
             crate::config::forget(&id);
@@ -613,7 +678,7 @@ async fn key_auth(
                 return Ok(false);
             }
             (_, Some(c)) => login.notes.push(certs::refused(&name, &c, user)),
-            _ => {}
+            _ => login.refused += 1,
         }
     }
     Ok(false)
@@ -771,6 +836,7 @@ async fn agent_auth<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             (Ok(AuthResult::Success), _) => return true,
             (Ok(AuthResult::Failure { partial_success: true, .. }), _) => login.more = true,
             (Ok(_), Some(c)) => login.notes.push(certs::refused(&name, &c, user)),
+            (Ok(_), None) => login.refused += 1,
             // Its answer may still come, so the agent can't be asked anything else.
             (Err(e), _) if fido::is_sk(&algorithm) => {
                 login.notes.push(format!("The security key of {name} wasn't used: {e:#}."));
@@ -946,7 +1012,10 @@ async fn run_line(conn: &Conn, line: String, limit: Duration) -> Result<(Vec<u8>
 async fn open_sftp(conn: &Conn) -> Result<russh_sftp::client::SftpSession> {
     let ch = conn.session().await?;
     ch.request_subsystem(true, "sftp").await?;
-    Ok(russh_sftp::client::SftpSession::new(ch.into_stream()).await?)
+    // Its own 10 s for each answer is short of what 16 reads of 256 KB take on a 2 Mbit/s link, and of a
+    // network that is gone for a moment. A link that is dead is the connection's to notice (keepalives).
+    let patient = russh_sftp::client::Config { request_timeout_secs: 180, ..Default::default() };
+    Ok(russh_sftp::client::SftpSession::new_with_config(ch.into_stream(), patient).await?)
 }
 
 /// Prints the folder of the shell on this connection's terminal. Every channel's process is a
@@ -1110,8 +1179,13 @@ async fn session(
         Some(Cmd::Line(line)) => Some(line),
         None => None,
     };
+    let banner = std::mem::take(&mut link.lock().unwrap().banner);
+    if !banner.is_empty() {
+        sink(format!("{banner}\r\n").as_bytes());
+    }
     let ch = conn.handle.channel_open_session().await?;
-    ch.request_pty(false, term, size.0 as u32, size.1 as u32, 0, 0, &[]).await?;
+    // (Answered as a message, below: only this one asks for an answer.)
+    ch.request_pty(true, term, size.0 as u32, size.1 as u32, 0, 0, &[]).await?;
     if ssh.agent_forward {
         ch.agent_forward(false).await?;
     }
@@ -1189,6 +1263,7 @@ async fn session(
                         break;
                     }
                 }
+                Some(ChannelMsg::Failure) => sink(NO_PTY.as_bytes()),
                 None if exited => break,
                 None => return Err(Lost.into()),
                 _ => {}
@@ -1213,6 +1288,9 @@ async fn session(
         _ => Ok(()),
     }
 }
+
+/// Said where a server turns the terminal down (`PermitTTY no`): what follows would only look broken.
+const NO_PTY: &str = "\x1b[33mThe server gives this login no terminal. Programs that need one won't work, what you type isn't shown, and lines may step across the screen.\x1b[0m\r\n";
 
 /// Live counters for one tunnel, read by the UI's flow diagram.
 #[derive(Default)]
@@ -1498,7 +1576,7 @@ pub(crate) mod tests {
     /// What xtermium offered before russh 0.67 is still offered, each once, best first.
     #[test]
     fn the_big_dh_groups_are_offered() {
-        let all = key_exchanges();
+        let all = key_exchanges("new.test:22");
         let at = |k| all.iter().position(|x| *x == k).unwrap();
         assert!(at(kex::CURVE25519) < at(kex::DH_G18_SHA512) && at(kex::DH_G15_SHA512) < at(kex::DH_G14_SHA256));
         assert_eq!(all.iter().filter(|k| **k == kex::DH_G16_SHA512).count(), 1);
@@ -2113,6 +2191,42 @@ pub(crate) mod tests {
         config::Known::with(|k| k.ssh.insert("rsa-only.test:22".into(), "ssh-rsa AAAA".into())).unwrap();
         assert_eq!(first().as_str(), "rsa-sha2-512");
         assert_eq!(client_config(&Options::of(None), &to).preferred.key.len(), Preferred::DEFAULT.key.len());
+    }
+
+    /// A server with old key exchanges alone is asked about once a run; a no connects nowhere. One that
+    /// hangs up after its own number of wrong passwords has refused the login, not gone away.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn old_servers_are_asked_about_and_hanging_up_is_a_refusal() {
+        test_home();
+        let mut c = russh::server::Config::default();
+        c.keys = vec![certs::tests::key()];
+        c.max_auth_attempts = 3;
+        c.auth_rejection_time = Duration::ZERO;
+        c.preferred.kex = Cow::Owned(vec![kex::DH_G14_SHA1]);
+        let port = serve_echo(c).await;
+        let target = Endpoint { host: "127.0.0.1".into(), port, user: "nobody".into(), ..Default::default() };
+        let go = async |yes: bool| {
+            let (prompter, rx) = Prompter::new();
+            let asked = Arc::new(Mutex::new(vec![]));
+            let a = asked.clone();
+            std::thread::spawn(move || {
+                for req in rx {
+                    a.lock().unwrap().push(req.title.clone());
+                    let _ = req.reply.send(match req.title.as_str() {
+                        "Old encryption" => yes.then(Default::default),
+                        "Password" => Some(("wrong".into(), false)),
+                        _ => Some(Default::default()),
+                    });
+                }
+            });
+            let e = connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err();
+            (format!("{e:#}"), refused(&e), asked.lock().unwrap().iter().filter(|t| *t == "Old encryption").count())
+        };
+        let (said, no, asked) = go(false).await;
+        assert!(no && asked == 1, "{said}");
+        let (said, no, asked) = go(true).await;
+        assert!(no && asked == 1 && said.contains("authentication failed"), "{said}");
+        assert_eq!(go(false).await.2, 0, "asked once a run");
     }
 
     /// A server that takes keys only is not asked with passwords, and a saved one is kept.

@@ -2743,17 +2743,28 @@ async fn copy(mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, m: 
     let mut buf = vec![0u8; 256 * 1024];
     let mut all = 0;
     loop {
-        let n = r.read(&mut buf).await?;
+        let n = heard(m, r.read(&mut buf)).await?;
         if n == 0 {
             break;
         }
-        w.write_all(&buf[..n]).await?;
+        heard(m, w.write_all(&buf[..n])).await?;
         all += n as u64;
         m.add(n as u64);
         m.go().map_err(std::io::Error::other)?;
     }
-    w.shutdown().await?;
+    heard(m, w.shutdown()).await?;
     Ok(all)
+}
+
+/// `step` of a copy, given up when the person stops it: on a slow or silent link one may take minutes.
+async fn heard<T>(m: &Meter<'_>, step: impl Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
+    let mut step = std::pin::pin!(step);
+    loop {
+        match tokio::time::timeout(Duration::from_millis(200), &mut step).await {
+            Ok(done) => return done,
+            Err(_) => m.go().map_err(std::io::Error::other)?,
+        }
+    }
 }
 
 /// Whether renaming `from` to `to` only changes the case of its name, and the folder holds nothing else

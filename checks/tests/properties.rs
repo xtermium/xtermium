@@ -28,7 +28,7 @@ proptest! {
     #[test]
     fn telnet_typing_arrives(data in pointed()) {
         let (mut out, mut reply) = (vec![], vec![]);
-        telnet::Telnet::new("xterm", (80, 24)).input(&telnet::encode(&data), &mut out, &mut reply);
+        telnet::Telnet::new("xterm", (80, 24)).input(&telnet::encode(&data, false), &mut out, &mut reply);
         let want: Vec<u8> = data.iter().flat_map(|&b| if b == b'\r' { vec![b, 0] } else { vec![b] }).collect();
         prop_assert_eq!(out, want);
         prop_assert!(reply.is_empty());
