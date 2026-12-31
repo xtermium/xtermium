@@ -1423,20 +1423,32 @@ pub fn set_recovery(passphrase: &str, current: &str) -> Result<()> {
 /// Puts `<name>.xtm`, which can't be read, out of the way of the next save, beside where it was and
 /// over none put there before. Returns its new name.
 pub fn set_aside(name: &str) -> Result<String> {
-    let free = |n: &String| !dir().join(n).exists();
-    let to = std::iter::once(format!("{name}.xtm.unreadable")).chain((2..).map(|i| format!("{name}.xtm.unreadable-{i}"))).find(free).unwrap_or_default();
-    std::fs::rename(path(name), dir().join(&to))?;
+    aside(&dir(), &format!("{name}.xtm"))
+}
+
+/// Renames `file` in `dir` to `<file>.unreadable` (`-2`, `-3`…: none put there before is written over).
+fn aside(dir: &Path, file: &str) -> Result<String> {
+    let free = |n: &String| !dir.join(n).exists();
+    let to = std::iter::once(format!("{file}.unreadable")).chain((2..).map(|i| format!("{file}.unreadable-{i}"))).find(free).unwrap_or_default();
+    std::fs::rename(dir.join(file), dir.join(&to))?;
     Ok(to)
+}
+
+/// What the old key opens, and its passphrase-sealed copy, all kept: a backup of the key or the
+/// passphrase can still open them. `recovery.key` must lose its name, so that the new key is never
+/// paired with the old passphrase.
+fn put_all_aside(dir: &Path) -> Result<()> {
+    for f in files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.to_string()]) {
+        if dir.join(&f).exists() {
+            aside(dir, &f)?;
+        }
+    }
+    Ok(())
 }
 
 /// Locked with no way back: set the unreadable files aside and start over with a new key.
 pub fn start_over() -> Result<()> {
-    for f in files() {
-        if path(&f).exists() {
-            set_aside(&f)?;
-        }
-    }
-    let _ = std::fs::remove_file(dir().join(RECOVERY));
+    put_all_aside(&dir())?;
     let k = Key::new(vault::random());
     set_key(k.clone());
     keep_key(&k);
@@ -2156,6 +2168,23 @@ mod tests {
             assert_eq!(read("test-aside").unwrap(), "");
         }
         assert!(set_aside("test-aside").is_err(), "nothing there to keep");
+    }
+
+    /// Starting over keeps the recovery key beside the files it opens, over none kept before.
+    #[test]
+    fn starting_over_keeps_the_recovery_key() {
+        let d = dir().join("start-over-test");
+        let _ = std::fs::remove_dir_all(&d);
+        for round in ["one", "two"] {
+            write_plain(&d.join("sessions.xtm"), round.as_bytes()).unwrap();
+            write_plain(&d.join(RECOVERY), round.as_bytes()).unwrap();
+            put_all_aside(&d).unwrap();
+            assert!(!d.join(RECOVERY).exists() && !d.join("sessions.xtm").exists());
+        }
+        for (file, text) in [("recovery.key.unreadable", "one"), ("recovery.key.unreadable-2", "two"), ("sessions.xtm.unreadable-2", "two")] {
+            assert_eq!(std::fs::read_to_string(d.join(file)).unwrap(), text, "{file}");
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// A moved folder's key is found by the folder's id, and never one that opens nothing there.

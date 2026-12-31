@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 pub fn parse(ini: &str) -> Import {
-    let mut out = Import { sessions: vec![], tunnels: vec![], skipped: 0 };
+    let mut out = Import::default();
     let mut section = "";
     let mut folder = String::new();
     for line in ini.lines() {

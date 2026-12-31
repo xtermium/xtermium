@@ -134,7 +134,7 @@ pub fn refused(name: &str, cert: &Certificate, user: &str) -> String {
 /// OpenSSH's wildcards: `*` for any run of characters, `?` for one.
 // ponytail: backtracking, slow only for many `*` in one pattern; those come from the person or
 // from an authority they trust, never from an unknown server.
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
+pub(crate) fn glob(pattern: &[u8], text: &[u8]) -> bool {
     match pattern.split_first() {
         None => text.is_empty(),
         Some((b'*', rest)) => (0..=text.len()).any(|i| glob(rest, &text[i..])),
