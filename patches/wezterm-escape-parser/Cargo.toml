@@ -47,3 +47,6 @@ docs = ["use_serde", "image", "tmux_cc", "kitty-shm"]
 # Theirs, as it came.
 [lints.rust]
 warnings = "allow"
+
+[package.metadata.cargo-machete]
+ignored = ["sha2"]

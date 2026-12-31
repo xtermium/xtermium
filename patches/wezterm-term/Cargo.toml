@@ -43,3 +43,6 @@ use_serde = ["termwiz/use_serde", "wezterm-cell/use_serde", "wezterm-escape-pars
 # Theirs, as it came.
 [lints.rust]
 warnings = "allow"
+
+[package.metadata.cargo-machete]
+ignored = ["bitflags"]

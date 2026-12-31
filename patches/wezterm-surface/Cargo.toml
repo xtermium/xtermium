@@ -39,3 +39,6 @@ use_image = ["wezterm-cell/use_image"]
 # Theirs, as it came.
 [lints.rust]
 warnings = "allow"
+
+[package.metadata.cargo-machete]
+ignored = ["wezterm-blob-leases", "wezterm-color-types", "wezterm-input-types"]
