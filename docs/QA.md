@@ -546,6 +546,24 @@ the question about a password left open when its tab is closed (it stays for the
 can be reopened, then goes); a rename of case alone on a server that tells the cases apart; a copy
 inside one SMB share or between two, whose one connection was reasoned about, not run.
 
+## Round of every feature on eight machines, 2026-12-31
+
+Windows 11, Ubuntu (GNOME), Fedora (KDE), Mint (Cinnamon) and Debian (i3) against a Linux server and a Windows
+Server domain, and against each other: SSH, SFTP and the desktop each of them shares. What it changed has been
+seen there, except:
+
+- macOS: website tabs (a link to a new tab, a page that fails, a download's place), the shared folder of an RDP
+  session, the opening question about old encryption.
+- Old encryption (SHA-1 key exchange) against a real switch or appliance; seen against an OpenSSH server limited to it.
+- VNC: Cyrillic and Central European letters typed on a real server (Greek was), and a dropped link noticed with macOS
+  Screen Sharing, QEMU and krfb, which have to answer a request for one pixel (TigerVNC and x11vnc do).
+- A moving background on 30 Hz and 144 Hz screens, and on a computer whose browser engine draws without a graphics
+  card on Windows.
+- A tunnel whose network goes while it logs in again.
+- An edit saved in the moment a sync that also takes the account's files goes up.
+- The translations of the texts it added, which are machine-made.
+- Not run in it: serial ports, BMC consoles, sound and microphone, Windows Hello, 150% scaling with several monitors.
+
 ## Bug hunt of 2026-12-26
 
 About 60 fixes, most with a test of their own. Seen in the app on Windows: a sync that meets an edit asks, the cloud copy
