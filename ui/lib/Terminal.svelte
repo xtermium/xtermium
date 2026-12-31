@@ -480,7 +480,9 @@
     // Escape only stops that, as the reconnect bar says.
     const plainCtrl = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
     const quit = ["Enter", "Escape", "Backspace"].includes(e.key) || (plainCtrl && e.code === "KeyC");
-    if (!meta.alive && (quit || !chord)) {
+    // Shift+PageUp and PageDown scroll it as ever (backend).
+    const scrolls = e.shiftKey && (e.key === "PageUp" || e.key === "PageDown");
+    if (!meta.alive && (quit || (!chord && !scrolls))) {
       e.preventDefault();
       const k = e.key.toLowerCase();
       // Restarting and saving are the owner's; the viewer can only close the tab.
