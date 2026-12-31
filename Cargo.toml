@@ -78,9 +78,9 @@ tauri-plugin-opener = "2.7"
 tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
 toml = "1"
-wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb" }
-wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb" }
-wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["simple_tempdir"] }
+wezterm-term = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050" }
+wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050" }
+wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", features = ["simple_tempdir"] }
 russh-sftp = "4"
 smb2 = "0.46"
 tauri-plugin-updater = "2"
