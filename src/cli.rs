@@ -189,13 +189,19 @@ pub fn run(args: &[String]) -> Option<i32> {
     match call((tool, arguments)) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
-            Some(0)
+            Some(exit_code(&v))
         }
         Err(e) => {
             println!("{}", json!({ "error": e }));
             Some(1)
         }
     }
+}
+
+/// 1 when one of a call over several tabs or sessions failed (an `error` among its `results`), so
+/// a script doesn't carry on as if all of them had run.
+fn exit_code(answer: &Value) -> i32 {
+    i32::from(answer["results"].as_array().is_some_and(|all| all.iter().any(|r| r.get("error").is_some())))
 }
 
 type Call = (&'static str, Value);
@@ -700,6 +706,15 @@ fn attach_console() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call over several sessions of which one failed isn't a success to a script.
+    #[test]
+    fn a_failure_among_several_is_exit_1() {
+        use serde_json::json;
+        assert_eq!(super::exit_code(&json!({ "results": [{ "exit": 0 }, { "error": "couldn't connect" }] })), 1);
+        assert_eq!(super::exit_code(&json!({ "results": [{ "exit": 3 }] })), 0);
+        assert_eq!(super::exit_code(&json!({ "tabs": [] })), 0);
+    }
 
     fn p(a: &str) -> Option<Result<Call, String>> {
         parse(&a.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>())
