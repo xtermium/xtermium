@@ -2945,7 +2945,7 @@ fn run_cmd(
     let mut child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
     let mut killer = child.clone_killer();
-    let mut reader = pair.master.try_clone_reader()?;
+    let reader = pair.master.try_clone_reader()?;
     let mut writer = pair.master.take_writer()?;
     // ConPTY keeps the output open until the pseudo console closes, even after the program
     // exits: drop it once the program is gone, so the reader below sees the end.
@@ -2994,16 +2994,50 @@ fn run_cmd(
             let _ = killer.kill();
         }
     });
-    let mut buf = vec![0u8; 64 * 1024];
-    while let Ok(n @ 1..) = reader.read(&mut buf) {
-        feed(&buf[..n]);
-    }
+    read_ahead(reader, &mut feed);
     let status = waiter.join().map_err(|_| anyhow::anyhow!("waiting for the program failed"))??;
     // A failing program keeps its tab open, so what it printed can be read.
     if !status.success() {
         return Err(Exited(status.exit_code()).into());
     }
     Ok(())
+}
+
+/// The most output waiting for the terminal: beyond it the program waits, so Ctrl+C stops a flood at once.
+const AHEAD: usize = 128 * 1024;
+
+/// Hands a program's output to `feed` until it ends, reading on a thread of its own: a terminal device
+/// gives 4 KB at a time, and refills while the last ones are parsed.
+fn read_ahead(mut reader: impl Read + Send + 'static, feed: &mut impl FnMut(&[u8])) {
+    // What was read, and whether that was all.
+    let shared = Arc::new((Mutex::new((Vec::<u8>::new(), false)), std::sync::Condvar::new()));
+    let theirs = shared.clone();
+    std::thread::spawn(move || {
+        let (waiting, turn) = &*theirs;
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            let mut w = turn.wait_while(waiting.lock().unwrap(), |w| w.0.len() >= AHEAD).unwrap();
+            w.0.extend_from_slice(&buf[..n]);
+            turn.notify_one();
+        }
+        waiting.lock().unwrap().1 = true;
+        turn.notify_one();
+    });
+    let (waiting, turn) = &*shared;
+    let mut got = Vec::new();
+    loop {
+        {
+            let mut w = turn.wait_while(waiting.lock().unwrap(), |w| w.0.is_empty() && !w.1).unwrap();
+            if w.0.is_empty() {
+                return;
+            }
+            std::mem::swap(&mut got, &mut w.0);
+            turn.notify_one();
+        }
+        // In pieces: `feed` holds the tab's lock, and a frame or a key waits for it.
+        got.chunks(64 * 1024).for_each(&mut *feed);
+        got.clear();
+    }
 }
 
 /// A tab's program ended with an error code.
@@ -4580,6 +4614,33 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(got.starts_with(b"\x1b[") && got.ends_with(b"R"), "{got:?}");
+    }
+
+    #[test]
+    fn reading_ahead_keeps_order_and_waits() {
+        struct Pieces(u32, Arc<std::sync::atomic::AtomicU32>);
+        impl std::io::Read for Pieces {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 5000 {
+                    return Ok(0);
+                }
+                buf[..400].copy_from_slice(&self.0.to_le_bytes().repeat(100));
+                self.0 += 1;
+                self.1.store(self.0, std::sync::atomic::Ordering::SeqCst);
+                Ok(400)
+            }
+        }
+        let read = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut all = vec![];
+        read_ahead(Pieces(0, read.clone()), &mut |b| {
+            if all.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let ahead = read.load(std::sync::atomic::Ordering::SeqCst) as usize * 400;
+                assert!(ahead <= AHEAD + b.len() + 1200, "read {ahead} ahead of a terminal that takes nothing");
+            }
+            all.extend_from_slice(b);
+        });
+        assert_eq!(all, (0..5000u32).flat_map(|n| n.to_le_bytes().repeat(100)).collect::<Vec<u8>>());
     }
 
     /// Where a coloured log flood spends its time on a big screen. Measure before and after
