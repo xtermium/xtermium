@@ -269,7 +269,7 @@ pub async fn connect(
             "{id} offers only old ways of agreeing on an encryption key (SHA-1), which are weak today. Old switches and appliances do.\n\nConnect anyway? xtermium asks again after a restart."
         );
         if !prompt.confirm_with("Old encryption", ask, "Connect anyway", "Cancel").await {
-            return Err(e.context("cancelled"));
+            bail!("cancelled: {id} offers only old encryption");
         }
         OLD_KEX.lock().unwrap().insert(id);
     }
