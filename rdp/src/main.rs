@@ -402,6 +402,8 @@ async fn connect(
             gw_user: if domain.is_empty() { user.clone() } else { format!("{domain}\\{user}") },
             gw_pass: password.clone(),
             smart_card: None,
+            sspi_backend: ironrdp_mstsgu::GwSspiBackend::Sspi,
+            send_channel_binding: true,
             server: host.clone(),
         };
         let (tunnel, from) = within(ironrdp_mstsgu::GwClient::connect_with_port(&target, "xtermium", *port))

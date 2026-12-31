@@ -26,6 +26,8 @@ pub struct Client {
     agent: bool,
     /// Where to note what was negotiated (the status bar), for an interactive session.
     link: Option<Arc<Mutex<Link>>>,
+    /// Set when the server says it is Windows' OpenSSH, whose shell is cmd.exe or PowerShell.
+    windows: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// An SSH tab's connection, for the status bar.
@@ -78,6 +80,10 @@ impl client::Handler for Client {
     type Error = anyhow::Error;
 
     async fn kex_done(&mut self, _: Option<&[u8]>, names: &russh::Names, session: &mut client::Session) -> Result<()> {
+        self.windows.store(
+            session.remote_sshid().starts_with(b"SSH-2.0-OpenSSH_for_Windows"),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         if let Some(link) = &self.link {
             let mut l = link.lock().unwrap();
             l.server = session.remote_sshid().to_vec();
@@ -192,6 +198,7 @@ pub struct Conn {
     /// Set once the server had no room for another channel: the status bar's numbers (stats.rs),
     /// which hold a receiver while their channel is open, give it up for good.
     pub crowded: tokio::sync::watch::Sender<bool>,
+    windows: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Conn {
@@ -223,7 +230,8 @@ pub async fn connect(
 ) -> Result<Conn> {
     let cfg = Arc::new(client_config(opts, target));
     let client =
-        Client { host: target.host.clone(), port: target.port, prompt: prompt.clone(), forward_to, agent: opts.agent, link: opts.link.clone() };
+        Client { host: target.host.clone(), port: target.port, prompt: prompt.clone(), forward_to, agent: opts.agent, link: opts.link.clone(), windows: Default::default() };
+    let windows = client.windows.clone();
     let (mut handle, jump) = match jump {
         None => {
             let tcp = dial(&target.host, target.port).await?;
@@ -238,11 +246,11 @@ pub async fn connect(
         }
     };
     authenticate(&mut handle, target, prompt).await?;
-    Ok(Conn { handle, _jump: jump, crowded: Default::default() })
+    Ok(Conn { handle, _jump: jump, crowded: Default::default(), windows })
 }
 
 async fn connect_auth(ep: &Endpoint, cfg: Arc<client::Config>, prompt: &Prompter) -> Result<Handle<Client>> {
-    let client = Client { host: ep.host.clone(), port: ep.port, prompt: prompt.clone(), forward_to: None, agent: false, link: None };
+    let client = Client { host: ep.host.clone(), port: ep.port, prompt: prompt.clone(), forward_to: None, agent: false, link: None, windows: Default::default() };
     let mut h = client::connect_stream(cfg, dial(&ep.host, ep.port).await?, client).await?;
     authenticate(&mut h, ep, prompt).await?;
     Ok(h)
@@ -840,7 +848,19 @@ impl std::error::Error for TimedOut {}
 /// (containers.rs `lacks` adds a note when the shell says it doesn't know the command).
 pub async fn run_on(conn: &Conn, words: &[String], limit: Duration) -> Result<(Vec<u8>, Vec<u8>, u32)> {
     // `exec`: the shell is replaced by the program, so the signal at the limit reaches the program.
-    let line = format!("exec {}", words.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(" "));
+    run_line(conn, format!("exec {}", words.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(" ")), limit).await
+}
+
+/// [`run_on`] for a command line a person or an assistant wrote: in `sh`, or on a Windows server, which has none, in the
+/// account's own shell (cmd.exe unless its administrator chose another), as `ssh host command` runs it.
+pub async fn run_shell(conn: &Conn, command: &str, limit: Duration) -> Result<(Vec<u8>, Vec<u8>, u32)> {
+    if conn.windows.load(std::sync::atomic::Ordering::Relaxed) {
+        return run_line(conn, command.into(), limit).await;
+    }
+    run_on(conn, &["sh".into(), "-c".into(), command.into()], limit).await
+}
+
+async fn run_line(conn: &Conn, line: String, limit: Duration) -> Result<(Vec<u8>, Vec<u8>, u32)> {
     let mut ch = conn.session().await?;
     ch.exec(true, line).await?;
     ch.eof().await?;
@@ -1622,6 +1642,16 @@ pub(crate) mod tests {
         assert_eq!(run_on(&conn, &words(&["fail"]), Duration::from_secs(10)).await.unwrap().2, 3);
     }
 
+    /// A command line runs in `sh`, and on a Windows server, which has none, as it was written.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_goes_to_the_shell_the_server_has() {
+        let (conn, _) = exec_conn().await;
+        let ran = async || String::from_utf8(run_shell(&conn, "echo it's %OS%", Duration::from_secs(10)).await.unwrap().0).unwrap();
+        assert_eq!(ran().await, r#"ran: exec 'sh' '-c' 'echo it'\''s %OS%'"#);
+        conn.windows.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(ran().await, "ran: echo it's %OS%");
+    }
+
     /// A program run in a PTY feeds its output and returns when it ends; one that ended with a code says which.
     #[tokio::test(flavor = "multi_thread")]
     async fn exec_pty_feeds_the_output_and_ends_with_the_program() {
@@ -1886,7 +1916,7 @@ pub(crate) mod tests {
         for at in var("XTERMIUM_TEST_AGENTS").split(',') {
             let agent = AgentClient::connect(TcpStream::connect(at).await.unwrap());
             let (prompter, asked) = questions();
-            let client = Client { host: host.into(), port: target.port, prompt: prompter.clone(), forward_to: None, agent: false, link: None };
+            let client = Client { host: host.into(), port: target.port, prompt: prompter.clone(), forward_to: None, agent: false, link: None, windows: Default::default() };
             let cfg = Arc::new(client_config(&Options::of(None), &target));
             let mut h = client::connect_stream(cfg, dial(host, target.port).await.unwrap(), client).await.unwrap();
             let mut login = Login::default();

@@ -39,8 +39,9 @@ ironrdp-rdpsnd = "0.12"
 ironrdp-rdpsnd-native = { version = "0.10", default-features = false, features = ["aac", "capture"] }
 # This computer's microphone for the desktop (sound.rs `microphone`).
 ironrdp-rdpeai = "0.4"
-# The tunnel of an RD Gateway (MS-TSGU) to a server behind it (reach.rs `Wire`).
-ironrdp-mstsgu = { version = "0.1.2", features = ["rustls"] }
+# The tunnel of an RD Gateway (MS-TSGU) to a server behind it (reach.rs `Wire`). From git for IronRDP's #2888: a Windows
+# gateway resets a sign-in that isn't bound to its TLS certificate. Back to crates.io with the first release after 0.1.2.
+ironrdp-mstsgu = { git = "https://github.com/Devolutions/IronRDP", rev = "6c647952", features = ["rustls"] }
 ironrdp-tls = { version = "0.3.2", features = ["rustls-ring"] }
 tokio = { version = "1", features = ["rt", "net", "io-util", "io-std", "sync", "macros", "time"] }
 # The TLS certificate in DER, to compare with the one a server redirection names.

@@ -1280,6 +1280,15 @@ enum Fail {
     TooLong(Vec<u8>, Vec<u8>),
 }
 
+/// How a command ended, and whether that was at `limit` (then what it had printed).
+fn ended(ran: Result<Done, Fail>, program: &str, limit: Duration) -> Result<(Done, bool), String> {
+    match ran {
+        Ok(done) => Ok((done, false)),
+        Err(Fail::TooLong(out, err)) => Ok((Done { out, err, code: 0 }, true)),
+        Err(f) => Err(fail_text(f, program, limit)),
+    }
+}
+
 /// A failed start in words.
 fn fail_text(f: Fail, program: &str, limit: Duration) -> String {
     match f {
@@ -1406,10 +1415,17 @@ impl Runner {
     /// whether it was ended at `limit` (then what it had printed). Input closed, no terminal.
     pub async fn within(&self, words: Vec<String>, limit: Duration) -> Result<(Done, bool), String> {
         let program = words.first().cloned().unwrap_or_default();
-        match self.ran(words, limit).await? {
-            Ok(done) => Ok((done, false)),
-            Err(Fail::TooLong(out, err)) => Ok((Done { out, err, code: 0 }, true)),
-            Err(f) => Err(fail_text(f, &program, limit)),
+        ended(self.ran(words, limit).await?, &program, limit)
+    }
+
+    /// [`Runner::within`] for a command line, which the server's shell runs (ssh.rs `run_shell`).
+    pub async fn shell(&self, command: &str, limit: Duration) -> Result<(Done, bool), String> {
+        match &self.how {
+            How::Here => self.within(vec!["sh".into(), "-c".into(), command.into()], limit).await,
+            How::On(r) => {
+                let ran = self.ran_on(r, "the command", async |c| ssh::run_shell(c, command, limit).await).await?;
+                ended(ran, "the command", limit)
+            }
         }
     }
 
@@ -1437,27 +1453,38 @@ impl Runner {
                 relay.abort();
                 r.unwrap_or_else(|_| Err(Fail::Start("the program couldn't be waited for".into())))
             }
-            How::On(r) => {
-                let conn = self.conn(r).await?;
-                let mut closed = self.closed.subscribe();
-                let ran = tokio::select! {
-                    ran = ssh::run_on(&conn, &words, limit) => ran,
-                    _ = closed.wait_for(|c| *c) => return Err("the tab was closed".into()),
-                };
-                match ran {
-                    Ok((out, err, code)) => Ok(Done { out, err, code }),
-                    Err(e) => match e.downcast::<ssh::TimedOut>() {
-                        Ok(t) => Err(Fail::TooLong(t.out, t.err)),
-                        Err(e) if e.is::<ssh::Lost>() => {
-                            *r.conn.lock().await = None;
-                            return Err(format!("the connection to {} was lost", r.ssh.target.host));
-                        }
-                        Err(e) => return Err(format!("{program} couldn't be run on {}: {e:#}", r.ssh.target.host)),
-                    },
-                }
-            }
+            How::On(r) => self.ran_on(r, &program, async |c| ssh::run_on(c, &words, limit).await).await?,
         };
         Ok(ran)
+    }
+
+    /// `run` on the server's connection, until the tab closes; `what` names it in an error.
+    async fn ran_on(
+        &self,
+        r: &Remote,
+        what: &str,
+        run: impl AsyncFnOnce(&ssh::Conn) -> anyhow::Result<(Vec<u8>, Vec<u8>, u32)>,
+    ) -> Result<Result<Done, Fail>, String> {
+        if *self.closed.borrow() {
+            return Err("the tab was closed".into());
+        }
+        let conn = self.conn(r).await?;
+        let mut closed = self.closed.subscribe();
+        let ran = tokio::select! {
+            ran = run(&conn) => ran,
+            _ = closed.wait_for(|c| *c) => return Err("the tab was closed".into()),
+        };
+        match ran {
+            Ok((out, err, code)) => Ok(Ok(Done { out, err, code })),
+            Err(e) => match e.downcast::<ssh::TimedOut>() {
+                Ok(t) => Ok(Err(Fail::TooLong(t.out, t.err))),
+                Err(e) if e.is::<ssh::Lost>() => {
+                    *r.conn.lock().await = None;
+                    Err(format!("the connection to {} was lost", r.ssh.target.host))
+                }
+                Err(e) => Err(format!("{what} couldn't be run on {}: {e:#}", r.ssh.target.host)),
+            },
+        }
     }
 
     /// Runs `words`; its output and error text when it ended well, an error with its own words when it didn't.

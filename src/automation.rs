@@ -1623,7 +1623,7 @@ async fn ssh_run(handle: &AppHandle, args: &Value) -> Result<Value, String> {
     let start = Instant::now();
     let runner = Closing(crate::containers::Runner::on(ssh, app.prompter.clone()));
     reached(runner.0.connected()).await?;
-    let (done, ended) = runner.0.within(vec!["sh".into(), "-c".into(), command.into()], limit).await?;
+    let (done, ended) = runner.0.shell(command, limit).await?;
     let mut v = printed(&done, ended, limit, lines, grep.as_ref());
     v["session"] = json!(crate::agent_guard::full_name(&session));
     v["ms"] = json!(start.elapsed().as_millis() as u64);
