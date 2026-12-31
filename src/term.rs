@@ -1296,6 +1296,16 @@ fn kind_server(kind: &Kind) -> Option<crate::config::Ssh> {
     }
 }
 
+/// A program on this computer, behind Windows' console.
+fn through_console(kind: &Kind) -> bool {
+    cfg!(windows)
+        && match kind {
+            Kind::Shell { .. } | Kind::Agent { .. } => true,
+            Kind::Containers { on, .. } => on.is_empty(),
+            _ => false,
+        }
+}
+
 impl Tab {
     pub fn open(session: Session, look: Look, prompt: Prompter, out: Channel) -> Self {
         let (tx, rx) = unbounded_channel();
@@ -1306,6 +1316,10 @@ impl Tab {
         if unlogged {
             // Said where it's seen: nothing else tells that this tab isn't being saved.
             inner.term.advance_bytes("\x1b[2m── logging is on, but the log file couldn't be made: see Settings › Terminal › Logging ──\x1b[0m\r\n");
+        }
+        if through_console(&session.kind) {
+            // Resizing keeps the rows the console keeps: it says where the next output goes by its own.
+            inner.term.enable_conpty_quirks();
         }
         inner.begin_run();
         let tab = Self {

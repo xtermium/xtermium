@@ -170,7 +170,7 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $files = 'xtermium.exe', 'xtermium-rdp.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt'
+          $files = 'xtermium.exe', 'xtermium-rdp.exe', 'conpty.dll', 'OpenConsole.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt'
           Compress-Archive -LiteralPath ($files | ForEach-Object { "target/release/$_" }) -DestinationPath xtermium_nightly_x64-portable.zip
 
       - uses: actions/upload-artifact@v7

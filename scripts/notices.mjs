@@ -77,6 +77,7 @@ const js = sorted(packages).map((dir) => {
 // What neither finds: [what, licence file or null].
 const OTHERS = [
   ["Boxicons (https://boxicons.com): the interface's icons, in assets/icons.", "assets/icons/LICENSE-boxicons"],
+  ["conpty.dll and OpenConsole.exe, on Windows (https://github.com/microsoft/terminal): the console host, by Microsoft.", "assets/LICENSE-conpty"],
   ["The built-in colour schemes take their colours from the Dracula, Solarized, Gruvbox, Nord, One Dark, Tokyo Night and Catppuccin themes, by their authors.", null],
 ];
 const others = OTHERS.map(([what, file]) => (file ? `${wrap(what)}\n\n${clean(readFileSync(file, "utf8"))}` : wrap(what)));
@@ -89,7 +90,7 @@ writeFileSync(
     wrap("xtermium is under the Apache License 2.0 (LICENSE), with its author's credit in NOTICE. It includes the work of others, listed here, each under the licence quoted with it. Written by scripts/notices.mjs: don't edit by hand."),
     part("Rust crates, in the app and in its RDP helper", rust),
     part("JavaScript and fonts in the interface", js),
-    part("Icons, data and colours", others),
+    part("Icons, data, colours and programs", others),
   ].join("\n\n") + "\n",
 );
 console.log(`THIRD-PARTY-NOTICES.txt: ${rust.length} Rust licence texts, ${js.length} JavaScript packages, ${others.length} others.`);

@@ -144,6 +144,6 @@ jobs:
         shell: pwsh
         run: |
           $zip = "xtermium_${env:VERSION}_x64-portable.zip"
-          $files = 'xtermium.exe', 'xtermium-rdp.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt'
+          $files = 'xtermium.exe', 'xtermium-rdp.exe', 'conpty.dll', 'OpenConsole.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt'
           Compress-Archive -LiteralPath ($files | ForEach-Object { "target/release/$_" }) -DestinationPath $zip
           gh release upload "v$env:VERSION" $zip
