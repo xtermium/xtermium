@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "{n} συνεδρίες σε αυτόν τον φάκελο και τους υποφακέλους του.",
   "{n} sessions, with folders, tags and tunnels.": "{n} συνεδρίες, με φακέλους, ετικέτες και σήραγγες.",
   "Passwords are never included.": "Οι κωδικοί δεν περιλαμβάνονται ποτέ.",
+  "Shared logins go along, with their passwords.": "Περιλαμβάνονται και τα κοινόχρηστα στοιχεία σύνδεσης, με τους κωδικούς τους.",
   "Passphrase": "Φράση πρόσβασης",
   "Repeat it": "Επανάληψη",
   "Use at least 8 characters.": "Χρησιμοποιήστε τουλάχιστον 8 χαρακτήρες.",
@@ -230,6 +231,7 @@
   "Give the session a name.": "Δώστε ένα όνομα στη συνεδρία.",
   "Enter the host to connect to.": "Εισαγάγετε τον υπολογιστή για σύνδεση.",
   "Use a port from 1 to 65535.": "Χρησιμοποιήστε θύρα από 1 έως 65535.",
+  "Use a baud rate from 50 to 4000000.": "Χρησιμοποιήστε ρυθμό baud από 50 έως 4000000.",
   "Enter the jump host, or untick it.": "Εισαγάγετε τον ενδιάμεσο κόμβο ή αποεπιλέξτε τον.",
   "Choose a serial port.": "Επιλέξτε σειριακή θύρα.",
   "Enter the command to run.": "Εισαγάγετε την εντολή προς εκτέλεση.",
@@ -1578,6 +1580,9 @@
   "Close without saving": "Κλείσιμο χωρίς αποθήκευση",
   "Its changes aren't saved. Closing the tab loses them.": "Οι αλλαγές του δεν έχουν αποθηκευτεί. Αν κλείσεις την καρτέλα, χάνονται.",
   "Save and close": "Αποθήκευση και κλείσιμο",
+  "Its changes aren't saved. Reading the file again loses them.": "Οι αλλαγές δεν έχουν αποθηκευτεί. Αν διαβαστεί ξανά το αρχείο, θα χαθούν.",
+  "Save and reconnect": "Αποθήκευση και επανασύνδεση",
+  "Reconnect without saving": "Επανασύνδεση χωρίς αποθήκευση",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "Πώς μεταφέρονται τα αρχεία, για αυτή την καρτέλα. Οι ρυθμίσεις της συνεδρίας ορίζουν με τι ξεκινά.",
   "File transfer is off for this session: its settings turn it back on.": "Η μεταφορά αρχείων είναι απενεργοποιημένη για αυτή τη συνεδρία: οι ρυθμίσεις της την ενεργοποιούν ξανά.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "Περιήγηση στα αρχεία του {host} μέσω SFTP (SSH, θύρα 22). Το κλειδί του κεντρικού υπολογιστή και ο κωδικός ζητούνται όπως σε μια συνεδρία SSH.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "Ανοίξτε πρώτα έναν φάκελο στην άλλη πλευρά.",
   "opening…": "άνοιγμα…",
   "Unencrypted": "Χωρίς κρυπτογράφηση",
+  "Containers lists can't be shared.": "Οι λίστες κοντέινερ δεν μπορούν να κοινοποιηθούν.",
   "File transfer tabs can't be shared yet.": "Οι καρτέλες μεταφοράς αρχείων δεν μπορούν ακόμη να κοινοποιηθούν.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Μόνο οι καρτέλες τερματικού, RDP, μεταφοράς αρχείων και containers μπορούν να μεταφερθούν σε δικό τους παράθυρο.",
   "Copy the picked files to the server (F5)": "Αντιγραφή των επιλεγμένων αρχείων στον διακομιστή (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "Δεν έφτασαν όλα στον χρήστη {name}.",
   "Not everything from {name} arrived.": "Δεν έφτασαν όλα από τον χρήστη {name}.",
   "Left out and not sent: {n}": "Παραλείφθηκαν και δεν στάλθηκαν: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Ακύρωση της αποστολής; Ο χρήστης {name} κρατά τα αρχεία που έφτασαν ολόκληρα και ερωτάται για τα μισά."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Ακύρωση της αποστολής; Ο χρήστης {name} κρατά τα αρχεία που έφτασαν ολόκληρα και ερωτάται για τα μισά.",
+  "Your sessions won't open next time": "Οι συνεδρίες σας δεν θα ανοίξουν την επόμενη φορά",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "Το xtermium κρυπτογραφεί ό,τι αποθηκεύετε και αυτός ο υπολογιστής δεν έχει πού να κρατήσει το κλειδί: η κλειδοθήκη του δεν είναι διαθέσιμη. Ορίστε τώρα μια φράση ανάκτησης. Χωρίς αυτήν, ό,τι αποθηκεύσετε δεν θα μπορεί να διαβαστεί ξανά αφού κλείσει το xtermium.",
+  "Set a passphrase": "Ορισμός φράσης"
 }

@@ -28,6 +28,6 @@ multiple-versions = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# The terminal engine, and the one crate it takes from its author's fork.
-allow-git = ["https://github.com/wezterm/wezterm", "https://github.com/wez/finl_unicode"]
+# The terminal engine, the one crate it takes from its author's fork, and the RDP helper's RD Gateway client (rdp/Cargo.toml).
+allow-git = ["https://github.com/wezterm/wezterm", "https://github.com/wez/finl_unicode", "https://github.com/Devolutions/IronRDP"]
 unused-allowed-source = "allow"

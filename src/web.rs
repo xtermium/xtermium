@@ -267,7 +267,10 @@ pub async fn web_open(
     })?;
     let _ = view.hide();
     #[cfg(target_os = "linux")]
-    let _ = view.with_webview(|w| overlay(&w.inner()));
+    let _ = view.with_webview(|w| {
+        overlay(&w.inner());
+        heard(&w.inner());
+    });
     let profile = if shared { profile } else { String::new() };
     OPEN.lock().unwrap().insert(id, Opened { name: session.name.clone(), session, kvm, title: String::new(), profile, proxied, temp, loading: true, shown: false });
     // Clicks in the page never reach xtermium's own page, so the view says when it gets the
@@ -423,6 +426,25 @@ fn overlay(view: &webkit2gtk::WebView) {
     let Some(fixed) = fixed else { return };
     vbox.remove(view);
     fixed.put(view, 0, 0);
+}
+
+/// Linux: input in a website or console never reaches xtermium's own page, so the view itself tells
+/// the lock and Co-op, which would otherwise count the person as away. (Windows and macOS ask the
+/// system.) Connected once: the handlers stay with the view as it moves between windows.
+#[cfg(target_os = "linux")]
+fn heard(view: &webkit2gtk::WebView) {
+    use gtk::glib::Propagation::Proceed;
+    use gtk::prelude::*;
+    fn active() -> gtk::glib::Propagation {
+        crate::lock::activity();
+        crate::coop::coop_active();
+        Proceed
+    }
+    view.connect_key_press_event(|_, _| active());
+    view.connect_button_press_event(|_, _| active());
+    view.connect_motion_notify_event(|_, _| active());
+    view.connect_scroll_event(|_, _| active());
+    view.connect_touch_event(|_, _| active());
 }
 
 /// xtermium's shortcuts (Settings > Shortcuts), named as App.svelte names chords: a website with
@@ -782,21 +804,34 @@ pub async fn page_click(handle: &AppHandle, id: u32, target: &Target) -> Res<ser
   el.scrollIntoView({{ block: 'center', inline: 'center' }});
   {}
   const r = el.getBoundingClientRect(), at = {{ bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 }};
-  // What a person's click sends, for pages that act on the press rather than the click.
-  el.dispatchEvent(new PointerEvent('pointerdown', at)); el.dispatchEvent(new MouseEvent('mousedown', at));
-  if (el.focus) el.focus();
-  el.dispatchEvent(new PointerEvent('pointerup', at)); el.dispatchEvent(new MouseEvent('mouseup', at));
-  el.click();
+  // What a person's click sends, for pages that act on the press rather than the click (`go`).
+  (window.__xtermium ||= {{}}).go = () => {{
+    el.dispatchEvent(new PointerEvent('pointerdown', at)); el.dispatchEvent(new MouseEvent('mousedown', at));
+    if (el.focus) el.focus();
+    el.dispatchEvent(new PointerEvent('pointerup', at)); el.dispatchEvent(new MouseEvent('mouseup', at));
+    el.click();
+  }};
   return {{ clicked: nameOf(el) || el.tagName.toLowerCase() }};
 }}"#,
         target.js(),
         hand(id, false)
     );
     let r = page_run(handle, id, &script, Duration::from_secs(10)).await?;
-    // A click that goes to another page starts loading a moment later.
+    go(handle, id).await?;
+    Ok(r)
+}
+
+/// Has the page do what it prepared as `__xtermium.go`, a click or a form sent, and waits for a page that opens to load.
+/// Apart from the script that finds the element: one that leaves the page takes its answer along.
+async fn go(handle: &AppHandle, id: u32) -> Res<()> {
+    let view = site_view(handle, id)?;
+    let act = "(() => { const s = window.__xtermium, go = s && s.go; if (go) { delete s.go; go(); } return ''; })()";
+    // (No answer is what a page that left gives.)
+    let _ = tokio::time::timeout(Duration::from_secs(5), eval(&view, act.into())).await;
+    // Another page starts loading a moment later.
     tokio::time::sleep(Duration::from_millis(300)).await;
     settle(id, Duration::from_secs(15)).await;
-    Ok(r)
+    Ok(())
 }
 
 /// Puts `value` in a field of a website tab's page as typing would (the page sees input and change),
@@ -824,10 +859,10 @@ pub async fn page_fill(handle: &AppHandle, id: u32, target: &Target, value: &str
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
   }} else throw new Error('that element takes no text: ' + el.tagName.toLowerCase());
   el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-  if ({submit}) {{
+  if ({submit}) (window.__xtermium ||= {{}}).go = () => {{
     if (el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
     else for (const type of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(type, {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }}));
-  }}
+  }};
   return {{ filled: nameOf(el) || el.tagName.toLowerCase() }};
 }}"#,
         target = target.js(),
@@ -835,8 +870,7 @@ pub async fn page_fill(handle: &AppHandle, id: u32, target: &Target, value: &str
     );
     let r = page_run(handle, id, &script, Duration::from_secs(10)).await?;
     if submit {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        settle(id, Duration::from_secs(15)).await;
+        go(handle, id).await?;
     }
     Ok(r)
 }

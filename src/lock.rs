@@ -337,7 +337,14 @@ fn os_idle() -> Option<Duration> {
     unsafe { GetLastInputInfo(&mut last) }.as_bool().then(|| Duration::from_millis(u64::from(unsafe { GetTickCount() }.wrapping_sub(last.dwTime))))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn os_idle() -> Option<Duration> {
+    // A website or console tab's input never reaches the page's `lock_activity`: ask the system.
+    Some(crate::coop::idle())
+}
+
+/// Linux has no one call for this: the input xtermium saw itself (`activity`).
+#[cfg(not(any(windows, target_os = "macos")))]
 fn os_idle() -> Option<Duration> {
     None
 }

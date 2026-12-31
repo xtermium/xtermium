@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "इस फ़ोल्डर और उसके सबफ़ोल्डरों में {n} सत्र।",
   "{n} sessions, with folders, tags and tunnels.": "{n} सत्र, फ़ोल्डरों, टैग और टनल के साथ।",
   "Passwords are never included.": "पासवर्ड कभी शामिल नहीं किए जाते।",
+  "Shared logins go along, with their passwords.": "साझा लॉगिन अपने पासवर्ड के साथ शामिल होते हैं।",
   "Passphrase": "पासफ़्रेज़",
   "Repeat it": "फिर से लिखें",
   "Use at least 8 characters.": "कम से कम 8 अक्षर इस्तेमाल करें।",
@@ -230,6 +231,7 @@
   "Give the session a name.": "सत्र को एक नाम दें।",
   "Enter the host to connect to.": "कनेक्ट करने के लिए होस्ट डालें।",
   "Use a port from 1 to 65535.": "1 से 65535 तक का पोर्ट इस्तेमाल करें।",
+  "Use a baud rate from 50 to 4000000.": "50 से 4000000 के बीच का बॉड रेट इस्तेमाल करें।",
   "Enter the jump host, or untick it.": "जंप होस्ट डालें, या उसका निशान हटाएँ।",
   "Choose a serial port.": "सीरियल पोर्ट चुनें।",
   "Enter the command to run.": "चलाने के लिए कमांड डालें।",
@@ -1578,6 +1580,9 @@
   "Close without saving": "सहेजे बिना बंद करें",
   "Its changes aren't saved. Closing the tab loses them.": "इसके बदलाव सहेजे नहीं गए हैं। टैब बंद करने पर वे खो जाएँगे।",
   "Save and close": "सहेजें और बंद करें",
+  "Its changes aren't saved. Reading the file again loses them.": "बदलाव सहेजे नहीं गए हैं। फ़ाइल दोबारा पढ़ने पर वे खो जाएँगे।",
+  "Save and reconnect": "सहेजें और फिर कनेक्ट करें",
+  "Reconnect without saving": "सहेजे बिना फिर कनेक्ट करें",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "इस टैब के लिए फ़ाइलें कैसे जाती हैं। सत्र की सेटिंग्स तय करती हैं कि वह किससे शुरू हो।",
   "File transfer is off for this session: its settings turn it back on.": "इस सत्र के लिए फ़ाइल ट्रांसफ़र बंद है: इसकी सेटिंग्स इसे फिर चालू करती हैं।",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "{host} की फ़ाइलें SFTP (SSH, पोर्ट 22) से देखें। होस्ट कुंजी और पासवर्ड SSH सत्र की तरह माँगे जाते हैं।",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "पहले दूसरी ओर का कोई फ़ोल्डर खोलें।",
   "opening…": "खुल रहा है…",
   "Unencrypted": "एन्क्रिप्ट नहीं",
+  "Containers lists can't be shared.": "कंटेनर सूचियाँ साझा नहीं की जा सकतीं।",
   "File transfer tabs can't be shared yet.": "फ़ाइल स्थानांतरण टैब अभी साझा नहीं किए जा सकते।",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "केवल टर्मिनल, RDP, फ़ाइल स्थानांतरण और कंटेनर टैब अलग विंडो में जा सकते हैं।",
   "Copy the picked files to the server (F5)": "चुनी हुई फ़ाइलें सर्वर पर कॉपी करें (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "{name} तक सब कुछ नहीं पहुँचा।",
   "Not everything from {name} arrived.": "{name} की ओर से सब कुछ नहीं आया।",
   "Left out and not sent: {n}": "छोड़े गए और नहीं भेजे गए: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "यह भेजना रद्द करें? पूरी पहुँची फ़ाइलें {name} के पास रहेंगी, और आधी फ़ाइलों के बारे में उनसे पूछा जाएगा।"
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "यह भेजना रद्द करें? पूरी पहुँची फ़ाइलें {name} के पास रहेंगी, और आधी फ़ाइलों के बारे में उनसे पूछा जाएगा।",
+  "Your sessions won't open next time": "अगली बार आपके सत्र नहीं खुलेंगे",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium आपकी सहेजी चीज़ों को एन्क्रिप्ट करता है और इस कंप्यूटर में कुंजी रखने की जगह नहीं है: इसका कीचेन उपलब्ध नहीं है। अभी एक रिकवरी पासफ़्रेज़ सेट करें। इसके बिना, xtermium बंद होने के बाद आपकी सहेजी चीज़ें दोबारा नहीं पढ़ी जा सकेंगी।",
+  "Set a passphrase": "पासफ़्रेज़ सेट करें"
 }

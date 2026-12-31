@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "Sesje w tym folderze i jego podfolderach: {n}.",
   "{n} sessions, with folders, tags and tunnels.": "Sesje: {n}, z folderami, tagami i tunelami.",
   "Passwords are never included.": "Hasła nigdy nie są dołączane.",
+  "Shared logins go along, with their passwords.": "Wspólne dane logowania są dołączane razem z hasłami.",
   "Passphrase": "Fraza hasła",
   "Repeat it": "Powtórz",
   "Use at least 8 characters.": "Użyj co najmniej 8 znaków.",
@@ -230,6 +231,7 @@
   "Give the session a name.": "Nadaj sesji nazwę.",
   "Enter the host to connect to.": "Wpisz host, z którym się łączyć.",
   "Use a port from 1 to 65535.": "Użyj portu od 1 do 65535.",
+  "Use a baud rate from 50 to 4000000.": "Użyj szybkości od 50 do 4000000 bodów.",
   "Enter the jump host, or untick it.": "Wpisz host pośredniczący lub odznacz go.",
   "Choose a serial port.": "Wybierz port szeregowy.",
   "Enter the command to run.": "Wpisz polecenie do uruchomienia.",
@@ -1578,6 +1580,9 @@
   "Close without saving": "Zamknij bez zapisywania",
   "Its changes aren't saved. Closing the tab loses them.": "Jego zmiany nie są zapisane. Zamknięcie karty je utraci.",
   "Save and close": "Zapisz i zamknij",
+  "Its changes aren't saved. Reading the file again loses them.": "Zmiany nie są zapisane. Ponowne wczytanie pliku je usunie.",
+  "Save and reconnect": "Zapisz i połącz ponownie",
+  "Reconnect without saving": "Połącz ponownie bez zapisywania",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "Jak pliki są przesyłane w tej karcie. Ustawienia sesji określają, od czego zaczyna.",
   "File transfer is off for this session: its settings turn it back on.": "Przesyłanie plików jest wyłączone dla tej sesji: włączysz je w jej ustawieniach.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "Przeglądaj pliki na {host} przez SFTP (SSH, port 22). Klucz hosta i hasło są wymagane tak jak w sesji SSH.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "Najpierw otwórz folder po drugiej stronie.",
   "opening…": "otwieranie…",
   "Unencrypted": "Bez szyfrowania",
+  "Containers lists can't be shared.": "List kontenerów nie można udostępniać.",
   "File transfer tabs can't be shared yet.": "Kart przesyłania plików nie można jeszcze udostępniać.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Tylko karty terminala, RDP, przesyłania plików i kontenerów można przenieść do osobnego okna.",
   "Copy the picked files to the server (F5)": "Skopiuj wybrane pliki na serwer (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "Nie wszystko dotarło do: {name}.",
   "Not everything from {name} arrived.": "Nie wszystko od: {name} dotarło.",
   "Left out and not sent: {n}": "Pominięte i niewysłane: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Anulować wysyłanie? {name} zachowa pliki, które dotarły w całości, a o niepełne zostanie zapytana ta osoba."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Anulować wysyłanie? {name} zachowa pliki, które dotarły w całości, a o niepełne zostanie zapytana ta osoba.",
+  "Your sessions won't open next time": "Następnym razem Twoje sesje się nie otworzą",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium szyfruje to, co zapisujesz, a ten komputer nie ma gdzie przechować klucza: jego pęk kluczy jest niedostępny. Ustaw teraz frazę odzyskiwania. Bez niej zapisanych danych nie da się odczytać po zamknięciu xtermium.",
+  "Set a passphrase": "Ustaw frazę"
 }

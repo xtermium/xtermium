@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "{n} sesiones en esta carpeta y sus subcarpetas.",
   "{n} sessions, with folders, tags and tunnels.": "{n} sesiones, con carpetas, etiquetas y túneles.",
   "Passwords are never included.": "Las contraseñas nunca se incluyen.",
+  "Shared logins go along, with their passwords.": "Las credenciales compartidas se incluyen, con sus contraseñas.",
   "Passphrase": "Frase de contraseña",
   "Repeat it": "Repítela",
   "Use at least 8 characters.": "Usa al menos 8 caracteres.",
@@ -230,6 +231,7 @@
   "Give the session a name.": "Ponle un nombre a la sesión.",
   "Enter the host to connect to.": "Introduce el host al que conectarse.",
   "Use a port from 1 to 65535.": "Usa un puerto del 1 al 65535.",
+  "Use a baud rate from 50 to 4000000.": "Usa una velocidad en baudios de 50 a 4000000.",
   "Enter the jump host, or untick it.": "Introduce el host de salto o desmárcalo.",
   "Choose a serial port.": "Elige un puerto serie.",
   "Enter the command to run.": "Introduce el comando que se ejecutará.",
@@ -1578,6 +1580,9 @@
   "Close without saving": "Cerrar sin guardar",
   "Its changes aren't saved. Closing the tab loses them.": "Sus cambios no están guardados. Si cierras la pestaña, se pierden.",
   "Save and close": "Guardar y cerrar",
+  "Its changes aren't saved. Reading the file again loses them.": "Los cambios no están guardados. Si se vuelve a leer el archivo, se pierden.",
+  "Save and reconnect": "Guardar y reconectar",
+  "Reconnect without saving": "Reconectar sin guardar",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "Cómo viajan los archivos, en esta pestaña. Los ajustes de la sesión eligen con qué empieza.",
   "File transfer is off for this session: its settings turn it back on.": "La transferencia de archivos está desactivada en esta sesión: sus ajustes la vuelven a activar.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "Explora los archivos de {host} por SFTP (SSH, puerto 22). La clave del host y la contraseña se piden como en una sesión SSH.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "Abre primero una carpeta del otro lado.",
   "opening…": "abriendo…",
   "Unencrypted": "Sin cifrar",
+  "Containers lists can't be shared.": "Las listas de contenedores no se pueden compartir.",
   "File transfer tabs can't be shared yet.": "Las pestañas de transferencia de archivos aún no se pueden compartir.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Solo las pestañas de terminal, RDP, transferencia de archivos y contenedores pueden pasar a una ventana propia.",
   "Copy the picked files to the server (F5)": "Copiar los archivos elegidos al servidor (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "No todo le llegó a {name}.",
   "Not everything from {name} arrived.": "No llegó todo lo que enviaba {name}.",
   "Left out and not sent: {n}": "Omitidos y no enviados: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "¿Cancelar este envío? {name} conserva los archivos que llegaron enteros y se le pregunta por los recibidos a medias."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "¿Cancelar este envío? {name} conserva los archivos que llegaron enteros y se le pregunta por los recibidos a medias.",
+  "Your sessions won't open next time": "Tus sesiones no se abrirán la próxima vez",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium cifra lo que guardas y este equipo no tiene dónde guardar la clave: su llavero no está disponible. Define ahora una frase de recuperación. Sin ella, lo que guardes no podrá volver a leerse cuando se cierre xtermium.",
+  "Set a passphrase": "Definir una frase"
 }

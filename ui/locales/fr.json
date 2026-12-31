@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "{n} sessions dans ce dossier et ses sous-dossiers.",
   "{n} sessions, with folders, tags and tunnels.": "{n} sessions, avec dossiers, étiquettes et tunnels.",
   "Passwords are never included.": "Les mots de passe ne sont jamais inclus.",
+  "Shared logins go along, with their passwords.": "Les identifiants partagés sont inclus, avec leurs mots de passe.",
   "Passphrase": "Phrase de passe",
   "Repeat it": "Répétez-la",
   "Use at least 8 characters.": "Utilisez au moins 8 caractères.",
@@ -230,6 +231,7 @@
   "Give the session a name.": "Donnez un nom à la session.",
   "Enter the host to connect to.": "Saisissez l'hôte auquel se connecter.",
   "Use a port from 1 to 65535.": "Utilisez un port de 1 à 65535.",
+  "Use a baud rate from 50 to 4000000.": "Utilisez un débit en bauds de 50 à 4000000.",
   "Enter the jump host, or untick it.": "Saisissez l'hôte de rebond, ou décochez-le.",
   "Choose a serial port.": "Choisissez un port série.",
   "Enter the command to run.": "Saisissez la commande à exécuter.",
@@ -1578,6 +1580,9 @@
   "Close without saving": "Fermer sans enregistrer",
   "Its changes aren't saved. Closing the tab loses them.": "Ses modifications ne sont pas enregistrées. Fermer l'onglet les perd.",
   "Save and close": "Enregistrer et fermer",
+  "Its changes aren't saved. Reading the file again loses them.": "Les modifications ne sont pas enregistrées. Relire le fichier les fait perdre.",
+  "Save and reconnect": "Enregistrer et reconnecter",
+  "Reconnect without saving": "Reconnecter sans enregistrer",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "Comment les fichiers circulent, pour cet onglet. Les paramètres de la session choisissent son réglage de départ.",
   "File transfer is off for this session: its settings turn it back on.": "Le transfert de fichiers est désactivé pour cette session : ses paramètres le réactivent.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "Parcours les fichiers de {host} via SFTP (SSH, port 22). La clé d'hôte et le mot de passe sont demandés comme pour une session SSH.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "Ouvrez d'abord un dossier de l'autre côté.",
   "opening…": "ouverture…",
   "Unencrypted": "Non chiffré",
+  "Containers lists can't be shared.": "Les listes de conteneurs ne peuvent pas être partagées.",
   "File transfer tabs can't be shared yet.": "Les onglets de transfert de fichiers ne peuvent pas encore être partagés.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Seuls les onglets de terminal, RDP, de transfert de fichiers et de conteneurs peuvent passer dans une fenêtre à part.",
   "Copy the picked files to the server (F5)": "Copier les fichiers choisis sur le serveur (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "Tout n'est pas parvenu à {name}.",
   "Not everything from {name} arrived.": "Tout ce qu'envoyait {name} n'est pas arrivé.",
   "Left out and not sent: {n}": "Écartés et non envoyés : {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Annuler cet envoi ? {name} garde les fichiers arrivés en entier, et le sort des fichiers incomplets lui sera demandé."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Annuler cet envoi ? {name} garde les fichiers arrivés en entier, et le sort des fichiers incomplets lui sera demandé.",
+  "Your sessions won't open next time": "Vos sessions ne s'ouvriront pas la prochaine fois",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium chiffre ce que vous enregistrez et cet ordinateur n'a nulle part où garder la clé : son trousseau n'est pas disponible. Définissez maintenant une phrase de récupération. Sans elle, ce que vous enregistrez ne pourra plus être lu après la fermeture de xtermium.",
+  "Set a passphrase": "Définir une phrase"
 }

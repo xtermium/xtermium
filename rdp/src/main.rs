@@ -402,6 +402,8 @@ async fn connect(
             gw_user: if domain.is_empty() { user.clone() } else { format!("{domain}\\{user}") },
             gw_pass: password.clone(),
             smart_card: None,
+            sspi_backend: ironrdp_mstsgu::GwSspiBackend::Sspi,
+            send_channel_binding: true,
             server: host.clone(),
         };
         let (tunnel, from) = within(ironrdp_mstsgu::GwClient::connect_with_port(&target, "xtermium", *port))
@@ -593,8 +595,18 @@ async fn connect(
     let mut waiting = false;
     // The clipboard lets go of the desktop's copies nobody reads any more (`clip::tick`).
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    // A size the window asked for that the server couldn't be told yet.
+    let mut unsent = false;
 
     loop {
+        // Display Control comes up a while after the desktop does.
+        if unsent && stage.display_control_capabilities().is_some() {
+            unsent = false;
+            let (w, h) = MonitorLayoutEntry::adjust_display_size(size.0.into(), size.1.into());
+            if let Some(frame) = stage.encode_resize(w, h, scaling(size.2).map(|s| s.0), None) {
+                framed.write_all(&frame?).await?;
+            }
+        }
         let outputs = tokio::select! {
             pdu = framed.read_pdu() => {
                 let (action, payload) = pdu.context("connection lost")?;
@@ -687,12 +699,9 @@ async fn connect(
                     let rescaled = scale != size.2;
                     *size = (width, height, scale);
                     let (w, h) = MonitorLayoutEntry::adjust_display_size(width.into(), height.into());
-                    // None: the server has no Display Control; the UI keeps scaling the desktop.
-                    if ((w, h) != (image.width().into(), image.height().into()) || rescaled)
-                        && let Some(frame) = stage.encode_resize(w, h, scaling(scale).map(|s| s.0), None)
-                    {
-                        framed.write_all(&frame?).await?;
-                    }
+                    // Sent at the top of the loop; never, if the server has no Display Control, and
+                    // the UI keeps scaling the desktop.
+                    unsent |= (w, h) != (image.width().into(), image.height().into()) || rescaled;
                     continue;
                 }
                 Some(ToHelper::Connect { .. } | ToHelper::Trust(_)) => continue,
@@ -952,6 +961,11 @@ impl Keys {
     fn as_key(self, c: char) -> bool {
         let other_script = ('\u{370}'..'\u{2000}').contains(&c);
         let Layout { id, plain } = self.layout;
+        // The space bar is one on every layout, and Windows' buttons and boxes (and Shift+Space)
+        // act on the key, not on the character.
+        if c == ' ' {
+            return true;
+        }
         match self.takes {
             Takes::Characters => false,
             // A variant's letters go as US keys (`us_key`): its own keys type others there.
@@ -1583,6 +1597,17 @@ mod tests {
 
     fn windows_server() -> super::Keys {
         super::Keys { takes: super::Takes::Characters, layout: super::announced(0x0409_0409), dead: false }
+    }
+
+    #[test]
+    fn a_typed_space_is_the_space_bar() {
+        use super::{Database, ToHelper, events};
+        use ironrdp_pdu::input::fast_path::FastPathInputEvent as E;
+        let (mut db, mut keys) = (Database::new(), windows_server());
+        events(&mut db, &mut keys, ToHelper::Key { scancode: 0x2A, pressed: true });
+        // With Shift still held: no release of it, only the key.
+        let ev = events(&mut db, &mut keys, ToHelper::Typed { scancode: 0x39, c: ' ' });
+        assert!(matches!(ev[..], [E::KeyboardEvent(f, 0x39)] if f.is_empty()), "{ev:?}");
     }
 
     /// The layout announced, what tells xrdp apart, and which of a typed key's character or the

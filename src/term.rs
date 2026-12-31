@@ -284,8 +284,10 @@ impl Look {
         clipboard(|c| c.get_text()).map(|s| self.strip(s))
     }
 
-    /// Text to paste, trimmed when Settings › Terminal says so.
+    /// Text to paste, trimmed when Settings › Terminal says so. Escape characters are taken out:
+    /// with them a pasted text can end a bracketed paste early and have what follows run.
     fn strip(&self, s: String) -> String {
+        let s = s.replace('\x1b', "");
         if self.strip_paste { s.trim().to_owned() } else { s }
     }
 }
@@ -322,6 +324,19 @@ pub struct Key {
     pub shift: bool,
     #[serde(default)]
     pub meta: bool,
+}
+
+impl Key {
+    /// Whether it copies the selection to the clipboard (`Tab::key`).
+    pub fn copies(&self) -> bool {
+        ((self.ctrl && self.shift) || self.meta) && self.key.eq_ignore_ascii_case("c")
+    }
+
+    /// Whether it pastes the clipboard (`Tab::key`).
+    pub fn pastes(&self) -> bool {
+        (((self.ctrl && self.shift) || self.meta) && self.key.eq_ignore_ascii_case("v"))
+            || (self.shift && self.key == "Insert")
+    }
 }
 
 /// A pointer event over the grid. `x`/`y` are device pixels from the grid's top-left corner.
@@ -535,7 +550,7 @@ struct Log {
     tx: std::sync::mpsc::Sender<String>,
     /// The next stable row to write.
     next: StableRowIndex,
-    /// What was written for the rows still on screen: a row the cursor comes back to is written
+    /// What was written for the lines still on screen, by their first row: one the cursor comes back to is written
     /// again only if it changed (a clear, a multi-line progress display), never twice the same.
     written: std::collections::BTreeMap<StableRowIndex, String>,
     /// The person's own patterns for what to leave out (`LogTo::leave_out`).
@@ -762,6 +777,8 @@ const SECRETS: &[&str] = &[
     r"\bAIza[A-Za-z0-9_-]{35}",
     r"\bsk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})",
     r"\bnpm_[A-Za-z0-9]{36}",
+    // A private key written on one line, its newlines as `\n`, spaces or gone.
+    r"PRIVATE KEY(?: BLOCK)?-----((?:\\[rn]| )*[A-Za-z0-9+/=]{16,}(?:\\[rn]|[A-Za-z0-9+/= ])*)",
     // A signed web token (JWT).
     r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     // A password's hash as `/etc/shadow` and htpasswd keep it (md5, bcrypt, sha, yescrypt, argon2).
@@ -803,13 +820,32 @@ fn redact(row: &mut String, in_key: &mut bool, own: &[regex::Regex]) {
         }
     }
     if body.contains("-----BEGIN ") && body.contains("PRIVATE KEY") {
+        // The rest of the line is still looked at: a wrapped line can hold much more than the
+        // header.
         *in_key = true;
-        return;
     }
     leave_out(row, &BUILT_IN);
     for re in own {
         leave_out(row, re);
     }
+}
+
+/// How many rows of a wrapped line a log waits for, to look at them as one.
+/// ponytail: a longer line is written in pieces, and a secret across such a cut is missed.
+const LOG_LINE_ROWS: StableRowIndex = 500;
+
+/// Whether `row`'s text goes on in the next one.
+fn wrapped(screen: &wezterm_term::Screen, row: StableRowIndex) -> bool {
+    screen.stable_row_to_phys(row).is_some_and(|p| screen.lines_in_phys_range(p..p + 1)[0].last_cell_was_wrapped())
+}
+
+/// The first row of the wrapped line `row` is part of, at most `LOG_LINE_ROWS` back.
+fn line_start(screen: &wezterm_term::Screen, row: StableRowIndex) -> StableRowIndex {
+    let mut a = row;
+    while row - a < LOG_LINE_ROWS && wrapped(screen, a - 1) {
+        a -= 1;
+    }
+    a
 }
 
 /// `text` with what a log would leave out left out (`redact`), line by line.
@@ -968,7 +1004,8 @@ impl Inner {
         ));
     }
 
-    /// Writes the lines finished since the last call; `all` writes the rest too (the session
+    /// Writes the lines finished since the last call, a wrapped one as the one line it is, so
+    /// that `redact` sees a secret whole; `all` writes the rest too (the session
     /// ended or the tab closed).
     fn log_lines(&mut self, all: bool) {
         let Some(log) = &mut self.log else { return };
@@ -978,14 +1015,22 @@ impl Inner {
         let screen = self.term.screen();
         let top = screen.visible_row_to_stable_row(0);
         let cursor = screen.visible_row_to_stable_row(self.term.cursor_pos().y);
+        // Where the line at the top of the screen begins, which may be above it.
+        let head = line_start(screen, top);
         // The cursor went back up (a clear, a redraw): the screen's rows are looked at again as
         // they're finished, and written again where they changed.
         if cursor < log.next {
-            log.next = top;
+            log.next = head;
         }
-        log.written.retain(|r, _| *r >= top);
+        log.written.retain(|r, _| *r >= head);
         let total = screen.scrollback_rows();
-        let end = if all { screen.phys_to_stable_row_index(total) } else { cursor };
+        let end = if all {
+            screen.phys_to_stable_row_index(total)
+        } else {
+            // A line that has wrapped onto the cursor's row isn't finished yet.
+            let start = line_start(screen, cursor);
+            if wrapped(screen, start - 1) { cursor } else { start }
+        };
         if end <= log.next {
             return;
         }
@@ -997,18 +1042,30 @@ impl Inner {
         }
         let Some(from) = screen.stable_row_to_phys(log.next) else { return };
         let to = (from + (end - log.next) as usize).min(total);
+        let (mut line_text, mut start) = (String::new(), log.next);
         for (row, line) in (log.next..).zip(screen.lines_in_phys_range(from..to)) {
-            let s = line.as_str();
-            let mut row_text = if line.last_cell_was_wrapped() { s.to_string() } else { format!("{}\n", s.trim_end()) };
-            redact(&mut row_text, &mut log.in_key, &log.leave_out);
-            if row >= top {
+            if line_text.is_empty() {
+                start = row;
+            }
+            if line.last_cell_was_wrapped() {
+                line_text.push_str(&line.as_str());
+                if row + 1 < end {
+                    continue;
+                }
+            } else {
+                line_text.push_str(line.as_str().trim_end());
+                line_text.push('\n');
+            }
+            let mut whole = std::mem::take(&mut line_text);
+            redact(&mut whole, &mut log.in_key, &log.leave_out);
+            if start >= head {
                 // Unchanged, or wiped by a clear: nothing new to write.
-                let before = log.written.insert(row, row_text.clone());
-                if before.as_ref() == Some(&row_text) || (before.is_some() && row_text == "\n") {
+                let before = log.written.insert(start, whole.clone());
+                if before.as_ref() == Some(&whole) || (before.is_some() && whole == "\n") {
                     continue;
                 }
             }
-            text.push_str(&row_text);
+            text.push_str(&whole);
         }
         if all {
             // The screen's empty rows below the last output.
@@ -1205,9 +1262,19 @@ impl Inner {
                 (ended, refused) = (e.ended, e.refused);
             }
         }
+        // What is said below is output too: a call waiting for quiet (automation `Wait`) sees it.
+        self.last_output = std::time::Instant::now();
         self.ended = ended;
         self.lost = lost;
         self.refused = refused;
+        // A full-screen program that never left (the connection dropped): back to the screen with
+        // the history, or saving would get only the program's last picture.
+        if self.term.is_alt_screen_active() {
+            self.term.advance_bytes("\x1b[?1049l");
+        }
+        // Its scroll region too (one for both screens): below it, the lines that follow would
+        // overwrite each other. Saved and restored, as resetting it homes the cursor.
+        self.term.advance_bytes("\x1b7\x1b[r\x1b8");
         // The keys are handled by the UI (Return, Esc, Backspace, Ctrl+C, S, O) and by key() below (R).
         let place = if pin.is_some() { "\x20   - Press \x1b[1mO\x1b[0m to open the place\r\n" } else { "" };
         self.term.advance_bytes(format!(
@@ -1229,6 +1296,16 @@ fn kind_server(kind: &Kind) -> Option<crate::config::Ssh> {
     }
 }
 
+/// A program on this computer, behind Windows' console.
+fn through_console(kind: &Kind) -> bool {
+    cfg!(windows)
+        && match kind {
+            Kind::Shell { .. } | Kind::Agent { .. } => true,
+            Kind::Containers { on, .. } => on.is_empty(),
+            _ => false,
+        }
+}
+
 impl Tab {
     pub fn open(session: Session, look: Look, prompt: Prompter, out: Channel) -> Self {
         let (tx, rx) = unbounded_channel();
@@ -1239,6 +1316,10 @@ impl Tab {
         if unlogged {
             // Said where it's seen: nothing else tells that this tab isn't being saved.
             inner.term.advance_bytes("\x1b[2m── logging is on, but the log file couldn't be made: see Settings › Terminal › Logging ──\x1b[0m\r\n");
+        }
+        if through_console(&session.kind) {
+            // Resizing keeps the rows the console keeps: it says where the next output goes by its own.
+            inner.term.enable_conpty_quirks();
         }
         inner.begin_run();
         let tab = Self {
@@ -1587,14 +1668,15 @@ impl Tab {
         (i.size, (c.x, c.y))
     }
 
-    /// Automation: a click on a cell (column and row on screen, from 0), as the mouse would make
-    /// it: to the program if it takes the mouse, else it moves the selection.
+    /// Automation: a click on a cell (column and row on screen, from 0), as a Co-op viewer's
+    /// (`mouse_remote`): to the program if it takes the mouse, else nothing. A tool's click never
+    /// reads or writes the person's clipboard, nor moves their selection.
     pub fn click_cell(&self, col: usize, row: usize, button: u8) {
         let (cw, ch) = self.inner.lock().unwrap().cell;
         let (x, y) = ((col as f32 + 0.5) * cw, (row as f32 + 0.5) * ch);
         for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
             let m = Mouse { kind, button, x, y, lines: 0, ctrl: false, alt: false, shift: false, clicks: 1 };
-            self.mouse(&m);
+            self.mouse_remote(&m, (cw, ch));
         }
     }
 
@@ -1625,14 +1707,11 @@ impl Tab {
     /// Handles local shortcuts (scrollback, copy/paste, reconnect) and returns what to type.
     pub fn key(&mut self, k: &Key) -> Option<Typed> {
         let mut i = self.inner.lock().unwrap();
-        if !i.alive {
-            if k.key.eq_ignore_ascii_case("r") && !k.ctrl && !k.alt && !k.meta {
-                drop(i);
-                self.restart();
-            }
+        if !i.alive && k.key.eq_ignore_ascii_case("r") && !k.ctrl && !k.alt && !k.meta {
+            drop(i);
+            self.restart();
             return None;
         }
-        let ch = |c: &str| k.key.eq_ignore_ascii_case(c);
         if k.shift && matches!(k.key.as_str(), "PageUp" | "PageDown") {
             let rows = i.size.1;
             let max = i.term.screen().scrollback_rows().saturating_sub(rows);
@@ -1642,13 +1721,17 @@ impl Tab {
             self.notify.notify_one();
             return None;
         }
-        if (k.ctrl && k.shift && ch("c")) || (k.meta && ch("c")) {
+        if k.copies() {
             if let Some(s) = selection_text(&i) {
                 clipboard(|c| c.set_text(s));
             }
             return None;
         }
-        if (k.ctrl && k.shift && ch("v")) || (k.shift && k.key == "Insert") || (k.meta && ch("v")) {
+        // Scrolling and copying work in a stopped tab too; nothing is typed or pasted into it.
+        if !i.alive {
+            return None;
+        }
+        if k.pastes() {
             return i.look.pasted().map(Typed::Paste);
         }
         keycode(k).map(|code| Typed::Key(code, kmods(k.ctrl, k.alt, k.shift)))
@@ -1764,8 +1847,12 @@ impl Inner {
             1 => MouseButton::Middle,
             _ => MouseButton::Right,
         };
-        // Shift (and Alt, for a rectangle) selects even when the program captures the mouse.
-        let grabbed = i.term.is_mouse_grabbed() && !m.shift && !m.alt;
+        // A drag that began as a selection ends as one, whatever keys are held by then.
+        let dragging =
+            !remote && i.drag.is_some() && (m.kind == MouseKind::Move || (m.kind == MouseKind::Up && m.button == 0));
+        // Shift (and Alt, for a rectangle) selects even when the program captures the mouse; a
+        // stopped session's program no longer does.
+        let grabbed = i.alive && !dragging && i.term.is_mouse_grabbed() && !m.shift && !m.alt;
         let total = i.term.screen().scrollback_rows();
         let max_scroll = total.saturating_sub(rows);
         let stable = i.term.screen().phys_to_stable_row_index(total.saturating_sub(rows + i.scroll) + y);
@@ -1778,7 +1865,7 @@ impl Inner {
         if m.kind == MouseKind::Down && m.button == 0 && link.is_some() {
             return (link.map(|l| l.0), true);
         }
-        if !i.alive || (m.ctrl && m.kind == MouseKind::Up && link.is_some()) {
+        if m.ctrl && m.kind == MouseKind::Up && link.is_some() {
             return (None, hover_changed);
         }
         match m.kind {
@@ -1800,6 +1887,10 @@ impl Inner {
                 }
             }
             MouseKind::Down if grabbed => {
+                // (A selection whose release never came is over.)
+                if !remote {
+                    i.drag = None;
+                }
                 let _ = i.term.mouse_event(ev(MouseEventKind::Press, button));
             }
             MouseKind::Up if grabbed => {
@@ -1825,7 +1916,7 @@ impl Inner {
                 i.sel = Some(((stable, x), (stable, x)));
                 (i.block, i.drag, i.unit) = (m.alt, Some(false), None);
             }
-            MouseKind::Down if m.button == 2 && i.look.right_click_paste => {
+            MouseKind::Down if m.button == 2 && i.look.right_click_paste && i.alive => {
                 if let Some(s) = i.look.pasted() {
                     let _ = i.term.send_paste(&s);
                 }
@@ -2467,8 +2558,14 @@ fn range_text(term: &Terminal, r: SelRange) -> Option<String> {
         let line = &screen.lines_in_phys_range(phys..phys + 1)[0];
         let from = if row == r0 { c0 } else { 0 };
         let to = if row == r1 { c1 + 1 } else { line.len() };
-        s.push_str(line.columns_as_str(from..to.max(from)).trim_end());
-        if row != r1 && !line.last_cell_was_wrapped() {
+        let text = line.columns_as_str(from..to.max(from));
+        // A wrapped row goes on in the next one: its trailing spaces are part of the text.
+        if row != r1 && line.last_cell_was_wrapped() {
+            s.push_str(&text);
+            continue;
+        }
+        s.push_str(text.trim_end());
+        if row != r1 {
             s.push('\n');
         }
     }
@@ -2862,7 +2959,7 @@ fn run_cmd(
     let mut child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
     let mut killer = child.clone_killer();
-    let mut reader = pair.master.try_clone_reader()?;
+    let reader = pair.master.try_clone_reader()?;
     let mut writer = pair.master.take_writer()?;
     // ConPTY keeps the output open until the pseudo console closes, even after the program
     // exits: drop it once the program is gone, so the reader below sees the end.
@@ -2911,16 +3008,51 @@ fn run_cmd(
             let _ = killer.kill();
         }
     });
-    let mut buf = vec![0u8; 64 * 1024];
-    while let Ok(n @ 1..) = reader.read(&mut buf) {
-        feed(&buf[..n]);
-    }
+    read_ahead(reader, &mut feed);
     let status = waiter.join().map_err(|_| anyhow::anyhow!("waiting for the program failed"))??;
     // A failing program keeps its tab open, so what it printed can be read.
     if !status.success() {
         return Err(Exited(status.exit_code()).into());
     }
     Ok(())
+}
+
+/// The most output waiting for the terminal (as much again may be in its hands): beyond it the program waits,
+/// so Ctrl+C stops a flood at once.
+const AHEAD: usize = 128 * 1024;
+
+/// Hands a program's output to `feed` until it ends, reading on a thread of its own: a terminal device
+/// gives 4 KB at a time, and refills while the last ones are parsed.
+fn read_ahead(mut reader: impl Read + Send + 'static, feed: &mut impl FnMut(&[u8])) {
+    // What was read, and whether that was all.
+    let shared = Arc::new((Mutex::new((Vec::<u8>::new(), false)), std::sync::Condvar::new()));
+    let theirs = shared.clone();
+    std::thread::spawn(move || {
+        let (waiting, turn) = &*theirs;
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            let mut w = turn.wait_while(waiting.lock().unwrap(), |w| w.0.len() >= AHEAD).unwrap();
+            w.0.extend_from_slice(&buf[..n]);
+            turn.notify_one();
+        }
+        waiting.lock().unwrap().1 = true;
+        turn.notify_one();
+    });
+    let (waiting, turn) = &*shared;
+    let mut got = Vec::new();
+    loop {
+        {
+            let mut w = turn.wait_while(waiting.lock().unwrap(), |w| w.0.is_empty() && !w.1).unwrap();
+            if w.0.is_empty() {
+                return;
+            }
+            std::mem::swap(&mut got, &mut w.0);
+            turn.notify_one();
+        }
+        // In pieces: `feed` holds the tab's lock, and a frame or a key waits for it.
+        got.chunks(64 * 1024).for_each(&mut *feed);
+        got.clear();
+    }
 }
 
 /// A tab's program ended with an error code.
@@ -4040,6 +4172,114 @@ mod tests {
         assert_eq!(String::from_utf8(sent).unwrap(), "\x1b[200~rm -rf build\necho done\x1b[201~");
     }
 
+    /// A pasted text can't end a bracketed paste, not even out of the halves of a marker.
+    #[test]
+    fn a_paste_carries_no_escape() {
+        let i = inner(20, 3, None);
+        let s = i.look.strip("\x1b[20\x1b[201~1~\nid\n".into());
+        assert!(!s.contains('\x1b'), "{s:?}");
+    }
+
+    #[test]
+    fn copying_keeps_the_space_at_the_wrap() {
+        let mut i = inner(20, 3, None);
+        let line = format!("{} bbbb", "a".repeat(19));
+        i.term.advance_bytes(&line);
+        let top = i.term.screen().visible_row_to_stable_row(0);
+        let r = sel_range(Some(((top, 0), (top + 1, 19))), false).unwrap();
+        assert_eq!(range_text(&i.term, r), Some(line));
+    }
+
+    /// A token printed across several rows is left out of the log whole, as on one row.
+    #[test]
+    fn logs_leave_out_a_wrapped_secret() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut i = inner(40, 5, Some(tx));
+        let part = "Q".repeat(100);
+        let token = format!("ey{}.ey{part}.{part}", part);
+        // In pieces, as output arrives: the cursor is on the line's later rows between them.
+        let line = format!("Authorization: Bearer {token}\r\n$ ");
+        for chunk in line.as_bytes().chunks(70) {
+            i.term.advance_bytes(chunk);
+            i.log_lines(false);
+        }
+        i.log_lines(true);
+        assert_eq!(rx.try_iter().collect::<String>(), "Authorization: Bearer [left out]\n$\n");
+    }
+
+    /// A drag that selects is finished as one when Shift is let go before the button.
+    #[test]
+    fn a_selecting_drag_ends_without_its_shift() {
+        let mut i = inner(20, 3, None);
+        i.look.copy_on_select = false;
+        i.term.advance_bytes("\x1b[?1002h\x1b[?1006hsome text");
+        let at =
+            |kind, x, shift| Mouse { kind, button: 0, x, y: 1.0, lines: 0, ctrl: false, alt: false, shift, clicks: 1 };
+        i.pointer(&at(MouseKind::Down, 1.0, true), None);
+        i.pointer(&at(MouseKind::Move, 30.0, false), None);
+        i.pointer(&at(MouseKind::Up, 30.0, false), None);
+        assert!(i.drag.is_none());
+        assert_eq!(selection_text(&i).as_deref(), Some("some"));
+    }
+
+    /// A stopped session's tab still scrolls, and shows its history rather than the screen of a
+    /// full-screen program that was cut off.
+    #[test]
+    fn a_stopped_tab_scrolls_its_history() {
+        let mut i = inner(40, 5, None);
+        for n in 0..30 {
+            i.term.advance_bytes(format!("line {n}\r\n"));
+        }
+        // Like tmux with its status line at the bottom: the scroll region stops a row short.
+        i.term.advance_bytes("\x1b[?1049h\x1b[?1000h\x1b[1;4rfull screen app");
+        i.stopped(Err(Exited(1).into()), None);
+        assert!(!i.term.is_alt_screen_active());
+        let text = rows_text(i.term.screen(), 0, 100);
+        assert!(text.contains("line 0\n") && text.contains("line 29\n"), "{text}");
+        assert!(text.contains("\nSession stopped\n"), "{text}");
+        let wheel = Mouse {
+            kind: MouseKind::Wheel,
+            button: 0,
+            x: 0.0,
+            y: 0.0,
+            lines: 3,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            clicks: 0,
+        };
+        i.pointer(&wheel, None);
+        assert_eq!(i.scroll, 3);
+    }
+
+    /// A tool's click is a viewer's: it never selects, and so never reaches the clipboard (a right
+    /// click used to paste the person's into the shell).
+    #[test]
+    fn a_tools_click_leaves_the_persons_selection_and_clipboard_alone() {
+        let handle = crate::tests::app();
+        let app = tauri::Manager::state::<crate::App>(&handle);
+        let session = Session::new(
+            "xtm-click",
+            "",
+            Kind::Shell { program: "xtm-no-such-program".into(), dir: Default::default() },
+        );
+        let tab = Tab::open(session.clone(), app.look(&session), app.prompter.clone(), Channel::new(|_| Ok(())));
+        // The program that isn't there ends at once, and a click only reaches a live tab: wait, then say it lives.
+        for _ in 0..200 {
+            if !tab.alive() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!tab.alive());
+        let mut i = tab.inner.lock().unwrap();
+        (i.alive, i.size, i.cell, i.sel) = (true, (80, 24), (8.0, 16.0), Some(((0, 0), (0, 3))));
+        drop(i);
+        tab.click_cell(5, 0, 0);
+        let sel = tab.inner.lock().unwrap().sel;
+        assert_eq!(sel, Some(((0, 0), (0, 3))), "not taken the way the person's mouse is");
+    }
+
     /// A viewer with bigger cells clicks the same cell on the owner's screen.
     #[test]
     fn viewer_pointers_land_on_the_same_cell() {
@@ -4391,6 +4631,177 @@ mod tests {
         assert!(got.starts_with(b"\x1b[") && got.ends_with(b"R"), "{got:?}");
     }
 
+    /// patches/README.md: text printed by the run gives the very screen that text printed cell by cell
+    /// does. A table of cell widths, even an empty one, sends the engine the long way.
+    #[test]
+    fn runs_print_as_characters_do() {
+        #[derive(Debug)]
+        struct Way(bool);
+        impl TerminalConfiguration for Way {
+            fn color_palette(&self) -> ColorPalette {
+                ColorPalette::default()
+            }
+            fn unicode_version(&self) -> wezterm_term::UnicodeVersion {
+                let mut v = wezterm_term::UnicodeVersion::new(9);
+                v.cell_widths = self.0.then(Default::default);
+                v
+            }
+        }
+        let new = |cols: usize, long: bool| {
+            let size = TerminalSize { rows: 8, cols, pixel_width: cols * 8, pixel_height: 128, dpi: 0 };
+            Terminal::new(size, Arc::new(Way(long)), "xtermium", "1", Box::new(std::io::sink()))
+        };
+        let screen = |t: &Terminal| {
+            let s = t.screen();
+            let mut out = vec![];
+            s.for_each_phys_line(|_, l| {
+                let cells: Vec<_> = l
+                    .visible_cells()
+                    .map(|c| (c.cell_index(), c.str().to_string(), c.width(), c.attrs().clone()))
+                    .collect();
+                out.push((cells, l.last_cell_was_wrapped(), l.len()));
+            });
+            let c = t.cursor_pos();
+            (out, c.x, c.y)
+        };
+        // Every character of the alphabets the shortcut may take, each followed by one it can't.
+        let all: String = (' '..='\u{52f}').filter(|c| !c.is_control()).collect();
+        let (mut a, mut b) = (new(4000, false), new(4000, true));
+        for t in [&mut a, &mut b] {
+            t.advance_bytes(&all);
+            all.chars().for_each(|c| t.advance_bytes(format!("\r\n{c}\u{301}x{c}{c}")));
+        }
+        assert!(screen(&a) == screen(&b), "a character isn't as simple as it is taken for");
+
+        let pieces: &[&str] = &[
+            "plain words, and more of them ",
+            "a",
+            " ",
+            "      ",
+            "\r\n",
+            "\n",
+            "\r",
+            "\t",
+            "\x08",
+            "Γραμμή με τόνους ",
+            "Кириллица ",
+            "naïve façade ",
+            "e\u{301}",
+            "\u{301}",
+            "\u{200d}",
+            "\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "👩‍💻",
+            "世界",
+            "\u{ad}",
+            "\u{a0}",
+            "«°»",
+            "\u{85}",
+            "\u{9b}31m",
+            "\u{202e}",
+            "\x1b[31m",
+            "\x1b[1;44m",
+            "\x1b[0m",
+            "\x1b[38;2;1;2;3m",
+            "\x1b[7G",
+            "\x1b[2;3H",
+            "\x1b[K",
+            "\x1b[1K",
+            "\x1b[2J",
+            "\x1b[3P",
+            "\x1b[2@",
+            "\x1b[4X",
+            "\x1b[4h",
+            "\x1b[4l",
+            "\x1b[?7l",
+            "\x1b[?7h",
+            "\x1b(0",
+            "qqxx~",
+            "\x1b(A",
+            "#",
+            "\x1b(B",
+            "\x0e",
+            "\x0f",
+            "\x1b[?69h\x1b[3;9s",
+            "\x1b[?69l",
+            "\x1b[2;6r",
+            "\x1b[r",
+            "\x1b]8;;https://xtermium.com\x1b\\",
+            "\x1b]8;;\x1b\\",
+            "\x1b]2;title\x07",
+            "\x1bktmux\x1b\\",
+            "\x1b[?1049h",
+            "\x1b[?1049l",
+            "\x1b[A",
+            "\x1b[3S",
+            "\x1b[2L",
+            "\x7f",
+            "\x1b#6",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut roll = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for round in 0..400 {
+            let cols = [1, 2, 10, 33, 80][roll(5)];
+            let (mut a, mut b) = (new(cols, false), new(cols, true));
+            let mut said = vec![];
+            for _ in 0..40 {
+                let mut bytes: Vec<u8> = (0..roll(6) + 1).flat_map(|_| pieces[roll(pieces.len())].bytes()).collect();
+                // Now and then broken: cut in the middle of a character or a sequence.
+                if roll(8) == 0 {
+                    bytes.truncate(roll(bytes.len()) + 1);
+                }
+                said.extend_from_slice(&bytes);
+                a.advance_bytes(&bytes);
+                b.advance_bytes(&bytes);
+                assert!(
+                    screen(&a) == screen(&b),
+                    "round {round}, {cols} columns: {:?}",
+                    String::from_utf8_lossy(&said)
+                );
+            }
+            // The parser itself, a byte at a time: nothing is handed over whole then. Only where no
+            // character joins the one before it, as those are put together within one piece.
+            let alone = |t: &str| !["\u{301}", "\u{200d}", "\u{fe0f}"].iter().any(|j| t.contains(j));
+            let text: String = (0..60).map(|_| pieces[roll(pieces.len())]).filter(|t| alone(t)).collect();
+            let (mut a, mut b) = (new(cols, false), new(cols, false));
+            a.advance_bytes(&text);
+            text.bytes().for_each(|x| b.advance_bytes([x]));
+            assert!(screen(&a) == screen(&b), "round {round}, {cols} columns, byte by byte: {text:?}");
+        }
+    }
+
+    #[test]
+    fn reading_ahead_keeps_order_and_waits() {
+        struct Pieces(u32, Arc<std::sync::atomic::AtomicU32>);
+        impl std::io::Read for Pieces {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 5000 {
+                    return Ok(0);
+                }
+                buf[..400].copy_from_slice(&self.0.to_le_bytes().repeat(100));
+                self.0 += 1;
+                self.1.store(self.0, std::sync::atomic::Ordering::SeqCst);
+                Ok(400)
+            }
+        }
+        let read = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut all = vec![];
+        read_ahead(Pieces(0, read.clone()), &mut |b| {
+            if all.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let ahead = read.load(std::sync::atomic::Ordering::SeqCst) as usize * 400;
+                assert!(ahead <= 2 * AHEAD + 1200, "read {ahead} ahead of a terminal that takes nothing");
+            }
+            all.extend_from_slice(b);
+        });
+        assert_eq!(all, (0..5000u32).flat_map(|n| n.to_le_bytes().repeat(100)).collect::<Vec<u8>>());
+    }
+
     /// Where a coloured log flood spends its time on a big screen. Measure before and after
     /// touching `frame()` or logging: `cargo test --release bench_flood -- --ignored --nocapture`
     #[test]
@@ -4459,6 +4870,25 @@ mod tests {
         ] {
             let mut r = row;
             redact(&mut r, &mut false, &own);
+            assert_eq!(r, want);
+        }
+        // A line that names a private key and holds more: the rest is looked at as any line, and a
+        // key written on that one line is left out.
+        for (row, want) in [
+            (
+                r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=abc123def"}"#.to_string(),
+                r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=[left out]"}"#.to_string(),
+            ),
+            (
+                format!(
+                    r#"KEY="-----BEGIN PRIVATE KEY-----\n{0}\n{0}==\n-----END PRIVATE KEY-----" {jwt}"#,
+                    "MIIEvQIBADANBgkq"
+                ),
+                r#"KEY="-----BEGIN PRIVATE KEY-----[left out]-----END PRIVATE KEY-----" [left out]"#.to_string(),
+            ),
+        ] {
+            let mut r = row;
+            redact(&mut r, &mut false, &[]);
             assert_eq!(r, want);
         }
         // A private key's block: its rows are left out, and the row after it is written again.

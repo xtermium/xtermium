@@ -154,3 +154,9 @@ debug = false
 
 [patch.crates-io]
 vnc-rs = { path = "patches/vnc-rs" }
+
+# Text printed by the run, not character by character (patches/README.md).
+[patch."https://github.com/wezterm/wezterm"]
+wezterm-term = { path = "patches/wezterm-term" }
+wezterm-surface = { path = "patches/wezterm-surface" }
+wezterm-escape-parser = { path = "patches/wezterm-escape-parser" }

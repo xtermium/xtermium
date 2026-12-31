@@ -189,13 +189,19 @@ pub fn run(args: &[String]) -> Option<i32> {
     match call((tool, arguments)) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
-            Some(0)
+            Some(exit_code(&v))
         }
         Err(e) => {
             println!("{}", json!({ "error": e }));
             Some(1)
         }
     }
+}
+
+/// 1 when one of a call over several tabs or sessions failed (an `error` among its `results`), so
+/// a script doesn't carry on as if all of them had run.
+fn exit_code(answer: &Value) -> i32 {
+    i32::from(answer["results"].as_array().is_some_and(|all| all.iter().any(|r| r.get("error").is_some())))
 }
 
 type Call = (&'static str, Value);
@@ -615,19 +621,18 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
 
 /// Calls a tool over the automation server.
 fn call((tool, arguments): Call) -> Result<Value, String> {
-    let s = settings()?;
-    if !s.automation || s.automation_token.is_empty() {
+    let (port, token) = server()?;
+    if token.is_empty() {
         return Err("Automation is off: turn it on in xtermium, Settings > MCP.".into());
     }
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments, "structured": true } }).to_string();
-    let port = s.automation_port;
     let mut sock = TcpStream::connect(("127.0.0.1", port))
         .map_err(|e| format!("xtermium isn't running (or not on port {port}): {e}"))?;
     // A tool may wait ten minutes for output, after up to two for the person's yes (agent_guard.rs).
     sock.set_read_timeout(Some(Duration::from_secs(780))).ok();
     let req = format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Session-Id: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        s.automation_token,
+        token,
         crate::automation::session_id(crate::automation::COMMAND_LINE),
         body.len()
     );
@@ -647,10 +652,16 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
     Ok(result["structuredContent"].clone())
 }
 
-fn settings() -> Result<crate::Settings, String> {
-    match crate::config::init_key().0 {
-        crate::config::KeyState::Ready => Ok(crate::Settings::load()),
-        crate::config::KeyState::Locked { .. } => Err("xtermium's data is locked: unlock it in the app first.".into()),
+/// The automation server's port, and its token ("" while automation is off).
+fn server() -> Result<(u16, String), String> {
+    match crate::config::init_key() {
+        crate::config::KeyState::Ready => {
+            let s = crate::Settings::load();
+            Ok((s.automation_port, if s.automation { s.automation_token } else { String::new() }))
+        }
+        // No keychain has the key: the running xtermium, once unlocked, says it.
+        crate::config::KeyState::Locked { .. } => crate::instance::automation(&crate::config::dir())
+            .ok_or_else(|| "xtermium's data is locked: unlock it in the app first.".into()),
     }
 }
 
@@ -700,6 +711,15 @@ fn attach_console() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call over several sessions of which one failed isn't a success to a script.
+    #[test]
+    fn a_failure_among_several_is_exit_1() {
+        use serde_json::json;
+        assert_eq!(super::exit_code(&json!({ "results": [{ "exit": 0 }, { "error": "couldn't connect" }] })), 1);
+        assert_eq!(super::exit_code(&json!({ "results": [{ "exit": 3 }] })), 0);
+        assert_eq!(super::exit_code(&json!({ "tabs": [] })), 0);
+    }
 
     fn p(a: &str) -> Option<Result<Call, String>> {
         parse(&a.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>())

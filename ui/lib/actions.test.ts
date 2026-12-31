@@ -1,7 +1,7 @@
 // Run with `npm test`: node runs TypeScript directly.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTIONS, addressLabel, bindings, follow, cell, chord, defaultKeys, even, fill, find, type Filter, keysOf, layoutAfterClose, neighbour, nudge, type Os, ownWindow, passwordIn, placeholders, quickConnect, resize, score, shown, stays, TERMINAL_KEYS, tile, wheelAction, wheelChord, altGr } from "./actions.ts";
+import { dropPoint, ACTIONS, addressLabel, bindings, follow, cell, chord, defaultKeys, even, fill, find, type Filter, keysOf, layoutAfterClose, neighbour, nudge, type Os, ownWindow, passwordIn, placeholders, quickConnect, resize, score, shown, stays, TERMINAL_KEYS, tile, wheelAction, wheelChord, altGr } from "./actions.ts";
 
 const key = (code: string, key: string, mods: Partial<KeyboardEvent> = {}) =>
   chord({ code, key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods } as KeyboardEvent);
@@ -280,4 +280,13 @@ test("a layout with a set number of panes gives way when a close leaves too few 
   assert.equal(layoutAfterClose("grid", 4, "single"), "grid");
   assert.equal(layoutAfterClose("grid", 3, "dynamic"), "dynamic");
   for (const l of ["single", "tiles", "dynamic"]) for (const n of [0, 1, 3]) assert.equal(layoutAfterClose(l, n, "single"), l, "the others stay, with no tab left too");
+});
+
+test("a drop is where the pointer is, whatever the system counts in", () => {
+  const at = { x: 800, y: 400 };
+  // WebView2: physical pixels, which the ratio (display scale and interface zoom) turns into the page's.
+  assert.deepEqual(dropPoint(at, 1, "windows", 2), [400, 200]);
+  // WebKit: already logical on a Retina or scaled screen; only the interface zoom is left.
+  assert.deepEqual(dropPoint(at, 1, "macos", 2), [800, 400]);
+  assert.deepEqual(dropPoint(at, 1.6, "linux", 2), [500, 250]);
 });

@@ -345,6 +345,7 @@
   "Password": "Salasana",
   "Password for {who}": "Salasana: {who}",
   "Passwords are never included.": "Salasanoja ei koskaan sisällytetä.",
+  "Shared logins go along, with their passwords.": "Jaetut kirjautumiset tulevat mukaan salasanoineen.",
   "Passwords remembered for one host when you connect are in": "Yhdistettäessä yhdelle isännälle muistetut salasanat ovat kohdassa",
   "Passwords you chose to remember for one host are in": "Yhdelle isännälle muistettaviksi valitsemasi salasanat ovat kohdassa",
   "Bring sessions in from MobaXterm, mRemoteNG, an OpenSSH config or another xtermium, or send them out in those formats. Sessions you already have are kept as they are.": "Tuo istuntoja MobaXtermistä, mRemoteNG:stä, OpenSSH-määrityksestä tai toisesta xtermiumista, tai vie ne näissä muodoissa. Jo olemassa olevat istunnot pidetään ennallaan.",
@@ -549,6 +550,7 @@
   "Uploaded from": "Ladattu kohteesta",
   "Use Ctrl, Alt or a function key (F1–F12).": "Käytä Ctrl-, Alt- tai funktionäppäintä (F1–F12).",
   "Use a port from 1 to 65535.": "Käytä porttia väliltä 1–65535.",
+  "Use a baud rate from 50 to 4000000.": "Käytä baudinopeutta väliltä 50–4000000.",
   "Use another account": "Käytä toista tiliä",
   "Use at least 8 characters.": "Käytä vähintään 8 merkkiä.",
   "Use link": "Käytä linkkiä",
@@ -1578,6 +1580,9 @@
   "Close without saving": "Sulje tallentamatta",
   "Its changes aren't saved. Closing the tab loses them.": "Sen muutoksia ei ole tallennettu. Välilehden sulkeminen hukkaa ne.",
   "Save and close": "Tallenna ja sulje",
+  "Its changes aren't saved. Reading the file again loses them.": "Muutoksia ei ole tallennettu. Ne katoavat, kun tiedosto luetaan uudelleen.",
+  "Save and reconnect": "Tallenna ja yhdistä uudelleen",
+  "Reconnect without saving": "Yhdistä uudelleen tallentamatta",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "Miten tiedostot siirtyvät tässä välilehdessä. Istunnon asetukset valitsevat, millä se alkaa.",
   "File transfer is off for this session: its settings turn it back on.": "Tiedostonsiirto on pois päältä tässä istunnossa: sen asetuksista sen saa takaisin päälle.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "Selaa palvelimen {host} tiedostoja SFTP:llä (SSH, portti 22). Isäntäavainta ja salasanaa kysytään kuten SSH-istunnossa.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "Avaa ensin kansio toiselta puolelta.",
   "opening…": "avataan…",
   "Unencrypted": "Salaamaton",
+  "Containers lists can't be shared.": "Konttiluetteloita ei voi jakaa.",
   "File transfer tabs can't be shared yet.": "Tiedostonsiirtovälilehtiä ei voi vielä jakaa.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Vain pääte-, RDP-, tiedostonsiirto- ja konttivälilehdet voi siirtää omaan ikkunaansa.",
   "Copy the picked files to the server (F5)": "Kopioi valitut tiedostot palvelimelle (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "Kaikki ei päässyt perille: {name}.",
   "Not everything from {name} arrived.": "Kaikki ei saapunut lähettäjältä {name}.",
   "Left out and not sent: {n}": "Jätetty pois eikä lähetetty: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Perutaanko lähetys? Kokonaan saapuneet tiedostot jäävät käyttäjälle {name}, ja puolikkaista häneltä kysytään."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Perutaanko lähetys? Kokonaan saapuneet tiedostot jäävät käyttäjälle {name}, ja puolikkaista häneltä kysytään.",
+  "Your sessions won't open next time": "Istuntosi eivät avaudu ensi kerralla",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium salaa tallentamasi tiedot, eikä tässä tietokoneessa ole paikkaa avaimelle: sen avainnippu ei ole käytettävissä. Aseta palautustunnuslause nyt. Ilman sitä tallentamiasi tietoja ei voi enää lukea, kun xtermium on suljettu.",
+  "Set a passphrase": "Aseta tunnuslause"
 }

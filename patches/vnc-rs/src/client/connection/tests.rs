@@ -15,7 +15,7 @@ fn rect_header(rect: Rect, encoding: u32) -> Vec<u8> {
 async fn oversized_initialization_is_rejected_before_payload_reads() {
     for (width, height, length) in [
         (u16::MAX, 1, 0),
-        (8192, 8192, 0),
+        (8193, 1, 0),
         (0, 1, 0),
         (10, 10, u32::MAX),
     ] {

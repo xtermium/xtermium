@@ -7,6 +7,14 @@ export type Os = "windows" | "macos" | "linux";
  *  or Linux, WebView2 Windows); known before `boot`, and in every window. Elsewhere (tests): Windows. */
 export const OS: Os = ((ua: string) => (/Macintosh|Mac OS X/.test(ua) ? "macos" : /Linux|X11/.test(ua) ? "linux" : "windows"))(globalThis.navigator?.userAgent ?? "");
 
+/** Where a drop from the system is, in the page's pixels (a mouse event's clientX and clientY). Only
+ *  WebView2 tells physical pixels; WebKit (macOS, Linux) tells logical ones, which only the interface
+ *  zoom scales. */
+export function dropPoint(at: { x: number; y: number }, zoom = 1, os = OS, dpr = devicePixelRatio): [number, number] {
+  const k = os === "windows" ? dpr : zoom;
+  return [at.x / k, at.y / k];
+}
+
 /** `keys` is the default on Windows; `mac` and `linux` replace it there when the usual keys differ.
  *  macOS keeps Ctrl for the terminal and gives the app ⌘, as its terminals do (⌘T, ⌘W, ⌘1…), with
  *  ⌥ (Option) left alone: shells move by word with it. Linux keeps Windows' keys except where the

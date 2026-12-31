@@ -827,6 +827,24 @@ fn flag(v: &mut Vec<String>, f: &str, value: &str) {
 }
 
 impl Kind {
+    /// The ids of the shared logins it points at ("" for none).
+    pub fn logins_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Kind::Ssh(ssh) => {
+                std::iter::once(&mut ssh.target).chain(&mut ssh.jump).map(|e| &mut e.credential).collect()
+            }
+            Kind::Files { target, jump, .. } => {
+                std::iter::once(target).chain(jump).map(|e| &mut e.credential).collect()
+            }
+            Kind::Rdp { credential, .. }
+            | Kind::Vnc { credential, .. }
+            | Kind::Browser { credential, .. }
+            | Kind::Kvm { credential, .. }
+            | Kind::Winrm { credential, .. } => vec![credential],
+            _ => Vec::new(),
+        }
+    }
+
     /// Where a Files session reaches, as an assistant's rule is kept for it (agent_guard): the
     /// server's host and port for SFTP and FTP; for S3 `bucket@host`, one place for a bucket
     /// whatever the style of its address or the region written (`s3::place`), so a rule on one
@@ -1228,10 +1246,10 @@ fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
     Key::try_from(vault::unhex(&entry?.get_password().ok()?).ok()?).ok()
 }
 
-/// Puts the key in the keychain, under the folder's path and its id; false when it can't be kept
-/// by the path. An entry that has it already isn't written again: a keychain may ask at each.
-fn keep_key(k: &Key) -> bool {
-    keep_key_in(&dir(), k)
+/// Puts the key in the keychain, under the folder's path and its id, and notes whether it's kept
+/// by the path (`no_keychain`). An entry that has it already isn't written again: a keychain may ask at each.
+fn keep_key(k: &Key) {
+    UNKEPT.store(!keep_key_in(&dir(), k), std::sync::atomic::Ordering::Relaxed);
 }
 
 fn keep_key_in(dir: &Path, k: &Key) -> bool {
@@ -1286,28 +1304,37 @@ pub fn key() -> Result<Key> {
     KEY.lock().unwrap().ok_or_else(|| anyhow::anyhow!("sessions are locked"))
 }
 
-/// Loads the key from the keychain, or makes one on first run. Returns a note for the user when
-/// the keychain can't hold it.
-pub fn init_key() -> (KeyState, String) {
+/// Set while this run has a key that no keychain took.
+static UNKEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether no keychain holds this run's key: a Linux desktop without one, or a new account's first sign-in.
+pub fn no_keychain() -> bool {
+    UNKEPT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether what is saved now can't be read again at the next start: no keychain, and no recovery passphrase to
+/// bring the key back.
+pub fn unkept() -> bool {
+    no_keychain() && !has_recovery()
+}
+
+/// Loads the key from the keychain, or makes one on first run.
+pub fn init_key() -> KeyState {
     let dir = dir();
     let by_id = || folder_id(&dir).and_then(|id| kept(keychain_by_id(&id)));
     if let Some(k) = choose(kept(keychain()), by_id, |k| opens(&dir, k)) {
         set_key(k);
-        keep_key(&k);
-        return (KeyState::Ready, String::new());
+        // (It came from the keychain: whether both entries can be written now changes nothing.)
+        keep_key_in(&dir, &k);
+        return KeyState::Ready;
     }
     if files().iter().any(|f| path(f).exists()) {
-        return (KeyState::Locked { recoverable: has_recovery() }, String::new());
+        return KeyState::Locked { recoverable: has_recovery() };
     }
     let k = vault::random::<32>();
     set_key(k);
-    if keep_key(&k) {
-        return (KeyState::Ready, String::new());
-    }
-    (
-        KeyState::Ready,
-        "The OS keychain isn't available. Set a recovery passphrase in Settings › Security: you'll need it to open your sessions next time.".into(),
-    )
+    keep_key(&k);
+    KeyState::Ready
 }
 
 pub fn has_recovery() -> bool {
@@ -1840,9 +1867,15 @@ impl Store {
             return self.clone();
         }
         let inside = |p: &str| folders.iter().any(|f| p == f || p.starts_with(&format!("{f}/")));
+        let mut sessions: Vec<Session> =
+            self.sessions.iter().filter(|s| ids.contains(&s.id) || inside(&s.folder)).cloned().collect();
+        // The shared logins they use go along, or an import would unlink them.
+        let used: std::collections::HashSet<String> =
+            sessions.iter_mut().flat_map(|s| s.kind.logins_mut()).map(|id| id.clone()).collect();
         Store {
-            sessions: self.sessions.iter().filter(|s| ids.contains(&s.id) || inside(&s.folder)).cloned().collect(),
+            sessions,
             folders: self.folders.iter().filter(|f| inside(&f.path)).cloned().collect(),
+            credentials: self.credentials.iter().filter(|c| used.contains(&c.id)).cloned().collect(),
             ..Default::default()
         }
     }
@@ -2772,6 +2805,17 @@ mod tests {
         assert_eq!(dst.merge(back), (1, 0));
         assert_eq!(dst.sessions[0].folder, "Prod/DB");
         assert_eq!(dst.folders, src.folders);
+
+        // The shared logins the picked sessions use travel too, and no others.
+        src.credentials =
+            ["c1", "c2"].map(|id| Credential { id: id.into(), name: id.into(), ..Default::default() }).into();
+        let Kind::Ssh(ssh) = &mut src.sessions[0].kind else { unreachable!() };
+        ssh.target.credential = "c1".into();
+        let mut part = src.pick(&[], &["Prod".into()]);
+        part.sanitize();
+        assert_eq!(part.credentials.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c1"]);
+        let Kind::Ssh(ssh) = &part.sessions[0].kind else { unreachable!() };
+        assert_eq!(ssh.target.credential, "c1");
     }
 
     #[test]

@@ -40,6 +40,7 @@
   import Credentials from "./lib/Credentials.svelte";
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
+  import { shareBlock, sharesAgain } from "./lib/coop";
   import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, sendOver, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
@@ -48,6 +49,7 @@
   import { DIALOG, glide, MENU, still } from "./lib/motion";
   import { newProfile } from "./lib/ProfilesPage.svelte";
   import { loadProfiles, openProfile, profiles } from "./lib/profiles.svelte";
+  import { detachable, together } from "./lib/shell";
   import * as Tree from "./lib/split";
   import WorkspacePicker from "./lib/WorkspacePicker.svelte";
   import Tunnels from "./lib/Tunnels.svelte";
@@ -163,10 +165,10 @@
   });
   /** A tab waiting for "close it anyway?". */
   let closing = $state<Tab | null>(null);
-  /** Local file tabs with unsaved changes that were asked to close (or to open their file again): asked
-   *  about one after the other, the first here. */
-  let discarding = $state<Tab[]>([]);
-  const askDiscard = (t: Tab) => void (discarding.some((x) => x.key === t.key) || discarding.push(t));
+  /** Local file tabs with unsaved changes that were asked to close (or, `again`, to open their file
+   *  again): asked about one after the other, the first here. */
+  let discarding = $state<{ t: Tab; again: boolean }[]>([]);
+  const askDiscard = (t: Tab, again = false) => void (discarding.some((x) => x.t.key === t.key) || discarding.push({ t, again }));
   /** File transfer tabs asked to close or to connect again while transfers run in them: asked about one
    *  after the other, the first here. */
   type Stopping = { t: Tab; again: boolean; /** What ran when it was asked: a transfer that ends meanwhile doesn't change the question. */ n: number; over: string };
@@ -192,11 +194,15 @@
     if (over) return _("{name} is being written straight over a file that was already there. If it stops now, that file stays half written and its old contents are gone.", { name: over });
     return n === 1 ? _("A transfer is still running. It stops if you go on.") : _("{n} transfers are running or waiting. They stop if you go on.", { n });
   }
-  /** The answer for one: saved and closed, closed without saving, or kept. */
-  async function discard(t: Tab, how: "save" | "lose" | "keep") {
-    if (how === "lose" || (how === "save" && (await files[t.key]?.save()))) close(t.key, true);
-    else if (how === "save") show(t.key); // its bar says why it couldn't be saved
-    discarding = discarding.filter((x) => x.key !== t.key);
+  /** The answer for one: saved first, or not, then closed or its file read again; or kept. */
+  async function discard({ t, again }: { t: Tab; again: boolean }, how: "save" | "lose" | "keep") {
+    const go = how === "lose" || (how === "save" && !!(await files[t.key]?.save()));
+    if (!go && how === "save") show(t.key); // its bar says why it couldn't be saved
+    discarding = discarding.filter((x) => x.t.key !== t.key);
+    if (go && again) {
+      t.unsaved = false;
+      reconnect(t.key);
+    } else if (go) close(t.key, true);
     if (how === "keep") refocus();
   }
   /** This window was asked to close, or xtermium to quit (`exit`), with unsaved editor tabs in it
@@ -542,7 +548,7 @@
     }
     if (session.kind.type === "shell") guideDone("shell"); // a saved one counts too
     const key = nextKey++;
-    const share = !!from?.id && !!app.coop.ring?.owner && !standingBy() && app.coop.shared.includes(from.id);
+    const share = sharesAgain(app.coop.ring, app.coop.shared, from?.id ?? 0);
     tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share, assistant: forAssistant });
     toPane(key);
     // A saved session opened: it leads the start screen's Recent list.
@@ -648,24 +654,16 @@
     toast(_("{name} shared {title}.", { name: r.owner_name || _("Someone"), title: r.title }), panes.includes(key) ? undefined : { label: _("Show"), run: () => show(key) });
   }
 
-  // The owner's ring ends when they have been away (coop.rs `idle_watch`). Windows and macOS say
-  // when the computer last had input; elsewhere xtermium tells the backend of its own, once a minute.
-  let activeAt = 0;
-  function active() {
-    if (!app.coop.ring?.owner || app.os === "windows" || app.os === "macos" || Date.now() - activeAt < 60_000) return;
-    activeAt = Date.now();
-    invoke("coop_active");
-  }
-
   /** The ring's owner puts a tab of theirs in front of everyone in it, or takes it back. */
   function share(t: Tab, on: boolean) {
     invoke("coop_share", { tab: t.id, on }).catch(failed);
   }
   /** Why a tab can't be shared, for the menu's tooltip; "" when it can. */
   function unshareable(t: Tab) {
-    const k = t.session.kind.type;
-    if (k === "browser" && app.os !== "windows") return _("Website tabs can be shared on Windows only.");
-    if (k === "files") return _("File transfer tabs can't be shared yet.");
+    const why = shareBlock(t.session.kind, app.os);
+    if (why === "site") return _("Website tabs can be shared on Windows only.");
+    if (why === "files") return _("File transfer tabs can't be shared yet.");
+    if (why === "list") return _("Containers lists can't be shared.");
     return "";
   }
 
@@ -1128,7 +1126,7 @@
         live.length === 1 ? _("Closed {name}, which was still connected.", { name: titleOf(live[0]) }) : _("Closed {n} tabs that were still connected.", { n: live.length }),
         () => live.forEach((t) => (tabs.includes(t) && t.closed ? reopen(t.key) : openAgain(t))),
       );
-    unsaved.forEach(askDiscard);
+    unsaved.forEach((t) => askDiscard(t));
     working.forEach((t) => askStop(t, false));
   }
 
@@ -1203,14 +1201,11 @@
     unpane(key, heir);
   }
 
-  /** Terminals, RDP desktops and File transfer tabs move to a window of their own; VNC, websites and consoles don't. */
   /** Ctrl+Alt+Del on a remote desktop: this computer keeps the real one (Windows always does). */
   async function ctrlAltDel(id: number) {
     const keys = ["ControlLeft", "AltLeft", "Delete"];
     for (const [code, down] of [...keys.map((k) => [k, true] as const), ...keys.reverse().map((k) => [k, false] as const)]) await invoke("rdp_input", { id, ev: { t: "key", code, down } }).catch(() => {});
   }
-  const detachable = (k: Session["kind"]) => k.type === "rdp" || k.type === "files" || (k.type === "containers" && !k.pin) || !(isDesktop(k) || k.type === "browser" || k.type === "kvm" || k.type === "coop");
-
   // ---- detached tabs: a terminal in a window of its own (Detached.svelte), its connection kept.
   // Closing that window, its menu's "Reattach", or Tasks here bring it back.
   async function detach(key: number) {
@@ -1263,12 +1258,15 @@
     const t = tabs.find((t) => t.id === e.payload.tab);
     if (t) (e.payload.on ? detach : reattach)(t.key);
   });
-  listen<{ tab: number; name: string | null; color: string | null; window: string | null }>("automation-tab", ({ payload: p }) => {
+  listen<{ tab: number; name: string | null; color: string | null; window: string | null; req?: number }>("automation-tab", async ({ payload: p }) => {
     const t = tabs.find((t) => t.id === p.tab);
     if (!t) return; // another window's
     if (p.name !== null) t.label = p.name.trim() || undefined;
     if (p.color !== null) t.color = p.color || undefined;
-    if (p.window && p.window !== getCurrentWebview().label) give([t], p.window);
+    // Asked to move, the assistant waits to hear whether it did (0: it was kept here).
+    if (p.req === undefined) return;
+    const moved = p.window === getCurrentWebview().label || (await give([t], p.window!));
+    invoke("automation_opened", { req: p.req, id: moved ? p.tab : 0 });
   });
   listen<{ tabs: number[]; arrangement: Layout }>("automation-panes", ({ payload: p }) => {
     const keys = p.tabs.flatMap((id) => tabs.find((t) => t.id === id)?.key ?? []);
@@ -1287,6 +1285,11 @@
   listen<{ title: string; text: string }>("containers-details", ({ payload: p }) => showText(p.title, p.text));
   listen<Session>("containers-place", (e) => openPlace(e.payload));
   listen<{ session: Session; workspace: string }>("containers-pin", ({ payload: p }) => pinContainer(p.session, p.workspace));
+  // R on an ended remote desktop in a window of its own.
+  listen<number>("detached-reconnect", (e) => {
+    const t = tabs.find((t) => t.id === e.payload);
+    if (t) reconnect(t.key);
+  });
   // Ended there, or closed from its menu.
   listen<number>("detached-close", (e) => {
     const t = tabs.find((t) => t.id === e.payload);
@@ -1297,18 +1300,21 @@
   // this window closes ----
   type Given = { tabs: (Omit<Tab, "key" | "closeTimer" | "attach"> & { closeTimer?: undefined })[]; groups: TabGroup[]; hidden: number[]; closing: boolean };
 
-  /** Lets go of these tabs and has window `to` ("": the other one used last) take them. */
+  /** Lets go of these tabs and has window `to` ("": the other one used last) take them; false when
+   *  none went. */
   async function give(list: Tab[], to: string, closing = false) {
     // One still starting has no number yet to be found by.
     // (A details tab never gets a number: it is the page's own text.)
     for (let i = 0; i < 40 && list.some((t) => !t.id && t.alive && !coopTab(t) && t.shown === undefined); i++) await new Promise((r) => setTimeout(r, 50));
     // All there are by now: one may have opened, or closed, meanwhile.
     list = closing ? [...tabs] : list.filter((t) => tabs.includes(t));
-    // An editor tab's unsaved changes wouldn't make the move: it stays until they're saved.
-    if (!closing && list.some((t) => t.unsaved)) {
-      toast(_("Save {name} first: its changes wouldn't move with it.", { name: titleOf(list.find((t) => t.unsaved)!) }));
-      list = list.filter((t) => !t.unsaved);
-      if (!list.length) return;
+    // Editor tabs and the tabs their files are read over go together. Unsaved changes wouldn't make
+    // the move: they and their tab stay until saved.
+    if (!closing) {
+      const { go, kept } = together(list, tabs, fileVia);
+      if (kept) toast(_("Save {name} first: its changes wouldn't move with it.", { name: titleOf(kept) }));
+      list = go;
+      if (!list.length) return false;
     }
     const held = list.map((t) => views[t.key] ?? desks[t.key] ?? pages[t.key] ?? transfers[t.key] ?? places[t.key]);
     const web = list.filter((t) => t.id && ["browser", "kvm"].includes(t.session.kind.type)).map((t) => t.id);
@@ -1326,12 +1332,14 @@
       await invoke("tabs_give", { to, tabs: given, web, close: closing });
     } catch (e) {
       for (const v of held) v?.release(false);
-      return void (app.status = String(e));
+      app.status = String(e);
+      return false;
     }
     for (const t of list) clearTimeout(t.closeTimer);
     const gone = new Set(list.map((t) => t.key));
     tabs = tabs.filter((t) => !gone.has(t.key));
     for (const key of gone) unpane(key);
+    return true;
   }
   mine<{ to: string }>("give-tabs", ({ payload }) => {
     if (broadcasting) toggleBroadcast();
@@ -1722,16 +1730,24 @@
     const t = tabs.find((t) => t.key === key);
     if (!t) return;
     // An editor tab would read its file again, over what was typed.
-    if (t.unsaved) return askDiscard(t);
+    if (t.unsaved) return askDiscard(t, true);
     // Transfers in a File transfer tab end with its connection.
     if (!force && t.working) return askStop(t, true);
+    // In a window of its own there is no view here to drop the old connection: this does, the
+    // window goes with it, and the tab comes back into a pane.
+    if (t.detached) {
+      invoke("close_tab", { id: t.id });
+      reattach(key);
+    }
     const k = nextKey++;
     const old = t.id || renumbered.get(key);
     if (old) renumbered.set(k, old);
     renumbered.delete(key);
     panes = panes.map((p) => (p === key ? k : p));
     if (pin?.key === key) pin.key = k;
-    Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined, assistant: false, working: 0, over: "" });
+    // Closing the old tab stops sharing it, so `started` shares the new one.
+    const share = t.share || sharesAgain(app.coop.ring, app.coop.shared, t.id);
+    Object.assign(t, { key: k, share, id: 0, alive: true, title: t.session.name, attach: undefined, assistant: false, working: 0, over: "" });
   }
 
   /** Shells, agents and SSH sessions open their folder in VS Code; an SSH session's on its host. */
@@ -2561,8 +2577,6 @@
 
 
 <svelte:window
-  onpointermovecapture={active}
-  onkeydown={active}
   onkeydowncapture={keydown}
   oninputcapture={cleanInput}
   onchangecapture={clampNumber}
@@ -3408,6 +3422,16 @@
       {/each}
     </div>
   {/if}
+  {#if app.unkept && app.locked === null && !lock.locked}
+    <!-- Not a note, which the next ones push away: nobody would miss it until everything was gone. -->
+    <Modal title={_("Your sessions won't open next time")} width={377} onclose={() => (app.unkept = false)}>
+      <p>{_("xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.")}</p>
+      <div class="row">
+        <button class="primary" {@attach (el) => el.focus()} onclick={() => ((app.unkept = false), openSettings("security"))}>{_("Set a passphrase")}</button>
+        <button onclick={() => (app.unkept = false)}>{_("Not now")}</button>
+      </div>
+    </Modal>
+  {/if}
   {#if editor}<SessionEditor session={editor.session} index={editor.index} onclose={() => (editor = null)} onconnect={open} onadded={added} />{/if}
   {#if portsAt && app.locked === null && !lock.locked}
     {@const t = tabs.find((t) => t.key === portsAt!.key)}
@@ -3555,15 +3579,16 @@
     </Modal>
   {/if}
   {#if discarding.length}
-    {@const t = discarding[0]}
-    <Modal title={_("Close {name}?", { name: titleOf(t) })} width={377} onclose={() => discard(t, "keep")}>
-      <p>{_("Its changes aren't saved. Closing the tab loses them.")}</p>
+    {@const d = discarding[0]}
+    {@const t = d.t}
+    <Modal title={d.again ? _("Reconnect {name}?", { name: titleOf(t) }) : _("Close {name}?", { name: titleOf(t) })} width={377} onclose={() => discard(d, "keep")}>
+      <p>{d.again ? _("Its changes aren't saved. Reading the file again loses them.") : _("Its changes aren't saved. Closing the tab loses them.")}</p>
       <!-- Drawn anew for each tab, so the keyboard starts on Keep editing every time. -->
       {#key t.key}
         <div class="row">
-          <button class="primary" onclick={() => discard(t, "save")}>{_("Save and close")}</button>
-          <button class="danger" onclick={() => discard(t, "lose")}>{_("Close without saving")}</button>
-          <button data-enter {@attach (el) => el.focus()} onclick={() => discard(t, "keep")}>{_("Keep editing")}</button>
+          <button class="primary" onclick={() => discard(d, "save")}>{d.again ? _("Save and reconnect") : _("Save and close")}</button>
+          <button class="danger" onclick={() => discard(d, "lose")}>{d.again ? _("Reconnect without saving") : _("Close without saving")}</button>
+          <button data-enter {@attach (el) => el.focus()} onclick={() => discard(d, "keep")}>{_("Keep editing")}</button>
         </div>
       {/key}
     </Modal>

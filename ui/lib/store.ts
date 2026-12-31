@@ -1,5 +1,14 @@
 // Taking back a store the backend cleaned (state.svelte.ts `saveStore`).
-import type { Session, Store } from "./api";
+import type { FilesHow, Session, Store } from "./api";
+
+/** A port the backend can store: a whole number from 1 to 65535. An emptied number box binds null. */
+export const portOk = (port: number | null) => Number.isInteger(port) && port! >= 1 && port! <= 65535;
+
+/** The port a File transfer session takes on another way: that way's usual one, unless a port of
+ *  the person's own is set. One that can't be saved goes too: S3 hides the box it is in. */
+export function howPort(port: number, how: FilesHow): number {
+  return !portOk(port) || [21, 22, 443, 990].includes(port) ? { sftp: 22, s3: 443, ftp: 21 }[how] : port;
+}
 
 /** Whether two plain values hold the same, whatever order their fields come in; a field left
  *  undefined is as good as none. */

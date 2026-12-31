@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "此文件夹及其子文件夹中的 {n} 个会话。",
   "{n} sessions, with folders, tags and tunnels.": "{n} 个会话，含文件夹、标签和隧道。",
   "Passwords are never included.": "从不包含密码。",
+  "Shared logins go along, with their passwords.": "共享登录凭据会连同密码一起导出。",
   "Passphrase": "口令",
   "Repeat it": "再次输入",
   "Use at least 8 characters.": "至少使用 8 个字符。",
@@ -230,6 +231,7 @@
   "Give the session a name.": "请为会话命名。",
   "Enter the host to connect to.": "请输入要连接的主机。",
   "Use a port from 1 to 65535.": "请使用 1 到 65535 之间的端口。",
+  "Use a baud rate from 50 to 4000000.": "请使用 50 到 4000000 之间的波特率。",
   "Enter the jump host, or untick it.": "请输入跳板机，或取消勾选。",
   "Choose a serial port.": "请选择串口。",
   "Enter the command to run.": "请输入要运行的命令。",
@@ -1578,6 +1580,9 @@
   "Close without saving": "不保存并关闭",
   "Its changes aren't saved. Closing the tab loses them.": "它的更改尚未保存。关闭标签页会丢失这些更改。",
   "Save and close": "保存并关闭",
+  "Its changes aren't saved. Reading the file again loses them.": "更改尚未保存。重新读取文件会丢失这些更改。",
+  "Save and reconnect": "保存并重新连接",
+  "Reconnect without saving": "不保存并重新连接",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "此标签页中文件的传输方式。会话的设置决定初始方式。",
   "File transfer is off for this session: its settings turn it back on.": "此会话已关闭文件传输:请在其设置中重新开启。",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "通过 SFTP(SSH,端口 22)浏览 {host} 上的文件。主机密钥和密码的询问方式与 SSH 会话相同。",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "请先打开另一侧的文件夹。",
   "opening…": "正在打开…",
   "Unencrypted": "未加密",
+  "Containers lists can't be shared.": "容器列表无法共享。",
   "File transfer tabs can't be shared yet.": "文件传输标签页暂时不能共享。",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "只有终端、RDP、文件传输和容器标签页可以移到单独的窗口。",
   "Copy the picked files to the server (F5)": "把选中的文件复制到服务器 (F5)",
@@ -2154,5 +2160,8 @@
   "Not everything reached {name}.": "并非所有内容都已送达 {name}。",
   "Not everything from {name} arrived.": "来自 {name} 的内容并未全部到达。",
   "Left out and not sent: {n}": "已略过且未发送：{n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "要取消这次发送吗？完整送达的文件会保留在 {name} 处，未传完的会询问对方。"
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "要取消这次发送吗？完整送达的文件会保留在 {name} 处，未传完的会询问对方。",
+  "Your sessions won't open next time": "下次将无法打开您的会话",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium 会加密您保存的内容，但这台计算机没有存放密钥的地方：其钥匙串不可用。请立即设置恢复口令。否则，xtermium 关闭后，您保存的内容将无法再读取。",
+  "Set a passphrase": "设置口令"
 }

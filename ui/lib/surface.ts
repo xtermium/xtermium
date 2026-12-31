@@ -158,6 +158,9 @@ function webgl(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): Surface {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     drop() {
+      // By hand: WebKitGTK keeps them until the garbage collector comes by.
+      gl.deleteTexture(texture);
+      canvas.width = canvas.height = 1;
       gl.getExtension("WEBGL_lose_context")?.loseContext();
       contexts.give();
     },

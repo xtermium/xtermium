@@ -1,7 +1,7 @@
 // Run with `npm test`: node runs TypeScript directly.
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { clock, memberColor, pace, passcode, PASSCODE_ALPHABET, rate, remoteView, selectionRows, throttle, traffic } from "./coop.ts";
+import { clock, memberColor, pace, passcode, PASSCODE_ALPHABET, rate, remoteView, selectionRows, shareBlock, sharesAgain, throttle, traffic } from "./coop.ts";
 
 test("a passcode is upper case, from the alphabet, and 8 characters at most", () => {
   assert.equal(passcode("a7k2m9qx"), "A7K2M9QX");
@@ -125,4 +125,20 @@ test("a remote tab is the owner's grid at the viewer's cell, scaled down only wh
     const v = remoteView(a[0], a[1], a[2], a[3], a[4], a[5]);
     assert.ok(Object.values(v).every(Number.isFinite) && v.k >= 0 && v.k <= 1);
   }
+});
+
+test("a Containers list can't be shared; a pinned container, a terminal, can", () => {
+  assert.equal(shareBlock({ type: "containers", pin: null }, "linux"), "list");
+  assert.equal(shareBlock({ type: "containers", pin: { id: "web" } }, "linux"), "");
+  assert.equal(shareBlock({ type: "files" }, "windows"), "files");
+  assert.equal(shareBlock({ type: "browser" }, "macos"), "site");
+  assert.equal(shareBlock({ type: "browser" }, "windows"), "");
+});
+
+test("only a tab you share in a ring of yours is shared again when it is replaced", () => {
+  assert.equal(sharesAgain({ owner: true }, [3], 3), true);
+  assert.equal(sharesAgain({ owner: true }, [3], 4), false);
+  assert.equal(sharesAgain({ owner: true, reach: true }, [3], 3), false);
+  assert.equal(sharesAgain({ owner: false }, [3], 3), false);
+  assert.equal(sharesAgain(null, [3], 3), false);
 });

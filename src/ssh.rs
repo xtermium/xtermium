@@ -7,7 +7,7 @@ use russh::keys::{
     self, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
     agent::{AgentIdentity, client::AgentClient},
 };
-use russh::{ChannelMsg, Preferred, cipher, compression, kex};
+use russh::{ChannelMsg, MethodKind, Preferred, cipher, compression, kex};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -26,6 +26,8 @@ pub struct Client {
     agent: bool,
     /// Where to note what was negotiated (the status bar), for an interactive session.
     link: Option<Arc<Mutex<Link>>>,
+    /// Set when the server says it is Windows' OpenSSH, whose shell is cmd.exe or PowerShell.
+    windows: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// An SSH tab's connection, for the status bar.
@@ -78,6 +80,10 @@ impl client::Handler for Client {
     type Error = anyhow::Error;
 
     async fn kex_done(&mut self, _: Option<&[u8]>, names: &russh::Names, session: &mut client::Session) -> Result<()> {
+        self.windows.store(
+            session.remote_sshid().starts_with(b"SSH-2.0-OpenSSH_for_Windows"),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         if let Some(link) = &self.link {
             let mut l = link.lock().unwrap();
             l.server = session.remote_sshid().to_vec();
@@ -136,7 +142,8 @@ impl client::Handler for Client {
                     config::Known::with(|k| k.ssh.insert(id, presented))?;
                     Ok(true)
                 } else {
-                    Ok(false)
+                    // Our own words, not russh's `Ok(false)`: `refused` reads them.
+                    bail!("The host key of {id} was not trusted.");
                 }
             }
         }
@@ -192,6 +199,7 @@ pub struct Conn {
     /// Set once the server had no room for another channel: the status bar's numbers (stats.rs),
     /// which hold a receiver while their channel is open, give it up for good.
     pub crowded: tokio::sync::watch::Sender<bool>,
+    windows: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Conn {
@@ -223,7 +231,8 @@ pub async fn connect(
 ) -> Result<Conn> {
     let cfg = Arc::new(client_config(opts, target));
     let client =
-        Client { host: target.host.clone(), port: target.port, prompt: prompt.clone(), forward_to, agent: opts.agent, link: opts.link.clone() };
+        Client { host: target.host.clone(), port: target.port, prompt: prompt.clone(), forward_to, agent: opts.agent, link: opts.link.clone(), windows: Default::default() };
+    let windows = client.windows.clone();
     let (mut handle, jump) = match jump {
         None => {
             let tcp = dial(&target.host, target.port).await?;
@@ -238,11 +247,19 @@ pub async fn connect(
         }
     };
     authenticate(&mut handle, target, prompt).await?;
-    Ok(Conn { handle, _jump: jump, crowded: Default::default() })
+    Ok(Conn { handle, _jump: jump, crowded: Default::default(), windows })
 }
 
 async fn connect_auth(ep: &Endpoint, cfg: Arc<client::Config>, prompt: &Prompter) -> Result<Handle<Client>> {
-    let client = Client { host: ep.host.clone(), port: ep.port, prompt: prompt.clone(), forward_to: None, agent: false, link: None };
+    let client = Client {
+        host: ep.host.clone(),
+        port: ep.port,
+        prompt: prompt.clone(),
+        forward_to: None,
+        agent: false,
+        link: None,
+        windows: Default::default(),
+    };
     let mut h = client::connect_stream(cfg, dial(&ep.host, ep.port).await?, client).await?;
     authenticate(&mut h, ep, prompt).await?;
     Ok(h)
@@ -357,11 +374,20 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
     // side reads slower than the link brings data.
     c.window_size = if o.carrier { 16 << 20 } else { 2 << 20 };
     c.channel_buffer_size = if o.carrier { 512 } else { 100 };
+    // The kind of host key already trusted is asked for first, as ssh does: a server that has
+    // since gained another kind would otherwise show that one, and look like a changed key.
+    let id = format!("{}:{}", to.host, to.port);
+    let mut host_keys = Preferred::DEFAULT.key.to_vec();
+    if let Ok(Some(known)) = config::Known::with(|k| k.ssh.get(&id).cloned()) {
+        let kind = known.split(' ').next().unwrap_or_default();
+        host_keys.sort_by_key(|a| !certs::of_kind(a, kind));
+    }
     c.preferred = Preferred {
+        key: Cow::Owned(host_keys),
         cipher: Cow::Owned(ciphers),
         compression: Cow::Owned(compression),
         kex: Cow::Owned(key_exchanges()),
-        host_key_certificates: Cow::Owned(certs::host_algorithms(&to.host, &format!("{}:{}", to.host, to.port))),
+        host_key_certificates: Cow::Owned(certs::host_algorithms(&to.host, &id)),
         ..Preferred::DEFAULT
     };
     c
@@ -424,6 +450,14 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
             prompt.ask("Login", format!("Login as ({}):", ep.host), false).await.ok_or_else(|| anyhow!("cancelled"))?.0
         }
     };
+    // What the server takes, asked first as ssh does: it costs none of its tries there.
+    let keys_only = match h.authenticate_none(&user).await? {
+        AuthResult::Success => return Ok(()),
+        // Empty is also what a dropped connection gives.
+        AuthResult::Failure { remaining_methods: m, .. } => {
+            !m.is_empty() && !m.contains(&MethodKind::Password) && !m.contains(&MethodKind::KeyboardInteractive)
+        }
+    };
     let rsa_hash = h.best_supported_rsa_hash().await?.flatten();
 
     if try_agent(h, &user, rsa_hash, prompt, login).await {
@@ -449,12 +483,24 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
         let key = match keys::load_secret_key(&path, None) {
             Ok(k) => k,
             Err(keys::Error::KeyIsEncrypted) => {
-                let Some((pass, _)) =
-                    prompt.ask("Key passphrase", format!("Passphrase for {}:", path.display()), true).await
-                else {
-                    continue;
-                };
-                keys::load_secret_key(&path, Some(&pass))?
+                // Three tries, as ssh gives; then the next key and the password, as after Cancel.
+                let (mut opened, mut again) = (None, "");
+                for n in 1..=3 {
+                    let text = format!("{again}Passphrase for {}:", path.display());
+                    let Some((pass, _)) = prompt.ask("Key passphrase", text, true).await else { break };
+                    match keys::load_secret_key(&path, Some(&pass)) {
+                        Ok(k) => {
+                            opened = Some(k);
+                            break;
+                        }
+                        Err(e) if n == 3 => {
+                            login.notes.push(format!("The passphrase didn't open the key {}: {e}.", path.display()))
+                        }
+                        Err(_) => again = "That passphrase didn't open the key.\n",
+                    }
+                }
+                let Some(k) = opened else { continue };
+                k
             }
             Err(e) => {
                 if own.is_some() {
@@ -466,6 +512,12 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
         if key_auth(h, &user, &path, key, rsa_hash, prompt, login).await? {
             return Ok(());
         }
+    }
+
+    // No password can work, so none is asked for, and a saved one isn't forgotten as wrong. A key
+    // that was taken changes what the server takes next.
+    if keys_only && !login.more {
+        return Err(login.error("authentication failed: the server takes keys only"));
     }
 
     let id = format!("{user}@{}:{}", ep.host, ep.port);
@@ -840,7 +892,19 @@ impl std::error::Error for TimedOut {}
 /// (containers.rs `lacks` adds a note when the shell says it doesn't know the command).
 pub async fn run_on(conn: &Conn, words: &[String], limit: Duration) -> Result<(Vec<u8>, Vec<u8>, u32)> {
     // `exec`: the shell is replaced by the program, so the signal at the limit reaches the program.
-    let line = format!("exec {}", words.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(" "));
+    run_line(conn, format!("exec {}", words.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(" ")), limit).await
+}
+
+/// [`run_on`] for a command line a person or an assistant wrote: in `sh`, or on a Windows server, which has none, in the
+/// account's own shell (cmd.exe unless its administrator chose another), as `ssh host command` runs it.
+pub async fn run_shell(conn: &Conn, command: &str, limit: Duration) -> Result<(Vec<u8>, Vec<u8>, u32)> {
+    if conn.windows.load(std::sync::atomic::Ordering::Relaxed) {
+        return run_line(conn, command.into(), limit).await;
+    }
+    run_on(conn, &["sh".into(), "-c".into(), command.into()], limit).await
+}
+
+async fn run_line(conn: &Conn, line: String, limit: Duration) -> Result<(Vec<u8>, Vec<u8>, u32)> {
     let mut ch = conn.session().await?;
     ch.exec(true, line).await?;
     ch.eof().await?;
@@ -1290,7 +1354,7 @@ async fn keep_serving(
 }
 
 /// Connects again after a drop, waiting 1, 2, 4… up to 30 s between tries, for as long as it
-/// takes. A refused login ends it: trying again won't help, and would ask again.
+/// takes. A refused login or host key ends it: trying again won't help, and would ask again.
 async fn reconnect(
     ssh: &Endpoint,
     jump: Option<&Endpoint>,
@@ -1311,10 +1375,10 @@ async fn reconnect(
     }
 }
 
-/// The server turned the login down, or the user cancelled it.
+/// The server turned the login down, or the user cancelled it or didn't trust its host key.
 pub fn refused(e: &anyhow::Error) -> bool {
     let s = format!("{e:#}");
-    s.contains("authentication failed") || s.contains("cancelled")
+    s.contains("authentication failed") || s.contains("cancelled") || s.contains("was not trusted")
 }
 
 /// Sends each connection to `listener` over `conn`: to `dest`, or with None, where its SOCKS5
@@ -1323,7 +1387,17 @@ async fn serve(listener: &TcpListener, conn: Arc<Conn>, dest: Option<(String, u1
     loop {
         // Wakes every second to notice a closed connection without waiting for a client.
         let (mut tcp, peer) = tokio::select! {
-            a = listener.accept() => a?,
+            a = listener.accept() => match a {
+                Ok(a) => a,
+                // Out of descriptors, or a client gone before it was taken: not the end of the port.
+                Err(_) => {
+                    if conn.handle.is_closed() {
+                        return Ok(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
             _ = tokio::time::sleep(Duration::from_secs(1)) => {
                 if conn.handle.is_closed() {
                     return Ok(());
@@ -1463,6 +1537,9 @@ pub(crate) mod tests {
     }
 
     async fn serve_echo(cfg: russh::server::Config) -> u16 {
+        let mut cfg = cfg;
+        // The first question, `none`, is refused at once, as sshd does.
+        cfg.auth_rejection_time_initial = Some(Duration::ZERO);
         let cfg = Arc::new(cfg);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1620,6 +1697,18 @@ pub(crate) mod tests {
         assert!(t.elapsed() < Duration::from_secs(5));
         // the connection is still good for the next one
         assert_eq!(run_on(&conn, &words(&["fail"]), Duration::from_secs(10)).await.unwrap().2, 3);
+    }
+
+    /// A command line runs in `sh`, and on a Windows server, which has none, as it was written.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_goes_to_the_shell_the_server_has() {
+        let (conn, _) = exec_conn().await;
+        let ran = async || {
+            String::from_utf8(run_shell(&conn, "echo it's %OS%", Duration::from_secs(10)).await.unwrap().0).unwrap()
+        };
+        assert_eq!(ran().await, r#"ran: exec 'sh' '-c' 'echo it'\''s %OS%'"#);
+        conn.windows.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(ran().await, "ran: echo it's %OS%");
     }
 
     /// A program run in a PTY feeds its output and returns when it ends; one that ended with a code says which.
@@ -1886,7 +1975,15 @@ pub(crate) mod tests {
         for at in var("XTERMIUM_TEST_AGENTS").split(',') {
             let agent = AgentClient::connect(TcpStream::connect(at).await.unwrap());
             let (prompter, asked) = questions();
-            let client = Client { host: host.into(), port: target.port, prompt: prompter.clone(), forward_to: None, agent: false, link: None };
+            let client = Client {
+                host: host.into(),
+                port: target.port,
+                prompt: prompter.clone(),
+                forward_to: None,
+                agent: false,
+                link: None,
+                windows: Default::default(),
+            };
             let cfg = Arc::new(client_config(&Options::of(None), &target));
             let mut h = client::connect_stream(cfg, dial(host, target.port).await.unwrap(), client).await.unwrap();
             let mut login = Login::default();
@@ -1942,6 +2039,105 @@ pub(crate) mod tests {
         config::Known::with(|k| k.ssh.insert(format!("localhost:{good}"), old)).unwrap();
         let (ok, asked) = questions(good).await;
         assert!(!ok && asked.starts_with("SSH host key CHANGED") && asked.contains("from an authority you trust"), "{asked}");
+    }
+
+    /// A host key the person turns down, unknown or changed, ends the reconnecting as a refused
+    /// login does: it would otherwise be asked about again and again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rejected_host_key_is_not_asked_again() {
+        test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), ..Default::default() };
+        let reject = async || {
+            let (prompter, rx) = Prompter::new();
+            std::thread::spawn(move || rx.into_iter().for_each(|req| drop(req.reply.send(None))));
+            connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err()
+        };
+        let e = reject().await;
+        assert!(refused(&e), "unknown: {e:#}");
+        let old = certs::tests::key().public_key().to_openssh().unwrap();
+        config::Known::with(|k| {
+            k.ssh.insert(format!("127.0.0.1:{port}"), old.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        })
+        .unwrap();
+        let e = reject().await;
+        assert!(refused(&e), "changed: {e:#}");
+    }
+
+    /// A wrong or empty passphrase is asked for again, three times, then the password is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wrong_passphrase_is_asked_again() {
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let path = test_home().join("key-locked");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let key = certs::tests::key().encrypt(&mut rand::rng(), "secret").unwrap();
+        std::fs::write(&path, key.to_openssh(keys::ssh_key::LineEnding::LF).unwrap()).unwrap();
+        let (prompter, rx) = Prompter::new();
+        let asked = Arc::new(Mutex::new(vec![]));
+        let a = asked.clone();
+        std::thread::spawn(move || {
+            for req in rx {
+                let answer = match req.title.as_str() {
+                    "Unknown host key" => Some(String::new()),
+                    "Key passphrase" => Some(if a.lock().unwrap().is_empty() { "" } else { "wrong" }.to_string()),
+                    _ => Some("pw".to_string()),
+                };
+                if req.title != "Unknown host key" {
+                    a.lock().unwrap().push(format!("{}: {}", req.title, req.text));
+                }
+                let _ = req.reply.send(answer.map(|a| (a, false)));
+            }
+        });
+        let target = Endpoint {
+            host: "127.0.0.1".into(),
+            port,
+            user: "tester".into(),
+            key: path.to_string_lossy().as_ref().into(),
+            ..Default::default()
+        };
+        connect(&target, None, &Options::of(None), &prompter, None).await.expect("the password logs in");
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 4, "{asked:?}");
+        assert!(asked[..3].iter().all(|q| q.starts_with("Key passphrase")), "{asked:?}");
+        assert!(asked[1].contains("didn't open the key") && asked[3].contains("didn't open the key"), "{asked:?}");
+    }
+
+    /// The trusted kind of host key is asked for first, so a server that gained another kind
+    /// still shows the one that's known.
+    #[test]
+    fn the_trusted_kind_of_host_key_comes_first() {
+        test_home();
+        let to = Endpoint { host: "rsa-only.test".into(), port: 22, ..Default::default() };
+        let first = || client_config(&Options::of(None), &to).preferred.key[0].clone();
+        assert_eq!(first().as_str(), "ssh-ed25519");
+        config::Known::with(|k| k.ssh.insert("rsa-only.test:22".into(), "ssh-rsa AAAA".into())).unwrap();
+        assert_eq!(first().as_str(), "rsa-sha2-512");
+        assert_eq!(client_config(&Options::of(None), &to).preferred.key.len(), Preferred::DEFAULT.key.len());
+    }
+
+    /// A server that takes keys only is not asked with passwords, and a saved one is kept.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_keys_only_server_is_not_given_passwords() {
+        test_home();
+        let mut c = russh::server::Config::default();
+        (c.keys, c.methods) = (vec![certs::tests::key()], russh::MethodSet::from(&[MethodKind::PublicKey][..]));
+        let port = serve_echo(c).await;
+        let id = format!("tester@127.0.0.1:{port}");
+        config::remember(&id, "saved").unwrap();
+        let (prompter, rx) = Prompter::new();
+        let asked = Arc::new(Mutex::new(vec![]));
+        let a = asked.clone();
+        std::thread::spawn(move || {
+            for req in rx {
+                a.lock().unwrap().push(req.title.clone());
+                let _ = req.reply.send((req.title == "Unknown host key").then(Default::default));
+            }
+        });
+        let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), ..Default::default() };
+        let e = connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err();
+        assert!(refused(&e) && format!("{e:#}").contains("takes keys only"), "{e:#}");
+        assert!(!asked.lock().unwrap().iter().any(|t| t == "Password"), "{:?}", asked.lock().unwrap());
+        assert_eq!(config::login(&id).as_deref(), Some("saved"));
     }
 
     /// A client asked the echo server for agent forwarding.

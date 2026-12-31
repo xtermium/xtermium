@@ -478,6 +478,8 @@ export type Boot = {
   /** The lock (src/lock.rs) is on: the lock screen comes first. */
   lock: boolean;
   recovery: boolean;
+  /** Nothing keeps the data key and there is no recovery passphrase: what is saved now is lost at the next start. */
+  unkept: boolean;
   settings: Settings;
   /** Tabs to reopen (Settings > General). */
   tabs: Session[];
@@ -691,6 +693,7 @@ export function sshSessions(sessions: Session[]): { id: string; label: string }[
   return ssh.map((s) => ({ id: s.id, label: s.folder && ssh.filter((o) => o.name === s.name).length > 1 ? `${s.name} (${s.folder})` : s.name }));
 }
 
+export { portOk } from "./store";
 export const newEndpoint = (): Endpoint => ({ host: "", port: 22, user: "", key: "" });
 export const newStyle = (): Style => ({
   font: "",

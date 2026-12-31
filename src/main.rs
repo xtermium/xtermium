@@ -105,7 +105,7 @@ pub struct App {
     rest: Mutex<Store>,
     /// The stored sessions couldn't be read, nor put aside: nothing may be saved over them, or synced.
     unread: std::sync::atomic::AtomicBool,
-    /// One-line message for the user (load errors, keychain trouble).
+    /// One-line message for the user (load errors).
     notice: Mutex<String>,
     /// Some(recoverable) while the data key is missing and the stored files can't be read yet.
     locked: Mutex<Option<bool>>,
@@ -305,7 +305,7 @@ impl App {
     fn snapshot(&self, reason: &str) -> Res<()> {
         let known = config::Known::with(|k| k.clone()).map_err(fail)?;
         let text = backup(&self.all(), &self.settings.lock().unwrap(), &known).map_err(fail)?;
-        let text = format!("{text}\n{}", config::logins_text().map_err(fail)?);
+        let text = with_logins(&text, &config::logins_text().map_err(fail)?).map_err(fail)?;
         snapshot::take(&text, reason).map_err(fail)
     }
 
@@ -400,6 +400,8 @@ struct Boot {
     /// The lock (lock.rs) is on: the lock screen comes first.
     lock: bool,
     recovery: bool,
+    /// What is saved now can't be read again at the next start (`config::unkept`).
+    unkept: bool,
     settings: Settings,
     /// Tabs to reopen (Settings > General), empty unless that's on, and the names they were given.
     tabs: Vec<Session>,
@@ -441,6 +443,7 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
         locked: *app.locked.lock().unwrap(),
         lock: lock::is_locked(),
         recovery: config::has_recovery(),
+        unkept: config::unkept(),
         tabs: tabs.tabs,
         labels: tabs.labels,
         tab_workspaces: tabs.workspaces,
@@ -462,8 +465,14 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
 /// encrypting and writing 2000 sessions take 8 ms (47 ms in a debug build), on every edit. The UI
 /// sends one save at a time, so they land in order.
 #[tauri::command]
-async fn save_store(handle: AppHandle, window: tauri::Window, mut store: Store, workspace: String) -> Res<Store> {
+async fn save_store(
+    handle: AppHandle,
+    window: tauri::Window,
+    store: serde_json::Value,
+    workspace: String,
+) -> Res<Store> {
     tauri::async_runtime::spawn_blocking(move || {
+        let mut store = sent_store(store)?;
         let app = handle.state::<App>();
         // First thing, so a switch, import or restore asked for after this save comes after it.
         let switching = SWITCHING.lock().unwrap();
@@ -491,6 +500,18 @@ async fn save_store(handle: AppHandle, window: tauri::Window, mut store: Store, 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The store the UI asks to save. Reading a file skips a session it can't read; a save mustn't,
+/// or the session just edited would be gone without a word.
+fn sent_store(sent: serde_json::Value) -> Res<Store> {
+    let sessions = sent["session"].as_array().cloned().unwrap_or_default();
+    for s in sessions {
+        let name = s["name"].as_str().unwrap_or_default().to_string();
+        serde_json::from_value::<config::Session>(s)
+            .map_err(|e| format!("The session \"{name}\" has a value that can't be saved ({e})."))?;
+    }
+    serde_json::from_value(sent).map_err(|e| e.to_string())
 }
 
 /// Held while the data in memory changes as a whole (a workspace switch or move, an import, a
@@ -1022,6 +1043,14 @@ fn backup(store: &Store, settings: &Settings, known: &config::Known) -> anyhow::
     Ok(toml::to_string_pretty(&t)?)
 }
 
+/// A restore point's text: a backup with the saved logins (`logins_text`) in it. Put in as a
+/// table: appended as text, an empty list would belong to the backup's last table.
+fn with_logins(backup: &str, logins: &str) -> anyhow::Result<String> {
+    let mut t: toml::Table = toml::from_str(backup)?;
+    t.extend(toml::from_str::<toml::Table>(logins)?);
+    Ok(toml::to_string_pretty(&t)?)
+}
+
 /// What a backup holds; `None` settings for an export of sessions (not a full backup).
 fn unbackup(text: &str) -> anyhow::Result<(Store, Option<Settings>, Option<config::Known>)> {
     let mut t: toml::Table = toml::from_str(text)?;
@@ -1181,9 +1210,9 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
     app.writable()?;
     let pick = sync::Pick::of(&s);
     let reply = |join, conflict, quota, trouble| SyncReply { join, conflict, pulled: false, pushed: false, quota, trouble, settings: None, data: app.in_use() };
-    for _ in 0..5 {
-        // Every workspace syncs; the UI gets back the one in use.
-        let before = sync::Device {
+    // This device as it is now. Every workspace syncs; the UI gets back the one in use.
+    let here = |s: &Settings| -> Res<sync::Device> {
+        Ok(sync::Device {
             key: config::key().map_err(fail)?,
             store: app.all(),
             known: config::Known::with(|k| k.clone()).map_err(fail)?,
@@ -1191,8 +1220,11 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
             state: sync::State::load(),
             changed: config::modified(),
             pick,
-            extras: sync::Extras::local(&s, pick),
-        };
+            extras: sync::Extras::local(s, pick),
+        })
+    };
+    for _ in 0..5 {
+        let before = here(&s)?;
         let mut dev = before.clone();
         let r = match &passphrase {
             Some(p) => sync::join(&mut dev, &api, p, choice).await,
@@ -1220,10 +1252,28 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         }
         let settings = apply_pulled(&app, &handle, window.label(), &before.extras, &dev.extras)?;
         dev.state.save().map_err(fail)?;
+        let mut pushed = out.pushed;
+        if out.pulled && pick.ssh_keys {
+            let now = app.settings.lock().unwrap().clone();
+            let mut again = here(&now)?;
+            if sync::push_keys(&mut again, &api, &out.cloud_keys).await {
+                again.state.save().map_err(fail)?;
+                pushed = true;
+            }
+        }
         if out.pulled {
             wins::tell_others(&handle, window.label(), "workspaces", &app.in_use());
         }
-        return Ok(SyncReply { join: false, conflict: None, pulled: out.pulled, pushed: out.pushed, quota: out.quota, trouble: None, settings, data: app.in_use() });
+        return Ok(SyncReply {
+            join: false,
+            conflict: None,
+            pulled: out.pulled,
+            pushed,
+            quota: out.quota,
+            trouble: None,
+            settings,
+            data: app.in_use(),
+        });
     }
     Err("Your sessions kept changing during the sync; try again.".into())
 }
@@ -3068,13 +3118,12 @@ fn main() {
     tauri::async_runtime::set(rt.handle().clone());
 
     let (prompter, prompts) = Prompter::new();
-    let (key, notice) = config::init_key();
-    let notice = if note.is_empty() { notice } else { note };
+    let key = config::init_key();
     let app = App {
         store: Mutex::new(Store::default()),
         rest: Mutex::new(Store::default()),
         unread: Default::default(),
-        notice: Mutex::new(notice),
+        notice: Mutex::new(note),
         locked: Mutex::new(match key {
             config::KeyState::Ready => None,
             config::KeyState::Locked { recoverable } => Some(recoverable),
@@ -3475,6 +3524,26 @@ pub(crate) mod tests {
         let sessions_only: Store = toml::from_str(&text).unwrap();
         assert_eq!(sessions_only.sessions.len(), 1);
         assert!(unbackup(&toml::to_string(&store).unwrap()).unwrap().1.is_none());
+
+        // A restore point taken with no saved logins says so, where a restore reads it.
+        for logins in ["login = []\n", "[[login]]\nhost = \"db1\"\n"] {
+            let point = with_logins(&text, logins).unwrap();
+            assert!(toml::from_str::<toml::Table>(&point).unwrap().contains_key("login"), "{point}");
+            assert!(unbackup(&point).is_ok());
+        }
+    }
+
+    /// A save with a session that can't be read is refused, not stored without it.
+    #[test]
+    fn a_save_never_drops_a_session() {
+        use super::*;
+        let mut store = Store::default();
+        let jump = Some(config::Endpoint::default());
+        store.sessions.push(Session::new("db", "", Kind::Ssh(config::Ssh { jump, ..Default::default() })));
+        let mut sent = serde_json::to_value(&store).unwrap();
+        assert_eq!(sent_store(sent.clone()).unwrap().sessions.len(), 1);
+        sent["session"][0]["kind"]["jump"]["port"] = serde_json::Value::Null;
+        assert!(sent_store(sent).is_err_and(|e| e.contains("\"db\"")));
     }
 
     /// A clone's name says what it's of, counts up when taken, and fits 24 characters.

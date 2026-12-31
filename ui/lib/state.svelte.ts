@@ -61,6 +61,7 @@ export const app = $state({
   /** Some(recoverable) while stored data waits for the recovery passphrase. */
   locked: null as boolean | null,
   recovery: false,
+  unkept: false,
   /** Cloud sync: running now; when it last worked; why it didn't; waiting for the recovery passphrase. */
   sync: {
     busy: false,
@@ -152,6 +153,18 @@ let heard = false;
 /** This computer is standing by for your other ones (Settings › Account and sync), which is not
  *  being in a ring: the Co-op dialog and the tabs' menus go on as if there were none. */
 export const standingBy = () => !!app.coop.ring?.reach && app.coop.ring.owner;
+
+// The owner's ring ends when they have been away (coop.rs `idle_watch`). Windows and macOS say when
+// the computer last had input; elsewhere every window of xtermium's tells the backend of its own, at
+// most once a minute. (A detached tab's window doesn't know its system and says so on all of them.)
+let activeAt = 0;
+function active() {
+  if (!app.coop.ring?.owner || app.os === "windows" || app.os === "macos" || Date.now() - activeAt < 60_000) return;
+  activeAt = Date.now();
+  invoke("coop_active");
+}
+addEventListener("pointermove", active, true);
+addEventListener("keydown", active, true);
 
 /** What changed about the people, said once: a computer of yours opening this one's tabs or
  *  leaving, and the owner switching you between watching and typing. */
@@ -357,7 +370,8 @@ const retry = { wait: 0, since: 0, timer: 0 as ReturnType<typeof setTimeout> | 0
 /**
  * Syncs with the cloud: at start and when asked, never on its own otherwise except to retry a
  * server that was away. `passphrase` joins this device to the account's data; `choice` settles
- * the conflict the last sync reported.
+ * the conflict the last sync reported. True when the server answered and took the passphrase
+ * (a conflict counts); false when nothing was done.
  */
 export function syncNow(passphrase?: string, choice?: "local" | "remote") {
   clearTimeout(retry.timer);
@@ -367,17 +381,22 @@ export function syncNow(passphrase?: string, choice?: "local" | "remote") {
 
 async function attempt(passphrase?: string, choice?: "local" | "remote") {
   const sync = app.sync;
-  if (!app.settings?.sync || app.locked !== null || sync.busy) return;
+  if (!app.settings?.sync || app.locked !== null || sync.busy) return false;
   sync.busy = true;
   try {
     const r = await invoke<SyncReply>("sync_now", { passphrase: passphrase ?? null, choice: choice ?? null });
-    [sync.join, sync.error, sync.conflict] = [r.join, "", r.conflict];
+    [sync.error, sync.conflict] = ["", r.conflict];
+    // A server that's away says nothing about joining: the passphrase form stays.
+    if (!r.trouble) sync.join = r.join;
     sync.quota = r.quota ?? sync.quota;
     // A join that conflicts needs the passphrase again with the choice.
     sync.pass = r.conflict ? (passphrase ?? "") : "";
-    if (r.trouble) return troubled(r.trouble);
+    if (r.trouble) {
+      troubled(r.trouble);
+      return false;
+    }
     sync.needsPro = false;
-    if (r.join || r.conflict) return;
+    if (r.join || r.conflict) return !r.join;
     if (r.pulled) useWorkspaces(r);
     // Settings or backgrounds that came from the cloud (the other windows got the `settings` event).
     if (r.settings) {
@@ -385,10 +404,12 @@ async function attempt(passphrase?: string, choice?: "local" | "remote") {
       app.settings = r.settings;
     }
     sync.last = new Date();
+    return true;
   } catch (e) {
     sync.error = String(e);
     // Wrong passphrase: keep asking for it.
     if (passphrase) throw e;
+    return false;
   } finally {
     sync.busy = false;
   }
@@ -544,6 +565,7 @@ export async function boot() {
     status: "",
     locked: b.locked,
     recovery: b.recovery,
+    unkept: b.unkept,
   });
   // What went wrong at the start (sessions that couldn't be read) waits to be read, whole.
   if (b.notice) toast(b.notice, { label: _("OK"), run: () => {} }, true);
@@ -575,8 +597,8 @@ export async function loadLock() {
 listen<boolean>("lock", ({ payload }) => ((lock.locked = payload), loadLock()));
 /** Unlocks while unlocked, before the lock's settings change: true once it's you. */
 export const confirmIt = () => new Promise<boolean>((done) => (lock.confirm = (ok) => ((lock.confirm = null), done(ok))));
-// Input here starts the lock's idle time over, said once a minute at most (Windows tells the
-// backend itself; this is for the others).
+// Input here starts the lock's idle time over, said once a minute at most (on Windows and macOS
+// the backend asks the system; this is for Linux).
 let saidActive = 0;
 for (const kind of ["keydown", "pointerdown", "wheel"])
   addEventListener(

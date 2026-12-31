@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "{n} sessioner i den här mappen och dess undermappar.",
   "{n} sessions, with folders, tags and tunnels.": "{n} sessioner, med mappar, taggar och tunnlar.",
   "Passwords are never included.": "Lösenord tas aldrig med.",
+  "Shared logins go along, with their passwords.": "Delade inloggningar följer med, med sina lösenord.",
   "Passphrase": "Lösenfras",
   "Repeat it": "Upprepa den",
   "Use at least 8 characters.": "Använd minst 8 tecken.",
@@ -230,6 +231,7 @@
   "Give the session a name.": "Ge sessionen ett namn.",
   "Enter the host to connect to.": "Ange värden att ansluta till.",
   "Use a port from 1 to 65535.": "Använd en port från 1 till 65535.",
+  "Use a baud rate from 50 to 4000000.": "Använd en baudhastighet från 50 till 4000000.",
   "Enter the jump host, or untick it.": "Ange hoppvärden, eller avmarkera den.",
   "Choose a serial port.": "Välj en seriell port.",
   "Enter the command to run.": "Ange kommandot som ska köras.",
@@ -1578,6 +1580,9 @@
   "Close without saving": "Stäng utan att spara",
   "Its changes aren't saved. Closing the tab loses them.": "Ändringarna är inte sparade. Om du stänger fliken försvinner de.",
   "Save and close": "Spara och stäng",
+  "Its changes aren't saved. Reading the file again loses them.": "Ändringarna är inte sparade. De går förlorade om filen läses in igen.",
+  "Save and reconnect": "Spara och anslut igen",
+  "Reconnect without saving": "Anslut igen utan att spara",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "Hur filerna skickas i den här fliken. Sessionens inställningar avgör vad den börjar med.",
   "File transfer is off for this session: its settings turn it back on.": "Filöverföring är av för den här sessionen: slå på den i dess inställningar.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "Bläddra bland filerna på {host} via SFTP (SSH, port 22). Värdnyckeln och lösenordet efterfrågas som i en SSH-session.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "Öppna först en mapp på andra sidan.",
   "opening…": "öppnar…",
   "Unencrypted": "Okrypterat",
+  "Containers lists can't be shared.": "Containerlistor kan inte delas.",
   "File transfer tabs can't be shared yet.": "Flikar för filöverföring kan inte delas ännu.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Bara flikar för terminal, RDP, filöverföring och containrar kan flyttas till ett eget fönster.",
   "Copy the picked files to the server (F5)": "Kopiera de valda filerna till servern (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "Allt kom inte fram till {name}.",
   "Not everything from {name} arrived.": "Allt från {name} kom inte fram.",
   "Left out and not sent: {n}": "Utelämnade och inte skickade: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Avbryta sändningen? {name} behåller filerna som kommit fram hela och tillfrågas om de halva."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Avbryta sändningen? {name} behåller filerna som kommit fram hela och tillfrågas om de halva.",
+  "Your sessions won't open next time": "Dina sessioner öppnas inte nästa gång",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium krypterar det du sparar och den här datorn har ingenstans att förvara nyckeln: dess nyckelring är inte tillgänglig. Ange en återställningslösenfras nu. Utan den kan det du sparar inte läsas igen när xtermium har stängts.",
+  "Set a passphrase": "Ange en lösenfras"
 }

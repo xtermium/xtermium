@@ -462,6 +462,20 @@ impl World<'_> {
                 let s = &self.store.sessions[find_session(self.store, text("session"))?];
                 vec![self.session(Some(s), s)]
             }
+            // A folder renamed or moved takes its sessions along: each one is acted on, as `move_to_workspace` does.
+            "folder_save" => {
+                let (from, to) = (crate::clean::folder(text("folder")), crate::clean::folder(text("to")));
+                let moves = !from.is_empty() && !to.is_empty() && from != to;
+                let inside = |s: &&Session| moves && (s.folder == from || s.folder.starts_with(&format!("{from}/")));
+                self.store
+                    .sessions
+                    .iter()
+                    .filter(agent)
+                    .filter(inside)
+                    .map(|s| self.session(Some(s), s))
+                    .chain([self.itself()])
+                    .collect()
+            }
             "move_to_workspace" => {
                 let list = |k: &str| args.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
                 let mut on = list("sessions").map(|w| find_session(self.store, w).map(|i| &self.store.sessions[i])).collect::<Result<Vec<_>, _>>()?;
@@ -1019,6 +1033,18 @@ mod tests {
     fn met(store: &Store, rest: &Store, default: AgentRule, tabs: &Tabs, tool: &str, args: Value) -> AgentRule {
         let on = World { store, workspace: "", rest, default, tabs }.targets(tool, &args).unwrap_or_else(|e| panic!("{tool} {args}: {e}"));
         on.iter().map(|t| t.rule).max().unwrap()
+    }
+
+    /// Renaming or moving a folder acts on every session in it.
+    #[test]
+    fn a_moved_folder_meets_its_sessions_rules() {
+        let mut held = named("db1", ssh("db1.example", 22), AgentRule::Read);
+        held.folder = "Prod/DB".into();
+        let store = Store { sessions: vec![held], ..Default::default() };
+        let go = |args: Value| met(&store, &Store::default(), AgentRule::Allow, &Tabs::default(), "folder_save", args);
+        assert_eq!(go(json!({ "folder": "Prod", "to": "Archive/Prod" })), AgentRule::Read);
+        assert_eq!(go(json!({ "folder": "Prod", "color": "#ff0000" })), AgentRule::Allow, "nothing moves");
+        assert_eq!(go(json!({ "folder": "Other", "to": "Archive" })), AgentRule::Allow);
     }
 
     /// Every tool is put down as reading or acting, once; one that's new and in neither list acts.

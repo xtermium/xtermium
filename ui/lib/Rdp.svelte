@@ -6,9 +6,9 @@
   import { onDestroy, onMount } from "svelte";
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { optionSign } from "./actions";
+  import { dropPoint, optionSign } from "./actions";
   import { bytes, COOP_MSG_JPEG, type Meta, type Session } from "./api";
-  import { throttle } from "./coop";
+  import { sharesAgain, throttle } from "./coop";
   import AgentHand from "./AgentHand.svelte";
   import type { AgentWork } from "./agents.svelte";
   import CoopCursors from "./CoopCursors.svelte";
@@ -29,6 +29,7 @@
     onfocus,
     onexit,
     onfiles,
+    onreconnect,
     attach = 0,
     agent,
     remote: peer = 0,
@@ -54,6 +55,9 @@
     onexit: () => void;
     /** Files dropped or pasted on a VNC desktop: the protocol carries none, so the tab's file panel uploads them. */
     onfiles?: (paths: string[]) => void;
+    /** In a window of its own, connecting again is the main window's to do: closing the old
+     *  connection closes that window (main.rs `close_tab`). */
+    onreconnect?: () => void;
   } = $props();
 
   let box: HTMLDivElement;
@@ -106,6 +110,9 @@
   /** The scaling the desktop was last asked for. */
   let scaled = 100;
 
+  /** The size the desktop was opened at, [0, 0] for one attached to. */
+  let asked: [number, number] = [0, 0];
+
   /** Messages are handled one after another: a packed frame inflates asynchronously, and a size
    *  or a pointer that comes after it must not overtake it. */
   let inbox: Promise<void> = Promise.resolve();
@@ -138,7 +145,10 @@
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     const u16 = (at: number) => dv.getUint16(at, true);
     if (b[0] === 2) {
+      const first = !size;
       size = [u16(1), u16(3)];
+      // The pane may have changed while it was connecting, with no size yet to change.
+      if (first && (String(desktop(box.getBoundingClientRect())) !== String(asked) || scaling() !== scaled)) askSize();
       locks = ""; // a new connection: its lock keys are whatever the desktop had
       // A new connection with the keyboard here: right-click › Paste on it finds this computer's clipboard.
       if (focused) clip();
@@ -260,6 +270,8 @@
     if (!gone && memory === token) invoke("rdp_shared", { id, token }).catch(() => {});
   }
 
+  /** Connecting again closed a shared tab: the new one is shared once it has its number. */
+  let reshare = false;
   /** Attached (or opened) once already. */
   let attached = false;
   async function connect() {
@@ -272,6 +284,7 @@
     // One moving here is attached to (once: reconnecting opens anew); if it's gone, it opens anew.
     const to = attached ? 0 : attach;
     attached = true;
+    asked = [0, 0];
     if (peer) {
       // Someone else's desktop: its frames come on this channel, and nothing here owns the tab.
       await invoke("coop_open_remote", { ringTab: peer, out }).catch(failed);
@@ -279,6 +292,7 @@
     } else if (to && (await invoke<boolean>("tab_attach", { id: to, out }))) id = to;
     else {
       insecure = !tunneled();
+      asked = [width, height];
       id = await invoke<number>("open_rdp", {
         session: $state.snapshot(session),
         out,
@@ -289,7 +303,11 @@
     }
     // Closed while starting: end it now (onDestroy found no id yet).
     if (gone) return void (!peer && invoke("close_tab", { id }));
-    if (!peer) onid(id);
+    if (!peer) {
+      onid(id);
+      if (reshare) invoke("coop_share", { tab: id, on: true }).catch(failed);
+      reshare = false;
+    }
     // The keyboard was taken before the tab had its number: now the hook knows where keys go.
     if (focused) keys();
   }
@@ -325,6 +343,12 @@
     const { x, y } = remote(e);
     invoke("coop_click", { tab: ringTab, col: x, row: y, button: e.button }).catch(() => {});
   };
+
+  /** A mouse button went down or up over the picture. */
+  function button(e: PointerEvent, down: boolean) {
+    if (down) (clicking(e), e.button === 2 && clip());
+    send({ t: "button", button: e.button, down, ...remote(e) });
+  }
 
   /** Where a desktop pixel is in the box, in CSS pixels: the picture is centred and scaled to fit. */
   function pixelAt(x: number, y: number): [number, number] {
@@ -498,7 +522,7 @@
   const unlistenDrop = getCurrentWebview().onDragDropEvent((e) => {
     const p = e.payload;
     const r = box.getBoundingClientRect();
-    const [x, y] = "position" in p ? [p.position.x / devicePixelRatio, p.position.y / devicePixelRatio] : [-1, -1];
+    const [x, y] = "position" in p ? dropPoint(p.position, app.settings?.ui_scale) : [-1, -1];
     const over = x >= r.left && x < r.right && y >= r.top && y < r.bottom && !!size && !closed && !peer && (session.kind.type === "rdp" || takesFiles) && !dialogTakesKeys();
     const may = takesFiles || ((app.settings?.rdp_clipboard ?? 3) & 1) !== 0;
     dragging = over && (p.type === "enter" || p.type === "over") ? (may ? "on" : "off") : "";
@@ -514,6 +538,9 @@
   });
 
   function reconnect() {
+    if (onreconnect) return onreconnect();
+    // Kept until a connection works: a try that fails leaves no tab to share.
+    reshare ||= sharesAgain(app.coop.ring, app.coop.shared, id);
     if (!peer) invoke("close_tab", { id });
     id = 0;
     connect();
@@ -532,8 +559,7 @@
 
   // Ask for the pane's size once it has stopped changing (dragging a splitter resizes it often).
   let resizeTimer = 0;
-  const observer = new ResizeObserver(() => {
-    room();
+  function askSize() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       const r = box.getBoundingClientRect();
@@ -543,6 +569,10 @@
       const scale = scaling();
       if (width !== size[0] || height !== size[1] || scale !== scaled) send({ t: "resize", width, height, scale: (scaled = scale) });
     }, 400);
+  }
+  const observer = new ResizeObserver(() => {
+    room();
+    askSize();
   });
 
   onMount(() => {
@@ -594,9 +624,16 @@
   <canvas
     bind:this={canvas}
     class:hidden={!size}
-    onpointerdown={(e) => (sink.focus(), fresh(), canvas.setPointerCapture(e.pointerId), sync(e), clicking(e), e.button === 2 && clip(), send({ t: "button", button: e.button, down: true, ...remote(e) }))}
-    onpointerup={(e) => send({ t: "button", button: e.button, down: false, ...remote(e) })}
+    onpointerdown={(e) => (sink.focus(), fresh(), canvas.setPointerCapture(e.pointerId), sync(e), button(e, true))}
+    onpointerup={(e) => button(e, false)}
     onpointermove={(e) => {
+      // A second button pressed or let go while one is held comes as a move, not as down or up.
+      // e.buttons has the bits in another order than e.button's numbers.
+      if (e.button >= 0) {
+        const down = !!(e.buttons & [1, 4, 2, 8, 16][e.button]);
+        if (down) fresh();
+        button(e, down);
+      }
       if (!move) requestAnimationFrame(() => move && (send({ t: "move", ...remote(move) }), (move = null)));
       move = e;
       if (ringTab && size) pointing(remote(e).x, remote(e).y);

@@ -345,6 +345,7 @@
   "Password": "Passord",
   "Password for {who}": "Passord for {who}",
   "Passwords are never included.": "Passord tas aldri med.",
+  "Shared logins go along, with their passwords.": "Delte pålogginger følger med, med passordene sine.",
   "Passwords remembered for one host when you connect are in": "Passord som huskes for én vert når du kobler til, er i",
   "Passwords you chose to remember for one host are in": "Passord du valgte å huske for én vert, er i",
   "Bring sessions in from MobaXterm, mRemoteNG, an OpenSSH config or another xtermium, or send them out in those formats. Sessions you already have are kept as they are.": "Hent inn økter fra MobaXterm, mRemoteNG, en OpenSSH-konfigurasjon eller en annen xtermium, eller send dem ut i disse formatene. Økter du allerede har, beholdes som de er.",
@@ -549,6 +550,7 @@
   "Uploaded from": "Lastet opp fra",
   "Use Ctrl, Alt or a function key (F1–F12).": "Bruk Ctrl, Alt eller en funksjonstast (F1–F12).",
   "Use a port from 1 to 65535.": "Bruk en port fra 1 til 65535.",
+  "Use a baud rate from 50 to 4000000.": "Bruk en baudhastighet fra 50 til 4000000.",
   "Use another account": "Bruk en annen konto",
   "Use at least 8 characters.": "Bruk minst 8 tegn.",
   "Use link": "Bruk lenke",
@@ -1578,6 +1580,9 @@
   "Close without saving": "Lukk uten å lagre",
   "Its changes aren't saved. Closing the tab loses them.": "Endringene er ikke lagret. Lukker du fanen, går de tapt.",
   "Save and close": "Lagre og lukk",
+  "Its changes aren't saved. Reading the file again loses them.": "Endringene er ikke lagret. De går tapt hvis filen leses på nytt.",
+  "Save and reconnect": "Lagre og koble til på nytt",
+  "Reconnect without saving": "Koble til på nytt uten å lagre",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "Hvordan filene overføres for denne fanen. Øktens innstillinger bestemmer hva den starter med.",
   "File transfer is off for this session: its settings turn it back on.": "Filoverføring er av for denne økten: innstillingene i den slår den på igjen.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "Bla gjennom filene på {host} over SFTP (SSH, port 22). Vertsnøkkelen og passordet spørres det etter som i en SSH-økt.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "Åpne først en mappe på den andre siden.",
   "opening…": "åpner…",
   "Unencrypted": "Ukryptert",
+  "Containers lists can't be shared.": "Containerlister kan ikke deles.",
   "File transfer tabs can't be shared yet.": "Faner for filoverføring kan ikke deles ennå.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Bare faner for terminal, RDP, filoverføring og containere kan flyttes til et eget vindu.",
   "Copy the picked files to the server (F5)": "Kopier de valgte filene til tjeneren (F5)",
@@ -2153,5 +2159,8 @@
   "Not everything reached {name}.": "Ikke alt kom fram til {name}.",
   "Not everything from {name} arrived.": "Ikke alt fra {name} kom fram.",
   "Left out and not sent: {n}": "Utelatt og ikke sendt: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Avbryte sendingen? {name} beholder filene som kom hele fram, og blir spurt om de halve."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Avbryte sendingen? {name} beholder filene som kom hele fram, og blir spurt om de halve.",
+  "Your sessions won't open next time": "Øktene dine åpnes ikke neste gang",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium krypterer det du lagrer, og denne datamaskinen har ikke noe sted å oppbevare nøkkelen: nøkkelringen er ikke tilgjengelig. Angi en gjenopprettingspassfrase nå. Uten den kan ikke det du lagrer, leses igjen etter at xtermium er lukket.",
+  "Set a passphrase": "Angi en passfrase"
 }

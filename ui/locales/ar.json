@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "{n} جلسة في هذا المجلد ومجلداته الفرعية.",
   "{n} sessions, with folders, tags and tunnels.": "{n} جلسة، مع المجلدات والوسوم والأنفاق.",
   "Passwords are never included.": "لا تُضمَّن كلمات المرور أبدًا.",
+  "Shared logins go along, with their passwords.": "تُضمَّن بيانات الدخول المشتركة مع كلمات مرورها.",
   "Passphrase": "عبارة المرور",
   "Repeat it": "أعدها",
   "Use at least 8 characters.": "استخدم 8 أحرف على الأقل.",
@@ -230,6 +231,7 @@
   "Give the session a name.": "أعطِ الجلسة اسمًا.",
   "Enter the host to connect to.": "أدخل المضيف المراد الاتصال به.",
   "Use a port from 1 to 65535.": "استخدم منفذًا من 1 إلى 65535.",
+  "Use a baud rate from 50 to 4000000.": "استخدم معدل باود من 50 إلى 4000000.",
   "Enter the jump host, or untick it.": "أدخل مضيف القفز، أو ألغِ تحديده.",
   "Choose a serial port.": "اختر منفذًا تسلسليًّا.",
   "Enter the command to run.": "أدخل الأمر المراد تشغيله.",
@@ -1578,6 +1580,9 @@
   "Close without saving": "الإغلاق دون حفظ",
   "Its changes aren't saved. Closing the tab loses them.": "تغييراته غير محفوظة. إغلاق اللسان يفقدها.",
   "Save and close": "حفظ وإغلاق",
+  "Its changes aren't saved. Reading the file again loses them.": "لم تُحفَظ التغييرات. قراءة الملف من جديد ستفقدها.",
+  "Save and reconnect": "حفظ وإعادة الاتصال",
+  "Reconnect without saving": "إعادة الاتصال دون حفظ",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "كيف تنتقل الملفات، لهذا اللسان. إعدادات الجلسة تحدد ما يبدأ به.",
   "File transfer is off for this session: its settings turn it back on.": "نقل الملفات متوقف لهذه الجلسة: إعداداتها تعيد تشغيله.",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "تصفّح الملفات على {host} عبر SFTP (SSH، المنفذ 22). يُطلب مفتاح المضيف وكلمة المرور كما في جلسة SSH.",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "افتح أولًا مجلدًا في الجانب الآخر.",
   "opening…": "جارٍ الفتح…",
   "Unencrypted": "غير مشفّر",
+  "Containers lists can't be shared.": "لا يمكن مشاركة قوائم الحاويات.",
   "File transfer tabs can't be shared yet.": "لا يمكن مشاركة ألسنة نقل الملفات بعد.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "يمكن نقل ألسنة الطرفية وRDP ونقل الملفات والحاويات فقط إلى نافذة خاصة بها.",
   "Copy the picked files to the server (F5)": "انسخ الملفات المحددة إلى الخادم (F5)",
@@ -2154,5 +2160,8 @@
   "Not everything reached {name}.": "لم يصل كل شيء إلى {name}.",
   "Not everything from {name} arrived.": "لم يصل كل شيء من {name}.",
   "Left out and not sent: {n}": "استُبعد ولم يُرسل: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "إلغاء هذا الإرسال؟ يحتفظ {name} بالملفات التي وصلت كاملة، ويُسأل عن الملفات التي وصل نصفها."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "إلغاء هذا الإرسال؟ يحتفظ {name} بالملفات التي وصلت كاملة، ويُسأل عن الملفات التي وصل نصفها.",
+  "Your sessions won't open next time": "لن تُفتح جلساتك في المرة القادمة",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "يشفّر xtermium ما تحفظه، ولا يوجد على هذا الحاسوب مكان لحفظ المفتاح: سلسلة المفاتيح غير متاحة. عيّن عبارة المرور الاستردادية الآن. من دونها لا يمكن قراءة ما تحفظه مجددًا بعد إغلاق xtermium.",
+  "Set a passphrase": "تعيين عبارة مرور"
 }

@@ -52,7 +52,8 @@
 <Modal {title} width={610} {onclose}>
   <p>
     {#if all}{_("{n} sessions, with folders, tags and tunnels.", { n: count })}{:else if folder}{_("{n} sessions in this folder and its subfolders.", { n: count })}{/if}
-    {_("Passwords are never included.")}
+    <!-- The .xtermium file is the one format that carries logins (Store::pick). -->
+    {format === "xtermium" ? _("Shared logins go along, with their passwords.") : _("Passwords are never included.")}
   </p>
   <div class="formats">
     {#each FORMATS as f (f.id)}

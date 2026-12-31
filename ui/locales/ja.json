@@ -157,6 +157,7 @@
   "{n} sessions in this folder and its subfolders.": "このフォルダーとサブフォルダーのセッション {n} 件。",
   "{n} sessions, with folders, tags and tunnels.": "セッション {n} 件 (フォルダー、タグ、トンネルを含む)。",
   "Passwords are never included.": "パスワードは含まれません。",
+  "Shared logins go along, with their passwords.": "共有ログインもパスワードごと含まれます。",
   "Passphrase": "パスフレーズ",
   "Repeat it": "もう一度",
   "Use at least 8 characters.": "8 文字以上にしてください。",
@@ -230,6 +231,7 @@
   "Give the session a name.": "セッションに名前を付けてください。",
   "Enter the host to connect to.": "接続先のホストを入力してください。",
   "Use a port from 1 to 65535.": "1〜65535 のポートを使ってください。",
+  "Use a baud rate from 50 to 4000000.": "ボーレートは 50 から 4000000 の範囲で指定してください。",
   "Enter the jump host, or untick it.": "踏み台ホストを入力するか、チェックを外してください。",
   "Choose a serial port.": "シリアルポートを選んでください。",
   "Enter the command to run.": "実行するコマンドを入力してください。",
@@ -1578,6 +1580,9 @@
   "Close without saving": "保存せずに閉じる",
   "Its changes aren't saved. Closing the tab loses them.": "変更は保存されていません。タブを閉じると失われます。",
   "Save and close": "保存して閉じる",
+  "Its changes aren't saved. Reading the file again loses them.": "変更は保存されていません。ファイルを読み直すと失われます。",
+  "Save and reconnect": "保存して再接続",
+  "Reconnect without saving": "保存せずに再接続",
   "How the files travel, for this tab. The session's settings choose what it starts with.": "このタブでのファイルの転送方法です。開始時の設定はセッションの設定で決まります。",
   "File transfer is off for this session: its settings turn it back on.": "このセッションではファイル転送がオフです。セッションの設定でオンに戻せます。",
   "Browse the files on {host} over SFTP (SSH, port 22). The host key and the password are asked for as for an SSH session.": "{host} のファイルを SFTP (SSH、ポート 22) で参照します。ホスト鍵とパスワードは SSH セッションと同じように尋ねられます。",
@@ -1802,6 +1807,7 @@
   "Open a folder on the other side first.": "先に反対側のフォルダーを開いてください。",
   "opening…": "開いています…",
   "Unencrypted": "暗号化なし",
+  "Containers lists can't be shared.": "コンテナの一覧は共有できません。",
   "File transfer tabs can't be shared yet.": "ファイル転送のタブはまだ共有できません。",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "ターミナル、RDP、ファイル転送、コンテナのタブだけを別ウィンドウに移せます。",
   "Copy the picked files to the server (F5)": "選んだファイルをサーバーにコピー (F5)",
@@ -2154,5 +2160,8 @@
   "Not everything reached {name}.": "{name} にすべては届きませんでした。",
   "Not everything from {name} arrived.": "{name} からのファイルがすべては届きませんでした。",
   "Left out and not sent: {n}": "除外して送らなかった項目: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "この送信を中止しますか？完全に届いたファイルは {name} に残り、途中までのファイルは相手に確認します。"
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "この送信を中止しますか？完全に届いたファイルは {name} に残り、途中までのファイルは相手に確認します。",
+  "Your sessions won't open next time": "次回、セッションを開けなくなります",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium は保存内容を暗号化しますが、このコンピューターには鍵の保管場所がありません（キーチェーンが利用できません）。今すぐ回復用パスフレーズを設定してください。設定しないと、xtermium を閉じた後は保存した内容を読み取れなくなります。",
+  "Set a passphrase": "パスフレーズを設定"
 }

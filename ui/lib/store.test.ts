@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session, Store } from "./api.ts";
-import { same, takeSaved } from "./store.ts";
+import { howPort, same, takeSaved } from "./store.ts";
 
 const session = (id: string, name: string, more = {}) => ({ id, name, folder: "", ...more }) as unknown as Session;
 const store = (sessions: Session[], more = {}) => ({ session: sessions, folder: [], id: "w", ...more }) as unknown as Store;
@@ -36,4 +36,13 @@ test("more than sessions changed: the whole store is to be taken", () => {
   assert.ok(!takeSaved(live, sent, store([])));
   assert.ok(!takeSaved(live, store([session("", "one")]), store([session("n", "one")])), "ids given by the backend");
   assert.deepEqual(live, [session("a", "one")]);
+});
+
+test("another way of File transfer never keeps a port that can't be saved", () => {
+  // An emptied box is null, and S3 hides the box.
+  assert.equal(howPort(null as unknown as number, "s3"), 443);
+  assert.equal(howPort(22.5, "s3"), 443);
+  assert.equal(howPort(70000, "ftp"), 21);
+  assert.equal(howPort(22, "s3"), 443);
+  assert.equal(howPort(2222, "s3"), 2222);
 });

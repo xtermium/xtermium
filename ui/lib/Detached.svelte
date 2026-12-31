@@ -39,6 +39,8 @@
   const transfer = tab.session.kind.type === "files";
   /** A Containers place: its list, with no terminal. A shell it opens goes to the main window. */
   const place = tab.session.kind.type === "containers";
+  /** The tab's number in a Terminal Co-op ring while you share it (its controls show here too). */
+  const shared = $derived(app.coop.shared.includes(tab.id) ? tab.id : 0);
   /** A remote desktop's window says once how to reach the menu. */
   let hint = $state(desktop || transfer || place);
   if (desktop || transfer || place) setTimeout(() => (hint = false), 5000);
@@ -140,13 +142,14 @@
     {:else if transfer}
       <FilesTab bind:this={view} session={tab.session} attach={tab.id} active onid={() => {}} onfocus={() => {}} />
     {:else if desktop}
-      <Rdp bind:this={view} session={tab.session} attach={tab.id} active onid={() => {}} onmeta={() => {}} onconnected={() => {}} onfocus={() => {}} onexit={close} />
+      <Rdp bind:this={view} session={tab.session} attach={tab.id} {shared} active onid={() => {}} onmeta={() => {}} onconnected={() => {}} onfocus={() => {}} onexit={close} onreconnect={() => emitTo("main", "detached-reconnect", tab.id)} />
     {:else}
       <Terminal
         bind:this={view}
         session={tab.session}
         attach={tab.id}
         {zoom}
+        {shared}
         active
         visible
         onid={() => {}}

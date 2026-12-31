@@ -49,6 +49,10 @@ impl AsyncWrite for Wire {
 /// A domain controller's address as Kerberos is told it: `host` or `host:port` (88 without one).
 pub fn kdc_url(kdc: &str) -> String {
     let kdc = kdc.trim();
+    // A bare IPv6 address is all colons: none of them starts a port.
+    if kdc.parse::<std::net::Ipv6Addr>().is_ok() {
+        return format!("tcp://[{kdc}]:88");
+    }
     let has_port = kdc.rsplit_once(':').is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok() && !host.ends_with(':'));
     if has_port { format!("tcp://{kdc}") } else { format!("tcp://{kdc}:88") }
 }
@@ -99,5 +103,7 @@ mod tests {
     fn a_domain_controller_gets_port_88() {
         assert_eq!(super::kdc_url("dc.corp.example"), "tcp://dc.corp.example:88");
         assert_eq!(super::kdc_url(" dc.corp.example:1088 "), "tcp://dc.corp.example:1088");
+        assert_eq!(super::kdc_url("fd00::10"), "tcp://[fd00::10]:88");
+        assert_eq!(super::kdc_url("[fd00::10]:1088"), "tcp://[fd00::10]:1088");
     }
 }
