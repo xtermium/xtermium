@@ -764,6 +764,8 @@ const SECRETS: &[&str] = &[
     r"\bAIza[A-Za-z0-9_-]{35}",
     r"\bsk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})",
     r"\bnpm_[A-Za-z0-9]{36}",
+    // A private key written on one line, its newlines as `\n`, spaces or gone.
+    r"PRIVATE KEY(?: BLOCK)?-----((?:\\[rn]| )*[A-Za-z0-9+/=]{16,}(?:\\[rn]|[A-Za-z0-9+/= ])*)",
     // A signed web token (JWT).
     r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     // A password's hash as `/etc/shadow` and htpasswd keep it (md5, bcrypt, sha, yescrypt, argon2).
@@ -805,8 +807,9 @@ fn redact(row: &mut String, in_key: &mut bool, own: &[regex::Regex]) {
         }
     }
     if body.contains("-----BEGIN ") && body.contains("PRIVATE KEY") {
+        // The rest of the line is still looked at: a wrapped line can hold much more than the
+        // header.
         *in_key = true;
-        return;
     }
     leave_out(row, &BUILT_IN);
     for re in own {
@@ -1254,6 +1257,9 @@ impl Inner {
         if self.term.is_alt_screen_active() {
             self.term.advance_bytes("\x1b[?1049l");
         }
+        // Its scroll region too (one for both screens): below it, the lines that follow would
+        // overwrite each other. Saved and restored, as resetting it homes the cursor.
+        self.term.advance_bytes("\x1b7\x1b[r\x1b8");
         // The keys are handled by the UI (Return, Esc, Backspace, Ctrl+C, S, O) and by key() below (R).
         let place = if pin.is_some() { "\x20   - Press \x1b[1mO\x1b[0m to open the place\r\n" } else { "" };
         self.term.advance_bytes(format!(
@@ -4160,10 +4166,13 @@ mod tests {
         for n in 0..30 {
             i.term.advance_bytes(format!("line {n}\r\n"));
         }
-        i.term.advance_bytes("\x1b[?1049h\x1b[?1000hfull screen app");
+        // Like tmux with its status line at the bottom: the scroll region stops a row short.
+        i.term.advance_bytes("\x1b[?1049h\x1b[?1000h\x1b[1;4rfull screen app");
         i.stopped(Err(Exited(1).into()), None);
         assert!(!i.term.is_alt_screen_active());
-        assert!(rows_text(i.term.screen(), 0, 100).contains("line 0\n"));
+        let text = rows_text(i.term.screen(), 0, 100);
+        assert!(text.contains("line 0\n") && text.contains("line 29\n"), "{text}");
+        assert!(text.contains("\nSession stopped\n"), "{text}");
         let wheel = Mouse { kind: MouseKind::Wheel, button: 0, x: 0.0, y: 0.0, lines: 3, ctrl: false, alt: false, shift: false, clicks: 0 };
         i.pointer(&wheel, None);
         assert_eq!(i.scroll, 3);
@@ -4588,6 +4597,16 @@ mod tests {
         ] {
             let mut r = row;
             redact(&mut r, &mut false, &own);
+            assert_eq!(r, want);
+        }
+        // A line that names a private key and holds more: the rest is looked at as any line, and a
+        // key written on that one line is left out.
+        for (row, want) in [
+            (r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=abc123def"}"#.to_string(), r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=[left out]"}"#.to_string()),
+            (format!(r#"KEY="-----BEGIN PRIVATE KEY-----\n{0}\n{0}==\n-----END PRIVATE KEY-----" {jwt}"#, "MIIEvQIBADANBgkq"), r#"KEY="-----BEGIN PRIVATE KEY-----[left out]-----END PRIVATE KEY-----" [left out]"#.to_string()),
+        ] {
+            let mut r = row;
+            redact(&mut r, &mut false, &[]);
             assert_eq!(r, want);
         }
         // A private key's block: its rows are left out, and the row after it is written again.
