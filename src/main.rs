@@ -1227,7 +1227,7 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         if out.pulled && pick.ssh_keys {
             let now = app.settings.lock().unwrap().clone();
             let mut again = here(&now)?;
-            if sync::push_keys(&mut again, &api, &dev.extras.ssh_keys).await {
+            if sync::push_keys(&mut again, &api, &out.cloud_keys).await {
                 again.state.save().map_err(fail)?;
                 pushed = true;
             }
