@@ -188,13 +188,14 @@ impl TerminalState {
                         "OK".to_string(),
                     );
                 }
-                Err(err) => {
+                // The answer is typed into the program: a word of ours, nothing of what was sent.
+                Err(_) => {
                     self.kitty_send_response(
                         verbosity,
                         false,
                         transmit.image_id,
                         transmit.image_number,
-                        format!("ERROR:{:#}", err),
+                        "EINVAL".to_string(),
                     );
                 }
             },
@@ -770,7 +771,7 @@ impl TerminalState {
         let data = match transmit.compression {
             KittyImageCompression::None => data,
             KittyImageCompression::Deflate => {
-                miniz_oxide::inflate::decompress_to_vec_zlib(&data)
+                miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data, MAX_IMAGE_SIZE as usize)
                     .map_err(|e| anyhow::anyhow!("decompressing data: {:?}", e))?
             }
         };

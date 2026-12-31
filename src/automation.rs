@@ -447,6 +447,33 @@ pub(crate) fn tab_id(v: Option<&Value>) -> Result<u32, String> {
 /// Arguments that are whole numbers.
 const INTS: &[&str] = &["tab", "x", "y", "to_x", "to_y", "from_line", "lines", "wait_ms", "timeout_ms", "limit", "chars", "ref", "max_width"];
 
+/// Refuses an argument that isn't in `tool`'s schema.
+pub(crate) fn known_args(tool: &str, args: &Value) -> Result<(), String> {
+    let list = tools();
+    let Some(takes) = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["name"] == tool)
+        .and_then(|t| t["inputSchema"]["properties"].as_object())
+    else {
+        return Ok(());
+    };
+    // (The command line asks for a whole file with `whole`.)
+    let Some(odd) = args
+        .as_object()
+        .into_iter()
+        .flat_map(|a| a.keys())
+        .find(|k| !takes.contains_key(*k) && !(tool == "file_read" && *k == "whole"))
+    else {
+        return Ok(());
+    };
+    let odd: String = odd.chars().take(40).collect();
+    let takes: Vec<&str> = takes.keys().map(String::as_str).collect();
+    let takes = if takes.is_empty() { "none".into() } else { takes.join(", ") };
+    Err(format!("{tool} takes no \"{}\" argument. Its arguments: {takes}", crate::agent_guard::visible(&odd, false)))
+}
+
 /// `args` with the whole numbers that came as text ("3") made numbers, the ids in `tabs` too: assistants write both.
 fn numbered(tool: &str, args: &Value) -> Value {
     let num = |v: &mut Value| {
@@ -586,9 +613,6 @@ pub(crate) fn asked_session(store: &Store, args: &Value) -> Result<(Session, boo
     let session = if let Some(program) = text("shell") {
         let name = if program.trim().is_empty() { "Shell" } else { program };
         let dir = text("dir").unwrap_or_default().trim();
-        if !dir.is_empty() && !std::path::Path::new(dir).is_dir() {
-            return Err(format!("no folder {dir}"));
-        }
         Session::new(name, "", Kind::Shell { program: program.trim().into(), dir: dir.into() })
     } else if let Some(url) = text("url") {
         // A website tab without a saved session: it browses privately, nothing kept.
@@ -1102,6 +1126,13 @@ pub async fn call(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value)
     } else {
         args
     };
+    // The question shows what was sent: what the tool doesn't take isn't let through to pad or stand in for it.
+    if crate::agent_guard::acts(tool, args)
+        && let Err(e) = known_args(tool, args)
+    {
+        entry.outcome("refused");
+        return Err(e);
+    }
     if tool == "container" && crate::agent_guard::runnable(handle, tool, args) {
         // Counted with the questions before anything is run for it: a flood of calls is turned away here.
         let Some(slot) = crate::agent_guard::reserve() else {
@@ -1936,7 +1967,15 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         "tabs" => Ok(json!({ "tabs": tab_list(handle).into_iter().map(|(_, v)| v).collect::<Vec<_>>() })),
         "containers" | "container" => containers_tool(handle, tool, args).await,
         "open" => {
-            let session = asked_session(&app.store.lock().unwrap(), args)?.0;
+            let (session, saved) = asked_session(&app.store.lock().unwrap(), args)?;
+            // Looked at only now, after the rules and the person: asking about a network folder signs in to it.
+            if !saved
+                && let Kind::Shell { dir, .. } = &session.kind
+                && !dir.here().is_empty()
+                && !std::path::Path::new(dir.here()).is_dir()
+            {
+                return Err(format!("no folder {}", dir.here()));
+            }
             // A place opens its list, for the person; a pinned container opens its terminal.
             let place = matches!(&session.kind, Kind::Containers { pin: None, .. });
             let window = crate::wins::named(handle, args.get("window").and_then(Value::as_str).unwrap_or_default()).await?;
@@ -2421,15 +2460,15 @@ pub fn agent_launch(tool: &str, argv: Vec<String>, off: &[String], skills_off: &
 /// or text (`--append-system-prompt`), both from one written in the data folder; Codex takes
 /// `developer_instructions` as a per-run override, a TOML string on its command line. A custom
 /// command has no known way, so it gets nothing.
-/// ponytail: through an npm `.cmd` shim on Windows, cmd.exe re-reads Codex's quoted string; a
-/// prompt with quotes or newlines may then not survive. The file forms don't have that problem.
 fn with_prompt(tool: &str, prompt: &str, argv: &mut Vec<String>) {
     let prompt = prompt.trim();
     if prompt.is_empty() || argv.is_empty() {
         return;
     }
     match tool {
-        "codex" => argv.splice(1..1, ["-c".to_string(), format!("developer_instructions={}", json!(prompt))]).for_each(drop),
+        "codex" => argv
+            .splice(1..1, ["-c".to_string(), format!("developer_instructions=\"{}\"", toml_for_cmd(prompt))])
+            .for_each(drop),
         "claude" | "omp" => {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2442,6 +2481,22 @@ fn with_prompt(tool: &str, prompt: &str, argv: &mut Vec<String>) {
         }
         _ => {}
     }
+}
+
+/// The inside of a TOML basic string holding `text`. Through an npm `.cmd` shim on Windows,
+/// cmd.exe reads the argument and takes it as unquoted, so what it reads as its own (`&`, `|`,
+/// `>`, `%`…) goes as a `\u` escape, which Codex reads back.
+fn toml_for_cmd(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '"' | '&' | '|' | '<' | '>' | '^' | '%' | '(' | ')' | '!' => format!("\\u{:04X}", u32::from(c)),
+            // JSON's escapes are TOML's too.
+            _ => {
+                let quoted = json!(c).to_string();
+                quoted[1..quoted.len() - 1].to_string()
+            }
+        })
+        .collect()
 }
 
 /// Whether `agent_launch` gives the tool xtermium's server.
@@ -3041,11 +3096,24 @@ mod tests {
         assert_eq!(agent_launch("claude", vec!["claude".into()], &[], &[], false, "", "", "").0, ["claude"]);
     }
 
+    /// Codex's prompt is one argument that an npm `.cmd` shim hands to cmd.exe: nothing in it may
+    /// be read as cmd's own, and Codex still reads the prompt as it was written.
+    #[test]
+    fn codex_prompt_holds_nothing_cmd_reads() {
+        let prompt = "Run the tests & format | a -> b < c ^ %PATH% (x) !y! \"q\" C:\\dir\\\nτέλος";
+        let mut argv = vec!["codex".to_string()];
+        with_prompt("codex", prompt, &mut argv);
+        let inner = argv[2].strip_prefix("developer_instructions=\"").and_then(|a| a.strip_suffix('"')).unwrap();
+        assert!(!inner.contains(['"', '&', '|', '<', '>', '^', '%', '(', ')', '!']), "{inner}");
+        let table: toml::Table = toml::from_str(&argv[2]).unwrap();
+        assert_eq!(table["developer_instructions"].as_str(), Some(prompt));
+    }
+
     /// The workspace's prompt is added to the tool's own, each tool its way; a blank one adds nothing.
     #[test]
     fn workspace_prompt_is_added() {
         let (argv, _) = agent_launch("codex", vec!["codex".into(), "--no-daemon".into()], &["xtermium".into()], &[], false, "", "", "Answer in Greek.\nBe \"brief\".");
-        assert_eq!(argv[..3], ["codex", "-c", r#"developer_instructions="Answer in Greek.\nBe \"brief\".""#]);
+        assert_eq!(argv[..3], ["codex", "-c", r#"developer_instructions="Answer in Greek.\nBe \u0022brief\u0022.""#]);
         // Claude's settings file (xtermium's server off) comes first; the prompt file follows it.
         let (argv, _) = agent_launch("claude", vec!["claude".into()], &["xtermium".into()], &[], false, "", "", "Answer in Greek.");
         let at = argv.iter().position(|a| a == "--append-system-prompt-file").expect("a prompt file");
@@ -3334,6 +3402,24 @@ mod tests {
         let (mut client, server) = tokio::io::duplex(64);
         client.write_all(b"POST").await.unwrap();
         assert!(tokio::time::timeout(wait, hangs_up(&mut BufReader::new(server))).await.is_err());
+    }
+
+    /// What the question shows is all there is: an argument the tool doesn't take ends the call
+    /// before anyone is asked, and a shell's folder isn't looked at before the yes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_is_looked_at_or_asked_that_the_question_does_not_show() {
+        let handle = crate::tests::app();
+        // Hung up already: a question, if one were put, ends at once.
+        let caller = Caller { who: "test".into(), hung_up: tokio::sync::watch::channel(true).1 };
+        let said = call(&handle, &caller, "snippet_delete", &json!({ "name": "x", "": "harmless" })).await.unwrap_err();
+        assert!(said.starts_with("snippet_delete takes no \"\""), "{said}");
+        let store = Store::default();
+        let gone = crate::config::dir().join("no-such-folder");
+        for dir in [gone.to_string_lossy().into_owned(), r"\\127.0.0.1\no-such-share".into()] {
+            assert!(asked_session(&store, &json!({ "shell": "", "dir": dir })).is_ok(), "{dir}");
+        }
+        let said = one(&handle, "open", &json!({ "shell": "", "dir": gone })).await.unwrap_err();
+        assert!(said.starts_with("no folder "), "{said}");
     }
 
     #[test]

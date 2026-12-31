@@ -2416,6 +2416,9 @@ impl TerminalState {
                     }
                 };
 
+                // More than fill the screen change nothing but how long it takes.
+                let screen = self.screen();
+                let n = (n as usize).min(screen.physical_cols * screen.physical_rows);
                 for _ in 0..n {
                     {
                         let screen = self.screen_mut();

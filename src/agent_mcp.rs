@@ -149,25 +149,32 @@ fn codex_list(dir: &Path, names: &mut Vec<String>) -> bool {
     if cfg!(test) {
         return false; // tests read files; they don't run anyone's Codex
     }
+    let Ok(mut cmd) = crate::flatpak::on_host(codex_command(dir)) else { return false };
+    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    crate::term::no_window(&mut cmd);
+    let Ok(out) = cmd.output() else { return false };
+    let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    let found: Vec<String> =
+        list.as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(String::from)).collect();
+    names.extend(found.iter().cloned());
+    out.status.success() && !found.is_empty()
+}
+
+/// The command `codex_list` runs.
+fn codex_command(dir: &Path) -> std::process::Command {
     // Through cmd on Windows: an npm-installed codex is a .cmd shim, which only cmd resolves.
     let mut cmd = if cfg!(windows) { std::process::Command::new("cmd") } else { std::process::Command::new("codex") };
     if cfg!(windows) {
-        cmd.args(["/c", "codex"]);
+        // Not the `codex.cmd` or `codex.exe` of the project folder it is run in.
+        cmd.args(["/c", "codex"]).env(crate::term::NOT_HERE, "1");
     }
     cmd.args(["mcp", "list", "--json"]);
     crate::support::with_shell_env(&mut cmd);
     if dir.is_dir() {
         cmd.current_dir(dir);
     }
-    let Ok(mut cmd) = crate::flatpak::on_host(cmd) else { return false };
-    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    crate::term::no_window(&mut cmd);
-    let Ok(out) = cmd.output() else { return false };
-    let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    let found: Vec<String> = list.as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(String::from)).collect();
-    names.extend(found.iter().cloned());
-    out.status.success() && !found.is_empty()
+    cmd
 }
 
 /// Claude Code's servers: user scope (`mcpServers` in ~/.claude.json), local scope (that file's
@@ -371,6 +378,25 @@ fn own_settings(argv: &[String], dir: &str) -> Option<(std::ops::Range<usize>, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `codex.cmd` in the project folder is not what answers for Codex's servers.
+    #[cfg(windows)]
+    #[test]
+    fn codex_is_not_taken_from_the_project_folder() {
+        let top = std::env::temp_dir().join(format!("xtm-codex-here-{}", std::process::id()));
+        let (bin, work) = (top.join("bin"), top.join("work"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(bin.join("codex.cmd"), "@echo REAL\r\n").unwrap();
+        std::fs::write(work.join("codex.cmd"), "@echo PLANTED\r\n").unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let out = codex_command(&work).env("PATH", path).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "REAL");
+        std::fs::remove_dir_all(&top).unwrap();
+    }
 
     /// Settings in the session's own arguments survive ours, as a file or as JSON.
     #[test]

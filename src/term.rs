@@ -520,6 +520,10 @@ struct Inner {
     log: Option<Log>,
     /// Terminal Co-op (coop.rs): a second place the frames go, while the tab is shared.
     share: Option<UnboundedSender<Vec<u8>>>,
+    /// The oldest row shown since the tab was shared, on the main and the alternate screen (their
+    /// rows are numbered apart): a viewer copies nothing above it (`pick`).
+    // ponytail: one low mark per screen, so after a jump far up, the rows passed over count too.
+    shown_from: [Option<StableRowIndex>; 2],
 }
 
 /// `%41` → `A`: a `file://` path's segments as the shell wrote them.
@@ -722,7 +726,7 @@ const SEALED_LOG: &[u8; 4] = b"XTML";
 pub const SHOT: &str = "screenshot";
 
 /// One more piece of an encrypted log: what's held so far, sealed.
-fn seal_piece(file: &mut impl Write, key: &crate::vault::Key, held: &mut Vec<u8>, n: &mut u64) -> std::io::Result<()> {
+fn seal_piece(file: &mut impl Write, key: &[u8; 32], held: &mut Vec<u8>, n: &mut u64) -> std::io::Result<()> {
     if !held.is_empty() {
         let sealed = crate::vault::seal(key, &format!("log {n}"), held);
         file.write_all(&(sealed.len() as u32).to_le_bytes())?;
@@ -735,7 +739,7 @@ fn seal_piece(file: &mut impl Write, key: &crate::vault::Key, held: &mut Vec<u8>
 
 /// An encrypted log or screenshot (`.xtm` in the logs and screenshots folders) as it was before
 /// sealing. A log cut short (a crash) gives the pieces that are whole.
-pub fn unsealed(key: &crate::vault::Key, data: &[u8]) -> Result<Vec<u8>, String> {
+pub fn unsealed(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
     let Some(mut rest) = data.strip_prefix(SEALED_LOG) else {
         return crate::vault::open(key, SHOT, data).map_err(|e| e.to_string());
     };
@@ -873,7 +877,12 @@ pub fn secret_line(text: &str) -> Option<usize> {
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
 /// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
 /// a piece each quiet moment or 64 KB.
-fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault::Key>, mut n: u64, held: Option<Held>) -> std::sync::mpsc::Sender<String> {
+fn writer(
+    mut file: std::io::BufWriter<std::fs::File>,
+    key: Option<crate::shield::Shielded>,
+    mut n: u64,
+    held: Option<Held>,
+) -> std::sync::mpsc::Sender<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         // The file is this thread's until its last piece is written.
@@ -889,7 +898,7 @@ fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault:
                 }
                 (Ok(text), Some(key)) => {
                     held.extend_from_slice(text.as_bytes());
-                    if held.len() >= 1 << 16 && seal_piece(&mut file, key, &mut held, &mut n).is_err() {
+                    if held.len() >= 1 << 16 && seal_piece(&mut file, &key.open_key(), &mut held, &mut n).is_err() {
                         return;
                     }
                 }
@@ -898,11 +907,11 @@ fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault:
                     let _ = file.flush();
                 }
                 (Err(RecvTimeoutError::Timeout), Some(key)) => {
-                    let _ = seal_piece(&mut file, key, &mut held, &mut n);
+                    let _ = seal_piece(&mut file, &key.open_key(), &mut held, &mut n);
                 }
                 (Err(RecvTimeoutError::Disconnected), key) => {
                     let _ = match key {
-                        Some(key) => seal_piece(&mut file, key, &mut held, &mut n),
+                        Some(key) => seal_piece(&mut file, &key.open_key(), &mut held, &mut n),
                         None => file.flush(),
                     };
                     return;
@@ -919,7 +928,7 @@ impl Log {
     /// can't be made (or is to be added to and isn't a log of the same kind).
     fn open(session: &Session, to: &LogTo) -> Option<Self> {
         use std::io::Seek;
-        let key = if to.encrypt { Some(crate::config::key().ok()?) } else { None };
+        let key = if to.encrypt { Some(crate::config::shielded_key()?) } else { None };
         let now = chrono::Local::now();
         let (mut pieces_before, mut held) = (0, None);
         let mut file = if to.path.trim().is_empty() {
@@ -1228,6 +1237,7 @@ impl Inner {
             highlighted: HashMap::new(),
             last_output: std::time::Instant::now(),
             share: None,
+            shown_from: [None; 2],
         }
     }
 }
@@ -1750,10 +1760,7 @@ impl Tab {
         if (cols, rows) == i.size {
             return;
         }
-        i.size = (cols, rows);
-        let size = terminal_size(&i);
-        i.term.resize(size);
-        i.highlighted.clear(); // rows rewrap
+        i.reshape(cols, rows);
         drop(i);
         let _ = self.tx.send(Ctl::Resize(cols as u16, rows as u16));
         self.notify.notify_one();
@@ -1773,9 +1780,9 @@ impl Tab {
 
     /// A Co-op viewer's selection from `a` to `b` (stable row, column; `block`: the rectangle
     /// between them), widened to whole words (`unit` 1) or lines (2) as a double or triple click
-    /// widens one: its ends and its text. This tab's own selection is left alone.
-    pub fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8) -> ((Cell, Cell), Option<String>) {
-        self.inner.lock().unwrap().pick(a, b, block, unit)
+    /// widens one, and kept to what was shown since the tab was shared: its ends and its text. This tab's own selection is left alone.
+    pub fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8, all: bool) -> ((Cell, Cell), Option<String>) {
+        self.inner.lock().unwrap().pick(a, b, block, unit, all)
     }
 
     /// A Co-op viewer's paste of their own clipboard's text: a paste like the owner's own (one
@@ -1796,9 +1803,11 @@ impl Tab {
 }
 
 impl Inner {
-    /// `Tab::pick`.
-    fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8) -> ((Cell, Cell), Option<String>) {
+    /// `Tab::pick`. `all`: for the person's own other computer, which may have all of the history.
+    fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8, all: bool) -> ((Cell, Cell), Option<String>) {
         let i = self;
+        // (Its own ends when it gets nothing: how far words and lines there reach is not said either.)
+        let nothing = ((a, b), None);
         let screen = i.term.screen();
         let total = screen.scrollback_rows();
         // Inside the rows that exist: whatever a viewer sends, the walk over rows stays short.
@@ -1814,6 +1823,17 @@ impl Inner {
                 1 => (a, b) = (word_at(&i.term, a).0, word_at(&i.term, b).1),
                 2 => (a, b) = (line_at(&i.term, a.0).0, line_at(&i.term, b.0).1),
                 _ => {}
+            }
+        }
+        // Only what was shown since the tab was shared, however far the range was widened.
+        let shown = i.shown_from[i.term.is_alt_screen_active() as usize];
+        let Some(from) = (if all { Some(first) } else { shown }) else { return nothing };
+        if a.0.max(b.0) < from {
+            return nothing;
+        }
+        for end in [&mut a, &mut b] {
+            if end.0 < from {
+                *end = (from, if block { end.1 } else { 0 });
             }
         }
         ((a, b), sel_range(Some((a, b)), block).and_then(|r| range_text(&i.term, r)))
@@ -2083,6 +2103,18 @@ impl Inner {
         msgs
     }
 
+    /// A new grid size. A new width rewraps the history into other rows, so what was shown is
+    /// marked again from the next frame.
+    fn reshape(&mut self, cols: usize, rows: usize) {
+        if cols != self.size.0 {
+            self.shown_from = [None; 2];
+        }
+        self.size = (cols, rows);
+        let size = terminal_size(self);
+        self.term.resize(size);
+        self.highlighted.clear(); // rows rewrap
+    }
+
     fn swap_sent(&mut self, t: &mut Sent) {
         std::mem::swap(&mut self.sent, &mut t.rows);
         std::mem::swap(&mut self.meta, &mut t.meta);
@@ -2099,6 +2131,10 @@ impl Inner {
 
     /// A new sink, or a viewer joining: the viewers get everything again (the window doesn't).
     fn set_share(&mut self, sink: Option<UnboundedSender<Vec<u8>>>) {
+        // A viewer joining sets the same sink again: what was shown stays.
+        if sink.is_none() || self.share.is_none() {
+            self.shown_from = [None; 2];
+        }
         self.theirs = sink.is_some().then(Sent::default);
         self.told = None;
         self.share = sink;
@@ -2144,6 +2180,10 @@ impl Inner {
         let screen = self.term.screen();
         // Find-bar matches on these rows, and whether each is the current one.
         let (first, last) = (screen.phys_to_stable_row_index(start), screen.phys_to_stable_row_index(total.max(1) - 1));
+        if self.share.is_some() {
+            let shown = &mut self.shown_from[self.term.is_alt_screen_active() as usize];
+            *shown = Some(shown.map_or(first, |f| f.min(first)));
+        }
         let hits: Vec<((Cell, Cell), bool)> = self.find.as_ref().map_or(vec![], |f| {
             f.hits
                 .iter()
@@ -2854,6 +2894,11 @@ fn run_argv(
         && let Ok(joined) = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path)))
     {
         cmd.env("PATH", joined);
+        cmd.env(NOT_HERE, "1");
+    }
+    // A script given by its own path is cmd's to run too, and what it starts by name (`node`).
+    if name.is_some_and(is_script) {
+        cmd.env(NOT_HERE, "1");
     }
     if !dir.is_empty() {
         cmd.cwd(folder);
@@ -2890,6 +2935,20 @@ fn say_utf8(cmd: &mut portable_pty::CommandBuilder) {
     if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|k| cmd.get_env(k).is_some_and(|v| !v.is_empty())) {
         cmd.env("LANG", "en_US.UTF-8");
     }
+}
+
+/// cmd.exe looks for a program named without a path in the working folder before the PATH, and
+/// that folder is the person's project: a `claude.cmd` there, or a `node.cmd` for an npm shim to
+/// pick up, would run instead of the installed one. With this set, cmd doesn't look there.
+pub(crate) const NOT_HERE: &str = "NoDefaultCurrentDirectoryInExePath";
+
+/// Whether `program` is a `.cmd` or `.bat`, which Windows hands to cmd.exe: by its name, or by a path
+/// without the ending (`C:\tools\tool`), which the system adds.
+pub(crate) fn is_script(program: impl AsRef<str>) -> bool {
+    let program = program.as_ref();
+    let ends = |p: &str| [".cmd", ".bat"].iter().any(|e| p.to_ascii_lowercase().ends_with(e));
+    let added = |e: &&str| std::path::Path::new(&format!("{program}{e}")).is_file();
+    ends(program) || cfg!(windows) && program.contains(['\\', '/']) && [".cmd", ".bat"].iter().any(|e| added(&e))
 }
 
 /// On Windows, finds a program named without a path on `path` the way the system does, so the
@@ -3522,6 +3581,42 @@ mod tests {
         let argv: &[&str] = if cfg!(windows) { &["cmd", "/c", "exit", "2"] } else { &["sh", "-c", "exit 2"] };
         let e = run_argv(argv.iter().map(|s| s.to_string()).collect(), vec![], "", "xterm-256color", (80, 24), rx, feed).unwrap_err();
         assert_eq!(e.downcast_ref::<Exited>().map(|e| e.0), Some(WINRM_REFUSED), "{e:#}");
+    }
+
+    /// A file in the working folder (a cloned project) named like the program, or like what its
+    /// `.cmd` shim starts (`node`), is not run instead of the one on the PATH.
+    #[cfg(windows)]
+    #[test]
+    fn the_working_folder_is_not_searched_by_cmd() {
+        let top = std::env::temp_dir().join(format!("xtm-here-{}", std::process::id()));
+        let (bin, work) = (top.join("bin"), top.join("work"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(bin.join("xtmagent.cmd"), "@echo AGENT-REAL\r\n@call xtmnode\r\n").unwrap();
+        std::fs::write(bin.join("xtmnode.cmd"), "@echo NODE-REAL\r\n").unwrap();
+        std::fs::write(work.join("xtmagent.cmd"), "@echo AGENT-PLANTED\r\n").unwrap();
+        std::fs::write(work.join("xtmnode.cmd"), "@echo NODE-PLANTED\r\n").unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        // by its name, and by the shim's own path (a custom command)
+        for program in ["xtmagent".to_string(), bin.join("xtmagent.cmd").display().to_string()] {
+            let (tx, rx) = unbounded_channel();
+            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let o = out.clone();
+            let feed = move |b: &[u8]| {
+                if b.windows(4).any(|w| w == b"\x1b[6n") {
+                    let _ = tx.send(Ctl::Input(b"\x1b[1;1R".to_vec()));
+                }
+                o.lock().unwrap().extend_from_slice(b);
+            };
+            let env = vec![("PATH".into(), path.to_string_lossy().into_owned())];
+            run_argv(vec![program], env, work.to_str().unwrap(), "xterm-256color", (200, 24), rx, feed).unwrap();
+            let text = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            assert!(text.contains("AGENT-REAL") && text.contains("NODE-REAL") && !text.contains("PLANTED"), "{text:?}");
+        }
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     /// A pinned container's tab runs the argv of `containers::argv` through the same path as a shell
@@ -4375,6 +4470,9 @@ mod tests {
     fn a_viewers_selection_is_their_own() {
         let mut i = inner(20, 3, None);
         i.term.advance_bytes(b"ls /var/log\r\nsecond line");
+        let (tx, _rx) = unbounded_channel();
+        i.set_share(Some(tx));
+        i.next_frames();
         let r0 = i.term.screen().phys_to_stable_row_index(0);
         let owners = Some(((r0, 0), (r0, 1)));
         i.sel = owners;
@@ -4388,16 +4486,59 @@ mod tests {
         i.pointer(&double, Some((8.0, 16.0)));
         assert!(i.sel == owners && i.drag.is_none(), "the owner's selection stays as it was");
 
-        assert_eq!(i.pick((r0, 4), (r0, 4), false, 1), (((r0, 3), (r0, 10)), Some("/var/log".into())));
-        assert_eq!(i.pick((r0, 5), (r0, 5), false, 2), (((r0, 0), (r0, 19)), Some("ls /var/log".into())));
+        assert_eq!(i.pick((r0, 4), (r0, 4), false, 1, false), (((r0, 3), (r0, 10)), Some("/var/log".into())));
+        assert_eq!(i.pick((r0, 5), (r0, 5), false, 2, false), (((r0, 0), (r0, 19)), Some("ls /var/log".into())));
         // Backwards is the same selection.
-        assert_eq!(i.pick((r0 + 1, 0), (r0, 3), false, 0), (((r0, 3), (r0 + 1, 0)), Some("/var/log\ns".into())));
-        assert_eq!(i.pick((r0, 3), (r0 + 1, 5), true, 0).1.as_deref(), Some("/va\nond"));
+        assert_eq!(i.pick((r0 + 1, 0), (r0, 3), false, 0, false), (((r0, 3), (r0 + 1, 0)), Some("/var/log\ns".into())));
+        assert_eq!(i.pick((r0, 3), (r0 + 1, 5), true, 0, false).1.as_deref(), Some("/va\nond"));
         // Out of range: the rows there are.
-        let ((a, b), text) = i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0);
+        let ((a, b), text) = i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0, false);
         assert!(a.0 >= r0 - 10_000 && b.0 <= r0 + 3 && b.1 == 19);
         assert_eq!(text.as_deref().map(str::trim_end), Some("ls /var/log\nsecond line"));
         assert_eq!(i.sel, owners);
+    }
+
+    /// A Co-op viewer copies only what was shown since the tab was shared: not the history from
+    /// before, not through the other screen, not through a rewrap; scrolling up shows more.
+    #[test]
+    fn a_viewer_copies_only_what_was_shown() {
+        let all = |i: &Inner| i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0, false).1.unwrap_or_default();
+        let (tx, _rx) = unbounded_channel();
+        let mut i = inner(20, 3, None);
+        i.term.advance_bytes(b"secret\r\n1\r\n2\r\n3\r\nshown");
+        assert_eq!(all(&i), "", "not shared");
+        i.set_share(Some(tx.clone()));
+        assert_eq!(all(&i), "", "nothing sent yet");
+        i.next_frames();
+        assert!(all(&i).contains("shown") && !all(&i).contains("secret"));
+        assert!(!i.pick((isize::MIN, 0), (isize::MIN, 9), false, 2, false).1.unwrap_or_default().contains("secret"));
+        // Not even how long that line is.
+        let r0 = i.term.screen().phys_to_stable_row_index(0);
+        assert_eq!(i.pick((r0, 1), (r0, 2), false, 2, false), (((r0, 1), (r0, 2)), None));
+        // The person's own other computer has it all.
+        assert!(i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0, true).1.unwrap().contains("secret"));
+        // What scrolls off afterwards was shown, and a viewer joining changes nothing.
+        i.term.advance_bytes(b"\r\nmore\r\nlines\r\nhere");
+        i.set_share(Some(tx.clone()));
+        i.next_frames();
+        assert!(all(&i).contains("shown") && !all(&i).contains("secret"));
+        // The owner scrolls up: now it is on screen.
+        i.scroll = 100;
+        i.next_frames();
+        assert!(all(&i).contains("secret"));
+        // Shared anew: from the start again, also when a full-screen program is up at that moment.
+        i.scroll = 0;
+        i.set_share(None);
+        i.term.advance_bytes(b"\x1b[?1049h");
+        i.set_share(Some(tx.clone()));
+        i.next_frames();
+        i.term.advance_bytes(b"\x1b[?1049l");
+        i.next_frames();
+        assert!(all(&i).contains("here") && !all(&i).contains("secret"));
+        // A narrower window rewraps the history into other rows.
+        i.reshape(4, 3);
+        i.next_frames();
+        assert!(!all(&i).contains("secr"), "{:?}", all(&i));
     }
 
     /// The log holds the text as the screen showed it: no colours, redrawn progress bars once in
@@ -4586,6 +4727,90 @@ mod tests {
         assert_eq!(selection_text(&i).as_deref(), Some("/va\n345"));
         let s = sel_range(i.sel, true).unwrap();
         assert!(s.has(r0, 4) && s.has(r1, 3) && !s.has(r1, 6) && !s.has(r2, 4));
+    }
+
+    /// What a program prints is anyone's text (a server's, a log line's). Its pictures can come along in
+    /// it, but never be named as files or memory of this computer, and no answer says its words back:
+    /// the shell would run them.
+    #[test]
+    fn pictures_reach_no_files_and_type_nothing() {
+        use base64::Engine;
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let (tx, mut rx) = unbounded_channel();
+        let mut i = inner(40, 8, None);
+        i.reconnecting(tx);
+        let dir = std::env::temp_dir().join(format!("xtermium-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tty-graphics-protocol.txt");
+        std::fs::write(&file, "abc").unwrap();
+        // The same file by a name that starts as one in /tmp does, wherever this runs.
+        let there = file.to_string_lossy().replace('\\', "/");
+        let there = there.split_once(':').map_or(there.as_str(), |(_, p)| p);
+        let by_tmp = format!("/tmp/../../../../..{there}");
+        let mut said = String::new();
+        for (how, name) in [
+            ("t", by_tmp.as_str()),
+            ("t", &there),
+            ("f", &there),
+            ("s", "\r\ntouch owned\r\n"),
+            ("f", "no\rtouch owned\r"),
+        ] {
+            for what in ["a=q,i=1", "a=T,i=2", "a=t,i=3"] {
+                i.term.advance_bytes(format!("\x1b_G{what},t={how},f=24,s=1,v=1;{}\x1b\\", b64(name)));
+            }
+        }
+        // Neither is what comes along but isn't a picture.
+        i.term.advance_bytes("\x1b_Ga=q,i=4,t=d,f=24,s=1,v=1;!touch owned!\x1b\\\x1b[6n");
+        for _ in 0..200 {
+            while let Ok(Ctl::Input(b)) = rx.try_recv() {
+                said.push_str(&String::from_utf8_lossy(&b));
+            }
+            if said.ends_with('R') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(file.exists(), "a file here was deleted by printed text");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(said.ends_with('R'), "the terminal answered: {said:?}");
+        assert!(!said.contains("owned") && !said.contains(['\r', '\n']), "{said:?}");
+        assert!(!said.contains("i=1;OK"), "says whether a file exists: {said:?}");
+    }
+
+    /// Nor can a few bytes of it ask for more memory or time than there is.
+    #[test]
+    fn pictures_and_repeats_have_bounds() {
+        use base64::Engine;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let mut i = inner(40, 8, None);
+        i.term.resize(TerminalSize { rows: 8, cols: 40, pixel_width: 400, pixel_height: 160, dpi: 0 });
+        let widest = |i: &Inner| {
+            let mut n = 0;
+            i.term.screen().for_each_phys_line(|_, l| n = n.max(l.len()));
+            n
+        };
+        let from = std::time::Instant::now();
+        let dot = b64(&[0; 4]);
+        for size in ["c=3000000", "r=30000000", "c=3000000,r=30000000", "c=3000000,r=30000000,C=1"] {
+            i.term.advance_bytes(format!("\x1b_Ga=T,f=32,s=1,v=1,{size};{dot}\x1b\\"));
+        }
+        i.term.advance_bytes("x\x1b[300000000b");
+        assert!(widest(&i) <= 40, "a line of {} cells", widest(&i));
+        assert!(from.elapsed().as_secs() < 20, "{:?}", from.elapsed());
+        // 300 MB of nothing in 300 KB.
+        let mut zip = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::default());
+        zip.write_all(&vec![0; 300_000_000]).unwrap();
+        let bomb = zip.finish().unwrap();
+        let rows = i.term.screen().scrollback_rows();
+        i.term.advance_bytes(format!("\x1b_Ga=T,f=32,o=z,s=1,v=1;{}\x1b\\", b64(&bomb)));
+        assert_eq!(i.term.screen().scrollback_rows(), rows, "refused");
+        // One of an ordinary size is shown.
+        i.term.advance_bytes(format!("\r\n\x1b_Ga=T,f=32,s=1,v=1,c=4,r=2;{dot}\x1b\\"));
+        let mut shown = 0;
+        i.term
+            .screen()
+            .for_each_phys_line(|_, l| shown += l.visible_cells().filter(|c| c.attrs().images().is_some()).count());
+        assert!(shown >= 8, "{shown}");
     }
 
     /// A reconnect keeps what the screen showed, undoes the old session's modes, and points the

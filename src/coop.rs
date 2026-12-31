@@ -646,8 +646,21 @@ fn viewers_input(json: &[u8]) -> Option<rdp::Input> {
     Some(ev)
 }
 
-/// Whether viewer `from` may drive a shared tab with `hands`. Someone let in to watch (`watching`)
-/// drives nothing. A terminal takes everyone else's typing; a desktop's keys and pointer, and an
+/// Whether `user` may type, take control or ask for it: connected now, approved on the list, and
+/// not there only to watch. A row that is missing is no permission.
+fn may_take_part(connected: bool, members: &[ApiMember], user: &str) -> bool {
+    connected && members.iter().any(|m| m.id == user && m.state == "approved" && !m.view_only)
+}
+
+/// A viewer's next message, or None once their connection is closed: what they had sent and
+/// wasn't read yet is still in the buffer, and is not taken from someone who was cut off.
+async fn next_msg(conn: &Connection, recv: &mut RecvStream) -> Option<Msg> {
+    let m = read_msg(recv, MAX_CTL).await.ok().flatten()?;
+    conn.close_reason().is_none().then_some(m)
+}
+
+/// Whether viewer `from` may drive a shared tab with `hands`. Someone only watching, or not in the
+/// ring at all (`watching`: not `may_take_part`), drives nothing. A terminal takes everyone else's typing; a desktop's keys and pointer, and an
 /// editor tab's text, only the one viewer the owner gave control to (`Hosted::controller`): two
 /// people never fight over one pointer, and nobody changes a file its owner will save unasked.
 /// The owner's own input never comes this way.
@@ -1687,7 +1700,7 @@ impl Ring {
         // No guest keeps the owner's app busy: past 400 messages in a second (typing and a moving
         // pointer are a few dozen) the rest of that second are dropped.
         let (mut since, mut count) = (std::time::Instant::now(), 0u32);
-        while let Ok(Some(m)) = read_msg(&mut recv, MAX_CTL).await {
+        while let Some(m) = next_msg(conn, &mut recv).await {
             if since.elapsed() >= Duration::from_secs(1) {
                 (since, count) = (std::time::Instant::now(), 0);
             }
@@ -1745,11 +1758,13 @@ impl Ring {
     fn control(&self, tab: u32, user: &str) -> Res<()> {
         let was = {
             let mut st = self.st();
-            if !user.is_empty() && !st.peers.contains_key(user) {
-                return Err("That person isn't connected to the ring.".into());
-            }
-            if st.members.iter().any(|m| m.id == user && m.view_only) {
-                return Err("That person is in the ring to watch. Let them type first.".into());
+            if !user.is_empty() && !may_take_part(st.peers.contains_key(user), &st.members, user) {
+                let watching = st.members.iter().any(|m| m.id == user && m.view_only);
+                return Err(if watching {
+                    "That person is in the ring to watch. Let them type first.".into()
+                } else {
+                    "That person isn't connected to the ring.".into()
+                });
             }
             let h = st.hosted.get_mut(&tab).ok_or("That tab isn't shared.")?;
             if h.info.kind == Shape::Text {
@@ -1830,7 +1845,7 @@ impl Ring {
         let mut new = false;
         let holds = {
             let mut st = self.st();
-            if want && st.members.iter().any(|m| m.id == user && m.view_only) {
+            if want && !may_take_part(st.peers.contains_key(user), &st.members, user) {
                 return;
             }
             let Some(h) = st.hosted.get(&tab).filter(|h| h.info.kind != Shape::Text) else { return };
@@ -2034,7 +2049,7 @@ impl Ring {
         let at = |(r, c): (isize, usize)| (r as i64, c as u32);
         with_tab(&self.handle, tab, |t| match t {
             Tab::Term(t) => {
-                let ((a, b), text) = t.pick(cell(a), cell(b), block, unit);
+                let ((a, b), text) = t.pick(cell(a), cell(b), block, unit, self.reach);
                 ((at(a), at(b)), text)
             }
             _ => none.clone(),
@@ -2052,7 +2067,11 @@ impl Ring {
         let (controller, site, watching) = {
             let st = self.st();
             match st.hosted.get(&tab) {
-                Some(h) => (h.controller.clone(), h.site.clone(), st.members.iter().any(|m| m.id == from && m.view_only)),
+                Some(h) => (
+                    h.controller.clone(),
+                    h.site.clone(),
+                    !may_take_part(st.peers.contains_key(from), &st.members, from),
+                ),
                 None => return,
             }
         };
@@ -3612,9 +3631,9 @@ fn reach_key() -> Res<crate::vault::Key> {
     let data = crate::config::key().map_err(|_| "xtermium's data is locked.".to_string())?;
     let mut h = Sha256::new();
     h.update(b"xtermium reach 1");
-    h.update(data);
-    let mut key = [0u8; 32];
-    key.copy_from_slice(&h.finalize());
+    h.update(data.as_slice());
+    let mut key = crate::vault::Key::default();
+    h.finalize_into((&mut *key).into());
     Ok(key)
 }
 
@@ -3626,11 +3645,11 @@ fn bound(side: &str, host: &str, guest: &str) -> String {
 
 /// Proof of `key` for one side of one connection: nothing, sealed under it with `bound` as the
 /// associated data (the tag is the proof; a fresh nonce each time).
-fn prove(key: &crate::vault::Key, side: &str, host: &str, guest: &str) -> Vec<u8> {
+fn prove(key: &[u8; 32], side: &str, host: &str, guest: &str) -> Vec<u8> {
     crate::vault::seal(key, &bound(side, host, guest), b"")
 }
 
-fn proves(key: &crate::vault::Key, side: &str, host: &str, guest: &str, proof: &[u8]) -> bool {
+fn proves(key: &[u8; 32], side: &str, host: &str, guest: &str, proof: &[u8]) -> bool {
     proof.len() <= 256 && crate::vault::open(key, &bound(side, host, guest), proof).is_ok_and(|p| p.is_empty())
 }
 
@@ -3793,7 +3812,7 @@ async fn reach_stand(handle: &AppHandle) -> Result<(), (String, bool)> {
 /// paired before) and system.
 async fn reach_meet(
     conn: &Connection,
-    key: &crate::vault::Key,
+    key: &[u8; 32],
     host: &str,
     guest: &str,
 ) -> Res<(SendStream, RecvStream, Hello, String, String)> {
@@ -4013,7 +4032,7 @@ fn listed(on: Vec<ApiDevice>, paired: Vec<Paired>) -> Vec<Computer> {
 async fn reach_dial(
     ep: &Endpoint,
     d: &ApiDevice,
-    key: &crate::vault::Key,
+    key: &[u8; 32],
     code: &str,
 ) -> Res<(Connection, SendStream, RecvStream, u8)> {
     let unreachable = || format!("Couldn't reach {}. Its xtermium may be closed, locked or offline.", line(&d.name));
@@ -4976,7 +4995,7 @@ mod tests {
                     }
                 })
             };
-            let dial = async |ep: &Endpoint, key: &crate::vault::Key, code: &str| {
+            let dial = async |ep: &Endpoint, key: &[u8; 32], code: &str| {
                 reach_dial(ep, &device, key, code).await.map(|(.., wire)| wire).map_err(|e| e.to_string())
             };
             let mine = bind(SecretKey::generate(), RelayMode::Disabled, None).await.unwrap();
@@ -4992,6 +5011,56 @@ mod tests {
             let addr = device.node.addr(&relay_url(None).unwrap()).unwrap();
             assert!(tokio::time::timeout(Duration::from_secs(5), stranger.connect(addr, ALPN)).await.is_ok_and(|c| c.is_err()));
             served.abort();
+        });
+    }
+
+    /// Only a connected, approved member who is not watching only types, controls or asks: a row
+    /// that is gone, pending or kicked is no permission.
+    #[test]
+    fn only_a_connected_approved_member_takes_part() {
+        let row = |state: &str| vec![member("u1", state, "n")];
+        assert!(may_take_part(true, &row("approved"), "u1"));
+        assert!(!may_take_part(false, &row("approved"), "u1"), "not connected");
+        assert!(!may_take_part(true, &[], "u1"), "no row");
+        assert!(!may_take_part(true, &row("pending"), "u1"));
+        assert!(!may_take_part(true, &row("kicked"), "u1"));
+        assert!(!may_take_part(true, &row("approved"), "u2"), "someone else's row");
+        let mut watching = row("approved");
+        watching[0].view_only = true;
+        assert!(!may_take_part(true, &watching, "u1"));
+    }
+
+    /// What a viewer had sent but the owner had not read is dropped once the owner closes on them.
+    #[test]
+    #[ignore = "opens sockets on this computer"]
+    fn loopback_nothing_is_read_after_the_owner_closes() {
+        tauri::async_runtime::block_on(async {
+            let owner = bind(SecretKey::generate(), RelayMode::Disabled, Some(ALPN)).await.unwrap();
+            let viewer = bind(SecretKey::generate(), RelayMode::Disabled, None).await.unwrap();
+            let port = owner.bound_sockets().into_iter().find(|s| s.is_ipv4()).unwrap().port();
+            let to = EndpointAddr::new(owner.id()).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], port)));
+            let served = {
+                let owner = owner.clone();
+                spawn(async move {
+                    let conn = owner.accept().await.unwrap().await.unwrap();
+                    let (send, recv, _) = open_host(&conn, &hello("owner"), |_| Ok(())).await.unwrap();
+                    (conn, send, recv)
+                })
+            };
+            let conn = viewer.connect(to, ALPN).await.unwrap();
+            let (send, _recv, _) = open_guest(&conn, &hello("u1")).await.unwrap();
+            let ctl = control_writer(send, Default::default());
+            for text in ["first", "second"] {
+                ctl.send(Msg::Input { tab: 7, input: Hands::Text(text.into()) }).unwrap();
+            }
+            let (owners, _send, mut recv) = served.await.unwrap();
+            assert!(matches!(next_msg(&owners, &mut recv).await, Some(Msg::Input { .. })));
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            owners.close(KICKED.into(), b"removed");
+            assert!(next_msg(&owners, &mut recv).await.is_none(), "read after the close");
+            for ep in [owner, viewer] {
+                ep.close().await;
+            }
         });
     }
 

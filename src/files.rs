@@ -4072,7 +4072,9 @@ mod s3_tests {
         let flag = stop.clone();
         let (url, _) = serve(move |_| {
             flag.store(true, Relaxed);
-            std::thread::sleep(Duration::from_secs(3));
+            // Off this worker: one asleep may be the one that runs the timers, and the stop would be
+            // asked about only after the answer.
+            tokio::task::block_in_place(|| std::thread::sleep(Duration::from_secs(3)));
             crate::s3::stub::Reply::ok("")
         })
         .await;

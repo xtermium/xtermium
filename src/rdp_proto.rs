@@ -30,7 +30,7 @@ pub enum ToHelper {
         /// The RD Gateway the host is reached through; "" for none.
         gateway: String,
     },
-    /// Answer to `FromHelper::Certificate`.
+    /// Answer to `FromHelper::Certificate` and `Gateway`.
     Trust(bool),
     Key {
         scancode: u16,
@@ -104,6 +104,11 @@ pub enum ToHelper {
 pub enum FromHelper {
     /// Server public key (from its TLS certificate); the helper waits for `ToHelper::Trust`.
     Certificate(Vec<u8>),
+    /// The same for an RD Gateway whose certificate this computer doesn't trust, and why.
+    Gateway {
+        key: Vec<u8>,
+        why: String,
+    },
     Size {
         width: u16,
         height: u16,
@@ -357,6 +362,11 @@ impl FromHelper {
             }
             Self::Dropped(ok) => o.extend_from_slice(&[13, *ok as u8]),
             Self::TakesFiles(yes) => o.extend_from_slice(&[14, *yes as u8]),
+            Self::Gateway { key, why } => {
+                o.push(15);
+                put_bytes(&mut o, key);
+                put_bytes(&mut o, why.as_bytes());
+            }
         }
         w.write_all(&o)?;
         w.flush()
@@ -384,6 +394,7 @@ impl FromHelper {
             12 => Self::ClipImage(bytes(r)?),
             13 => Self::Dropped(u8_(r)? != 0),
             14 => Self::TakesFiles(u8_(r)? != 0),
+            15 => Self::Gateway { key: bytes(r)?, why: string(r)? },
             _ => return Err(bad()),
         })
     }
@@ -444,6 +455,7 @@ mod tests {
 
         let from = [
             FromHelper::Certificate(vec![1, 2, 3]),
+            FromHelper::Gateway { key: vec![4, 5], why: "self-signed".into() },
             FromHelper::Size { width: 800, height: 600 },
             FromHelper::Frame(vec![1, 0, 2, 0, 1, 0, 1, 0, 9, 9, 9, 255]),
             FromHelper::Closed("bye".into()),

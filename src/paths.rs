@@ -9,6 +9,15 @@ fn home() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
 }
 
+/// Whether `path` is spelled as a network one: two slashes of either kind at its start (Windows
+/// takes them mixed, and reads `\\?\` and `\\.\` so too), or the `\??\` form that names a share to
+/// the system directly. By its spelling alone: asking the system about such a path already signs
+/// this computer in to whoever it names.
+pub fn is_network(path: &str) -> bool {
+    let p = path.replace('/', "\\");
+    p.starts_with(r"\\") || p.starts_with(r"\??\")
+}
+
 /// `~` and `~/…` as the home folder.
 pub fn expand(typed: &str) -> PathBuf {
     match (typed.strip_prefix('~'), home()) {
