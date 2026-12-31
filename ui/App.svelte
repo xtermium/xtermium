@@ -4914,6 +4914,13 @@
     max-height: calc(100vh - var(--titlebar) - var(--bar) - 3 * 13px);
     overflow-y: auto;
   }
+  /* the search field stays in sight, however far down the tab in use is */
+  .all-tabs input[type="search"] {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: none;
+  }
   /* right to left it starts at the button's left edge and opens over the tabs, not moved back by
      its width as the list above and a menu at the pointer are (app.css) */
   :global([dir="rtl"]) .all-tabs {
