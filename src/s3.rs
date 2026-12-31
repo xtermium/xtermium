@@ -25,6 +25,10 @@ const PAGE: usize = 1000;
 const KEY_MAX: usize = 1024;
 /// The SHA-256 of nothing.
 const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/// The slowest upload waited for, in bytes a second.
+const SLOWEST: u64 = 8 << 10;
+/// What a refusal of this key (not of its secret) says.
+const DENIED: &str = "access denied: this key may not do that";
 
 /// Where the server is: the address as the requests need it.
 #[derive(Clone)]
@@ -160,6 +164,9 @@ impl Body {
 #[derive(Clone)]
 pub struct S3 {
     http: reqwest::Client,
+    /// For what carries a file's bytes: `read_timeout` counts from the request's start, the
+    /// sending included, so these are given time by their size instead.
+    sender: reqwest::Client,
     base: Base,
     region: String,
     bucket: String,
@@ -367,7 +374,7 @@ impl Drop for Open {
     }
 }
 
-/// Reads until `max` bytes or the end, telling `step` of each piece: it may stop the job.
+/// Reads until `max` bytes or the end, asking `step` at each piece: it may stop the job.
 async fn fill(src: &mut (impl AsyncRead + Unpin), max: usize, step: &(dyn Fn(u64) -> Result<(), String> + Sync)) -> Result<Vec<u8>, String> {
     let mut buf: Vec<u8> = Vec::new();
     while buf.len() < max {
@@ -378,7 +385,7 @@ async fn fill(src: &mut (impl AsyncRead + Unpin), max: usize, step: &(dyn Fn(u64
         if n == 0 {
             break;
         }
-        step(n as u64)?;
+        step(0)?;
     }
     Ok(buf)
 }
@@ -408,13 +415,10 @@ impl S3 {
         // (The app installs its provider at start; a test, or an early caller, may be first.)
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(std::time::Duration::from_secs(15))
-            .read_timeout(std::time::Duration::from_secs(60))
-            .build()
-            .map_err(|e| net(&e, &secret))?;
-        Ok(S3 { http, base, region: region.into(), bucket: bucket.into(), path_style, key_id, secret, refused: Default::default() })
+        let client = || reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(std::time::Duration::from_secs(15));
+        let http = client().read_timeout(std::time::Duration::from_secs(60)).build().map_err(|e| net(&e, &secret))?;
+        let sender = client().build().map_err(|e| net(&e, &secret))?;
+        Ok(S3 { http, sender, base, region: region.into(), bucket: bucket.into(), path_style, key_id, secret, refused: Default::default() })
     }
 
     /// The bucket and the key a path of a column names: with a bucket in the session the path is
@@ -478,7 +482,12 @@ impl S3 {
         let mut headers: Vec<(String, String)> = vec![("host".into(), host), ("x-amz-content-sha256".into(), payload.clone()), ("x-amz-date".into(), now.format("%Y%m%dT%H%M%SZ").to_string())];
         headers.extend(extra.iter().map(|(n, v)| (n.to_lowercase(), v.clone())));
         let auth = sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret, &self.region, now);
-        let mut req = self.http.request(Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?, url);
+        let upload = method == "PUT" && !body.is_empty();
+        let client = if upload { &self.sender } else { &self.http };
+        let mut req = client.request(Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?, url);
+        if upload {
+            req = req.timeout(std::time::Duration::from_secs(60 + body.len() as u64 / SLOWEST));
+        }
         for (n, v) in headers.iter().filter(|(n, _)| n != "host") {
             req = req.header(n.as_str(), v.as_str());
         }
@@ -551,7 +560,7 @@ impl S3 {
             }
             ("AccessDenied" | "AllAccessDisabled", _) | (_, 403) => match skew {
                 Some(s) => clock(s),
-                None => "access denied: this key may not do that".into(),
+                None => DENIED.into(),
             },
             ("NoSuchBucket", _) => "there is no bucket of that name (or this key may not see it)".into(),
             ("NoSuchKey", _) | (_, 404) => "no such file".into(),
@@ -719,16 +728,31 @@ impl S3 {
         Ok(Body { resp, size, got: 0, secret: self.secret.clone() })
     }
 
+    /// Sends a file's bytes (an object, or one part of it). `step` is asked all the while, and a
+    /// stop drops the request.
+    async fn carry(&self, bucket: &str, key: &str, query: &[(&str, &str)], body: Vec<u8>, step: &(dyn Fn(u64) -> Result<(), String> + Sync)) -> Result<Response, String> {
+        let send = self.send("PUT", bucket, key, query, &[], body);
+        tokio::pin!(send);
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_millis(200), &mut send).await {
+                Ok(r) => return r,
+                Err(_) => step(0)?,
+            }
+        }
+    }
+
     /// Writes `src` as the object: one request up to a part (16 MB), else in parts, one at a time.
-    /// `step` is told of every piece read and may stop it; a stopped or failed upload is aborted, so
-    /// no parts are left, and the object that was there stays until one is whole.
+    /// `step` is told of every part once it is sent, and may stop it at any time; a stopped or failed
+    /// upload is aborted, so no parts are left, and the object that was there stays until one is whole.
     pub async fn put(&self, bucket: &str, key: &str, mut src: impl AsyncRead + Unpin, step: &(dyn Fn(u64) -> Result<(), String> + Sync)) -> Result<u64, String> {
         object_key(key)?;
         let first = fill(&mut src, PART, step).await?;
         let second = if first.len() == PART { fill(&mut src, PART, step).await? } else { vec![] };
         if second.is_empty() {
             let n = first.len() as u64;
-            self.send("PUT", bucket, key, &[], &[], first).await?;
+            self.carry(bucket, key, &[], first, step).await?;
+            // The object is there: a stop that comes now has nothing left to stop.
+            let _ = step(n);
             return Ok(n);
         }
         let started = self.send("POST", bucket, key, &[("uploads", "")], &[], vec![]).await?.text().await.map_err(|e| net(&e, &self.secret))?;
@@ -747,15 +771,15 @@ impl S3 {
         let (mut tags, mut total) = (vec![], 0u64);
         loop {
             let number = (tags.len() + 1).to_string();
-            if tags.len() >= MAX_PARTS {
-                return Err(format!("a file of more than {} GB can't be sent in parts of 16 MB", (MAX_PARTS * PART) >> 30));
-            }
+            // (The size is looked at before the upload; this is for a source that grew.)
             total += cur.len() as u64;
+            fits(total)?;
             let q = [("partNumber", number.as_str()), ("uploadId", open.id.as_str())];
-            let r = self.send("PUT", &open.bucket, &open.key, &q, &[], std::mem::take(&mut cur)).await?;
+            let sent = cur.len() as u64;
+            let r = self.carry(&open.bucket, &open.key, &q, std::mem::take(&mut cur), step).await?;
             tags.push(r.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string).ok_or("the server didn't number a part")?);
             // A stop between two parts is heard here, before the next one is read.
-            step(0)?;
+            step(sent)?;
             if ahead.is_empty() {
                 break;
             }
@@ -805,8 +829,24 @@ impl S3 {
 
     /// What the server says to the key: the first page of what it sees, or the buckets.
     pub async fn check(&self) -> Result<(), String> {
-        if self.bucket.is_empty() { self.buckets().await.map(drop) } else { self.page(&self.bucket, "", None, 1).await.map(drop) }
+        if self.bucket.is_empty() {
+            return self.buckets().await.map(drop);
+        }
+        match self.page(&self.bucket, "", None, 1).await {
+            // A key that may list only under a folder is still a key that works: the server knew it
+            // and its secret. Listing the folder says what it may not do.
+            Err(e) if e == DENIED && !self.refused() => Ok(()),
+            r => r.map(drop),
+        }
     }
+}
+
+/// Whether a file of `size` bytes fits in the parts an object may have.
+pub fn fits(size: u64) -> Result<(), String> {
+    if size > (MAX_PARTS * PART) as u64 {
+        return Err(format!("a file of more than {} GB can't be sent in parts of 16 MB", (MAX_PARTS * PART) >> 30));
+    }
+    Ok(())
 }
 
 /// Whether this can send the key: no `.` or `..` part, no control characters, not too long.
@@ -1169,6 +1209,53 @@ mod tests {
     }
 
     /// 40 MB, stopped after the first part: one upload begun, one part sent, one abort, no complete.
+    /// `read_timeout` counts from a request's start: it must not cover the sending of a file.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_upload_is_not_cut_off() {
+        let (url, _) = serve(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            Reply::ok("")
+        })
+        .await;
+        let mut s = s3(&url, "b");
+        s.http = reqwest::Client::builder().read_timeout(std::time::Duration::from_millis(300)).build().unwrap();
+        assert_eq!(s.put("b", "slow", &b"data"[..], &|_| Ok(())).await, Ok(4));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_is_heard_while_a_file_is_sent() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let (url, _) = serve(move |_| {
+            flag.store(true, Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            Reply::ok("")
+        })
+        .await;
+        let (sent, began) = (std::sync::atomic::AtomicU64::new(0), std::time::Instant::now());
+        let step = |n: u64| {
+            sent.fetch_add(n, Relaxed);
+            if stop.load(Relaxed) { Err("stopped".to_string()) } else { Ok(()) }
+        };
+        assert_eq!(s3(&url, "b").put("b", "k", &b"data"[..], &step).await.unwrap_err(), "stopped");
+        assert!(began.elapsed() < std::time::Duration::from_secs(2), "the request was dropped");
+        assert_eq!(sent.load(Relaxed), 0, "nothing is shown as sent before it is");
+    }
+
+    /// A policy may let a key list only under one folder: the session still opens.
+    #[tokio::test]
+    async fn a_key_for_one_folder_connects() {
+        let (url, _) = serve(|r| match r.has("prefix=team%2F") {
+            true => Reply::ok("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"),
+            false => Reply::status(403, "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"),
+        })
+        .await;
+        let s = s3(&url, "b");
+        assert_eq!(s.check().await, Ok(()));
+        assert!(s.list("b", "team/", None).await.is_ok());
+        assert!(s.list("b", "", None).await.is_err(), "and the rest says it may not");
+    }
+
     #[tokio::test]
     async fn a_stopped_upload_leaves_no_parts() {
         let stop = Arc::new(AtomicBool::new(false));

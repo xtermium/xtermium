@@ -910,6 +910,7 @@ impl Fs {
         // refused before the end, not noticed after.
         if matches!(self, Fs::S3(_)) {
             let size = src.metadata().await.map_err(|e| e.to_string())?.len();
+            s3::fits(size)?;
             return self.write_from(Whole::new(Hashed(src, m.sha), size), remote, mode, m).await;
         }
         self.write_from(Hashed(src, m.sha), remote, mode, m).await
@@ -1078,7 +1079,9 @@ impl Fs {
         }
         let (w, r) = tokio::io::duplex(1 << 20);
         let (done, total) = Default::default();
-        let quiet = Meter::new(&done, &total, &|| {});
+        // An object is whole or not there at all, so its writer can hear a stop too: while a part
+        // is sent the reader only waits for it.
+        let quiet = Meter { stop: m.stop.filter(|_| matches!(self, Fs::S3(_))), ..Meter::new(&done, &total, &|| {}) };
         // A read that fails ends both: the writer alone would take it for the file's end.
         let size = tokio::try_join!(from.read_into(path, w, m), self.write_from(r, to, mode, &quiet))?.0;
         self.whole(to, size).await
@@ -1634,6 +1637,10 @@ async fn same_file(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, e: &Entry, dst: &st
 async fn copy_file(from: &Arc<Fs>, to: &Arc<Fs>, n: &Node, dst: &str, m: &Meter<'_>, there: bool) -> Result<u64, String> {
     if let Fs::Local = **to {
         return from.fetch(&n.path, Path::new(dst), Some(n.e.mode), m).await;
+    }
+    // Said before the first part, not after 156 GB of them.
+    if let Fs::S3(_) = **to {
+        s3::fits(n.e.size)?;
     }
     let inside = if Arc::ptr_eq(from, to) { from.copy_inside(&n.path, dst, m).await? } else { None };
     match inside {
@@ -3843,6 +3850,43 @@ mod s3_tests {
 
     fn names(all: &[Entry]) -> Vec<(String, bool)> {
         all.iter().map(|e| (e.name.clone(), e.dir)).collect()
+    }
+
+    #[tokio::test]
+    async fn s3_refuses_a_file_over_the_part_limit_before_sending() {
+        let (from, store) = bucket("b").await;
+        put(&store, &[("b/big", "x")]);
+        let (store, handler) = mem();
+        let (url, seen) = serve(handler).await;
+        let to = Arc::new(Fs::S3(Box::new(S3::new(&url, "", "b", true, "AKIAFAKEFAKEFAKE".into(), "fake-secret-key".into()).unwrap())));
+        let mut e = from.stat("/big", false).await.unwrap().unwrap();
+        e.size = 157 << 30;
+        let n = Node { parent: 0, depth: 0, path: "/big".into(), e, id: None };
+        let (done, total) = Default::default();
+        let said = copy_file(&from, &to, &n, "/big", &Meter::new(&done, &total, &|| {}), false).await.unwrap_err();
+        assert!(said.contains("156 GB"), "{said}");
+        assert!(seen.lock().unwrap().is_empty() && store.lock().unwrap().is_empty());
+    }
+
+    /// From a server, the reader only waits while a part is sent: the writer has to hear the stop.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn s3_a_stop_is_heard_while_a_copy_is_sent() {
+        let (from, store) = bucket("b").await;
+        put(&store, &[("b/a", "x")]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let (url, _) = serve(move |_| {
+            flag.store(true, Relaxed);
+            std::thread::sleep(Duration::from_secs(3));
+            crate::s3::stub::Reply::ok("")
+        })
+        .await;
+        let to = Arc::new(Fs::S3(Box::new(S3::new(&url, "", "b", true, "AKIAFAKEFAKEFAKE".into(), "fake-secret-key".into()).unwrap())));
+        let e = from.stat("/a", false).await.unwrap().unwrap();
+        let n = Node { parent: 0, depth: 0, path: "/a".into(), e, id: None };
+        let ((done, total), over) = (Default::default(), AtomicBool::new(false));
+        let m = Meter::new(&done, &total, &|| {}).until(&stop, &over);
+        assert_eq!(copy_file(&from, &to, &n, "/a", &m, false).await, Err(STOPPED.to_string()));
     }
 
     #[tokio::test]
