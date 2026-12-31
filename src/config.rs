@@ -946,7 +946,10 @@ pub fn split_words(line: &str) -> Vec<String> {
             continue;
         }
         let w = word.get_or_insert_default();
-        if matches!(c, '"' | '\'') && (w.is_empty() || w.ends_with('=')) && let Some((quoted, after)) = rest.as_str().split_once(c) {
+        if matches!(c, '"' | '\'')
+            && (w.is_empty() || w.ends_with('='))
+            && let Some((quoted, after)) = rest.as_str().split_once(c)
+        {
             w.push_str(quoted);
             rest = after.chars();
         } else {

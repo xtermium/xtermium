@@ -1615,8 +1615,10 @@ impl Wait {
                     let (shown, tested) = fresh(&full, &below, echoed);
                     // A command's echo is no output: nothing after it isn't quiet yet. Unless the command wiped it,
                     // the screen cleared and the cursor back up.
+                    // (Of several lines one may not be echoed at all, a password: what is below counts then.)
                     let silent = echoed.is_some_and(|c| {
-                        tested.trim().is_empty() && (t.cursor_row() > from || after_echo(&full, c).is_some())
+                        let after = after_echo(&full, c);
+                        after.unwrap_or(&below).trim().is_empty() && (t.cursor_row() > from || after.is_some())
                     });
                     (shown.to_string(), tested.to_string(), t.quiet_for(), silent, t.alt_screen(), alive)
                 }
@@ -3161,7 +3163,14 @@ mod tests {
         // words in quotes are one argument; a path keeps its backslashes, and what a shell would have to be told
         // stays as typed
         assert_eq!(
-            Kind::agent_argv("custom", r#""C:\Program Files\aider.exe" --x 'two  words' --y="a b" -c k="high" '' "dq" D:\a\"#, "", "", "", ""),
+            Kind::agent_argv(
+                "custom",
+                r#""C:\Program Files\aider.exe" --x 'two  words' --y="a b" -c k="high" '' "dq" D:\a\"#,
+                "",
+                "",
+                "",
+                ""
+            ),
             [r"C:\Program Files\aider.exe", "--x", "two  words", "--y=a b", "-c", "k=high", "", "dq", r"D:\a\"]
         );
         let kept = r#"--append don't stop --s {"a":1,"b":["c"]} 'open"#;
@@ -4334,7 +4343,11 @@ mod tests {
         // a command that is silent for a while isn't quiet yet: its echo is no output
         let slow = if cfg!(windows) { "ping -n 3 127.0.0.1 >nul && echo fin" } else { "sleep 2; echo fin" };
         let said = one(&handle, "run", &json!({ "tab": id, "command": slow, "wait_ms": 10_000 })).await.unwrap();
-        assert_eq!((said["by"].as_str(), said["output"].as_str().unwrap().starts_with("fin")), (Some("quiet"), true), "{said}");
+        assert_eq!(
+            (said["by"].as_str(), said["output"].as_str().unwrap().starts_with("fin")),
+            (Some("quiet"), true),
+            "{said}"
+        );
         // one that wipes the screen, echo and all, still settles
         let clear = if cfg!(windows) { "cls" } else { "printf '\\033[H\\033[2J'" };
         let said = one(&handle, "run", &json!({ "tab": id, "command": clear, "wait_ms": 10_000 })).await.unwrap();
@@ -4363,9 +4376,12 @@ mod tests {
         // a program that ends ends the wait: nothing more will come. A shell that fails leaves its tab up.
         let exit = if cfg!(windows) { "exit /b 3 & exit 3" } else { "exit 3" };
         let start = Instant::now();
-        let said = one(&handle, "run", &json!({ "tab": id, "command": exit, "until": "^never", "wait_ms": 20_000 })).await.unwrap();
+        let said = one(&handle, "run", &json!({ "tab": id, "command": exit, "until": "^never", "wait_ms": 20_000 }))
+            .await
+            .unwrap();
         assert_eq!((said["by"].as_str(), said["settled"].as_bool()), (Some("stopped"), Some(false)), "{said}");
-        let said = one(&handle, "wait_for", &json!({ "tab": id, "pattern": "^never", "timeout_ms": 20_000 })).await.unwrap();
+        let said =
+            one(&handle, "wait_for", &json!({ "tab": id, "pattern": "^never", "timeout_ms": 20_000 })).await.unwrap();
         assert_eq!((said["matched"].as_bool(), said["stopped"].as_bool()), (Some(false), Some(true)), "{said}");
         assert!(start.elapsed() < Duration::from_secs(15), "{said}");
         app.tabs.lock().unwrap().remove(&id);

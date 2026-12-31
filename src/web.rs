@@ -209,7 +209,8 @@ pub async fn web_open(
                     // refused, and the tab says what to change on the BMC.
                     let java = url.path().contains(".jnlp") || destination.extension().is_some_and(|x| x == "jnlp");
                     if let Some(v) = v.as_deref().filter(|_| java) {
-                        let _ = h.emit("web-notice", Notice { id, message: crate::kvm::java_hint(v).into(), saved: None });
+                        let _ =
+                            h.emit("web-notice", Notice { id, message: crate::kvm::java_hint(v).into(), saved: None });
                         return false;
                     }
                     if !cfg!(windows) {
@@ -226,7 +227,10 @@ pub async fn web_open(
                 tauri::webview::DownloadEvent::Finished { url, path, success } => {
                     let kept = going.lock().unwrap().remove(url.as_str());
                     if let Some(p) = path.or(kept).filter(|_| success && !cfg!(windows)) {
-                        let _ = h.emit("web-notice", Notice { id, message: String::new(), saved: Some(p.display().to_string()) });
+                        let _ = h.emit(
+                            "web-notice",
+                            Notice { id, message: String::new(), saved: Some(p.display().to_string()) },
+                        );
                     }
                 }
                 _ => {}

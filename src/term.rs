@@ -2832,7 +2832,7 @@ pub(crate) fn command_words(line: &str) -> Vec<String> {
     {
         return vec![line.into()];
     }
-    config::split_words(line)
+    crate::config::split_words(line)
 }
 
 /// Runs `program` (`command_words`) in folder `dir`, "" being the home folder.

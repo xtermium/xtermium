@@ -73,6 +73,50 @@ impl Pulse {
     }
 }
 
+/// The connection, and how many bytes have come over it: a big picture on a slow link is an answer from
+/// its first byte on.
+struct Heard {
+    tcp: tokio::net::TcpStream,
+    bytes: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl tokio::io::AsyncRead for Heard {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let done = std::pin::Pin::new(&mut self.tcp).poll_read(cx, buf);
+        self.bytes.fetch_add((buf.filled().len() - before) as u64, Relaxed);
+        done
+    }
+}
+
+impl tokio::io::AsyncWrite for Heard {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.tcp).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.tcp).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.tcp).poll_shutdown(cx)
+    }
+}
+
 /// What the UI asked for, handed to the session task.
 enum Ctl {
     Input(Input),
@@ -397,13 +441,13 @@ const X509_NONE: u32 = 260;
 const X509_VNC: u32 = 261;
 const X509_PLAIN: u32 = 262;
 
-type Tls = tokio_rustls::client::TlsStream<tokio::net::TcpStream>;
+type Tls = tokio_rustls::client::TlsStream<Heard>;
 
 /// The RFB handshake done by us, for TLS (security type 19, VeNCrypt, its X509 ways): the
 /// versions, TLS with a certificate the person trusts (asked the first time, like a BMC's),
 /// then the sign-in inside it. Ok(Err) is the server refusing the sign-in, with its reason.
 async fn secure(
-    mut tcp: tokio::net::TcpStream,
+    mut tcp: Heard,
     host: &str,
     port: u16,
     user: &str,
@@ -592,7 +636,7 @@ async fn begin(
     with: &mut With,
     prompt: &Prompter,
     says: &(dyn Fn(&str) + Sync),
-) -> anyhow::Result<(vnc::VncClient, Option<crate::ssh::Forward>)> {
+) -> anyhow::Result<(vnc::VncClient, Option<crate::ssh::Forward>, Arc<std::sync::atomic::AtomicU64>)> {
     use anyhow::Context;
     // Through a gateway: a local port forwarded to the server (kept open while this runs).
     let fwd = match gateway {
@@ -605,6 +649,8 @@ async fn begin(
         .map_err(|_| anyhow::anyhow!("{host}:{port} didn't answer within 15 s"))?
         .with_context(|| format!("connecting to {host}:{port}"))?;
     tcp.set_nodelay(true)?;
+    let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let tcp = Heard { tcp, bytes: bytes.clone() };
     // The server answered: what's left is its part, and a shared desktop may first ask someone
     // sitting at it.
     says("waiting for the desktop…");
@@ -667,7 +713,7 @@ async fn begin(
         }
         (with.password, with.saved) = (Some(p), remember);
     }
-    Ok((vnc, fwd))
+    Ok((vnc, fwd, bytes))
 }
 
 /// The session: until the tab closes (Ok) or the server hangs up (an error). `says`: what the
@@ -686,7 +732,7 @@ async fn run(
     // The tab can close while this still connects, or waits on a server that says nothing: then it
     // stops. What else comes meanwhile is kept for when the desktop is up.
     let mut early = std::collections::VecDeque::new();
-    let (vnc, _fwd) = {
+    let (vnc, _fwd, bytes) = {
         let ring = with.share.clone();
         let connecting = begin(host, port, gateway, with, prompt, says);
         tokio::pin!(connecting);
@@ -720,6 +766,9 @@ async fn run(
     // picture), and when: each ask is answered by one update at most.
     let (mut asked, mut asked_at) = (true, Instant::now());
     let mut pulse = Pulse { heard: Instant::now(), asked: None };
+    // What had come when it was last looked at, and whether a picture has: before the first the server may be
+    // asking someone there.
+    let (mut had, mut pictured) = (0, false);
     // The pane's size, for the desktop to follow (`follow`).
     let (pane, wanted) = tokio::sync::watch::channel(((0, 0), None));
     tokio::spawn(follow(vnc.clone(), wanted, with.monitor.clone()));
@@ -733,7 +782,7 @@ async fn run(
                 let mut next = Some(ev?);
                 while let Some(ev) = next {
                     asked = false;
-                    pulse.heard();
+                    pictured |= matches!(ev, VncEvent::RawImage(..) | VncEvent::JpegImage(..));
                     let size = match &ev {
                         VncEvent::SetResolution(s) => Some((s.width, s.height)),
                         VncEvent::DesktopUpdate(u) => u.layout.as_ref().map(|l| (l.width, l.height)),
@@ -802,8 +851,11 @@ async fn run(
             // for us would otherwise be the last.
             _ = tick.tick() => {
                 asked &= asked_at.elapsed() < ASK_AGAIN;
-                // Not before the first picture: the server may be asking someone there first.
-                match screen.as_ref().map(|_| pulse.beat(Instant::now())) {
+                let got = bytes.load(Relaxed);
+                if std::mem::replace(&mut had, got) != got {
+                    pulse.heard();
+                }
+                match pictured.then(|| pulse.beat(Instant::now())) {
                     Some(Beat::Ask) => vnc.input(X11Event::Probe).await?,
                     Some(Beat::Gone) => {
                         let _ = vnc.close().await;
@@ -1284,11 +1336,16 @@ mod tests {
                 monitor: Default::default(),
             };
             let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
-            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {})
+                .await
+                .map_err(|e| e.to_string())
         });
         let mut conn = server_init(server, 4, 4).await;
         // The whole picture, then this many answers to the one-pixel question, then silence.
-        let pixels = |side: u8| [&[0, 0, 0, 1, 0, 0, 0, 0, 0, side, 0, side, 0, 0, 0, 0][..], &vec![0; side as usize * side as usize * 4]].concat();
+        let pixels = |side: u8| {
+            [&[0, 0, 0, 1, 0, 0, 0, 0, 0, side, 0, side, 0, 0, 0, 0][..], &vec![0; side as usize * side as usize * 4]]
+                .concat()
+        };
         conn.write_all(&pixels(4)).await.unwrap();
         let mut answered = 0;
         let serving = async {
@@ -1432,7 +1489,7 @@ mod tests {
             share: Default::default(),
             monitor: Default::default(),
         };
-        let (vnc, _fwd) = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await.unwrap();
+        let (vnc, _fwd, _) = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await.unwrap();
         let mut texts = vec![];
         while texts.len() < 2 {
             match tokio::time::timeout(Duration::from_secs(5), vnc.recv_event()).await.expect("no copy").unwrap() {

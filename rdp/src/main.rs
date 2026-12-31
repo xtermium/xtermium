@@ -136,7 +136,9 @@ fn signed_out(reason: &GracefulDisconnectReason) -> bool {
 /// Why the server ended the session, as the tab says it: plain words for the usual ends (the UI
 /// translates these sentences, `ENDS` in Rdp.svelte), the server's own text for the rest.
 fn ended(reason: &GracefulDisconnectReason) -> String {
-    use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code, ProtocolIndependentLicensingCode as Licence};
+    use ironrdp_pdu::rdp::server_error_info::{
+        ErrorInfo, ProtocolIndependentCode as Code, ProtocolIndependentLicensingCode as Licence,
+    };
     let GracefulDisconnectReason::Other(text) = reason else {
         // The server hung up saying no more (xrdp, when the desktop's session ends).
         return "The server ended the session.".into();

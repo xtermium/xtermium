@@ -123,7 +123,10 @@ impl RdpdrBackend for Slashes {
 /// alone and says "not supported" to the rest (MS-RDPEFS 2.2.3.3.10): xrdp asks for
 /// `FileDirectoryInformation` and Windows for others too, so the drive listed as empty or broken.
 /// The backend is asked its one way and each entry put the way the desktop asked.
-fn listed(backend: &mut dyn RdpdrBackend, mut req: efs::ServerDriveQueryDirectoryRequest) -> PduResult<Vec<SvcMessage>> {
+fn listed(
+    backend: &mut dyn RdpdrBackend,
+    mut req: efs::ServerDriveQueryDirectoryRequest,
+) -> PduResult<Vec<SvcMessage>> {
     use efs::FileInformationClassLevel as Class;
     let asked = req.file_info_class_lvl.clone();
     req.file_info_class_lvl = Class::FILE_BOTH_DIRECTORY_INFORMATION;
@@ -141,15 +144,30 @@ fn recast(answer: SvcMessage, asked: &efs::FileInformationClassLevel) -> PduResu
     // Past the RDPDR header (component and packet id).
     let mut src = ReadCursor::new(bytes.get(4..).unwrap_or_default());
     let reply = efs::DeviceIoResponse::decode(&mut src).map_err(|e| decode_err!(e))?;
-    let mut answer = efs::ClientDriveQueryDirectoryResponse::decode_for_class(Class::FILE_BOTH_DIRECTORY_INFORMATION, reply, &mut src)
-        .map_err(|e| decode_err!(e))?;
+    let mut answer = efs::ClientDriveQueryDirectoryResponse::decode_for_class(
+        Class::FILE_BOTH_DIRECTORY_INFORMATION,
+        reply,
+        &mut src,
+    )
+    .map_err(|e| decode_err!(e))?;
     answer.buffer = answer.buffer.map(|b| {
         let Info::BothDirectory(f) = b else { return b };
-        let (made, read, written, changed, size, attributes, name) =
-            (f.creation_time, f.last_access_time, f.last_write_time, f.change_time, f.end_of_file, f.file_attributes, f.file_name);
+        let (made, read, written, changed, size, attributes, name) = (
+            f.creation_time,
+            f.last_access_time,
+            f.last_write_time,
+            f.change_time,
+            f.end_of_file,
+            f.file_attributes,
+            f.file_name,
+        );
         match *asked {
-            Class::FILE_DIRECTORY_INFORMATION => Info::Directory(efs::FileDirectoryInformation::new(made, read, written, changed, size, attributes, name)),
-            Class::FILE_FULL_DIRECTORY_INFORMATION => Info::FullDirectory(efs::FileFullDirectoryInformation::new(made, read, written, changed, size, attributes, name)),
+            Class::FILE_DIRECTORY_INFORMATION => Info::Directory(efs::FileDirectoryInformation::new(
+                made, read, written, changed, size, attributes, name,
+            )),
+            Class::FILE_FULL_DIRECTORY_INFORMATION => Info::FullDirectory(efs::FileFullDirectoryInformation::new(
+                made, read, written, changed, size, attributes, name,
+            )),
             // The decoder lets no other class through.
             _ => Info::Names(efs::FileNamesInformation::new(name)),
         }
@@ -182,7 +200,11 @@ mod tests {
         fn handle_server_device_announce_response(&mut self, _: efs::ServerDeviceAnnounceResponse) -> PduResult<()> {
             Ok(())
         }
-        fn handle_scard_call(&mut self, _: efs::DeviceControlRequest<esc::ScardIoCtlCode>, _: esc::ScardCall) -> PduResult<Vec<SvcMessage>> {
+        fn handle_scard_call(
+            &mut self,
+            _: efs::DeviceControlRequest<esc::ScardIoCtlCode>,
+            _: esc::ScardCall,
+        ) -> PduResult<Vec<SvcMessage>> {
             Ok(vec![])
         }
         fn handle_drive_io_request(&mut self, req: efs::ServerDriveIoRequest) -> PduResult<Vec<SvcMessage>> {
@@ -190,10 +212,21 @@ mod tests {
             let both = r.file_info_class_lvl == efs::FileInformationClassLevel::FILE_BOTH_DIRECTORY_INFORMATION;
             let buffer = both.then(|| {
                 let attributes = efs::FileAttributes::FILE_ATTRIBUTE_ARCHIVE;
-                efs::FileInformationClass::BothDirectory(efs::FileBothDirectoryInformation::new(1, 2, 3, 4, 5, attributes, "a.txt".into()))
+                efs::FileInformationClass::BothDirectory(efs::FileBothDirectoryInformation::new(
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    attributes,
+                    "a.txt".into(),
+                ))
             });
             let status = if both { efs::NtStatus::SUCCESS } else { efs::NtStatus::NOT_SUPPORTED };
-            let response = efs::ClientDriveQueryDirectoryResponse { device_io_reply: efs::DeviceIoResponse::new(r.device_io_request, status), buffer };
+            let response = efs::ClientDriveQueryDirectoryResponse {
+                device_io_reply: efs::DeviceIoResponse::new(r.device_io_request, status),
+                buffer,
+            };
             Ok(vec![SvcMessage::from(RdpdrPdu::ClientDriveQueryDirectoryResponse(response))])
         }
     }
@@ -223,7 +256,10 @@ mod tests {
             let mut src = ReadCursor::new(&bytes[4..]);
             let reply = efs::DeviceIoResponse::decode(&mut src).unwrap();
             assert_eq!((reply.completion_id, reply.io_status), (3, efs::NtStatus::SUCCESS));
-            let info = efs::ClientDriveQueryDirectoryResponse::decode_for_class(class.clone(), reply, &mut src).unwrap().buffer.unwrap();
+            let info = efs::ClientDriveQueryDirectoryResponse::decode_for_class(class.clone(), reply, &mut src)
+                .unwrap()
+                .buffer
+                .unwrap();
             let (name, size) = match info {
                 Info::Directory(f) => (f.file_name, f.end_of_file),
                 Info::FullDirectory(f) => (f.file_name, f.end_of_file),
