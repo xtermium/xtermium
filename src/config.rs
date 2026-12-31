@@ -1,6 +1,7 @@
 //! Sessions, folders and tunnels (`sessions.xtm`), trusted server keys (`known.xtm`), and the
 //! encrypted storage they and the settings live in.
 
+use crate::shield::Shielded;
 use crate::vault::{self, Key};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use zeroize::Zeroizing;
 
 /// A list of sessions without the ones this version can't read (a kind it no longer has, like
 /// the asciinema replays it once had): one of those mustn't cost the whole file.
@@ -1164,8 +1166,9 @@ fn sweep(base: &Path) {
 // ---- the data key and encrypted files ----
 
 /// Everything stored is encrypted with this key (see vault.rs). It lives in the OS keychain;
-/// a recovery passphrase can bring it back on another device or after a reinstall.
-static KEY: Mutex<Option<Key>> = Mutex::new(None);
+/// a recovery passphrase can bring it back on another device or after a reinstall. In memory it is
+/// encrypted too (shield.rs).
+static KEY: Mutex<Option<Shielded>> = Mutex::new(None);
 
 /// Encrypted files: `<name>.xtm` in the config dir.
 const FILES: [&str; 15] = ["sessions", "settings", "known", "tabs", "sync", "logins", "background", "automation-cert", "lock", "reach", "agent-log", "coop-log", "handoffs", "ftp-plain", "send"];
@@ -1243,7 +1246,8 @@ pub fn keys_of(dir: &Path) -> Vec<keyring::Entry> {
 }
 
 fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
-    Key::try_from(vault::unhex(&entry?.get_password().ok()?).ok()?).ok()
+    let text = Zeroizing::new(entry?.get_password().ok()?);
+    vault::whole(&Zeroizing::new(vault::unhex(&text).ok()?))
 }
 
 /// Puts the key in the keychain, under the folder's path and its id, and notes whether it's kept
@@ -1253,7 +1257,10 @@ fn keep_key(k: &Key) {
 }
 
 fn keep_key_in(dir: &Path, k: &Key) -> bool {
-    let keep = |entry: Option<keyring::Entry>, had: Option<Key>| had.as_ref() == Some(k) || entry.is_some_and(|e| e.set_password(&vault::hex(k)).is_ok());
+    let keep = |entry: Option<keyring::Entry>, had: Option<Key>| {
+        had.as_ref() == Some(k)
+            || entry.is_some_and(|e| e.set_password(&Zeroizing::new(vault::hex(k.as_slice()))).is_ok())
+    };
     if let Some(id) = own_folder_id(dir) {
         keep(keychain_by_id(&id), kept(keychain_by_id(&id)));
     }
@@ -1263,7 +1270,7 @@ fn keep_key_in(dir: &Path, k: &Key) -> bool {
 /// Gives the new, empty data folder `dir` its key, and the recovery passphrase that opens it. Not
 /// without the keychain: the first start would make another key, which the passphrase doesn't open.
 pub fn new_recovery(dir: &Path, passphrase: &str) -> Result<()> {
-    let k = vault::random::<32>();
+    let k = Key::new(vault::random());
     let r = vault::wrap(passphrase, &k)?;
     if !keep_key_in(dir, &k) {
         anyhow::bail!("The OS keychain isn't available: make the profile without a passphrase, then set one in its Settings › Security.");
@@ -1296,12 +1303,17 @@ fn path(name: &str) -> PathBuf {
     dir().join(format!("{name}.xtm"))
 }
 
-pub fn set_key(k: Key) {
-    *KEY.lock().unwrap() = Some(k);
+pub fn set_key(k: impl Into<Key>) {
+    *KEY.lock().unwrap() = Some(Shielded::new(k.into().as_slice()));
 }
 
 pub fn key() -> Result<Key> {
-    KEY.lock().unwrap().ok_or_else(|| anyhow::anyhow!("sessions are locked"))
+    KEY.lock().unwrap().as_ref().map(Shielded::open_key).ok_or_else(|| anyhow::anyhow!("sessions are locked"))
+}
+
+/// The key as it is kept in memory, for what holds on to it (an encrypted log being written).
+pub fn shielded_key() -> Option<Shielded> {
+    KEY.lock().unwrap().clone()
 }
 
 /// Set while this run has a key that no keychain took.
@@ -1323,7 +1335,7 @@ pub fn init_key() -> KeyState {
     let dir = dir();
     let by_id = || folder_id(&dir).and_then(|id| kept(keychain_by_id(&id)));
     if let Some(k) = choose(kept(keychain()), by_id, |k| opens(&dir, k)) {
-        set_key(k);
+        set_key(k.clone());
         // (It came from the keychain: whether both entries can be written now changes nothing.)
         keep_key_in(&dir, &k);
         return KeyState::Ready;
@@ -1331,8 +1343,8 @@ pub fn init_key() -> KeyState {
     if files().iter().any(|f| path(f).exists()) {
         return KeyState::Locked { recoverable: has_recovery() };
     }
-    let k = vault::random::<32>();
-    set_key(k);
+    let k = Key::new(vault::random());
+    set_key(k.clone());
     keep_key(&k);
     KeyState::Ready
 }
@@ -1345,7 +1357,7 @@ pub fn has_recovery() -> bool {
 pub fn unlock(passphrase: &str) -> Result<()> {
     let r: vault::Recovery = toml::from_str(&std::fs::read_to_string(dir().join(RECOVERY))?)?;
     let k = vault::unwrap(passphrase, &r)?;
-    set_key(k);
+    set_key(k.clone());
     keep_key(&k);
     Ok(())
 }
@@ -1381,7 +1393,7 @@ pub fn rekey(new: Key) -> Result<()> {
         let text = std::fs::read(path(&f)).map_err(Into::into).and_then(|b| vault::open(&old, &f, &b)).map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
         plain.push((f, text));
     }
-    set_key(new);
+    set_key(new.clone());
     for (f, p) in plain {
         write_plain(&path(&f), &vault::seal(&new, &f, &p))?;
     }
@@ -1401,7 +1413,7 @@ pub fn set_recovery(passphrase: &str, current: &str) -> Result<()> {
             anyhow::bail!("The current passphrase is wrong.");
         }
     }
-    let r = vault::wrap(passphrase, &key()?)?;
+    let r = vault::wrap(passphrase, &*key()?)?;
     write_plain(&dir().join(RECOVERY), toml::to_string_pretty(&r)?.as_bytes())
 }
 
@@ -1422,8 +1434,8 @@ pub fn start_over() -> Result<()> {
         }
     }
     let _ = std::fs::remove_file(dir().join(RECOVERY));
-    let k = vault::random::<32>();
-    set_key(k);
+    let k = Key::new(vault::random());
+    set_key(k.clone());
     keep_key(&k);
     Ok(())
 }
@@ -1451,7 +1463,7 @@ pub fn remove(name: &str) {
 }
 
 pub fn write(name: &str, text: &str) -> Result<()> {
-    write_plain(&path(name), &vault::seal(&key()?, name, text.as_bytes()))
+    write_plain(&path(name), &vault::seal(&*key()?, name, text.as_bytes()))
 }
 
 /// The decrypted contents of `<name>.xtm`; empty when there is no such file.
@@ -1459,7 +1471,7 @@ pub fn read(name: &str) -> Result<String> {
     if !path(name).exists() {
         return Ok(String::new());
     }
-    Ok(String::from_utf8(vault::open(&key()?, name, &std::fs::read(path(name))?)?)?)
+    Ok(String::from_utf8(vault::open(&*key()?, name, &std::fs::read(path(name))?)?)?)
 }
 
 /// The decrypted contents of `<name>.xtm`, or None when there is no such file (sync sends only
@@ -2146,14 +2158,15 @@ mod tests {
     /// A moved folder's key is found by the folder's id, and never one that opens nothing there.
     #[test]
     fn a_moved_folder_finds_its_key() {
-        let (own, other): (Key, Key) = ([1; 32], [2; 32]);
+        let (own, other) = (Key::new([1; 32]), Key::new([2; 32]));
+        let (own_key, other_key) = (|| Some(own.clone()), || Some(other.clone()));
         let fits = |k: &Key| Some(*k == own);
-        assert_eq!(choose(Some(own), || panic!("not asked for"), fits), Some(own), "where it always was");
-        assert_eq!(choose(None, || Some(own), fits), Some(own), "moved");
-        assert_eq!(choose(Some(other), || Some(own), fits), Some(own), "moved to where another folder was");
-        assert_eq!(choose(Some(own), || Some(other), fits), Some(own), "a copy, its twin's key changed");
-        assert_eq!(choose(None, || Some(other), fits), None, "the key changed under an older version, then it moved");
-        assert_eq!(choose(Some(own), || None, |_| None), Some(own), "files that can't be read say nothing");
+        assert_eq!(choose(own_key(), || panic!("not asked for"), fits), own_key(), "where it always was");
+        assert_eq!(choose(None, own_key, fits), own_key(), "moved");
+        assert_eq!(choose(other_key(), own_key, fits), own_key(), "moved to where another folder was");
+        assert_eq!(choose(own_key(), other_key, fits), own_key(), "a copy, its twin's key changed");
+        assert_eq!(choose(None, other_key, fits), None, "the key changed under an older version, then it moved");
+        assert_eq!(choose(own_key(), || None, |_| None), own_key(), "files that can't be read say nothing");
 
         let base = dir().join("moved-test");
         let _ = std::fs::remove_dir_all(&base);

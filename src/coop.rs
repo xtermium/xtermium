@@ -3627,9 +3627,9 @@ fn reach_key() -> Res<crate::vault::Key> {
     let data = crate::config::key().map_err(|_| "xtermium's data is locked.".to_string())?;
     let mut h = Sha256::new();
     h.update(b"xtermium reach 1");
-    h.update(data);
-    let mut key = [0u8; 32];
-    key.copy_from_slice(&h.finalize());
+    h.update(data.as_slice());
+    let mut key = crate::vault::Key::default();
+    h.finalize_into((&mut *key).into());
     Ok(key)
 }
 
@@ -3641,11 +3641,11 @@ fn bound(side: &str, host: &str, guest: &str) -> String {
 
 /// Proof of `key` for one side of one connection: nothing, sealed under it with `bound` as the
 /// associated data (the tag is the proof; a fresh nonce each time).
-fn prove(key: &crate::vault::Key, side: &str, host: &str, guest: &str) -> Vec<u8> {
+fn prove(key: &[u8; 32], side: &str, host: &str, guest: &str) -> Vec<u8> {
     crate::vault::seal(key, &bound(side, host, guest), b"")
 }
 
-fn proves(key: &crate::vault::Key, side: &str, host: &str, guest: &str, proof: &[u8]) -> bool {
+fn proves(key: &[u8; 32], side: &str, host: &str, guest: &str, proof: &[u8]) -> bool {
     proof.len() <= 256 && crate::vault::open(key, &bound(side, host, guest), proof).is_ok_and(|p| p.is_empty())
 }
 
@@ -3808,7 +3808,7 @@ async fn reach_stand(handle: &AppHandle) -> Result<(), (String, bool)> {
 /// paired before) and system.
 async fn reach_meet(
     conn: &Connection,
-    key: &crate::vault::Key,
+    key: &[u8; 32],
     host: &str,
     guest: &str,
 ) -> Res<(SendStream, RecvStream, Hello, String, String)> {
@@ -4028,7 +4028,7 @@ fn listed(on: Vec<ApiDevice>, paired: Vec<Paired>) -> Vec<Computer> {
 async fn reach_dial(
     ep: &Endpoint,
     d: &ApiDevice,
-    key: &crate::vault::Key,
+    key: &[u8; 32],
     code: &str,
 ) -> Res<(Connection, SendStream, RecvStream, u8)> {
     let unreachable = || format!("Couldn't reach {}. Its xtermium may be closed, locked or offline.", line(&d.name));
@@ -4991,7 +4991,7 @@ mod tests {
                     }
                 })
             };
-            let dial = async |ep: &Endpoint, key: &crate::vault::Key, code: &str| {
+            let dial = async |ep: &Endpoint, key: &[u8; 32], code: &str| {
                 reach_dial(ep, &device, key, code).await.map(|(.., wire)| wire).map_err(|e| e.to_string())
             };
             let mine = bind(SecretKey::generate(), RelayMode::Disabled, None).await.unwrap();

@@ -944,7 +944,7 @@ mod tests {
     }
 
     fn device(sessions: &[&str]) -> Device {
-        let key = vault::random::<32>();
+        let key = Key::new(vault::random());
         let mut store = Store::default();
         for s in sessions {
             store.sessions.push(Session::new(*s, "", Kind::Shell { program: Default::default(), dir: Default::default() }));
@@ -1191,7 +1191,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
             add(&mut a, "more");
             assert!(sync(&mut a, &Api::new(&url, "t").unwrap(), None).await.unwrap().pushed);
         }
-        let (key, state) = (a.key, a.state.clone());
+        let (key, state) = (a.key.clone(), a.state.clone());
         *vault.lock().unwrap() = None; // Pro ended: the watchdog deleted every revision
         let lapsed = Api::new(&url, "lapsed").unwrap();
         let e = sync(&mut a, &lapsed, None).await.unwrap_err().downcast::<Trouble>().unwrap();
@@ -1275,7 +1275,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert_ne!(b.key, a.key, "nothing changes until the choice");
         let o = join(&mut b, &api, "correct horse battery", Some(Choice::Remote)).await.unwrap();
         assert!(o.pulled && !o.pushed);
-        assert_eq!((b.key, names(&b)), (a.key, vec!["a1"]));
+        assert_eq!((&b.key, names(&b)), (&a.key, vec!["a1"]));
 
         // Only one side changed: no question, its copy wins, deletions included.
         add(&mut b, "b2");

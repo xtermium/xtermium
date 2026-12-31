@@ -41,6 +41,7 @@ mod send;
 mod send_files;
 mod s3;
 mod settings;
+mod shield;
 mod snapshot;
 mod sound;
 mod preview;
@@ -1293,7 +1294,7 @@ fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool, 
         app.snapshot("before-cloud")?;
     }
     if dev.key != before.key {
-        config::rekey(dev.key).map_err(fail)?;
+        config::rekey(dev.key.clone()).map_err(fail)?;
     }
     if dev.recovery.is_some() && dev.recovery != config::recovery_text() {
         config::set_recovery_text(dev.recovery.as_deref().unwrap_or_default()).map_err(fail)?;
@@ -1956,7 +1957,7 @@ async fn tab_shot(handle: AppHandle, id: u32, name: String, png: Option<String>)
         }
     };
     let encrypt = handle.state::<App>().settings.lock().unwrap().shot_encrypt;
-    let (ext, data) = if encrypt { (".png.xtm", vault::seal(&config::key().map_err(fail)?, term::SHOT, &png)) } else { (".png", png) };
+    let (ext, data) = if encrypt { (".png.xtm", vault::seal(&*config::key().map_err(fail)?, term::SHOT, &png)) } else { (".png", png) };
     let (path, mut file) = term::new_file(&term::shots_dir(), &name, ext).ok_or("the screenshot's file couldn't be made")?;
     use std::io::Write;
     file.write_all(&data).and_then(|_| file.flush()).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1970,7 +1971,7 @@ async fn unseal_file(window: tauri::Window) -> Res<Option<String>> {
     let pick = file_dialog(&window).set_directory(term::logs_dir()).add_filter("xtm", &["xtm"]);
     let Some(from) = pick.blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let data = std::fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
-    let plain = term::unsealed(&config::key().map_err(fail)?, &data)?;
+    let plain = term::unsealed(&*config::key().map_err(fail)?, &data)?;
     let name = from.file_stem().and_then(|n| n.to_str()).unwrap_or("file").to_string();
     let Some(to) = file_dialog(&window).set_file_name(name).blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     std::fs::write(&to, plain).map_err(|e| format!("{}: {e}", to.display()))?;

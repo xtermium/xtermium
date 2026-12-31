@@ -8,7 +8,7 @@ publish = false
 
 # Used by the files of ../src, which cargo machete doesn't follow.
 [package.metadata.cargo-machete]
-ignored = ["anyhow", "argon2", "chacha20poly1305", "getrandom", "image", "serde", "tokio"]
+ignored = ["anyhow", "argon2", "chacha20poly1305", "getrandom", "image", "serde", "tokio", "zeroize"]
 
 [workspace]
 exclude = ["fuzz"]
@@ -18,12 +18,13 @@ bench = false
 
 [dependencies]
 anyhow = "1"
-argon2 = "0.6"
-chacha20poly1305 = "0.11"
+argon2 = { version = "0.6", features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["sync"] }
+zeroize = "1"
 
 [target.'cfg(loom)'.dependencies]
 loom = "0.7"
