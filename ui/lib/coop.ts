@@ -63,6 +63,16 @@ export function throttle<A extends unknown[]>(fn: (...args: A) => void, ms: numb
   return (...args) => (waiting ? void (later = args) : go(args));
 }
 
+/** Why a tab of kind `kind` can't be shared with a ring, on system `os`; "" when it can. A Containers
+ *  list has nothing to show (src/coop.rs `describe`); a pinned container is a terminal. */
+export const shareBlock = (kind: { type: string; pin?: unknown }, os: string): "" | "site" | "files" | "list" =>
+  kind.type === "browser" && os !== "windows" ? "site" : kind.type === "files" ? "files" : kind.type === "containers" && !kind.pin ? "list" : "";
+
+/** The tab that takes the place of your tab `id` (reconnected, or a copy of it) is shared too: you
+ *  own the ring and `id` is in it. Standing by for your own computers (`reach`) shares every tab by
+ *  itself. Ask before the old tab is closed: closing it stops sharing it. */
+export const sharesAgain = (ring: { owner?: boolean; reach?: boolean } | null, shared: number[], id: number) => !!id && !!ring?.owner && !ring.reach && shared.includes(id);
+
 /** A selection in a shared terminal: its ends (stable row, column) and whether it is a rectangle. */
 export type RingSelection = { a: [number, number]; b: [number, number]; block: boolean };
 

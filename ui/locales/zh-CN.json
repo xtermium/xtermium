@@ -1802,6 +1802,7 @@
   "Open a folder on the other side first.": "请先打开另一侧的文件夹。",
   "opening…": "正在打开…",
   "Unencrypted": "未加密",
+  "Containers lists can't be shared.": "容器列表无法共享。",
   "File transfer tabs can't be shared yet.": "文件传输标签页暂时不能共享。",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "只有终端、RDP、文件传输和容器标签页可以移到单独的窗口。",
   "Copy the picked files to the server (F5)": "把选中的文件复制到服务器 (F5)",

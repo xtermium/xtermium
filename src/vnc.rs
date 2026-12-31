@@ -1046,6 +1046,30 @@ fn keysym(code: &str) -> Option<u32> {
 mod tests {
     use super::*;
 
+    /// A desktop that ended stays shared until its tab closes.
+    #[tokio::test]
+    async fn an_ended_desktop_keeps_its_place_in_the_ring() {
+        use tokio::sync::mpsc::error::TryRecvError;
+        let port = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let session = serde_json::from_value(serde_json::json!({ "name": "gone", "kind": { "type": "vnc", "host": "127.0.0.1", "port": port, "user": "" } })).unwrap();
+        let (ended, mut end) = unbounded_channel();
+        let out = Channel::new(move |m| {
+            if matches!(&m, InvokeResponseBody::Raw(m) if m.starts_with(&[MSG_STATUS, 1])) {
+                let _ = ended.send(());
+            }
+            Ok(())
+        });
+        let tab = VncTab::open(session, Prompter::new().0, out, None, None);
+        let (sink, mut ring) = unbounded_channel();
+        tab.share(Some(sink));
+        tokio::time::timeout(Duration::from_secs(10), end.recv()).await.expect("never ended");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while ring.try_recv().is_ok() {} // what it says of how it ended
+        assert_eq!(ring.try_recv(), Err(TryRecvError::Empty));
+        drop(tab);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), ring.recv()).await, Ok(None));
+    }
+
     /// A tab closed while the server says nothing lets go of the connection; a screenshot asked for
     /// meanwhile is told there is none.
     #[tokio::test]

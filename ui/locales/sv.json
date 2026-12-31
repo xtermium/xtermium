@@ -1802,6 +1802,7 @@
   "Open a folder on the other side first.": "Öppna först en mapp på andra sidan.",
   "opening…": "öppnar…",
   "Unencrypted": "Okrypterat",
+  "Containers lists can't be shared.": "Containerlistor kan inte delas.",
   "File transfer tabs can't be shared yet.": "Flikar för filöverföring kan inte delas ännu.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Bara flikar för terminal, RDP, filöverföring och containrar kan flyttas till ett eget fönster.",
   "Copy the picked files to the server (F5)": "Kopiera de valda filerna till servern (F5)",

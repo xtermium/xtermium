@@ -40,6 +40,7 @@
   import Credentials from "./lib/Credentials.svelte";
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
+  import { shareBlock, sharesAgain } from "./lib/coop";
   import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, sendOver, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
@@ -542,7 +543,7 @@
     }
     if (session.kind.type === "shell") guideDone("shell"); // a saved one counts too
     const key = nextKey++;
-    const share = !!from?.id && !!app.coop.ring?.owner && !standingBy() && app.coop.shared.includes(from.id);
+    const share = sharesAgain(app.coop.ring, app.coop.shared, from?.id ?? 0);
     tabs.push({ key, session, id: 0, title: session.name, alive: true, broadcast: true, workspace: app.store.id, share, assistant: forAssistant });
     toPane(key);
     // A saved session opened: it leads the start screen's Recent list.
@@ -648,24 +649,16 @@
     toast(_("{name} shared {title}.", { name: r.owner_name || _("Someone"), title: r.title }), panes.includes(key) ? undefined : { label: _("Show"), run: () => show(key) });
   }
 
-  // The owner's ring ends when they have been away (coop.rs `idle_watch`). Windows and macOS say
-  // when the computer last had input; elsewhere xtermium tells the backend of its own, once a minute.
-  let activeAt = 0;
-  function active() {
-    if (!app.coop.ring?.owner || app.os === "windows" || app.os === "macos" || Date.now() - activeAt < 60_000) return;
-    activeAt = Date.now();
-    invoke("coop_active");
-  }
-
   /** The ring's owner puts a tab of theirs in front of everyone in it, or takes it back. */
   function share(t: Tab, on: boolean) {
     invoke("coop_share", { tab: t.id, on }).catch(failed);
   }
   /** Why a tab can't be shared, for the menu's tooltip; "" when it can. */
   function unshareable(t: Tab) {
-    const k = t.session.kind.type;
-    if (k === "browser" && app.os !== "windows") return _("Website tabs can be shared on Windows only.");
-    if (k === "files") return _("File transfer tabs can't be shared yet.");
+    const why = shareBlock(t.session.kind, app.os);
+    if (why === "site") return _("Website tabs can be shared on Windows only.");
+    if (why === "files") return _("File transfer tabs can't be shared yet.");
+    if (why === "list") return _("Containers lists can't be shared.");
     return "";
   }
 
@@ -1287,6 +1280,11 @@
   listen<{ title: string; text: string }>("containers-details", ({ payload: p }) => showText(p.title, p.text));
   listen<Session>("containers-place", (e) => openPlace(e.payload));
   listen<{ session: Session; workspace: string }>("containers-pin", ({ payload: p }) => pinContainer(p.session, p.workspace));
+  // R on an ended remote desktop in a window of its own.
+  listen<number>("detached-reconnect", (e) => {
+    const t = tabs.find((t) => t.id === e.payload);
+    if (t) reconnect(t.key);
+  });
   // Ended there, or closed from its menu.
   listen<number>("detached-close", (e) => {
     const t = tabs.find((t) => t.id === e.payload);
@@ -1725,13 +1723,21 @@
     if (t.unsaved) return askDiscard(t);
     // Transfers in a File transfer tab end with its connection.
     if (!force && t.working) return askStop(t, true);
+    // In a window of its own there is no view here to drop the old connection: this does, the
+    // window goes with it, and the tab comes back into a pane.
+    if (t.detached) {
+      invoke("close_tab", { id: t.id });
+      reattach(key);
+    }
     const k = nextKey++;
     const old = t.id || renumbered.get(key);
     if (old) renumbered.set(k, old);
     renumbered.delete(key);
     panes = panes.map((p) => (p === key ? k : p));
     if (pin?.key === key) pin.key = k;
-    Object.assign(t, { key: k, id: 0, alive: true, title: t.session.name, attach: undefined, assistant: false, working: 0, over: "" });
+    // Closing the old tab stops sharing it, so `started` shares the new one.
+    const share = t.share || sharesAgain(app.coop.ring, app.coop.shared, t.id);
+    Object.assign(t, { key: k, share, id: 0, alive: true, title: t.session.name, attach: undefined, assistant: false, working: 0, over: "" });
   }
 
   /** Shells, agents and SSH sessions open their folder in VS Code; an SSH session's on its host. */
@@ -2561,8 +2567,6 @@
 
 
 <svelte:window
-  onpointermovecapture={active}
-  onkeydown={active}
   onkeydowncapture={keydown}
   oninputcapture={cleanInput}
   onchangecapture={clampNumber}
