@@ -369,7 +369,8 @@ const retry = { wait: 0, since: 0, timer: 0 as ReturnType<typeof setTimeout> | 0
 /**
  * Syncs with the cloud: at start and when asked, never on its own otherwise except to retry a
  * server that was away. `passphrase` joins this device to the account's data; `choice` settles
- * the conflict the last sync reported.
+ * the conflict the last sync reported. True when the server answered and took the passphrase
+ * (a conflict counts); false when nothing was done.
  */
 export function syncNow(passphrase?: string, choice?: "local" | "remote") {
   clearTimeout(retry.timer);
@@ -379,17 +380,22 @@ export function syncNow(passphrase?: string, choice?: "local" | "remote") {
 
 async function attempt(passphrase?: string, choice?: "local" | "remote") {
   const sync = app.sync;
-  if (!app.settings?.sync || app.locked !== null || sync.busy) return;
+  if (!app.settings?.sync || app.locked !== null || sync.busy) return false;
   sync.busy = true;
   try {
     const r = await invoke<SyncReply>("sync_now", { passphrase: passphrase ?? null, choice: choice ?? null });
-    [sync.join, sync.error, sync.conflict] = [r.join, "", r.conflict];
+    [sync.error, sync.conflict] = ["", r.conflict];
+    // A server that's away says nothing about joining: the passphrase form stays.
+    if (!r.trouble) sync.join = r.join;
     sync.quota = r.quota ?? sync.quota;
     // A join that conflicts needs the passphrase again with the choice.
     sync.pass = r.conflict ? (passphrase ?? "") : "";
-    if (r.trouble) return troubled(r.trouble);
+    if (r.trouble) {
+      troubled(r.trouble);
+      return false;
+    }
     sync.needsPro = false;
-    if (r.join || r.conflict) return;
+    if (r.join || r.conflict) return !r.join;
     if (r.pulled) useWorkspaces(r);
     // Settings or backgrounds that came from the cloud (the other windows got the `settings` event).
     if (r.settings) {
@@ -397,10 +403,12 @@ async function attempt(passphrase?: string, choice?: "local" | "remote") {
       app.settings = r.settings;
     }
     sync.last = new Date();
+    return true;
   } catch (e) {
     sync.error = String(e);
     // Wrong passphrase: keep asking for it.
     if (passphrase) throw e;
+    return false;
   } finally {
     sync.busy = false;
   }

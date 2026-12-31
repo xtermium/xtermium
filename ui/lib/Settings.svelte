@@ -490,7 +490,8 @@
     [join.busy, join.error] = [true, ""];
     try {
       await saved();
-      await syncNow(join.pass);
+      // Not joined (the server is away, or a sync is running): what was typed stays.
+      if (!(await syncNow(join.pass))) return void (join.busy = false);
       join = { pass: "", error: "", busy: false };
       // A conflict waits for the choice (App.svelte asks); the join finishes with it.
       if (!app.sync.conflict) app.recovery = true;

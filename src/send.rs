@@ -261,6 +261,18 @@ impl Session {
         self.st().message = message.into();
     }
 
+    /// Pause and Cancel close the connection there is. Pressed while one was being made they found
+    /// none, so each new one is looked at before it does any work.
+    fn stopped(&self, conn: &Connection) -> Res<()> {
+        let code = match &self.st().saved {
+            s if s.over == "cancelled" => CANCELLED,
+            s if s.paused => PAUSED,
+            _ => return Ok(()),
+        };
+        conn.close(code.into(), b"");
+        Err(AWAY.into())
+    }
+
     fn close(&self, code: u32) {
         if let Some(c) = self.st().conn.take() {
             c.close(code.into(), b"");
@@ -832,6 +844,7 @@ enum Job {
 }
 
 async fn send_over(s: &Arc<Session>, conn: &Connection) -> Res<()> {
+    s.stopped(conn)?;
     let late = |_| "The other side didn't answer.".to_string();
     let (mut tx, mut rx) = tokio::time::timeout(WAIT, conn.accept_bi()).await.map_err(late)?.map_err(|e| e.to_string())?;
     let hello = tokio::time::timeout(WAIT, read_ctl(&mut rx)).await.map_err(late)??;
@@ -1079,6 +1092,7 @@ async fn receiving(handle: AppHandle, s: Arc<Session>, mut ep: Option<Endpoint>)
 
 /// One connection's work: the list, the person's yes, then the files.
 async fn receive(s: &Arc<Session>, conn: &Connection) -> Res<()> {
+    s.stopped(conn)?;
     let late = |_| "The other side didn't answer.".to_string();
     let (mut tx, mut rx) = tokio::time::timeout(WAIT, conn.open_bi()).await.map_err(late)?.map_err(|e| e.to_string())?;
     write_ctl(&mut tx, &Ctl::Hello { version: VERSION }).await?;
@@ -1116,6 +1130,11 @@ async fn receive(s: &Arc<Session>, conn: &Connection) -> Res<()> {
         let mut st = s.st();
         st.phase = "running";
         st.message.clear();
+        // What failed on an earlier connection is asked for again: skipped, the sender would
+        // forget it and report that everything arrived.
+        for (i, _) in std::mem::take(&mut st.saved.failed) {
+            st.done.remove(&i);
+        }
         (PathBuf::from(&st.saved.folder), st.saved.conflict, st.done.clone())
     };
     if !dest.is_dir() {
@@ -1514,6 +1533,57 @@ mod tests {
         a.write_all(&[2, 0, 0, 0, 9, 1]).await.unwrap();
         drop(a);
         assert!(read_frame(&mut b).await.is_err());
+    }
+
+    /// One connection of an accepted receive whose first file failed earlier, against a sender
+    /// played here over this computer's own network: what the receiver asks to have skipped, or
+    /// None when it never asked for anything.
+    async fn asked_to_skip(paused: bool) -> Option<Vec<(u32, u32)>> {
+        #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let bind = || Endpoint::builder(presets::Minimal).relay_mode(iroh::RelayMode::Disabled);
+        let sender = bind().alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let receiver = bind().bind().await.unwrap();
+        let port = sender.bound_sockets().into_iter().find(|s| s.is_ipv4()).unwrap().port();
+        let to = iroh::EndpointAddr::new(sender.id()).with_ip_addr(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+        let entries: Vec<Entry> = ["a", "b"].map(|p| Entry { path: p.into(), dir: false, size: 1, mtime: 0, exec: false }).into();
+        let theirs = tokio::spawn({
+            let (sender, entries) = (sender.clone(), entries.clone());
+            async move {
+                let conn = sender.accept().await?.await.ok()?;
+                let (mut tx, mut rx) = conn.accept_bi().await.ok()?;
+                read_ctl(&mut rx).await.ok()?;
+                for m in [Ctl::Hello { version: VERSION }, Ctl::Entries(entries), Ctl::Listed] {
+                    write_ctl(&mut tx, &m).await.ok()?;
+                }
+                let Ctl::Start { skip, .. } = read_ctl(&mut rx).await.ok()? else { return None };
+                conn.close(BROKEN.into(), b"");
+                Some(skip)
+            }
+        });
+        let conn = receiver.connect(to, ALPN).await.unwrap();
+        let folder = std::env::temp_dir().join(format!("xtermium-send-{}-skip-{paused}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let saved = Saved {
+            id: "0123456789abcdef".into(),
+            accepted: true,
+            paused,
+            folder: folder.to_string_lossy().into(),
+            done: vec![(0, 0)],
+            failed: vec![(0, "why".into())],
+            ..Saved::default()
+        };
+        let s = Session::new(saved, entries, "connecting");
+        assert!(receive(&s, &conn).await.is_err());
+        let skip = tokio::time::timeout(WAIT, theirs).await.unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(folder);
+        skip
+    }
+
+    #[tokio::test]
+    async fn a_new_connection_keeps_a_pause_and_asks_again_for_what_failed() {
+        assert_eq!(asked_to_skip(true).await, None, "paused while connecting: nothing is asked for");
+        assert_eq!(asked_to_skip(false).await, Some(vec![]), "the failed file is not skipped");
     }
 
     /// What is shown is what would be written, once per picked thing, in whatever order it was listed.
