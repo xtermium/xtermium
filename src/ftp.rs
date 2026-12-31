@@ -1091,6 +1091,10 @@ pub(crate) mod tests {
             let line = line.trim_end().to_string();
             let verb = line.split(' ').next().unwrap_or("").to_uppercase();
             log.lock().unwrap().push(verb.clone());
+            // And what a file was written as, path and all.
+            if verb == "STOR" {
+                log.lock().unwrap().push(line.clone());
+            }
             let w = r.get_mut();
             let reply: String = match verb.as_str() {
                 "AUTH" if o.refuse_auth => "502 No encryption here.\r\n".into(),

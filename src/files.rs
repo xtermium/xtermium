@@ -1546,9 +1546,13 @@ async fn copy_tree(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, target: &str, repla
                 (true, 0) => to.stat_dest(&dst, true).await?,
                 (true, _) => dest_stat(to, &dst, true, &mut listed).await?,
             };
-            // What is there is written under its own name (`named_there`), which nothing else here may take.
+            // A folder there, and the one thing that was asked about, go by the name found (`named_there`),
+            // which nothing else here may take. A file inside keeps its own: nobody was asked about it.
             let asked = dst;
-            let dst = old.as_ref().map_or_else(|| asked.clone(), |o| named_there(to, &asked, &o.name));
+            let dst = match &old {
+                Some(o) if i == 0 || n.e.dir => named_there(to, &asked, &o.name),
+                _ => asked.clone(),
+            };
             if dst != asked && !taken.insert(dst.clone()) {
                 return Err("another file has that name there".to_string());
             }
@@ -1738,7 +1742,11 @@ async fn move_tree(fs: &Arc<Fs>, from: &str, to: &str, replace: bool, m: &Meter<
             let src = fs.stat(&a, false).await?.ok_or("it isn't there any more")?;
             // The name moved to: the top by itself, what is inside a merged folder by its listing.
             let old = if a == from { fs.stat_dest(&b, false).await? } else { dest_stat(fs, &b, false, &mut listed).await? };
-            let b = old.as_ref().map_or_else(|| b.clone(), |o| named_there(fs, &b, &o.name));
+            // (As in `copy_tree`: the name found is for the top and for folders.)
+            let b = match &old {
+                Some(o) if a == from || (src.dir && !src.link) => named_there(fs, &b, &o.name),
+                _ => b.clone(),
+            };
             if matches!(**fs, Fs::Ftp(_)) && !taken.insert(b.clone()) {
                 return Err("another file has that name there".to_string());
             }
@@ -2643,9 +2651,11 @@ async fn send(fs: &Fs, local: &str, remote: &str, fresh: bool, t: &Mutex<Transfe
         (t.stop.clone(), t.over.clone(), t.done.clone(), t.total.clone())
     };
     let m = Meter::new(&done, &total, tick).hashing(sha).until(&stop, &over);
+    // A link that leads nowhere is nothing to `fresh`, which follows it, and is not ours to delete.
+    let ours = fresh && matches!(fs.stat(remote, false).await, Ok(None));
     let r = fs.over(remote, &this_computer(), local, 0, &m, !fresh).await.map(drop);
     // (An object is there whole or not at all.)
-    if r.is_err() && fresh {
+    if r.is_err() && ours {
         match fs {
             Fs::Local => drop(tokio::fs::remove_file(remote).await),
             Fs::S3(_) => {}
@@ -3037,7 +3047,7 @@ mod tests {
         for (f, data) in [("/src/a.txt", "a"), ("/src/sub/b", "bb"), ("/src/sub/deep/c", "ccc"), ("/else/keep", "keep"), ("/to/src/a.txt", "old!"), ("/to/src/mine", "m"), ("/lie", "lie")] {
             m.files.insert(f.into(), data.into());
         }
-        for (l, to) in [("/src/out", "/else"), ("/src/loop", "/src"), ("/src/file", "/else/keep")] {
+        for (l, to) in [("/src/out", "/else"), ("/src/loop", "/src"), ("/src/file", "/else/keep"), ("/dangling", "/gone")] {
             m.links.insert(l.into(), to.into());
         }
         Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()))
@@ -3582,6 +3592,10 @@ mod tests {
         let r = send(&fs, &dir.join("big").to_string_lossy(), "/to/big", true, &t, &|| {}, &Mutex::new(Sha256::new())).await;
         assert_eq!(r.unwrap_err(), STOPPED);
         assert!(fs.stat("/to/big", false).await.unwrap().is_none());
+        // A link that was there, leading nowhere, is not half a file.
+        let r = send(&fs, &dir.join("big").to_string_lossy(), "/dangling", true, &t, &|| {}, &Mutex::new(Sha256::new())).await;
+        assert_eq!(r.unwrap_err(), STOPPED);
+        assert!(fs.stat("/dangling", false).await.unwrap().unwrap().link);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -4631,6 +4645,26 @@ mod ftp_tests {
         let m = Meter::new(&done, &total, &|| {});
         let r = copy_tree(&this_computer(), &fs, &dir.to_string_lossy(), "/up/proj", true, &m).await.unwrap();
         assert_eq!(r.verdict("ok".into()).unwrap(), "ok");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nobody is asked about a file inside a merged folder: `Readme` does not go over `README`.
+    #[tokio::test]
+    async fn ftp_a_merge_leaves_a_file_of_another_case_alone() {
+        use crate::ftp::tests::{answers, ftp, stub};
+        let lines = vec!["drwxr-xr-x 2 u g 4096 Jan  5 12:01 proj".into(), "-rw-r--r-- 1 u g 5 Jan  5 12:01 README".into()];
+        let s = stub(crate::ftp::tests::Opts { list_lines: lines, ..Default::default() }).await;
+        let f = ftp(&s, FtpTls::None);
+        f.start(&answers(vec![true]).0).await.unwrap();
+        let fs = Arc::new(Fs::Ftp(Box::new(f)));
+        let dir = crate::config::temp().unwrap().join("ftp-case-file-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Readme"), "").unwrap();
+        let (done, total) = Default::default();
+        let m = Meter::new(&done, &total, &|| {});
+        // (The stub keeps nothing, so how the copy ends says nothing: what was asked of it does.)
+        let _ = copy_tree(&this_computer(), &fs, &dir.to_string_lossy(), "/up/proj", true, &m).await.unwrap();
+        assert_eq!((s.said("STOR /up/proj/Readme"), s.said("STOR /up/proj/README")), (1, 0));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
