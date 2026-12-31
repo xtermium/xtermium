@@ -43,6 +43,8 @@ ironrdp-rdpeai = "0.4"
 # gateway resets a sign-in that isn't bound to its TLS certificate. Back to crates.io with the first release after 0.1.2.
 ironrdp-mstsgu = { git = "https://github.com/Devolutions/IronRDP", rev = "6c647952", features = ["rustls"] }
 ironrdp-tls = { version = "0.3.2", features = ["rustls-ring"] }
+# The gateway's own copy (ironrdp-mstsgu's, same `rev`), to name its certificate check (reach.rs).
+ironrdp-tls-gateway = { package = "ironrdp-tls", git = "https://github.com/Devolutions/IronRDP", rev = "6c647952" }
 tokio = { version = "1", features = ["rt", "net", "io-util", "io-std", "sync", "macros", "time"] }
 # The TLS certificate in DER, to compare with the one a server redirection names.
 x509-cert = { version = "0.3", default-features = false }
@@ -74,6 +76,11 @@ windows-core = "0.62"
 # H.264 through the distribution's own libopenh264, loaded at run time (h264.rs): nothing is built in.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
+
+# Local TLS servers for the certificate checks (reach.rs).
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 # Dependencies do the heavy lifting (zlib, base64, image and RDP decoding, the VT parser,
 # crypto): keep them optimized in dev builds too, or graphics-heavy sessions crawl.
