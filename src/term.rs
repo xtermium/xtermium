@@ -4913,19 +4913,23 @@ mod tests {
     /// with Windows' console before it and without.
     #[test]
     fn resizing_under_output_keeps_every_line() {
-        for quirks in [false, true] {
+        // (And with the scrollback full: it holds half of what is printed then.)
+        for (quirks, lines) in [(false, 1500), (true, 1500), (false, 3500), (true, 3500)] {
             let mut seed = 7u64;
             let mut random = move |n: usize| {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 (seed >> 33) as usize % n
             };
             let mut i = inner(165, 40, None);
+            if lines == 3500 {
+                i.term.set_config(Arc::new(TermConfig(ColorPalette::default(), 1500)));
+            }
             if quirks {
                 i.term.enable_conpty_quirks();
             }
             let line = |n: usize| format!("n{n:05} {}", "x".repeat(20 + n * 7 % 60));
             let mut steps = vec![];
-            for n in 0..3000 {
+            for n in 0..lines {
                 let text = format!("{}\r\n", line(n));
                 // (Not between the CR and the LF: at the start of a wrapped row, the cursor goes with its text.)
                 let cut = random(text.len() - 1);
@@ -4947,12 +4951,15 @@ mod tests {
                 got.push('\n');
             });
             let got: Vec<&str> = got.lines().filter(|l| !l.is_empty()).collect();
-            let bad: Vec<_> = got.iter().enumerate().filter(|(n, l)| **l != line(*n)).take(4).collect();
+            // The oldest have rolled out, one of them perhaps in part.
+            let first = if lines == 1500 { 0 } else { lines - got.len() + 1 };
+            let kept = &got[(first > 0) as usize..];
+            let bad: Vec<_> = kept.iter().enumerate().filter(|(n, l)| **l != line(first + *n)).take(4).collect();
             assert!(
-                bad.is_empty() && got.len() == 3000,
-                "quirks {quirks}: {} lines, {bad:#?} {:#?}",
+                bad.is_empty() && kept.len() + first == lines && kept.len() > 500,
+                "quirks {quirks}, of {lines}: {} lines, {bad:#?} {:#?}",
                 got.len(),
-                bad.first().map(|(n, _)| &steps[n.saturating_sub(2)..n + 2])
+                bad.first().map(|(n, _)| &steps[(first + n).saturating_sub(2)..first + n + 2])
             );
         }
     }

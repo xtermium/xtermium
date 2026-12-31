@@ -176,7 +176,8 @@ impl Screen {
         // out first in the rewrap case so that we don't lose any
         // real information off the top of the scrollback
         let capacity = physical_rows + self.scrollback_size();
-        while self.lines.len() > capacity
+        // (Down to the cursor's row and no further: the next line would be printed over the last one.)
+        while self.lines.len() > capacity.max(adjusted_cursor.1 + 1)
             && self.lines.back().map(Line::is_whitespace).unwrap_or(false)
         {
             self.lines.pop_back();
