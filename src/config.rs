@@ -901,6 +901,9 @@ impl Kind {
                 _ => {}
             }
         }
+        if tool == "custom" {
+            return crate::term::command_words(args);
+        }
         v.extend(args.split_whitespace().map(String::from));
         v
     }

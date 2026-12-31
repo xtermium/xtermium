@@ -2823,7 +2823,23 @@ fn winrm_argv(host: &str, port: u16, user: &str, https: bool, insecure: bool) ->
     [if pwsh { "pwsh" } else { "powershell" }, "-NoLogo", "-NoProfile", "-NoExit", "-Command", &cmd].map(String::from).to_vec()
 }
 
-/// Runs `program` (its words split on spaces) in folder `dir`, "" being the home folder.
+/// The words of a command line a person typed: a shell's Program, an agent's custom command. The
+/// program may hold spaces, in double quotes or as the whole line naming a file that is there; the
+/// arguments are split on spaces as they are, quotes and all.
+pub(crate) fn command_words(line: &str) -> Vec<String> {
+    let line = line.trim();
+    if line.contains(char::is_whitespace) && Some(crate::paths::expand(line)).is_some_and(|p| p.is_absolute() && p.is_file()) {
+        return vec![line.into()];
+    }
+    let quoted = line.strip_prefix('"').and_then(|l| l.split_once('"'));
+    let (program, rest) = match quoted {
+        Some((program, rest)) => (Some(program), rest),
+        None => (None, line),
+    };
+    program.into_iter().chain(rest.split_whitespace()).map(String::from).collect()
+}
+
+/// Runs `program` (`command_words`) in folder `dir`, "" being the home folder.
 fn run_pty(
     program: &str,
     dir: &str,
@@ -2832,7 +2848,7 @@ fn run_pty(
     rx: UnboundedReceiver<Ctl>,
     feed: impl FnMut(&[u8]),
 ) -> anyhow::Result<()> {
-    run_argv(program.split_whitespace().map(String::from).collect(), vec![], dir, term, size, rx, feed)
+    run_argv(command_words(program), vec![], dir, term, size, rx, feed)
 }
 
 /// Runs a program (`argv` empty: the default shell) with extra environment variables.
@@ -2922,11 +2938,26 @@ fn run_argv(
     };
     // In a Flatpak the program runs on the person's computer (flatpak.rs).
     let cmd = crate::flatpak::on_host_pty(cmd)?;
+    let folder = cmd.get_cwd().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     run_cmd(cmd, size, rx, feed).map_err(|e| match name {
         Some(p) if missing(&e) => anyhow::anyhow!("{p} wasn't found: install it, or check that it's on your PATH"),
         Some(p) if script(&e) => anyhow::anyhow!("{p} on your PATH is a script Windows can't start: there is no {p}.exe or {p}.cmd beside it. Install it again, or give its full path as a custom command"),
-        _ => e,
+        _ => plain(e, name.map_or("the shell", String::as_str), &folder),
     })
+}
+
+/// Windows's refusal to start a program without the call it came from (the whole command line and
+/// folder, escaped): what couldn't start, and the system's own words. Anything else stays.
+fn plain(e: anyhow::Error, program: &str, folder: &str) -> anyhow::Error {
+    let said = e.to_string();
+    match said.rsplit_once(" failed: ").filter(|_| said.starts_with("CreateProcessW")) {
+        // The folder is there (checked above), but Windows starts nothing in one this long.
+        Some((_, why)) if why.ends_with("(os error 267)") => {
+            anyhow::anyhow!("{program} couldn't be started in {folder}: Windows can't use that folder, or a path that long. {why}")
+        }
+        Some((_, why)) => anyhow::anyhow!("{program} couldn't be started: {why}"),
+        None => e,
+    }
 }
 
 /// Gives a program a UTF-8 language when nothing names one. An app started from the Dock has none, and
@@ -4017,6 +4048,37 @@ mod tests {
         assert!(run("no-such-agent", "~/").contains("wasn't found"));
         assert!(run("~/no-such-agent", "~").contains("wasn't found"));
         assert!(run("no-such-agent", "~/no-such-xtermium-folder").contains("doesn't exist"));
+    }
+
+    /// A program path with spaces starts, written plainly, in quotes, or in quotes with arguments.
+    #[test]
+    fn command_words_keep_a_path_with_spaces() {
+        let dir = std::env::temp_dir().join("xtermium words test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("my shell.exe");
+        std::fs::write(&file, "").unwrap();
+        let f = file.to_string_lossy().into_owned();
+        assert_eq!(command_words(&f), [f.as_str()]);
+        assert_eq!(command_words(&format!("  \"{f}\" ")), [f.as_str()]);
+        assert_eq!(command_words(&format!("\"{f}\" -l  \"a b\"")), [f.as_str(), "-l", "\"a", "b\""]);
+        assert_eq!(command_words("cmd /k x"), ["cmd", "/k", "x"]);
+        assert_eq!(command_words("\"/not/there at all\" -i"), ["/not/there at all", "-i"]);
+        assert_eq!(command_words("\"unclosed x"), ["\"unclosed", "x"]);
+        assert!(command_words("  ").is_empty());
+        assert_eq!(Kind::agent_argv("custom", &format!("\"{f}\" --x"), "", "", "", ""), [f.as_str(), "--x"]);
+    }
+
+    /// A folder Windows can't start a program in is named in words, not as the call that failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_start_is_said_in_words() {
+        let dir = std::env::temp_dir().join("xtermium-long-test").join("a".repeat(150)).join("b".repeat(150));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_tx, rx) = unbounded_channel();
+        let e = run_pty("cmd /c exit", &dir.to_string_lossy(), "xterm-256color", (80, 24), rx, |_| {}).unwrap_err().to_string();
+        // (`cmd` as found on the PATH, by its full path)
+        assert!(e.to_ascii_lowercase().contains("cmd.exe couldn't be started in ") && e.ends_with("(os error 267)"), "{e}");
+        assert!(!e.contains("CreateProcessW") && !e.contains("\\0"), "{e}");
     }
 
     /// Agents installed with npm are `.cmd` shims on Windows; they run, in the session's folder.
