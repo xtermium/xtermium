@@ -827,6 +827,20 @@ fn flag(v: &mut Vec<String>, f: &str, value: &str) {
 }
 
 impl Kind {
+    /// The ids of the shared logins it points at ("" for none).
+    pub fn logins_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Kind::Ssh(ssh) => std::iter::once(&mut ssh.target).chain(&mut ssh.jump).map(|e| &mut e.credential).collect(),
+            Kind::Files { target, jump, .. } => std::iter::once(target).chain(jump).map(|e| &mut e.credential).collect(),
+            Kind::Rdp { credential, .. }
+            | Kind::Vnc { credential, .. }
+            | Kind::Browser { credential, .. }
+            | Kind::Kvm { credential, .. }
+            | Kind::Winrm { credential, .. } => vec![credential],
+            _ => Vec::new(),
+        }
+    }
+
     /// Where a Files session reaches, as an assistant's rule is kept for it (agent_guard): the
     /// server's host and port for SFTP and FTP; for S3 `bucket@host`, one place for a bucket
     /// whatever the style of its address or the region written (`s3::place`), so a rule on one
@@ -1840,9 +1854,13 @@ impl Store {
             return self.clone();
         }
         let inside = |p: &str| folders.iter().any(|f| p == f || p.starts_with(&format!("{f}/")));
+        let mut sessions: Vec<Session> = self.sessions.iter().filter(|s| ids.contains(&s.id) || inside(&s.folder)).cloned().collect();
+        // The shared logins they use go along, or an import would unlink them.
+        let used: std::collections::HashSet<String> = sessions.iter_mut().flat_map(|s| s.kind.logins_mut()).map(|id| id.clone()).collect();
         Store {
-            sessions: self.sessions.iter().filter(|s| ids.contains(&s.id) || inside(&s.folder)).cloned().collect(),
+            sessions,
             folders: self.folders.iter().filter(|f| inside(&f.path)).cloned().collect(),
+            credentials: self.credentials.iter().filter(|c| used.contains(&c.id)).cloned().collect(),
             ..Default::default()
         }
     }
@@ -2772,6 +2790,16 @@ mod tests {
         assert_eq!(dst.merge(back), (1, 0));
         assert_eq!(dst.sessions[0].folder, "Prod/DB");
         assert_eq!(dst.folders, src.folders);
+
+        // The shared logins the picked sessions use travel too, and no others.
+        src.credentials = ["c1", "c2"].map(|id| Credential { id: id.into(), name: id.into(), ..Default::default() }).into();
+        let Kind::Ssh(ssh) = &mut src.sessions[0].kind else { unreachable!() };
+        ssh.target.credential = "c1".into();
+        let mut part = src.pick(&[], &["Prod".into()]);
+        part.sanitize();
+        assert_eq!(part.credentials.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c1"]);
+        let Kind::Ssh(ssh) = &part.sessions[0].kind else { unreachable!() };
+        assert_eq!(ssh.target.credential, "c1");
     }
 
     #[test]

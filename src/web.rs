@@ -267,7 +267,10 @@ pub async fn web_open(
     })?;
     let _ = view.hide();
     #[cfg(target_os = "linux")]
-    let _ = view.with_webview(|w| overlay(&w.inner()));
+    let _ = view.with_webview(|w| {
+        overlay(&w.inner());
+        heard(&w.inner());
+    });
     let profile = if shared { profile } else { String::new() };
     OPEN.lock().unwrap().insert(id, Opened { name: session.name.clone(), session, kvm, title: String::new(), profile, proxied, temp, loading: true, shown: false });
     // Clicks in the page never reach xtermium's own page, so the view says when it gets the
@@ -423,6 +426,25 @@ fn overlay(view: &webkit2gtk::WebView) {
     let Some(fixed) = fixed else { return };
     vbox.remove(view);
     fixed.put(view, 0, 0);
+}
+
+/// Linux: input in a website or console never reaches xtermium's own page, so the view itself tells
+/// the lock and Co-op, which would otherwise count the person as away. (Windows and macOS ask the
+/// system.) Connected once: the handlers stay with the view as it moves between windows.
+#[cfg(target_os = "linux")]
+fn heard(view: &webkit2gtk::WebView) {
+    use gtk::glib::Propagation::Proceed;
+    use gtk::prelude::*;
+    fn active() -> gtk::glib::Propagation {
+        crate::lock::activity();
+        crate::coop::coop_active();
+        Proceed
+    }
+    view.connect_key_press_event(|_, _| active());
+    view.connect_button_press_event(|_, _| active());
+    view.connect_motion_notify_event(|_, _| active());
+    view.connect_scroll_event(|_, _| active());
+    view.connect_touch_event(|_, _| active());
 }
 
 /// xtermium's shortcuts (Settings > Shortcuts), named as App.svelte names chords: a website with

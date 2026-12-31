@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _, N_ } from "./i18n.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { AGENT_EFFORTS, AGENT_MODES, AGENT_RULES, AGENTS, broadcasts, EFFORT_TOOLS, ENGINE_PROGRAM, ENGINES, here, KIND_COLOR, kindIcon, MCP_TOOLS, KIND_ICON, KVM_VENDORS, newEndpoint, newKind, SKILL_TOOLS, sshSessions, type FilesHow, type Kind, type KindName, type Session } from "./api";
+  import { AGENT_EFFORTS, AGENT_MODES, AGENT_RULES, AGENTS, broadcasts, EFFORT_TOOLS, ENGINE_PROGRAM, ENGINES, here, KIND_COLOR, kindIcon, MCP_TOOLS, KIND_ICON, KVM_VENDORS, newEndpoint, newKind, newStyle, portOk, SKILL_TOOLS, sshSessions, type FilesHow, type Kind, type KindName, type Session } from "./api";
   import Appearance from "./Appearance.svelte";
   import Ciphers from "./Ciphers.svelte";
   import Endpoint from "./Endpoint.svelte";
@@ -178,13 +178,15 @@
     // S3 is reached by its address and region, not by a host and port.
     const byHost = "host" in k && !(k.type === "files" && k.how === "s3");
     if (byHost && !k.host.trim()) return _("Enter the host to connect to.");
-    if (byHost && !(k.port >= 1 && k.port <= 65535)) return _("Use a port from 1 to 65535.");
+    if (byHost && !portOk(k.port)) return _("Use a port from 1 to 65535.");
     if ((k.type === "ssh" || k.type === "files") && k.jump && !k.jump.host.trim()) return _("Enter the jump host, or untick it.");
+    if ((k.type === "ssh" || k.type === "files") && k.jump && !portOk(k.jump.port)) return _("Use a port from 1 to 65535.");
     if (k.type === "files" && k.how === "s3") {
       const bad = endpointProblem(k.endpoint ?? "");
       if (bad) return bad;
     }
     if (k.type === "serial" && !k.port.trim()) return _("Choose a serial port.");
+    if (k.type === "serial" && !(Number.isInteger(k.baud) && k.baud >= 50 && k.baud <= 4_000_000)) return _("Use a baud rate from 50 to 4000000.");
     if (k.type === "containers" && k.pin) {
       if (!k.pin.name) return _("Enter the container's name.");
       if (!nameOk(k.pin.name)) return _("A container's name starts with a letter or digit and may hold letters, digits and _ . : / @ -");
@@ -201,6 +203,8 @@
   function save(connect = false) {
     const v = $state.snapshot(s);
     v.name = v.name.trim() || fallback;
+    // An emptied box: the usual size.
+    v.style.font_size ??= newStyle().font_size;
     // What there was to choose from is settled; another folder's, or computer's, stays known too.
     // Kubernetes alone has namespaces, and a container in a pod: one typed and then switched away from isn't kept.
     if (v.kind.type === "containers") v.kind = settled(v.kind);

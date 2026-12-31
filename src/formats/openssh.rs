@@ -188,7 +188,9 @@ pub fn export(store: &Store) -> Export {
     let mut used = HashSet::new();
     // Host aliases are single words and must be unique.
     let mut alias = |name: &str| {
-        let base: String = name.split_whitespace().collect::<Vec<_>>().join("-");
+        // `*`, `?` and `!` make a Host a pattern: ssh wouldn't take it as this host, and neither
+        // would an import.
+        let base: String = name.split_whitespace().collect::<Vec<_>>().join("-").replace(['*', '?', '!'], "_");
         let a = (1..)
             .map(|i| if i == 1 { base.clone() } else { format!("{base}-{i}") })
             .find(|a| !used.contains(a))
@@ -333,6 +335,15 @@ Host *.example
         assert_eq!(ciphers("aes256-ctr,blowfish-cbc"), ["aes256-ctr"]);
         let Kind::Ssh(db) = &parse(CONFIG).sessions[1].kind else { panic!() };
         assert_eq!((&db.ciphers, db.compression, db.keepalive), (&vec![], None, None), "wildcard hosts are left alone");
+    }
+
+    #[test]
+    fn pattern_characters_stay_out_of_aliases() {
+        use crate::config::{Session, Ssh};
+        let ssh = |name: &str| Session::new(name, "", Kind::Ssh(Ssh { target: Endpoint { host: "h".into(), ..Default::default() }, ..Default::default() }));
+        let store = Store { sessions: vec![ssh("web?"), ssh("db (prod!)"), ssh("*")], ..Default::default() };
+        let text = String::from_utf8(export(&store).files.remove(0).1).unwrap();
+        assert_eq!(parse(&text).sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["web_", "db-(prod_)", "_"], "{text}");
     }
 
     #[test]
