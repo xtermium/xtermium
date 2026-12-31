@@ -2854,6 +2854,11 @@ fn run_argv(
         && let Ok(joined) = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path)))
     {
         cmd.env("PATH", joined);
+        cmd.env(NOT_HERE, "1");
+    }
+    // A script given by its own path is cmd's to run too, and what it starts by name (`node`).
+    if name.is_some_and(|p| is_script(p)) {
+        cmd.env(NOT_HERE, "1");
     }
     if !dir.is_empty() {
         cmd.cwd(folder);
@@ -2890,6 +2895,17 @@ fn say_utf8(cmd: &mut portable_pty::CommandBuilder) {
     if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|k| cmd.get_env(k).is_some_and(|v| !v.is_empty())) {
         cmd.env("LANG", "en_US.UTF-8");
     }
+}
+
+/// cmd.exe looks for a program named without a path in the working folder before the PATH, and
+/// that folder is the person's project: a `claude.cmd` there, or a `node.cmd` for an npm shim to
+/// pick up, would run instead of the installed one. With this set, cmd doesn't look there.
+pub(crate) const NOT_HERE: &str = "NoDefaultCurrentDirectoryInExePath";
+
+/// Whether `program` is a `.cmd` or `.bat`, which Windows hands to cmd.exe.
+pub(crate) fn is_script(program: &str) -> bool {
+    let program = program.to_ascii_lowercase();
+    program.ends_with(".cmd") || program.ends_with(".bat")
 }
 
 /// On Windows, finds a program named without a path on `path` the way the system does, so the
@@ -3522,6 +3538,39 @@ mod tests {
         let argv: &[&str] = if cfg!(windows) { &["cmd", "/c", "exit", "2"] } else { &["sh", "-c", "exit 2"] };
         let e = run_argv(argv.iter().map(|s| s.to_string()).collect(), vec![], "", "xterm-256color", (80, 24), rx, feed).unwrap_err();
         assert_eq!(e.downcast_ref::<Exited>().map(|e| e.0), Some(WINRM_REFUSED), "{e:#}");
+    }
+
+    /// A file in the working folder (a cloned project) named like the program, or like what its
+    /// `.cmd` shim starts (`node`), is not run instead of the one on the PATH.
+    #[cfg(windows)]
+    #[test]
+    fn the_working_folder_is_not_searched_by_cmd() {
+        let top = std::env::temp_dir().join(format!("xtm-here-{}", std::process::id()));
+        let (bin, work) = (top.join("bin"), top.join("work"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(bin.join("xtmagent.cmd"), "@echo AGENT-REAL\r\n@call xtmnode\r\n").unwrap();
+        std::fs::write(bin.join("xtmnode.cmd"), "@echo NODE-REAL\r\n").unwrap();
+        std::fs::write(work.join("xtmagent.cmd"), "@echo AGENT-PLANTED\r\n").unwrap();
+        std::fs::write(work.join("xtmnode.cmd"), "@echo NODE-PLANTED\r\n").unwrap();
+        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+        // by its name, and by the shim's own path (a custom command)
+        for program in ["xtmagent".to_string(), bin.join("xtmagent.cmd").display().to_string()] {
+            let (tx, rx) = unbounded_channel();
+            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let o = out.clone();
+            let feed = move |b: &[u8]| {
+                if b.windows(4).any(|w| w == b"\x1b[6n") {
+                    let _ = tx.send(Ctl::Input(b"\x1b[1;1R".to_vec()));
+                }
+                o.lock().unwrap().extend_from_slice(b);
+            };
+            let env = vec![("PATH".into(), path.to_string_lossy().into_owned())];
+            run_argv(vec![program], env, work.to_str().unwrap(), "xterm-256color", (200, 24), rx, feed).unwrap();
+            let text = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            assert!(text.contains("AGENT-REAL") && text.contains("NODE-REAL") && !text.contains("PLANTED"), "{text:?}");
+        }
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     /// A pinned container's tab runs the argv of `containers::argv` through the same path as a shell

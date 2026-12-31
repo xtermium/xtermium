@@ -1574,6 +1574,10 @@ fn run_here(words: Vec<String>, limit: Duration, path: Option<&std::ffi::OsStr>,
     let mut cmd = std::process::Command::new(&argv[0]);
     cmd.args(&argv[1..]);
     crate::support::with_shell_env(&mut cmd);
+    // No folder is chosen here, so cmd would look in the one xtermium was started in.
+    if beside.is_some() || crate::term::is_script(&argv[0]) {
+        cmd.env(crate::term::NOT_HERE, "1");
+    }
     // cmd looks a `.cmd` up again by its name: the folder it was found in goes first, plainly.
     if let Some(dir) = beside
         && let Ok(p) = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path)))
@@ -3940,6 +3944,19 @@ mod tests {
         };
         until(|| alive() == "0").await;
         assert_eq!(alive(), "0", "the shim's child is gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nothing is run from the folder xtermium itself was started in: cmd.exe is told not to look.
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_script_is_told_not_to_search_the_working_folder() {
+        let dir = std::env::temp_dir().join(format!("xtm-ct-here-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("docker.cmd"), "@echo HERE=%NoDefaultCurrentDirectoryInExePath%\r\n").unwrap();
+        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+        let done = run_here(vec!["docker".into()], Duration::from_secs(10), Some(&path), &Default::default()).map_err(|_| "failed").unwrap();
+        assert!(String::from_utf8_lossy(&done.out).contains("HERE=1"), "{:?}", String::from_utf8_lossy(&done.out));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

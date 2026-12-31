@@ -2445,15 +2445,13 @@ pub fn agent_launch(tool: &str, argv: Vec<String>, off: &[String], skills_off: &
 /// or text (`--append-system-prompt`), both from one written in the data folder; Codex takes
 /// `developer_instructions` as a per-run override, a TOML string on its command line. A custom
 /// command has no known way, so it gets nothing.
-/// ponytail: through an npm `.cmd` shim on Windows, cmd.exe re-reads Codex's quoted string; a
-/// prompt with quotes or newlines may then not survive. The file forms don't have that problem.
 fn with_prompt(tool: &str, prompt: &str, argv: &mut Vec<String>) {
     let prompt = prompt.trim();
     if prompt.is_empty() || argv.is_empty() {
         return;
     }
     match tool {
-        "codex" => argv.splice(1..1, ["-c".to_string(), format!("developer_instructions={}", json!(prompt))]).for_each(drop),
+        "codex" => argv.splice(1..1, ["-c".to_string(), format!("developer_instructions=\"{}\"", toml_for_cmd(prompt))]).for_each(drop),
         "claude" | "omp" => {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2466,6 +2464,22 @@ fn with_prompt(tool: &str, prompt: &str, argv: &mut Vec<String>) {
         }
         _ => {}
     }
+}
+
+/// The inside of a TOML basic string holding `text`. Through an npm `.cmd` shim on Windows,
+/// cmd.exe reads the argument and takes it as unquoted, so what it reads as its own (`&`, `|`,
+/// `>`, `%`…) goes as a `\u` escape, which Codex reads back.
+fn toml_for_cmd(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '"' | '&' | '|' | '<' | '>' | '^' | '%' | '(' | ')' | '!' => format!("\\u{:04X}", u32::from(c)),
+            // JSON's escapes are TOML's too.
+            _ => {
+                let quoted = json!(c).to_string();
+                quoted[1..quoted.len() - 1].to_string()
+            }
+        })
+        .collect()
 }
 
 /// Whether `agent_launch` gives the tool xtermium's server.
@@ -3065,11 +3079,24 @@ mod tests {
         assert_eq!(agent_launch("claude", vec!["claude".into()], &[], &[], false, "", "", "").0, ["claude"]);
     }
 
+    /// Codex's prompt is one argument that an npm `.cmd` shim hands to cmd.exe: nothing in it may
+    /// be read as cmd's own, and Codex still reads the prompt as it was written.
+    #[test]
+    fn codex_prompt_holds_nothing_cmd_reads() {
+        let prompt = "Run the tests & format | a -> b < c ^ %PATH% (x) !y! \"q\" C:\\dir\\\nτέλος";
+        let mut argv = vec!["codex".to_string()];
+        with_prompt("codex", prompt, &mut argv);
+        let inner = argv[2].strip_prefix("developer_instructions=\"").and_then(|a| a.strip_suffix('"')).unwrap();
+        assert!(!inner.contains(['"', '&', '|', '<', '>', '^', '%', '(', ')', '!']), "{inner}");
+        let table: toml::Table = toml::from_str(&argv[2]).unwrap();
+        assert_eq!(table["developer_instructions"].as_str(), Some(prompt));
+    }
+
     /// The workspace's prompt is added to the tool's own, each tool its way; a blank one adds nothing.
     #[test]
     fn workspace_prompt_is_added() {
         let (argv, _) = agent_launch("codex", vec!["codex".into(), "--no-daemon".into()], &["xtermium".into()], &[], false, "", "", "Answer in Greek.\nBe \"brief\".");
-        assert_eq!(argv[..3], ["codex", "-c", r#"developer_instructions="Answer in Greek.\nBe \"brief\".""#]);
+        assert_eq!(argv[..3], ["codex", "-c", r#"developer_instructions="Answer in Greek.\nBe \u0022brief\u0022.""#]);
         // Claude's settings file (xtermium's server off) comes first; the prompt file follows it.
         let (argv, _) = agent_launch("claude", vec!["claude".into()], &["xtermium".into()], &[], false, "", "", "Answer in Greek.");
         let at = argv.iter().position(|a| a == "--append-system-prompt-file").expect("a prompt file");
