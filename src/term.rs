@@ -1781,8 +1781,8 @@ impl Tab {
     /// A Co-op viewer's selection from `a` to `b` (stable row, column; `block`: the rectangle
     /// between them), widened to whole words (`unit` 1) or lines (2) as a double or triple click
     /// widens one, and kept to what was shown since the tab was shared: its ends and its text. This tab's own selection is left alone.
-    pub fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8) -> ((Cell, Cell), Option<String>) {
-        self.inner.lock().unwrap().pick(a, b, block, unit)
+    pub fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8, all: bool) -> ((Cell, Cell), Option<String>) {
+        self.inner.lock().unwrap().pick(a, b, block, unit, all)
     }
 
     /// A Co-op viewer's paste of their own clipboard's text: a paste like the owner's own (one
@@ -1803,9 +1803,11 @@ impl Tab {
 }
 
 impl Inner {
-    /// `Tab::pick`.
-    fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8) -> ((Cell, Cell), Option<String>) {
+    /// `Tab::pick`. `all`: for the person's own other computer, which may have all of the history.
+    fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8, all: bool) -> ((Cell, Cell), Option<String>) {
         let i = self;
+        // (Its own ends when it gets nothing: how far words and lines there reach is not said either.)
+        let nothing = ((a, b), None);
         let screen = i.term.screen();
         let total = screen.scrollback_rows();
         // Inside the rows that exist: whatever a viewer sends, the walk over rows stays short.
@@ -1824,9 +1826,10 @@ impl Inner {
             }
         }
         // Only what was shown since the tab was shared, however far the range was widened.
-        let Some(from) = i.shown_from[i.term.is_alt_screen_active() as usize] else { return ((a, b), None) };
+        let shown = i.shown_from[i.term.is_alt_screen_active() as usize];
+        let Some(from) = (if all { Some(first) } else { shown }) else { return nothing };
         if a.0.max(b.0) < from {
-            return ((a, b), None);
+            return nothing;
         }
         for end in [&mut a, &mut b] {
             if end.0 < from {
@@ -2894,7 +2897,7 @@ fn run_argv(
         cmd.env(NOT_HERE, "1");
     }
     // A script given by its own path is cmd's to run too, and what it starts by name (`node`).
-    if name.is_some_and(|p| is_script(p)) {
+    if name.is_some_and(is_script) {
         cmd.env(NOT_HERE, "1");
     }
     if !dir.is_empty() {
@@ -2939,10 +2942,13 @@ fn say_utf8(cmd: &mut portable_pty::CommandBuilder) {
 /// pick up, would run instead of the installed one. With this set, cmd doesn't look there.
 pub(crate) const NOT_HERE: &str = "NoDefaultCurrentDirectoryInExePath";
 
-/// Whether `program` is a `.cmd` or `.bat`, which Windows hands to cmd.exe.
-pub(crate) fn is_script(program: &str) -> bool {
-    let program = program.to_ascii_lowercase();
-    program.ends_with(".cmd") || program.ends_with(".bat")
+/// Whether `program` is a `.cmd` or `.bat`, which Windows hands to cmd.exe: by its name, or by a path
+/// without the ending (`C:\tools\tool`), which the system adds.
+pub(crate) fn is_script(program: impl AsRef<str>) -> bool {
+    let program = program.as_ref();
+    let ends = |p: &str| [".cmd", ".bat"].iter().any(|e| p.to_ascii_lowercase().ends_with(e));
+    let added = |e: &&str| std::path::Path::new(&format!("{program}{e}")).is_file();
+    ends(program) || cfg!(windows) && program.contains(['\\', '/']) && [".cmd", ".bat"].iter().any(|e| added(&e))
 }
 
 /// On Windows, finds a program named without a path on `path` the way the system does, so the
@@ -3590,7 +3596,10 @@ mod tests {
         std::fs::write(bin.join("xtmnode.cmd"), "@echo NODE-REAL\r\n").unwrap();
         std::fs::write(work.join("xtmagent.cmd"), "@echo AGENT-PLANTED\r\n").unwrap();
         std::fs::write(work.join("xtmnode.cmd"), "@echo NODE-PLANTED\r\n").unwrap();
-        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
         // by its name, and by the shim's own path (a custom command)
         for program in ["xtmagent".to_string(), bin.join("xtmagent.cmd").display().to_string()] {
             let (tx, rx) = unbounded_channel();
@@ -4477,13 +4486,13 @@ mod tests {
         i.pointer(&double, Some((8.0, 16.0)));
         assert!(i.sel == owners && i.drag.is_none(), "the owner's selection stays as it was");
 
-        assert_eq!(i.pick((r0, 4), (r0, 4), false, 1), (((r0, 3), (r0, 10)), Some("/var/log".into())));
-        assert_eq!(i.pick((r0, 5), (r0, 5), false, 2), (((r0, 0), (r0, 19)), Some("ls /var/log".into())));
+        assert_eq!(i.pick((r0, 4), (r0, 4), false, 1, false), (((r0, 3), (r0, 10)), Some("/var/log".into())));
+        assert_eq!(i.pick((r0, 5), (r0, 5), false, 2, false), (((r0, 0), (r0, 19)), Some("ls /var/log".into())));
         // Backwards is the same selection.
-        assert_eq!(i.pick((r0 + 1, 0), (r0, 3), false, 0), (((r0, 3), (r0 + 1, 0)), Some("/var/log\ns".into())));
-        assert_eq!(i.pick((r0, 3), (r0 + 1, 5), true, 0).1.as_deref(), Some("/va\nond"));
+        assert_eq!(i.pick((r0 + 1, 0), (r0, 3), false, 0, false), (((r0, 3), (r0 + 1, 0)), Some("/var/log\ns".into())));
+        assert_eq!(i.pick((r0, 3), (r0 + 1, 5), true, 0, false).1.as_deref(), Some("/va\nond"));
         // Out of range: the rows there are.
-        let ((a, b), text) = i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0);
+        let ((a, b), text) = i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0, false);
         assert!(a.0 >= r0 - 10_000 && b.0 <= r0 + 3 && b.1 == 19);
         assert_eq!(text.as_deref().map(str::trim_end), Some("ls /var/log\nsecond line"));
         assert_eq!(i.sel, owners);
@@ -4493,7 +4502,7 @@ mod tests {
     /// before, not through the other screen, not through a rewrap; scrolling up shows more.
     #[test]
     fn a_viewer_copies_only_what_was_shown() {
-        let all = |i: &Inner| i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0).1.unwrap_or_default();
+        let all = |i: &Inner| i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0, false).1.unwrap_or_default();
         let (tx, _rx) = unbounded_channel();
         let mut i = inner(20, 3, None);
         i.term.advance_bytes(b"secret\r\n1\r\n2\r\n3\r\nshown");
@@ -4502,7 +4511,12 @@ mod tests {
         assert_eq!(all(&i), "", "nothing sent yet");
         i.next_frames();
         assert!(all(&i).contains("shown") && !all(&i).contains("secret"));
-        assert!(!i.pick((isize::MIN, 0), (isize::MIN, 9), false, 2).1.unwrap_or_default().contains("secret"));
+        assert!(!i.pick((isize::MIN, 0), (isize::MIN, 9), false, 2, false).1.unwrap_or_default().contains("secret"));
+        // Not even how long that line is.
+        let r0 = i.term.screen().phys_to_stable_row_index(0);
+        assert_eq!(i.pick((r0, 1), (r0, 2), false, 2, false), (((r0, 1), (r0, 2)), None));
+        // The person's own other computer has it all.
+        assert!(i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0, true).1.unwrap().contains("secret"));
         // What scrolls off afterwards was shown, and a viewer joining changes nothing.
         i.term.advance_bytes(b"\r\nmore\r\nlines\r\nhere");
         i.set_share(Some(tx.clone()));

@@ -60,7 +60,11 @@ pub fn acts(tool: &str, args: &Value) -> bool {
     if tool == "screenshot" {
         // (A network path is never just a new picture: saving there signs this computer in to
         // whoever the path names.)
-        let new_picture = |p: &str| p.to_ascii_lowercase().ends_with(".png") && !crate::paths::is_network(p) && !std::path::Path::new(p).exists();
+        let new_picture = |p: &str| {
+            p.to_ascii_lowercase().ends_with(".png")
+                && !crate::paths::is_network(p)
+                && !std::path::Path::new(p).exists()
+        };
         return args.get("save").is_some_and(|p| !p.as_str().is_some_and(new_picture));
     }
     !crate::automation::READ_ONLY.contains(&tool)
@@ -1075,7 +1079,12 @@ mod tests {
         assert!(acts("screenshot", &json!({ "save": 5 })));
         assert!(save(r"\\\\host\\share\\new.png") && save("//host/share/new.png"));
         // Either slash, and the form that names the share to the system directly.
-        for p in [r"\\127.0.0.1\share\new.png", r"\/127.0.0.1/share/new.png", r"/\127.0.0.1\share\new.png", r"\??\UNC\127.0.0.1\share\new.png"] {
+        for p in [
+            r"\\127.0.0.1\share\new.png",
+            r"\/127.0.0.1/share/new.png",
+            r"/\127.0.0.1\share\new.png",
+            r"\??\UNC\127.0.0.1\share\new.png",
+        ] {
             assert!(save(p), "{p}");
         }
     }

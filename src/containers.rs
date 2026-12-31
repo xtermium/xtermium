@@ -3954,8 +3954,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xtm-ct-here-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("docker.cmd"), "@echo HERE=%NoDefaultCurrentDirectoryInExePath%\r\n").unwrap();
-        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
-        let done = run_here(vec!["docker".into()], Duration::from_secs(10), Some(&path), &Default::default()).map_err(|_| "failed").unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(dir.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let done = run_here(vec!["docker".into()], Duration::from_secs(10), Some(&path), &Default::default())
+            .map_err(|_| "failed")
+            .unwrap();
         assert!(String::from_utf8_lossy(&done.out).contains("HERE=1"), "{:?}", String::from_utf8_lossy(&done.out));
         std::fs::remove_dir_all(&dir).unwrap();
     }

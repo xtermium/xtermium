@@ -155,7 +155,8 @@ fn codex_list(dir: &Path, names: &mut Vec<String>) -> bool {
     crate::term::no_window(&mut cmd);
     let Ok(out) = cmd.output() else { return false };
     let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    let found: Vec<String> = list.as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(String::from)).collect();
+    let found: Vec<String> =
+        list.as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(String::from)).collect();
     names.extend(found.iter().cloned());
     out.status.success() && !found.is_empty()
 }
@@ -388,7 +389,10 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(bin.join("codex.cmd"), "@echo REAL\r\n").unwrap();
         std::fs::write(work.join("codex.cmd"), "@echo PLANTED\r\n").unwrap();
-        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
         let out = codex_command(&work).env("PATH", path).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "REAL");
         std::fs::remove_dir_all(&top).unwrap();

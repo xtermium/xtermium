@@ -2049,7 +2049,7 @@ impl Ring {
         let at = |(r, c): (isize, usize)| (r as i64, c as u32);
         with_tab(&self.handle, tab, |t| match t {
             Tab::Term(t) => {
-                let ((a, b), text) = t.pick(cell(a), cell(b), block, unit);
+                let ((a, b), text) = t.pick(cell(a), cell(b), block, unit, self.reach);
                 ((at(a), at(b)), text)
             }
             _ => none.clone(),
@@ -2067,7 +2067,11 @@ impl Ring {
         let (controller, site, watching) = {
             let st = self.st();
             match st.hosted.get(&tab) {
-                Some(h) => (h.controller.clone(), h.site.clone(), !may_take_part(st.peers.contains_key(from), &st.members, from)),
+                Some(h) => (
+                    h.controller.clone(),
+                    h.site.clone(),
+                    !may_take_part(st.peers.contains_key(from), &st.members, from),
+                ),
                 None => return,
             }
         };
@@ -5010,10 +5014,6 @@ mod tests {
         });
     }
 
-    /// Two endpoints on this computer (no relay): the owner admits the viewer from a fake approved
-    /// list, a tab's frames reach the viewer on their own stream byte for byte, the viewer's input
-    /// reaches the owner, and an address not on the list is closed out. Run by hand:
-    /// `cargo test -- --ignored coop`.
     /// Only a connected, approved member who is not watching only types, controls or asks: a row
     /// that is gone, pending or kicked is no permission.
     #[test]
@@ -5064,6 +5064,10 @@ mod tests {
         });
     }
 
+    /// Two endpoints on this computer (no relay): the owner admits the viewer from a fake approved
+    /// list, a tab's frames reach the viewer on their own stream byte for byte, the viewer's input
+    /// reaches the owner, and an address not on the list is closed out. Run by hand:
+    /// `cargo test -- --ignored coop`.
     #[test]
     #[ignore = "opens sockets on this computer"]
     fn loopback_streams_a_frame_end_to_end() {

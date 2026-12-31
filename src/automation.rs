@@ -450,9 +450,24 @@ const INTS: &[&str] = &["tab", "x", "y", "to_x", "to_y", "from_line", "lines", "
 /// Refuses an argument that isn't in `tool`'s schema.
 pub(crate) fn known_args(tool: &str, args: &Value) -> Result<(), String> {
     let list = tools();
-    let Some(takes) = list.as_array().into_iter().flatten().find(|t| t["name"] == tool).and_then(|t| t["inputSchema"]["properties"].as_object()) else { return Ok(()) };
+    let Some(takes) = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["name"] == tool)
+        .and_then(|t| t["inputSchema"]["properties"].as_object())
+    else {
+        return Ok(());
+    };
     // (The command line asks for a whole file with `whole`.)
-    let Some(odd) = args.as_object().into_iter().flat_map(|a| a.keys()).find(|k| !takes.contains_key(*k) && !(tool == "file_read" && *k == "whole")) else { return Ok(()) };
+    let Some(odd) = args
+        .as_object()
+        .into_iter()
+        .flat_map(|a| a.keys())
+        .find(|k| !takes.contains_key(*k) && !(tool == "file_read" && *k == "whole"))
+    else {
+        return Ok(());
+    };
     let odd: String = odd.chars().take(40).collect();
     let takes: Vec<&str> = takes.keys().map(String::as_str).collect();
     let takes = if takes.is_empty() { "none".into() } else { takes.join(", ") };
@@ -2451,7 +2466,9 @@ fn with_prompt(tool: &str, prompt: &str, argv: &mut Vec<String>) {
         return;
     }
     match tool {
-        "codex" => argv.splice(1..1, ["-c".to_string(), format!("developer_instructions=\"{}\"", toml_for_cmd(prompt))]).for_each(drop),
+        "codex" => argv
+            .splice(1..1, ["-c".to_string(), format!("developer_instructions=\"{}\"", toml_for_cmd(prompt))])
+            .for_each(drop),
         "claude" | "omp" => {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

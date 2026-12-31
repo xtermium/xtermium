@@ -141,7 +141,10 @@ pub fn page(path: &str) -> Result<PathBuf, String> {
     const WHY: &str = "only a saved .html, .htm or .xhtml file opens in the browser";
     let p = Path::new(path);
     let named = p.file_name().and_then(|n| n.to_str()).is_some_and(page_name);
-    if !named || (cfg!(windows) && (crate::paths::is_network(path) || p.file_name().is_some_and(|n| n.to_string_lossy().contains(':')))) {
+    if !named
+        || (cfg!(windows)
+            && (crate::paths::is_network(path) || p.file_name().is_some_and(|n| n.to_string_lossy().contains(':'))))
+    {
         return Err(WHY.into());
     }
     let real = dunce::canonicalize(p).map_err(|e| format!("{path}: {e}"))?;

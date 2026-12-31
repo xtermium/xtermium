@@ -50,16 +50,29 @@ impl AsyncWrite for Wire {
 /// TLS with the desktop. Its certificate is usually self-signed, so any is taken here and the person
 /// decides by its key (`connect`); the handshake's signature is still checked, or the certificate
 /// would say nothing about who has the other end.
-pub async fn tls<S: AsyncRead + AsyncWrite + Unpin>(stream: S, host: &str) -> std::io::Result<(ironrdp_tls::TlsStream<S>, x509_cert::Certificate)> {
+pub async fn tls<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    host: &str,
+) -> std::io::Result<(ironrdp_tls::TlsStream<S>, x509_cert::Certificate)> {
     // Not `upgrade`: that one checks neither the certificate nor the signature.
     ironrdp_tls::upgrade_with_certificate_validation_callback(stream, host, std::sync::Arc::new(|_, _, _| true)).await
 }
 
 /// The tunnel of the RD Gateway `target` names, to its server's `port`. The password goes to the
 /// gateway, so its certificate must be one this computer trusts.
-pub async fn gateway(target: &ironrdp_mstsgu::GwConnectTarget, port: u16) -> Result<(ironrdp_mstsgu::GwClient, std::net::SocketAddr), impl std::error::Error + Send + Sync> {
+pub async fn gateway(
+    target: &ironrdp_mstsgu::GwConnectTarget,
+    port: u16,
+) -> Result<(ironrdp_mstsgu::GwClient, std::net::SocketAddr), impl std::error::Error + Send + Sync> {
     // Not `connect_with_port`: that one takes any certificate.
-    ironrdp_mstsgu::GwClient::connect_with_port_and_certificate_validation(target, "xtermium", port, CertificateValidation::Strict, None).await
+    ironrdp_mstsgu::GwClient::connect_with_port_and_certificate_validation(
+        target,
+        "xtermium",
+        port,
+        CertificateValidation::Strict,
+        None,
+    )
+    .await
 }
 
 /// A domain controller's address as Kerberos is told it: `host` or `host:port` (88 without one).
@@ -136,7 +149,11 @@ mod tests {
     }
 
     /// A TLS server that shows `cert`'s certificate and signs with `key`.
-    fn server(cert: &rcgen::CertifiedKey<rcgen::KeyPair>, key: &rcgen::KeyPair, version: &'static rustls::SupportedProtocolVersion) -> tokio_rustls::TlsAcceptor {
+    fn server(
+        cert: &rcgen::CertifiedKey<rcgen::KeyPair>,
+        key: &rcgen::KeyPair,
+        version: &'static rustls::SupportedProtocolVersion,
+    ) -> tokio_rustls::TlsAcceptor {
         let der = rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap();
         let shown = CertifiedKey::new(vec![cert.cert.der().clone()], ring::sign::any_supported_type(&der).unwrap());
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
@@ -182,8 +199,11 @@ mod tests {
         let gw_endpoint = listener.local_addr().unwrap().to_string();
         let got = Arc::new(Mutex::new(Vec::new()));
         let heard = got.clone();
+        let reached = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let came = reached.clone();
         tokio::spawn(async move {
             while let Ok((tcp, _)) = listener.accept().await {
+                came.store(true, std::sync::atomic::Ordering::Relaxed);
                 let (acceptor, heard) = (acceptor.clone(), heard.clone());
                 tokio::spawn(async move {
                     let Ok(mut tls) = acceptor.accept(tcp).await else { return };
@@ -209,6 +229,7 @@ mod tests {
         };
         let result = tokio::time::timeout(std::time::Duration::from_secs(20), super::gateway(&target, 3389)).await;
         assert!(!matches!(result, Ok(Ok(_))));
+        assert!(reached.load(std::sync::atomic::Ordering::Relaxed), "a proxy took the connection: nothing was tested");
         let got = String::from_utf8_lossy(&got.lock().unwrap()).into_owned();
         assert!(got.is_empty(), "the gateway was sent:\n{got}");
     }
