@@ -60,7 +60,7 @@ pub fn acts(tool: &str, args: &Value) -> bool {
     if tool == "screenshot" {
         // (A network path is never just a new picture: saving there signs this computer in to
         // whoever the path names.)
-        let new_picture = |p: &str| p.to_ascii_lowercase().ends_with(".png") && !p.starts_with(r"\\") && !p.starts_with("//") && !std::path::Path::new(p).exists();
+        let new_picture = |p: &str| p.to_ascii_lowercase().ends_with(".png") && !crate::paths::is_network(p) && !std::path::Path::new(p).exists();
         return args.get("save").is_some_and(|p| !p.as_str().is_some_and(new_picture));
     }
     !crate::automation::READ_ONLY.contains(&tool)
@@ -614,7 +614,10 @@ fn detail(tool: &str, args: &Value) -> String {
         "web_go" => "to",
         _ => "",
     };
-    if let Some(text) = args.get(only).and_then(Value::as_str) {
+    // (No name is not an argument called "".)
+    if !only.is_empty()
+        && let Some(text) = args.get(only).and_then(Value::as_str)
+    {
         return visible(text, matches!(tool, "run" | "type"));
     }
     let mut args = args.clone();
@@ -1071,6 +1074,10 @@ mod tests {
         assert!(!save("C:/nowhere/new.png") && save("C:/nowhere/.bashrc") && save(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/logo.png")));
         assert!(acts("screenshot", &json!({ "save": 5 })));
         assert!(save(r"\\\\host\\share\\new.png") && save("//host/share/new.png"));
+        // Either slash, and the form that names the share to the system directly.
+        for p in [r"\\127.0.0.1\share\new.png", r"\/127.0.0.1/share/new.png", r"/\127.0.0.1\share\new.png", r"\??\UNC\127.0.0.1\share\new.png"] {
+            assert!(save(p), "{p}");
+        }
     }
 
     fn s3(endpoint: &str, region: &str, bucket: &str, path_style: bool) -> Kind {
@@ -1964,6 +1971,10 @@ mod tests {
         let d = detail("upload", &json!({ "tab": 1, "local": "C:/a", "remote": "/tmp/\u{202e}" }));
         assert!(d.contains("C:/a") && d.contains("\\u{202e}") && !d.contains("tab"), "{d}");
         assert_eq!(detail("close", &json!({ "tab": 1 })), "");
+        // No argument can stand in for the others, in the question or in what "always" remembers.
+        let up = |local: &str| json!({ "tab": 1, "local": local, "remote": "b", "": "x" });
+        assert!(detail("upload", &up("C:/a")).contains("C:/a"));
+        assert!(print("upload", &up("C:/a")) != print("upload", &up("C:/other")));
         assert!(detail("run", &json!({ "command": ["x"] })).contains('x'), "an argument of the wrong kind is shown as it is");
     }
 

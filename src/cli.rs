@@ -722,7 +722,12 @@ mod tests {
     }
 
     fn p(a: &str) -> Option<Result<Call, String>> {
-        parse(&a.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>())
+        let call = parse(&a.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>());
+        // What the command line sends, the tool takes.
+        if let Some(Ok((tool, args))) = &call {
+            assert_eq!(crate::automation::known_args(tool, args), Ok(()), "{a}");
+        }
+        call
     }
 
     #[test]

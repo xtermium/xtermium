@@ -141,12 +141,12 @@ pub fn page(path: &str) -> Result<PathBuf, String> {
     const WHY: &str = "only a saved .html, .htm or .xhtml file opens in the browser";
     let p = Path::new(path);
     let named = p.file_name().and_then(|n| n.to_str()).is_some_and(page_name);
-    if !named || (cfg!(windows) && (path.starts_with("\\\\") || path.starts_with("//") || p.file_name().is_some_and(|n| n.to_string_lossy().contains(':')))) {
+    if !named || (cfg!(windows) && (crate::paths::is_network(path) || p.file_name().is_some_and(|n| n.to_string_lossy().contains(':')))) {
         return Err(WHY.into());
     }
     let real = dunce::canonicalize(p).map_err(|e| format!("{path}: {e}"))?;
     let leads_to_page = real.file_name().and_then(|n| n.to_str()).is_some_and(page_name);
-    let on_network = real.to_string_lossy().starts_with("\\\\") || on_network_drive(&real);
+    let on_network = crate::paths::is_network(&real.to_string_lossy()) || on_network_drive(&real);
     if !real.is_file() || !leads_to_page || on_network {
         return Err(WHY.into());
     }
@@ -385,5 +385,10 @@ mod tests {
         }
         // Not on the network.
         assert!(page("\\\\host\\share\\x.html").is_err());
+        // Refused by its spelling, before the system is asked about it.
+        #[cfg(windows)]
+        for p in [r"\/127.0.0.1\share\x.html", r"/\127.0.0.1\share\x.html", r"\??\UNC\127.0.0.1\share\x.html"] {
+            assert!(page(p).unwrap_err().starts_with("only a saved"), "{p}");
+        }
     }
 }
