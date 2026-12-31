@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Ορισμός φράσης",
   "Kept encrypted. Copy puts it on the clipboard.": "Φυλάσσεται κρυπτογραφημένο. Η Αντιγραφή το βάζει στο πρόχειρο.",
   "Copy the password": "Αντιγραφή του κωδικού",
-  "Broadcast types into {name} again.": "Η μετάδοση γράφει ξανά στο {name}."
+  "Broadcast types into {name} again.": "Η μετάδοση γράφει ξανά στο {name}.",
+  "The server ended the session.": "Ο διακομιστής τερμάτισε τη συνεδρία.",
+  "You signed out of the desktop.": "Αποσυνδεθήκατε από την επιφάνεια εργασίας.",
+  "You disconnected from inside the desktop.": "Κάνατε αποσύνδεση μέσα από την επιφάνεια εργασίας.",
+  "An administrator signed you out on the server.": "Ένας διαχειριστής σας αποσύνδεσε στον διακομιστή.",
+  "An administrator disconnected this session.": "Ένας διαχειριστής έκλεισε τη σύνδεση αυτής της συνεδρίας.",
+  "Another connection signed in and took over the desktop.": "Μια άλλη σύνδεση μπήκε και πήρε την επιφάνεια εργασίας.",
+  "The server ended the session because it sat idle too long.": "Ο διακομιστής τερμάτισε τη συνεδρία επειδή έμεινε ανενεργή πολλή ώρα.",
+  "The session reached the server's time limit.": "Η συνεδρία έφτασε το χρονικό όριο του διακομιστή.",
+  "The server is shutting down.": "Ο διακομιστής τερματίζει τη λειτουργία του.",
+  "The server is restarting.": "Ο διακομιστής κάνει επανεκκίνηση.",
+  "The server refused the connection.": "Ο διακομιστής αρνήθηκε τη σύνδεση.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Αυτός ο χρήστης δεν επιτρέπεται να συνδεθεί με Απομακρυσμένη επιφάνεια εργασίας.",
+  "The server found no Remote Desktop licence server.": "Ο διακομιστής δεν βρήκε διακομιστή αδειών Απομακρυσμένης επιφάνειας εργασίας.",
+  "The server has no Remote Desktop licence left for this connection.": "Δεν απομένει άδεια Απομακρυσμένης επιφάνειας εργασίας στον διακομιστή για αυτή τη σύνδεση.",
+  "The server isn't licensed for remote connections.": "Ο διακομιστής δεν έχει άδεια για απομακρυσμένες συνδέσεις.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Αυτό που αντιγράψατε εδώ δεν έφτασε στην επιφάνεια εργασίας: το πρόχειρο του VNC δέχεται μόνο κείμενο ASCII έως 1 MB. Το Ctrl+Shift+V το πληκτρολογεί."
 }

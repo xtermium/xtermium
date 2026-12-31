@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Définir une phrase",
   "Kept encrypted. Copy puts it on the clipboard.": "Conservé chiffré. Copier le met dans le presse-papiers.",
   "Copy the password": "Copier le mot de passe",
-  "Broadcast types into {name} again.": "La diffusion écrit de nouveau dans {name}."
+  "Broadcast types into {name} again.": "La diffusion écrit de nouveau dans {name}.",
+  "The server ended the session.": "Le serveur a mis fin à la session.",
+  "You signed out of the desktop.": "Vous avez fermé votre session sur le bureau.",
+  "You disconnected from inside the desktop.": "Vous vous êtes déconnecté depuis le bureau.",
+  "An administrator signed you out on the server.": "Un administrateur a fermé votre session sur le serveur.",
+  "An administrator disconnected this session.": "Un administrateur a déconnecté cette session.",
+  "Another connection signed in and took over the desktop.": "Une autre connexion s'est ouverte et a pris le bureau.",
+  "The server ended the session because it sat idle too long.": "Le serveur a mis fin à la session, restée inactive trop longtemps.",
+  "The session reached the server's time limit.": "La session a atteint la durée limite du serveur.",
+  "The server is shutting down.": "Le serveur s'arrête.",
+  "The server is restarting.": "Le serveur redémarre.",
+  "The server refused the connection.": "Le serveur a refusé la connexion.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Cet utilisateur n'est pas autorisé à se connecter par Bureau à distance.",
+  "The server found no Remote Desktop licence server.": "Le serveur n'a trouvé aucun serveur de licences Bureau à distance.",
+  "The server has no Remote Desktop licence left for this connection.": "Le serveur n'a plus de licence Bureau à distance pour cette connexion.",
+  "The server isn't licensed for remote connections.": "Le serveur n'a pas de licence pour les connexions à distance.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Ce qui est copié ici n'est pas arrivé sur le bureau : le presse-papiers VNC ne prend que du texte ASCII jusqu'à 1 Mo. Ctrl+Shift+V le saisit."
 }

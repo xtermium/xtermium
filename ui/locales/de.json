@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Passphrase festlegen",
   "Kept encrypted. Copy puts it on the clipboard.": "Verschlüsselt gespeichert. „Kopieren“ legt es in die Zwischenablage.",
   "Copy the password": "Passwort kopieren",
-  "Broadcast types into {name} again.": "Broadcast tippt wieder in {name}."
+  "Broadcast types into {name} again.": "Broadcast tippt wieder in {name}.",
+  "The server ended the session.": "Der Server hat die Sitzung beendet.",
+  "You signed out of the desktop.": "Du hast dich vom Desktop abgemeldet.",
+  "You disconnected from inside the desktop.": "Du hast die Verbindung auf dem Desktop selbst getrennt.",
+  "An administrator signed you out on the server.": "Ein Administrator hat dich auf dem Server abgemeldet.",
+  "An administrator disconnected this session.": "Ein Administrator hat diese Sitzung getrennt.",
+  "Another connection signed in and took over the desktop.": "Eine andere Verbindung hat sich angemeldet und den Desktop übernommen.",
+  "The server ended the session because it sat idle too long.": "Der Server hat die Sitzung beendet, weil sie zu lange untätig war.",
+  "The session reached the server's time limit.": "Die Sitzung hat das Zeitlimit des Servers erreicht.",
+  "The server is shutting down.": "Der Server wird heruntergefahren.",
+  "The server is restarting.": "Der Server startet neu.",
+  "The server refused the connection.": "Der Server hat die Verbindung abgelehnt.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Dieser Benutzer darf sich nicht per Remotedesktop anmelden.",
+  "The server found no Remote Desktop licence server.": "Der Server hat keinen Remotedesktop-Lizenzserver gefunden.",
+  "The server has no Remote Desktop licence left for this connection.": "Der Server hat keine Remotedesktop-Lizenz mehr für diese Verbindung frei.",
+  "The server isn't licensed for remote connections.": "Der Server ist nicht für Remoteverbindungen lizenziert.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Das hier Kopierte ist nicht beim Desktop angekommen: Die VNC-Zwischenablage nimmt nur ASCII-Text bis 1 MB. Ctrl+Shift+V tippt ihn."
 }

@@ -2,7 +2,7 @@
   // An RDP tab: the helper's changed areas are painted into a canvas the size of the remote
   // desktop (surface.ts), scaled to fit; keyboard and mouse go back in remote coordinates. The
   // remote desktop follows the pane's size when the server allows it.
-  import { _ } from "./i18n.svelte";
+  import { _, N_ } from "./i18n.svelte";
   import { onDestroy, onMount } from "svelte";
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -19,6 +19,27 @@
   import { retype } from "./ime";
   import { areasIn, letGo, received } from "./shared";
   import { surface, type Surface } from "./surface";
+
+  /** Sentences the backends say in English: why a desktop ended (rdp/src/main.rs `ended`) and what
+   *  didn't cross its clipboard (src/vnc.rs `NOT_SENT`). */
+  const SAID: string[] = [
+    N_("The server ended the session."),
+    N_("You signed out of the desktop."),
+    N_("You disconnected from inside the desktop."),
+    N_("An administrator signed you out on the server."),
+    N_("An administrator disconnected this session."),
+    N_("Another connection signed in and took over the desktop."),
+    N_("The server ended the session because it sat idle too long."),
+    N_("The session reached the server's time limit."),
+    N_("The server is shutting down."),
+    N_("The server is restarting."),
+    N_("The server refused the connection."),
+    N_("This user isn't allowed to sign in over Remote Desktop."),
+    N_("The server found no Remote Desktop licence server."),
+    N_("The server has no Remote Desktop licence left for this connection."),
+    N_("The server isn't licensed for remote connections."),
+    N_("What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it."),
+  ];
 
   let {
     session,
@@ -170,11 +191,12 @@
       closed = b[1] === 1;
       const said = new TextDecoder().decode(b.subarray(2));
       // the word for a password prompt taken back, as a sentence
-      status = said === "cancelled" ? _("Cancelled.") : said;
+      status = said === "cancelled" ? _("Cancelled.") : SAID.includes(said) ? _(said) : said;
       // Ended, or not showing the desktop for now (reconnecting): its picture comes back with a size.
       if (closed || status) onconnected(false);
       onmeta({ cursor: null, title: "", alive: !closed, ended: false, lost: false, link: false, scrolled: false, images: [] });
-    } else if (b[0] === 5) onexit();
+    } else if (b[0] === 12) app.status = _(new TextDecoder().decode(b.subarray(1)));
+    else if (b[0] === 5) onexit();
     else if (b[0] === 7) {
       pointer = b.slice();
       showPointer();

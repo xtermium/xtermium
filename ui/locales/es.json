@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Definir una frase",
   "Kept encrypted. Copy puts it on the clipboard.": "Se guarda cifrado. Copiar lo pone en el portapapeles.",
   "Copy the password": "Copiar la contraseña",
-  "Broadcast types into {name} again.": "La difusión vuelve a escribir en {name}."
+  "Broadcast types into {name} again.": "La difusión vuelve a escribir en {name}.",
+  "The server ended the session.": "El servidor ha terminado la sesión.",
+  "You signed out of the desktop.": "Has cerrado sesión en el escritorio.",
+  "You disconnected from inside the desktop.": "Te has desconectado desde dentro del escritorio.",
+  "An administrator signed you out on the server.": "Un administrador ha cerrado tu sesión en el servidor.",
+  "An administrator disconnected this session.": "Un administrador ha desconectado esta sesión.",
+  "Another connection signed in and took over the desktop.": "Otra conexión ha entrado y se ha quedado con el escritorio.",
+  "The server ended the session because it sat idle too long.": "El servidor ha terminado la sesión porque llevaba demasiado tiempo inactiva.",
+  "The session reached the server's time limit.": "La sesión ha alcanzado el límite de tiempo del servidor.",
+  "The server is shutting down.": "El servidor se está apagando.",
+  "The server is restarting.": "El servidor se está reiniciando.",
+  "The server refused the connection.": "El servidor ha rechazado la conexión.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Este usuario no tiene permiso para entrar por Escritorio remoto.",
+  "The server found no Remote Desktop licence server.": "El servidor no ha encontrado ningún servidor de licencias de Escritorio remoto.",
+  "The server has no Remote Desktop licence left for this connection.": "Al servidor no le quedan licencias de Escritorio remoto para esta conexión.",
+  "The server isn't licensed for remote connections.": "El servidor no tiene licencia para conexiones remotas.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Lo copiado aquí no ha llegado al escritorio: el portapapeles de VNC solo admite texto ASCII de hasta 1 MB. Ctrl+Shift+V lo escribe."
 }

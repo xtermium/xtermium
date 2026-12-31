@@ -2165,5 +2165,21 @@
   "Set a passphrase": "パスフレーズを設定",
   "Kept encrypted. Copy puts it on the clipboard.": "暗号化して保存されています。コピーでクリップボードに入ります。",
   "Copy the password": "パスワードをコピー",
-  "Broadcast types into {name} again.": "ブロードキャストが再び {name} に入力します。"
+  "Broadcast types into {name} again.": "ブロードキャストが再び {name} に入力します。",
+  "The server ended the session.": "サーバーがセッションを終了しました。",
+  "You signed out of the desktop.": "デスクトップからサインアウトしました。",
+  "You disconnected from inside the desktop.": "デスクトップの中から切断しました。",
+  "An administrator signed you out on the server.": "管理者がサーバーであなたをサインアウトさせました。",
+  "An administrator disconnected this session.": "管理者がこのセッションを切断しました。",
+  "Another connection signed in and took over the desktop.": "別の接続がサインインし、デスクトップを引き継ぎました。",
+  "The server ended the session because it sat idle too long.": "長時間操作がなかったため、サーバーがセッションを終了しました。",
+  "The session reached the server's time limit.": "セッションがサーバーの時間制限に達しました。",
+  "The server is shutting down.": "サーバーはシャットダウン中です。",
+  "The server is restarting.": "サーバーは再起動中です。",
+  "The server refused the connection.": "サーバーが接続を拒否しました。",
+  "This user isn't allowed to sign in over Remote Desktop.": "このユーザーはリモートデスクトップでのサインインが許可されていません。",
+  "The server found no Remote Desktop licence server.": "サーバーはリモートデスクトップのライセンスサーバーを見つけられませんでした。",
+  "The server has no Remote Desktop licence left for this connection.": "この接続に使えるリモートデスクトップのライセンスがサーバーに残っていません。",
+  "The server isn't licensed for remote connections.": "サーバーはリモート接続のライセンスを持っていません。",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "ここでコピーした内容はデスクトップに届きませんでした。VNC のクリップボードは 1 MB までの ASCII テキストしか受け付けません。Ctrl+Shift+V で入力できます。"
 }

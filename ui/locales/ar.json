@@ -2165,5 +2165,21 @@
   "Set a passphrase": "تعيين عبارة مرور",
   "Kept encrypted. Copy puts it on the clipboard.": "محفوظ مشفّرًا. النسخ يضعه في الحافظة.",
   "Copy the password": "نسخ كلمة المرور",
-  "Broadcast types into {name} again.": "البث يكتب في {name} من جديد."
+  "Broadcast types into {name} again.": "البث يكتب في {name} من جديد.",
+  "The server ended the session.": "أنهى الخادم الجلسة.",
+  "You signed out of the desktop.": "سجّلت خروجك من سطح المكتب.",
+  "You disconnected from inside the desktop.": "قطعت الاتصال من داخل سطح المكتب.",
+  "An administrator signed you out on the server.": "سجّل أحد المسؤولين خروجك على الخادم.",
+  "An administrator disconnected this session.": "قطع أحد المسؤولين اتصال هذه الجلسة.",
+  "Another connection signed in and took over the desktop.": "دخل اتصال آخر واستولى على سطح المكتب.",
+  "The server ended the session because it sat idle too long.": "أنهى الخادم الجلسة لأنها بقيت خاملة مدة طويلة.",
+  "The session reached the server's time limit.": "بلغت الجلسة الحد الزمني للخادم.",
+  "The server is shutting down.": "الخادم قيد إيقاف التشغيل.",
+  "The server is restarting.": "الخادم قيد إعادة التشغيل.",
+  "The server refused the connection.": "رفض الخادم الاتصال.",
+  "This user isn't allowed to sign in over Remote Desktop.": "لا يُسمح لهذا المستخدم بالدخول عبر سطح المكتب البعيد.",
+  "The server found no Remote Desktop licence server.": "لم يعثر الخادم على خادم تراخيص لسطح المكتب البعيد.",
+  "The server has no Remote Desktop licence left for this connection.": "لم يبقَ لدى الخادم ترخيص لسطح المكتب البعيد لهذا الاتصال.",
+  "The server isn't licensed for remote connections.": "الخادم غير مرخّص للاتصالات البعيدة.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "ما نُسخ هنا لم يصل إلى سطح المكتب: حافظة VNC لا تقبل إلا نص ASCII بحجم أقصاه 1 ميغابايت. يكتبه Ctrl+Shift+V."
 }
