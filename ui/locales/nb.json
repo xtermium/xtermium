@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Angi en passfrase",
   "Kept encrypted. Copy puts it on the clipboard.": "Lagres kryptert. Kopier legger det på utklippstavlen.",
   "Copy the password": "Kopier passordet",
-  "Broadcast types into {name} again.": "Kringkasting skriver i {name} igjen."
+  "Broadcast types into {name} again.": "Kringkasting skriver i {name} igjen.",
+  "The server ended the session.": "Serveren avsluttet økten.",
+  "You signed out of the desktop.": "Du logget av skrivebordet.",
+  "You disconnected from inside the desktop.": "Du koblet fra inne på skrivebordet.",
+  "An administrator signed you out on the server.": "En administrator logget deg av på serveren.",
+  "An administrator disconnected this session.": "En administrator koblet fra denne økten.",
+  "Another connection signed in and took over the desktop.": "En annen tilkobling logget på og overtok skrivebordet.",
+  "The server ended the session because it sat idle too long.": "Serveren avsluttet økten fordi den sto ubrukt for lenge.",
+  "The session reached the server's time limit.": "Økten nådde serverens tidsgrense.",
+  "The server is shutting down.": "Serveren slås av.",
+  "The server is restarting.": "Serveren starter på nytt.",
+  "The server refused the connection.": "Serveren avviste tilkoblingen.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Denne brukeren har ikke lov til å logge på med Eksternt skrivebord.",
+  "The server found no Remote Desktop licence server.": "Serveren fant ingen lisensserver for Eksternt skrivebord.",
+  "The server has no Remote Desktop licence left for this connection.": "Serveren har ingen ledig lisens for Eksternt skrivebord til denne tilkoblingen.",
+  "The server isn't licensed for remote connections.": "Serveren har ikke lisens for eksterne tilkoblinger.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Det som er kopiert her nådde ikke skrivebordet: utklippstavlen i VNC tar bare ASCII-tekst på opptil 1 MB. Ctrl+Shift+V skriver det."
 }

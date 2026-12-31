@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Ustaw frazę",
   "Kept encrypted. Copy puts it on the clipboard.": "Przechowywany w postaci zaszyfrowanej. Kopiuj umieszcza go w schowku.",
   "Copy the password": "Kopiuj hasło",
-  "Broadcast types into {name} again.": "Nadawanie znów pisze w {name}."
+  "Broadcast types into {name} again.": "Nadawanie znów pisze w {name}.",
+  "The server ended the session.": "Serwer zakończył sesję.",
+  "You signed out of the desktop.": "Nastąpiło wylogowanie z pulpitu.",
+  "You disconnected from inside the desktop.": "Nastąpiło rozłączenie z poziomu pulpitu.",
+  "An administrator signed you out on the server.": "Administrator wylogował cię na serwerze.",
+  "An administrator disconnected this session.": "Administrator rozłączył tę sesję.",
+  "Another connection signed in and took over the desktop.": "Inne połączenie zalogowało się i przejęło pulpit.",
+  "The server ended the session because it sat idle too long.": "Serwer zakończył sesję, bo zbyt długo była bezczynna.",
+  "The session reached the server's time limit.": "Sesja osiągnęła limit czasu serwera.",
+  "The server is shutting down.": "Serwer się wyłącza.",
+  "The server is restarting.": "Serwer uruchamia się ponownie.",
+  "The server refused the connection.": "Serwer odrzucił połączenie.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Ten użytkownik nie może logować się przez Pulpit zdalny.",
+  "The server found no Remote Desktop licence server.": "Serwer nie znalazł serwera licencji Pulpitu zdalnego.",
+  "The server has no Remote Desktop licence left for this connection.": "Na serwerze nie ma już licencji Pulpitu zdalnego dla tego połączenia.",
+  "The server isn't licensed for remote connections.": "Serwer nie ma licencji na połączenia zdalne.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "To, co skopiowano tutaj, nie dotarło na pulpit: schowek VNC przyjmuje tylko tekst ASCII do 1 MB. Ctrl+Shift+V go wpisze."
 }

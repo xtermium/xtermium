@@ -133,6 +133,35 @@ fn signed_out(reason: &GracefulDisconnectReason) -> bool {
         .any(|c| *text == ErrorInfo::ProtocolIndependentCode(c).description())
 }
 
+/// Why the server ended the session, as the tab says it: plain words for the usual ends (the UI
+/// translates these sentences, `ENDS` in Rdp.svelte), the server's own text for the rest.
+fn ended(reason: &GracefulDisconnectReason) -> String {
+    use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code, ProtocolIndependentLicensingCode as Licence};
+    let GracefulDisconnectReason::Other(text) = reason else {
+        // The server hung up saying no more (xrdp, when the desktop's session ends).
+        return "The server ended the session.".into();
+    };
+    let code = |c| ErrorInfo::ProtocolIndependentCode(c).description();
+    let licence = |c| ErrorInfo::ProtocolIndependentLicensingCode(c).description();
+    let plain = [
+        (code(Code::LogoffByUser), "You signed out of the desktop."),
+        (code(Code::RpcInitiatedDisconnectByuser), "You disconnected from inside the desktop."),
+        (code(Code::RpcInitiatedLogoff), "An administrator signed you out on the server."),
+        (code(Code::RpcInitiatedDisconnect), "An administrator disconnected this session."),
+        (code(Code::DisconnectedByOtherconnection), "Another connection signed in and took over the desktop."),
+        (code(Code::IdleTimeout), "The server ended the session because it sat idle too long."),
+        (code(Code::LogonTimeout), "The session reached the server's time limit."),
+        (code(Code::ServerShutdown), "The server is shutting down."),
+        (code(Code::ServerReboot), "The server is restarting."),
+        (code(Code::ServerDeniedConnection), "The server refused the connection."),
+        (code(Code::ServerInsufficientPrivileges), "This user isn't allowed to sign in over Remote Desktop."),
+        (licence(Licence::NoLicenseServer), "The server found no Remote Desktop licence server."),
+        (licence(Licence::NoLicense), "The server has no Remote Desktop licence left for this connection."),
+        (licence(Licence::NoRemoteConnections), "The server isn't licensed for remote connections."),
+    ];
+    plain.into_iter().find(|(said, _)| said == text).map_or_else(|| text.clone(), |(_, plain)| plain.into())
+}
+
 /// What goes to xtermium, in order, written by a thread of its own: a full-screen frame takes several
 /// milliseconds to go through the pipe, and the session meanwhile reads the next and answers.
 /// (`IN_FLIGHT` keeps frames from piling up here.)
@@ -859,7 +888,7 @@ async fn connect(
                     if signed_out(&reason) {
                         send(&FromHelper::Ended)?;
                     }
-                    return Ok(Next::Done(format!("{reason:?}")));
+                    return Ok(Next::Done(ended(&reason)));
                 }
                 // GNOME's Remote Login sends it once the user signed in at its login screen.
                 ActiveStageOutput::ServerRedirection(pdu) => return Ok(Next::Redirect(pdu)),
@@ -1448,6 +1477,16 @@ mod tests {
         assert!(signed_out(&other(Code::RpcInitiatedDisconnectByuser)));
         assert!(!signed_out(&other(Code::IdleTimeout)));
         assert!(!signed_out(&R::ServerInitiated));
+    }
+
+    #[test]
+    fn a_session_ends_in_plain_words() {
+        use super::{GracefulDisconnectReason as R, ended};
+        use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code};
+        assert_eq!(ended(&R::UserInitiated), "The server ended the session.");
+        let taken = R::Other(ErrorInfo::ProtocolIndependentCode(Code::DisconnectedByOtherconnection).description());
+        assert_eq!(ended(&taken), "Another connection signed in and took over the desktop.");
+        assert_eq!(ended(&R::Other("[Unknown error info] 0x00000999".into())), "[Unknown error info] 0x00000999");
     }
 
     /// An area's rows come out in order, each pixel opaque whatever alpha the desktop left.

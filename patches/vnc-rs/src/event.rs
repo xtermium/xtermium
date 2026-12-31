@@ -141,6 +141,9 @@ pub enum X11Event {
     /// Forces the server to send the entire framebuffer, useful after
     /// CursorPseudo is negotiated to clear cursor ghosts from the framebuffer.
     FullRefresh,
+    /// Require one pixel, non-incremental: the server answers even when nothing changed, which
+    /// tells a quiet desktop from a dead link.
+    Probe,
     /// Key down/up
     ///
     KeyEvent(ClientKeyEvent),

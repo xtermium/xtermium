@@ -3,8 +3,9 @@
 //! time, and follow no links out of it.
 
 use anyhow::Result;
-use ironrdp_pdu::PduResult;
-use ironrdp_rdpdr::pdu::{efs, esc};
+use ironrdp_core::ReadCursor;
+use ironrdp_pdu::{PduResult, decode_err, encode_err};
+use ironrdp_rdpdr::pdu::{RdpdrPdu, efs, esc};
 use ironrdp_rdpdr::{Rdpdr, RdpdrBackend};
 use ironrdp_session::ActiveStage;
 use ironrdp_svc::{SvcMessage, SvcProcessorMessages};
@@ -86,7 +87,11 @@ impl RdpdrBackend for Slashes {
             }
             _ => {}
         }
-        self.0.handle_drive_io_request(req)
+        match req {
+            // Windows has a backend that lists every way asked (`listed`).
+            R::ServerDriveQueryDirectoryRequest(r) if cfg!(not(windows)) => listed(&mut *self.0, r),
+            req => self.0.handle_drive_io_request(req),
+        }
     }
     fn handle_drive_device_control(&mut self, req: efs::DecodedDeviceControlRequest<efs::AnyIoCtlCode>) -> PduResult<Vec<SvcMessage>> {
         self.0.handle_drive_device_control(req)
@@ -114,6 +119,44 @@ impl RdpdrBackend for Slashes {
     }
 }
 
+/// A directory listing from IronRDP's Unix backend, which answers `FileBothDirectoryInformation`
+/// alone and says "not supported" to the rest (MS-RDPEFS 2.2.3.3.10): xrdp asks for
+/// `FileDirectoryInformation` and Windows for others too, so the drive listed as empty or broken.
+/// The backend is asked its one way and each entry put the way the desktop asked.
+fn listed(backend: &mut dyn RdpdrBackend, mut req: efs::ServerDriveQueryDirectoryRequest) -> PduResult<Vec<SvcMessage>> {
+    use efs::FileInformationClassLevel as Class;
+    let asked = req.file_info_class_lvl.clone();
+    req.file_info_class_lvl = Class::FILE_BOTH_DIRECTORY_INFORMATION;
+    let answers = backend.handle_drive_io_request(efs::ServerDriveIoRequest::ServerDriveQueryDirectoryRequest(req))?;
+    if asked == Class::FILE_BOTH_DIRECTORY_INFORMATION {
+        return Ok(answers);
+    }
+    answers.into_iter().map(|a| recast(a, &asked)).collect()
+}
+
+/// The backend's answer, already made up as a message, taken apart and built in the class `asked`.
+fn recast(answer: SvcMessage, asked: &efs::FileInformationClassLevel) -> PduResult<SvcMessage> {
+    use efs::{FileInformationClass as Info, FileInformationClassLevel as Class};
+    let bytes = answer.encode_unframed_pdu().map_err(|e| encode_err!(e))?;
+    // Past the RDPDR header (component and packet id).
+    let mut src = ReadCursor::new(bytes.get(4..).unwrap_or_default());
+    let reply = efs::DeviceIoResponse::decode(&mut src).map_err(|e| decode_err!(e))?;
+    let mut answer = efs::ClientDriveQueryDirectoryResponse::decode_for_class(Class::FILE_BOTH_DIRECTORY_INFORMATION, reply, &mut src)
+        .map_err(|e| decode_err!(e))?;
+    answer.buffer = answer.buffer.map(|b| {
+        let Info::BothDirectory(f) = b else { return b };
+        let (made, read, written, changed, size, attributes, name) =
+            (f.creation_time, f.last_access_time, f.last_write_time, f.change_time, f.end_of_file, f.file_attributes, f.file_name);
+        match *asked {
+            Class::FILE_DIRECTORY_INFORMATION => Info::Directory(efs::FileDirectoryInformation::new(made, read, written, changed, size, attributes, name)),
+            Class::FILE_FULL_DIRECTORY_INFORMATION => Info::FullDirectory(efs::FileFullDirectoryInformation::new(made, read, written, changed, size, attributes, name)),
+            // The decoder lets no other class through.
+            _ => Info::Names(efs::FileNamesInformation::new(name)),
+        }
+    });
+    Ok(SvcMessage::from(RdpdrPdu::ClientDriveQueryDirectoryResponse(answer)))
+}
+
 /// What the drive finished since the last look (a watched folder changed, a lock was let go):
 /// frames for the connection. Reads and writes answer as they come; only what waits ends up here.
 /// ponytail: looked at once a second with the clipboard's tick, so a folder watched on the
@@ -129,6 +172,70 @@ pub fn tick(stage: &mut ActiveStage) -> Vec<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Answers a listing as IronRDP's Unix backend does: one class only.
+    #[derive(Debug)]
+    struct OneClass;
+    ironrdp_core::impl_as_any!(OneClass);
+    impl RdpdrBackend for OneClass {
+        fn handle_server_device_announce_response(&mut self, _: efs::ServerDeviceAnnounceResponse) -> PduResult<()> {
+            Ok(())
+        }
+        fn handle_scard_call(&mut self, _: efs::DeviceControlRequest<esc::ScardIoCtlCode>, _: esc::ScardCall) -> PduResult<Vec<SvcMessage>> {
+            Ok(vec![])
+        }
+        fn handle_drive_io_request(&mut self, req: efs::ServerDriveIoRequest) -> PduResult<Vec<SvcMessage>> {
+            let efs::ServerDriveIoRequest::ServerDriveQueryDirectoryRequest(r) = req else { return Ok(vec![]) };
+            let both = r.file_info_class_lvl == efs::FileInformationClassLevel::FILE_BOTH_DIRECTORY_INFORMATION;
+            let buffer = both.then(|| {
+                let attributes = efs::FileAttributes::FILE_ATTRIBUTE_ARCHIVE;
+                efs::FileInformationClass::BothDirectory(efs::FileBothDirectoryInformation::new(1, 2, 3, 4, 5, attributes, "a.txt".into()))
+            });
+            let status = if both { efs::NtStatus::SUCCESS } else { efs::NtStatus::NOT_SUPPORTED };
+            let response = efs::ClientDriveQueryDirectoryResponse { device_io_reply: efs::DeviceIoResponse::new(r.device_io_request, status), buffer };
+            Ok(vec![SvcMessage::from(RdpdrPdu::ClientDriveQueryDirectoryResponse(response))])
+        }
+    }
+
+    #[test]
+    fn a_listing_is_answered_the_way_it_was_asked() {
+        use efs::{FileInformationClass as Info, FileInformationClassLevel as Class};
+        for class in [
+            Class::FILE_DIRECTORY_INFORMATION,
+            Class::FILE_FULL_DIRECTORY_INFORMATION,
+            Class::FILE_BOTH_DIRECTORY_INFORMATION,
+            Class::FILE_NAMES_INFORMATION,
+        ] {
+            let request = efs::ServerDriveQueryDirectoryRequest {
+                device_io_request: efs::DeviceIoRequest {
+                    device_id: 1,
+                    file_id: 2,
+                    completion_id: 3,
+                    major_function: efs::MajorFunction::DirectoryControl,
+                    minor_function: efs::MinorFunction::IRP_MN_QUERY_DIRECTORY,
+                },
+                file_info_class_lvl: class.clone(),
+                initial_query: 1,
+                path: "\\*".into(),
+            };
+            let bytes = listed(&mut OneClass, request).unwrap()[0].encode_unframed_pdu().unwrap();
+            let mut src = ReadCursor::new(&bytes[4..]);
+            let reply = efs::DeviceIoResponse::decode(&mut src).unwrap();
+            assert_eq!((reply.completion_id, reply.io_status), (3, efs::NtStatus::SUCCESS));
+            let info = efs::ClientDriveQueryDirectoryResponse::decode_for_class(class.clone(), reply, &mut src).unwrap().buffer.unwrap();
+            let (name, size) = match info {
+                Info::Directory(f) => (f.file_name, f.end_of_file),
+                Info::FullDirectory(f) => (f.file_name, f.end_of_file),
+                Info::BothDirectory(f) => (f.file_name, f.end_of_file),
+                Info::Names(f) => (f.file_name, 5),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!((name.as_str(), size), ("a.txt", 5));
+            assert!(src.is_empty());
+        }
+    }
+
     #[test]
     fn xrdp_paths_get_backslashes() {
         let mut path = "/sub/notes.txt".to_string();

@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Aseta tunnuslause",
   "Kept encrypted. Copy puts it on the clipboard.": "Tallessa salattuna. Kopioi vie sen leikepöydälle.",
   "Copy the password": "Kopioi salasana",
-  "Broadcast types into {name} again.": "Yleislähetys kirjoittaa taas kohteeseen {name}."
+  "Broadcast types into {name} again.": "Yleislähetys kirjoittaa taas kohteeseen {name}.",
+  "The server ended the session.": "Palvelin lopetti istunnon.",
+  "You signed out of the desktop.": "Kirjauduit ulos työpöydältä.",
+  "You disconnected from inside the desktop.": "Katkaisit yhteyden työpöydän sisältä.",
+  "An administrator signed you out on the server.": "Järjestelmänvalvoja kirjasi sinut ulos palvelimella.",
+  "An administrator disconnected this session.": "Järjestelmänvalvoja katkaisi tämän istunnon.",
+  "Another connection signed in and took over the desktop.": "Toinen yhteys kirjautui sisään ja otti työpöydän haltuun.",
+  "The server ended the session because it sat idle too long.": "Palvelin lopetti istunnon, koska se oli liian kauan käyttämättä.",
+  "The session reached the server's time limit.": "Istunto saavutti palvelimen aikarajan.",
+  "The server is shutting down.": "Palvelin sammuu.",
+  "The server is restarting.": "Palvelin käynnistyy uudelleen.",
+  "The server refused the connection.": "Palvelin hylkäsi yhteyden.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Tämä käyttäjä ei saa kirjautua etätyöpöydän kautta.",
+  "The server found no Remote Desktop licence server.": "Palvelin ei löytänyt etätyöpöydän käyttöoikeuspalvelinta.",
+  "The server has no Remote Desktop licence left for this connection.": "Palvelimella ei ole enää etätyöpöydän käyttöoikeutta tälle yhteydelle.",
+  "The server isn't licensed for remote connections.": "Palvelimella ei ole käyttöoikeutta etäyhteyksiin.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Tässä kopioitu ei päässyt työpöydälle: VNC:n leikepöytä ottaa vain ASCII-tekstiä enintään 1 Mt. Ctrl+Shift+V kirjoittaa sen."
 }

@@ -2164,5 +2164,21 @@
   "Set a passphrase": "पासफ़्रेज़ सेट करें",
   "Kept encrypted. Copy puts it on the clipboard.": "एन्क्रिप्ट करके रखा गया है। कॉपी इसे क्लिपबोर्ड पर डालता है।",
   "Copy the password": "पासवर्ड कॉपी करें",
-  "Broadcast types into {name} again.": "ब्रॉडकास्ट फिर से {name} में टाइप करता है।"
+  "Broadcast types into {name} again.": "ब्रॉडकास्ट फिर से {name} में टाइप करता है।",
+  "The server ended the session.": "सर्वर ने सत्र समाप्त कर दिया।",
+  "You signed out of the desktop.": "आपने डेस्कटॉप से साइन आउट किया।",
+  "You disconnected from inside the desktop.": "आपने डेस्कटॉप के भीतर से डिस्कनेक्ट किया।",
+  "An administrator signed you out on the server.": "एक एडमिनिस्ट्रेटर ने आपको सर्वर पर साइन आउट कर दिया।",
+  "An administrator disconnected this session.": "एक एडमिनिस्ट्रेटर ने यह सत्र डिस्कनेक्ट कर दिया।",
+  "Another connection signed in and took over the desktop.": "किसी दूसरे कनेक्शन ने साइन इन करके डेस्कटॉप ले लिया।",
+  "The server ended the session because it sat idle too long.": "सत्र बहुत देर तक निष्क्रिय रहा, इसलिए सर्वर ने उसे समाप्त कर दिया।",
+  "The session reached the server's time limit.": "सत्र सर्वर की समय सीमा तक पहुँच गया।",
+  "The server is shutting down.": "सर्वर बंद हो रहा है।",
+  "The server is restarting.": "सर्वर दोबारा शुरू हो रहा है।",
+  "The server refused the connection.": "सर्वर ने कनेक्शन अस्वीकार कर दिया।",
+  "This user isn't allowed to sign in over Remote Desktop.": "इस उपयोगकर्ता को Remote Desktop से साइन इन करने की अनुमति नहीं है।",
+  "The server found no Remote Desktop licence server.": "सर्वर को कोई Remote Desktop लाइसेंस सर्वर नहीं मिला।",
+  "The server has no Remote Desktop licence left for this connection.": "इस कनेक्शन के लिए सर्वर पर कोई Remote Desktop लाइसेंस नहीं बचा है।",
+  "The server isn't licensed for remote connections.": "सर्वर के पास रिमोट कनेक्शन का लाइसेंस नहीं है।",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "यहाँ कॉपी की गई चीज़ डेस्कटॉप तक नहीं पहुँची: VNC का क्लिपबोर्ड केवल 1 MB तक का ASCII टेक्स्ट लेता है। Ctrl+Shift+V उसे टाइप करता है।"
 }

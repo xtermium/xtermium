@@ -2164,5 +2164,21 @@
   "Set a passphrase": "Ange en lösenfras",
   "Kept encrypted. Copy puts it on the clipboard.": "Sparas krypterat. Kopiera lägger det på urklipp.",
   "Copy the password": "Kopiera lösenordet",
-  "Broadcast types into {name} again.": "Rundsändning skriver i {name} igen."
+  "Broadcast types into {name} again.": "Rundsändning skriver i {name} igen.",
+  "The server ended the session.": "Servern avslutade sessionen.",
+  "You signed out of the desktop.": "Du loggade ut från skrivbordet.",
+  "You disconnected from inside the desktop.": "Du kopplade från inifrån skrivbordet.",
+  "An administrator signed you out on the server.": "En administratör loggade ut dig på servern.",
+  "An administrator disconnected this session.": "En administratör kopplade från den här sessionen.",
+  "Another connection signed in and took over the desktop.": "En annan anslutning loggade in och tog över skrivbordet.",
+  "The server ended the session because it sat idle too long.": "Servern avslutade sessionen eftersom den stått overksam för länge.",
+  "The session reached the server's time limit.": "Sessionen nådde serverns tidsgräns.",
+  "The server is shutting down.": "Servern stängs av.",
+  "The server is restarting.": "Servern startar om.",
+  "The server refused the connection.": "Servern nekade anslutningen.",
+  "This user isn't allowed to sign in over Remote Desktop.": "Den här användaren får inte logga in via Fjärrskrivbord.",
+  "The server found no Remote Desktop licence server.": "Servern hittade ingen licensserver för Fjärrskrivbord.",
+  "The server has no Remote Desktop licence left for this connection.": "Servern har ingen ledig licens för Fjärrskrivbord till den här anslutningen.",
+  "The server isn't licensed for remote connections.": "Servern saknar licens för fjärranslutningar.",
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Det som kopierats här kom inte fram till skrivbordet: VNC:s urklipp tar bara ASCII-text upp till 1 MB. Ctrl+Shift+V skriver den."
 }

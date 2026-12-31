@@ -17,6 +17,10 @@ const MSG_SIZE: u8 = 2;
 const MSG_FRAME: u8 = 3;
 const MSG_STATUS: u8 = 4;
 const MSG_POINTER: u8 = 7;
+/// A line for the window's status bar; VNC's own.
+const MSG_NOTE: u8 = 12;
+/// What is copied here couldn't be put on the desktop's clipboard (translated by the UI).
+const NOT_SENT: &str = "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.";
 
 /// The least time between two frames for the window, and between two asks for what changed: a
 /// picture that comes tile by tile goes on as a few frames, not as a thousand.
@@ -28,9 +32,46 @@ const CLIP_MAX: usize = 1 << 20;
 /// With nothing coming, the server is asked again this often: an update with nothing in it for
 /// us would otherwise be the last, and a quiet wireless link falls asleep and wakes late.
 const ASK_AGAIN: Duration = Duration::from_millis(48);
+/// A server quiet for this long is asked for one pixel, which it has to send whether or not it
+/// changed; one that then says nothing for `ANSWER` is gone (a link that dropped tells us nothing
+/// by itself for many minutes).
+const QUIET: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 20_000 });
+const ANSWER: Duration = Duration::from_millis(if cfg!(test) { 600 } else { 25_000 });
 /// A window that hasn't said it drew for this long gets the next frame anyway (it may have
 /// been swapped for another, `attach`).
 const STALL: Duration = Duration::from_millis(500);
+
+/// Whether the server still answers. Timed from the asking, not from its last word, so a computer
+/// that slept asks before it gives up.
+struct Pulse {
+    heard: Instant,
+    asked: Option<Instant>,
+}
+
+/// What `Pulse::beat` finds due.
+#[derive(Debug, PartialEq)]
+enum Beat {
+    Fine,
+    Ask,
+    Gone,
+}
+
+impl Pulse {
+    fn heard(&mut self) {
+        (self.heard, self.asked) = (Instant::now(), None);
+    }
+
+    fn beat(&mut self, now: Instant) -> Beat {
+        match self.asked {
+            Some(at) if now.duration_since(at) >= ANSWER => Beat::Gone,
+            None if now.duration_since(self.heard) >= QUIET => {
+                self.asked = Some(now);
+                Beat::Ask
+            }
+            _ => Beat::Fine,
+        }
+    }
+}
 
 /// What the UI asked for, handed to the session task.
 enum Ctl {
@@ -669,6 +710,8 @@ async fn run(
     let mut held = Held::default();
     // The clipboard text the desktop and this computer last had in common.
     let mut clip = String::new();
+    // Text copied here that the desktop's clipboard can't take: said once.
+    let mut unsent = String::new();
     // The pointer's shape as it last came, for a window or viewer that starts showing the desktop.
     let mut pointer: Option<Vec<u8>> = None;
     // Frames the window has yet to draw, and when the last one went.
@@ -676,6 +719,7 @@ async fn run(
     // Whether the server has been asked for what changes next (the library asks for the first
     // picture), and when: each ask is answered by one update at most.
     let (mut asked, mut asked_at) = (true, Instant::now());
+    let mut pulse = Pulse { heard: Instant::now(), asked: None };
     // The pane's size, for the desktop to follow (`follow`).
     let (pane, wanted) = tokio::sync::watch::channel(((0, 0), None));
     tokio::spawn(follow(vnc.clone(), wanted, with.monitor.clone()));
@@ -689,6 +733,7 @@ async fn run(
                 let mut next = Some(ev?);
                 while let Some(ev) = next {
                     asked = false;
+                    pulse.heard();
                     let size = match &ev {
                         VncEvent::SetResolution(s) => Some((s.width, s.height)),
                         VncEvent::DesktopUpdate(u) => u.layout.as_ref().map(|l| (l.width, l.height)),
@@ -755,7 +800,18 @@ async fn run(
             }
             // Paces what follows, and asks again now and then: an update with nothing in it
             // for us would otherwise be the last.
-            _ = tick.tick() => asked &= asked_at.elapsed() < ASK_AGAIN,
+            _ = tick.tick() => {
+                asked &= asked_at.elapsed() < ASK_AGAIN;
+                // Not before the first picture: the server may be asking someone there first.
+                match screen.as_ref().map(|_| pulse.beat(Instant::now())) {
+                    Some(Beat::Ask) => vnc.input(X11Event::Probe).await?,
+                    Some(Beat::Gone) => {
+                        let _ = vnc.close().await;
+                        anyhow::bail!("the desktop stopped answering");
+                    }
+                    _ => {}
+                }
+            }
             ctl = async { if early.is_empty() { rx.recv().await } else { early.pop_front() } } => match ctl {
                 // Looking only: nothing reaches the desktop, which keeps its size too.
                 Some(Ctl::Input(_)) if with.view_only => {}
@@ -767,10 +823,16 @@ async fn run(
                 // by typing it (`Input::Paste`). The extended clipboard would carry Unicode.
                 Some(Ctl::Input(Input::Clip)) if !crate::rdp::clipboard_allows(crate::rdp::TO_DESKTOP) => {}
                 Some(Ctl::Input(Input::Clip)) => {
-                    let text = crate::term::clipboard(|c| c.get_text()).filter(|t| *t != clip && t.is_ascii() && t.len() <= CLIP_MAX);
+                    let text = crate::term::clipboard(|c| c.get_text()).filter(|t| *t != clip && !t.is_empty());
                     if let Some(t) = text {
-                        vnc.input(X11Event::CopyText(t.clone())).await?;
-                        clip = t;
+                        if crosses(&t) {
+                            vnc.input(X11Event::CopyText(t.clone())).await?;
+                            clip = t;
+                            unsent.clear();
+                        } else if t != unsent {
+                            tell(out, [&[MSG_NOTE][..], NOT_SENT.as_bytes()].concat());
+                            unsent = t;
+                        }
                     }
                 }
                 Some(Ctl::Input(ev)) => {
@@ -862,6 +924,11 @@ async fn follow(vnc: vnc::VncClient, mut wanted: tokio::sync::watch::Receiver<Wa
             return;
         }
     }
+}
+
+/// Whether text copied here can go on the desktop's clipboard: plain RFB cut text.
+fn crosses(text: &str) -> bool {
+    text.is_ascii() && text.len() <= CLIP_MAX
 }
 
 /// Whether text copied on the desktop goes on this computer's clipboard: new, and undamaged.
@@ -981,14 +1048,36 @@ fn events(ev: Input, h: &mut Held) -> Vec<X11Event> {
     }
 }
 
-/// The keysym for a typed character: Latin-1 as it is, line breaks as Return, the rest Unicode.
+/// The keysym for a typed character: Latin-1 as it is, line breaks as Return, then X's own keysym
+/// where it has one (`old_sym`), the rest Unicode.
 fn char_sym(c: char) -> u32 {
     match c as u32 {
         0x0a | 0x0d => 0xff0d,
         0x09 => 0xff09,
         n @ (0x20..=0x7e | 0xa0..=0xff) => n,
-        n => 0x0100_0000 | n,
+        n => old_sym(c).unwrap_or(0x0100_0000 | n),
     }
+}
+
+/// X's keysyms from before Unicode, for the letters that have a capital: Latin 2 to 4, Cyrillic
+/// and Greek (keysymdef.h). TigerVNC's own viewer sends these, and its server gave Greek and
+/// Cyrillic sent as Unicode keysyms back in capitals once something shifted had been typed.
+fn old_sym(c: char) -> Option<u32> {
+    // The keysym of each run's first character; a space where a run has none.
+    const RUNS: [(u32, &str); 11] = [
+        (0x1a0, " Ą˘Ł ĽŚ  ŠŞŤŹ ŽŻ ą˛ł ľśˇ šşťź˝žżŔ  Ă ĹĆ Č Ę Ě  ĎĐŃŇ  Ő  ŘŮ Ű  Ţ ŕ  ă ĺć č ę ě  ďđńň  ő  řů ű  ţ˙"),
+        (0x2a0, " Ħ˘   Ĥ  İŞĞĴ  Ż ħ    ĥ  ışğĵ  ż     ĊĈ              Ġ  Ĝ    ŬŜ      ċĉ              ġ  ĝ    ŭŝ˙"),
+        (0x3a0, " ĄĸŖ ĨĻ  ŠĒĢŦ Ž  ą˛ŗ ĩļˇ šēģŧŊžŋĀ      ĮČ Ę Ė  ĪĐŅŌĶ     Ų   ŨŪ ā      įč ę ė  īđņōķ     ų   ũū˙"),
+        (0x6a1, "ђѓёєѕіїјљњћќґўџ"),
+        (0x6b0, "№ЂЃЁЄЅІЇЈЉЊЋЌҐЎЏ"),
+        (0x6c0, "юабцдефгхийклмнопярстужвьызшэщчъ"),
+        (0x6e0, "ЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ"),
+        (0x7a1, "ΆΈΉΊΪ ΌΎΫ Ώ"),
+        (0x7b1, "άέήίϊΐόύϋΰώ"),
+        (0x7c1, "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣ ΤΥΦΧΨΩ"),
+        (0x7e1, "αβγδεζηθικλμνξοπρσςτυφχψω"),
+    ];
+    RUNS.iter().find_map(|(first, run)| run.chars().position(|r| r == c).map(|i| first + i as u32))
 }
 
 /// The X11 keysym for a DOM `KeyboardEvent.code` (keys sent as keys: specials and chords).
@@ -1168,6 +1257,68 @@ mod tests {
             [Some(0x61), Some(0x37), Some(0xffbe), Some(0xffc9), Some(0xff0d), None]
         );
         assert_eq!([char_sym('a'), char_sym('é'), char_sym('€'), char_sym('\n')], [0x61, 0xe9, 0x0100_20ac, 0xff0d]);
+        // Greek, Cyrillic and Latin 2 to 4 go as X's own keysyms (keysymdef.h).
+        assert_eq!("αΑσςΣώ".chars().map(char_sym).collect::<Vec<_>>(), [0x7e1, 0x7c1, 0x7f2, 0x7f3, 0x7d2, 0x7bb]);
+        assert_eq!("пПёą".chars().map(char_sym).collect::<Vec<_>>(), [0x6d0, 0x6f0, 0x6a3, 0x1b1]);
+        assert_eq!("şğā".chars().map(char_sym).collect::<Vec<_>>(), [0x1ba, 0x2bb, 0x3e0]);
+    }
+
+    /// A desktop that is only quiet answers for one pixel and stays; one that answers nothing
+    /// (a dropped link) ends, to be connected to again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dead_link_is_noticed_and_a_quiet_desktop_stays() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (_tx, mut rx) = unbounded_channel();
+        let mut session = tokio::spawn(async move {
+            let mut with = With {
+                user: String::new(),
+                password: Some("p".into()),
+                saved: false,
+                view_only: false,
+                tls: false,
+                jpeg: false,
+                up: false,
+                share: Default::default(),
+                monitor: Default::default(),
+            };
+            let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+        });
+        let mut conn = server_init(server, 4, 4).await;
+        // The whole picture, then this many answers to the one-pixel question, then silence.
+        let pixels = |side: u8| [&[0, 0, 0, 1, 0, 0, 0, 0, 0, side, 0, side, 0, 0, 0, 0][..], &vec![0; side as usize * side as usize * 4]].concat();
+        conn.write_all(&pixels(4)).await.unwrap();
+        let mut answered = 0;
+        let serving = async {
+            loop {
+                let rest = match conn.read_u8().await.unwrap() {
+                    0 => 19,
+                    2 => {
+                        conn.read_u8().await.unwrap();
+                        conn.read_u16().await.unwrap() as usize * 4
+                    }
+                    3 => {
+                        let mut ask = [0; 9];
+                        conn.read_exact(&mut ask).await.unwrap();
+                        if ask[0] == 0 && ask[5..] == [0, 1, 0, 1] && answered < 4 {
+                            conn.write_all(&pixels(1)).await.unwrap();
+                            answered += 1;
+                        }
+                        continue;
+                    }
+                    t => panic!("message {t}"),
+                };
+                conn.read_exact(&mut vec![0; rest]).await.unwrap();
+            }
+        };
+        let ended = tokio::select! {
+            r = tokio::time::timeout(Duration::from_secs(10), &mut session) => r.expect("never gave up").unwrap(),
+            () = serving => unreachable!(),
+        };
+        assert_eq!(answered, 4, "gave up on a desktop that answers");
+        assert_eq!(ended.unwrap_err(), "the desktop stopped answering");
     }
 
     #[test]
@@ -1203,6 +1354,7 @@ mod tests {
     #[test]
     fn only_new_undamaged_text_reaches_the_clipboard() {
         assert!(takes_text("hello", "") && takes_text("Ωραία “café”", ""));
+        assert!(crosses("plain") && !crosses("Ωραία") && !crosses(&"a".repeat(CLIP_MAX + 1)));
         // Latin-1 "café" as the library decodes it, a copy too large to take, and the same again.
         assert!(!takes_text("caf\u{fffd}", "") && !takes_text("", "old") && !takes_text("old", "old"));
     }
