@@ -519,7 +519,7 @@ Host *
         assert!(matches!(&back.sessions[0].kind, Kind::Ssh(s) if s.agent_forward), "exported too");
         let r = parse("Host old\n    Ciphers +aes128-cbc,3des-cbc\n    Compression yes\n    ServerAliveInterval 15\n");
         let Kind::Ssh(o) = &r.sessions[0].kind else { panic!() };
-        assert_eq!(o.ciphers.last().map(String::as_str), Some("aes128-cbc"), "3des-cbc isn't available");
+        assert_eq!(o.ciphers.last().map(String::as_str), Some("3des-cbc"), "old ones too, where asked for");
         assert_eq!((o.compression, o.keepalive), (Some(true), Some(15)));
         assert_eq!(ciphers("^aes128-gcm@openssh.com")[..2], ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com"]);
         assert!(!ciphers("-chacha20-poly1305@openssh.com").iter().any(|c| c.starts_with("chacha")));

@@ -54,8 +54,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # Since 0.66 each algorithm family is a feature: these are the ones 0.65 had with ring + rsa
 # (AES CBC/CTR/GCM, DH, ECDH, mlkem768x25519, ECDSA and RSA keys, encrypted key files, SHA-1).
 russh = { version = "0.67", default-features = false, features = [
-    "flate2", "ring", "rsa", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
-    "kex-mlkem", "key-ecdsa", "key-encryption", "hash-sha1",
+    "flate2", "ring", "rsa", "cipher-3des", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
+    "kex-mlkem", "key-dsa", "key-ecdsa", "key-encryption", "hash-sha1",
     # Post-quantum ML-DSA hybrid keys (Settings › SSH keys makes mldsa44-ed25519 by default).
     "key-mldsa",
 ] }

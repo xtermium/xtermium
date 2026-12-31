@@ -154,10 +154,12 @@ let fine = 0;
 let wait = 10;
 /** Without a graphics card the processor puts the whole window together again for each frame, whatever is drawn
  *  in it, with all it has. It shows in the page being called back late after a drawn frame (`held`, in ms, over the last ones)
- *  on a screen that calls it back sooner when nothing was drawn (`idle`): then a few frames a second have to do. */
+ *  on a screen that calls it back sooner when nothing was drawn (`idle`). When that has gone on for a few seconds
+ *  (`over`, in frames; a graphics card that is only weak has had a coarser picture by then), a few frames a second
+ *  have to do until `until`. Then it is tried again, after twice as long each time (`hold`). */
 let slow = false;
-const SLOW_FPS = 8;
-let [held, idle, called, drew] = [0, 0, 0, false];
+const SLOW_FPS = 5;
+let [held, idle, called, drew, over, until, hold] = [0, 0, 0, false, 0, 0, 60_000];
 const start = performance.now();
 /** The seconds after which a shader's time starts over. Its numbers have seven digits or so: after a
  *  day too few of them are left for what's between two pixels, and smooth shapes tear into stripes.
@@ -227,9 +229,12 @@ function tick(now: number) {
   // (One long stop of a busy page counts for no more than 100 ms.)
   if (gap < 250) drew ? (held += (Math.min(gap, 100) - held) / 10) : (idle += (gap - idle) / 10);
   drew = false;
-  // A 30 Hz screen is late either way: its own pace, not the drawing's.
-  if (held < 20 || idle > 25) slow = false;
-  else if (held > 28 && (fps === FPS || quality <= 0.4)) slow = true;
+  // (A 30 Hz screen is late either way: its own pace, not the drawing's.)
+  if (idle > 25) slow = false;
+  else if (slow && now > until) [slow, over, held, hold] = [false, 0, 0, Math.min(hold * 2, 3_600_000)];
+  else if (!slow && held > 24) {
+    if (++over > 150) [slow, until] = [true, now + hold];
+  } else if (over) over--;
   // 4 ms of slack: a 60 Hz screen's frames come a little early or late, and 144 Hz skips every other.
   if (now - last < 1000 / (slow ? SLOW_FPS : fps) - 4) return;
   const dt = (now - last) / 1000;

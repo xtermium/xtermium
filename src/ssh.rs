@@ -7,7 +7,7 @@ use russh::keys::{
     self, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
     agent::{AgentIdentity, client::AgentClient},
 };
-use russh::{ChannelMsg, MethodKind, Preferred, cipher, compression, kex};
+use russh::{ChannelMsg, MethodKind, Preferred, cipher, compression, kex, mac};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -235,16 +235,24 @@ impl Conn {
     }
 }
 
-/// The servers this run may use old key exchanges with, `host:port`: asked about each time xtermium starts.
-static OLD_KEX: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+/// The servers this run may use old encryption with, `host:port`: asked about each time xtermium starts.
+static OLD: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
 /// Diffie-Hellman with SHA-1, best first: old switches and appliances speak nothing else.
 const SHA1_KEX: [kex::Name; 3] = [kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1];
 
-/// Whether a connection failed only because the server has nothing newer than `SHA1_KEX`.
-fn wants_old_kex(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| {
-        matches!(c.downcast_ref(), Some(russh::Error::NoCommonAlgo { kind: russh::AlgorithmKind::Kex, theirs, .. })
-            if theirs.iter().any(|t| SHA1_KEX.iter().any(|k| k.as_ref() == t)))
+/// Whether a connection failed only because the server has nothing newer than SHA-1 for the key exchange or
+/// for checking what arrives, than CBC ciphers, or than a DSA host key.
+fn wants_old(e: &anyhow::Error) -> bool {
+    use russh::AlgorithmKind as Of;
+    e.chain().any(|c| match c.downcast_ref() {
+        Some(russh::Error::NoCommonAlgo { kind, theirs, .. }) => theirs.iter().any(|t| match kind {
+            Of::Kex => SHA1_KEX.iter().any(|k| k.as_ref() == t),
+            Of::Mac => t == mac::HMAC_SHA1.as_ref(),
+            Of::Key => t == "ssh-dss",
+            Of::Cipher => t.ends_with("-cbc") && CIPHERS.contains(&t.as_str()),
+            _ => false,
+        }),
+        _ => false,
     })
 }
 
@@ -260,18 +268,18 @@ pub async fn connect(
     // Once for each of the two servers there may be.
     for _ in 0..2 {
         let e = match connect_once(target, jump, opts, prompt, forward_to.clone()).await {
-            Err(e) if wants_old_kex(&e) => e,
+            Err(e) if wants_old(&e) => e,
             r => return r,
         };
         let at = jump.filter(|_| format!("{e:#}").starts_with("jump host")).unwrap_or(target);
         let id = format!("{}:{}", at.host, at.port);
         let ask = format!(
-            "{id} offers only old ways of agreeing on an encryption key (SHA-1), which are weak today. Old switches and appliances do.\n\nConnect anyway? xtermium asks again after a restart."
+            "{id} offers only old encryption (SHA-1, ciphers in CBC mode or DSA keys), which is weak today. Old switches and appliances do.\n\nConnect anyway? xtermium asks again after a restart."
         );
         if !prompt.confirm_with("Old encryption", ask, "Connect anyway", "Cancel").await {
             bail!("cancelled: {id} offers only old encryption");
         }
-        OLD_KEX.lock().unwrap().insert(id);
+        OLD.lock().unwrap().insert(id);
     }
     connect_once(target, jump, opts, prompt, forward_to).await
 }
@@ -337,7 +345,7 @@ async fn dial(host: &str, port: u16) -> Result<TcpStream> {
 /// AES-256-GCM leads ChaCha20-Poly1305 for speed on CPUs with AES instructions (488 against
 /// 312 MB/s here; AES-128-GCM 896, CTR about 390: `bench_ciphers`); ChaCha20 is the faster one
 /// without them, and is OpenSSH's own first choice.
-pub const CIPHERS: [&str; 9] = [
+pub const CIPHERS: [&str; 10] = [
     "aes256-gcm@openssh.com",
     "chacha20-poly1305@openssh.com",
     "aes128-gcm@openssh.com",
@@ -347,6 +355,7 @@ pub const CIPHERS: [&str; 9] = [
     "aes256-cbc",
     "aes192-cbc",
     "aes128-cbc",
+    "3des-cbc",
 ];
 
 /// What's offered unless changed: everything but CBC.
@@ -397,7 +406,9 @@ fn key_exchanges(id: &str) -> Vec<kex::Name> {
     let mut all = Preferred::DEFAULT.kex.to_vec();
     let at = all.iter().position(|k| *k == kex::DH_G14_SHA256).unwrap_or(all.len());
     all.splice(at..at, [kex::DH_G18_SHA512, kex::DH_G17_SHA512, kex::DH_G16_SHA512, kex::DH_G15_SHA512]);
-    if OLD_KEX.lock().unwrap().contains(id) {
+    // The NIST curves, which ssh offers too, last: for a server that has nothing else of ours.
+    all.extend([kex::ECDH_SHA2_NISTP256, kex::ECDH_SHA2_NISTP384, kex::ECDH_SHA2_NISTP521]);
+    if OLD.lock().unwrap().contains(id) {
         all.extend(SHA1_KEX);
     }
     all
@@ -412,6 +423,16 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
         .collect();
     if ciphers.is_empty() {
         ciphers = default_ciphers().iter().filter_map(|c| cipher::Name::try_from(c.as_str()).ok()).collect();
+    }
+    let id = format!("{}:{}", to.host, to.port);
+    let mut macs = Preferred::DEFAULT.mac.to_vec();
+    if OLD.lock().unwrap().contains(&id) {
+        macs.push(mac::HMAC_SHA1);
+        for c in CIPHERS.iter().filter(|c| c.ends_with("-cbc")).filter_map(|c| cipher::Name::try_from(*c).ok()) {
+            if !ciphers.contains(&c) {
+                ciphers.push(c);
+            }
+        }
     }
     // zlib@openssh.com starts after login, so passwords never pass through the compressor.
     let compression = if o.compression {
@@ -433,8 +454,10 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
     c.channel_buffer_size = if o.carrier { 512 } else { 100 };
     // The kind of host key already trusted is asked for first, as ssh does: a server that has
     // since gained another kind would otherwise show that one, and look like a changed key.
-    let id = format!("{}:{}", to.host, to.port);
     let mut host_keys = Preferred::DEFAULT.key.to_vec();
+    if OLD.lock().unwrap().contains(&id) {
+        host_keys.push(keys::Algorithm::Dsa);
+    }
     if let Ok(Some(known)) = config::Known::with(|k| k.ssh.get(&id).cloned()) {
         let kind = known.split(' ').next().unwrap_or_default();
         host_keys.sort_by_key(|a| !certs::of_kind(a, kind));
@@ -442,6 +465,7 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
     c.preferred = Preferred {
         key: Cow::Owned(host_keys),
         cipher: Cow::Owned(ciphers),
+        mac: Cow::Owned(macs),
         compression: Cow::Owned(compression),
         kex: Cow::Owned(key_exchanges(&id)),
         host_key_certificates: Cow::Owned(certs::host_algorithms(&to.host, &id)),
@@ -2202,35 +2226,46 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn old_servers_are_asked_about_and_hanging_up_is_a_refusal() {
         test_home();
-        let mut c = russh::server::Config::default();
-        c.keys = vec![certs::tests::key()];
-        c.max_auth_attempts = 3;
-        c.auth_rejection_time = Duration::ZERO;
-        c.preferred.kex = Cow::Owned(vec![kex::DH_G14_SHA1]);
-        let port = serve_echo(c).await;
-        let target = Endpoint { host: "127.0.0.1".into(), port, user: "nobody".into(), ..Default::default() };
-        let go = async |yes: bool| {
-            let (prompter, rx) = Prompter::new();
-            let asked = Arc::new(Mutex::new(vec![]));
-            let a = asked.clone();
-            std::thread::spawn(move || {
-                for req in rx {
-                    a.lock().unwrap().push(req.title.clone());
-                    let _ = req.reply.send(match req.title.as_str() {
-                        "Old encryption" => yes.then(Default::default),
-                        "Password" => Some(("wrong".into(), false)),
-                        _ => Some(Default::default()),
-                    });
-                }
-            });
-            let e = connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err();
-            (format!("{e:#}"), refused(&e), asked.lock().unwrap().iter().filter(|t| *t == "Old encryption").count())
-        };
-        let (said, no, asked) = go(false).await;
-        assert!(no && asked == 1, "{said}");
-        let (said, no, asked) = go(true).await;
-        assert!(no && asked == 1 && said.contains("authentication failed"), "{said}");
-        assert_eq!(go(false).await.2, 0, "asked once a run");
+        // (Old in its key exchange alone, in all it says, and as old as it gets.)
+        for age in 0..3 {
+            let mut c = russh::server::Config::default();
+            c.keys = vec![certs::tests::key()];
+            c.max_auth_attempts = 3;
+            c.auth_rejection_time = Duration::ZERO;
+            c.preferred.kex = Cow::Owned(vec![kex::DH_G14_SHA1]);
+            if age > 0 {
+                c.preferred.mac = Cow::Owned(vec![mac::HMAC_SHA1]);
+                c.preferred.cipher = Cow::Owned(vec![[cipher::AES_128_CBC, cipher::TRIPLE_DES_CBC][age - 1]]);
+            }
+            if age > 1 {
+                c.preferred.key = Cow::Owned(vec![keys::Algorithm::Dsa]);
+                c.keys = vec![PrivateKey::random(&mut keys::key::safe_rng(), keys::Algorithm::Dsa).unwrap()];
+            }
+            let port = serve_echo(c).await;
+            let target = Endpoint { host: "127.0.0.1".into(), port, user: "nobody".into(), ..Default::default() };
+            let go = async |yes: bool| {
+                let (prompter, rx) = Prompter::new();
+                let asked = Arc::new(Mutex::new(vec![]));
+                let a = asked.clone();
+                std::thread::spawn(move || {
+                    for req in rx {
+                        a.lock().unwrap().push(req.title.clone());
+                        let _ = req.reply.send(match req.title.as_str() {
+                            "Old encryption" => yes.then(Default::default),
+                            "Password" => Some(("wrong".into(), false)),
+                            _ => Some(Default::default()),
+                        });
+                    }
+                });
+                let e = connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err();
+                (format!("{e:#}"), refused(&e), asked.lock().unwrap().iter().filter(|t| *t == "Old encryption").count())
+            };
+            let (said, no, asked) = go(false).await;
+            assert!(no && asked == 1, "{said}");
+            let (said, no, asked) = go(true).await;
+            assert!(no && asked == 1 && said.contains("authentication failed"), "{said}");
+            assert_eq!(go(false).await.2, 0, "asked once a run");
+        }
     }
 
     /// A server that takes keys only is not asked with passwords, and a saved one is kept.

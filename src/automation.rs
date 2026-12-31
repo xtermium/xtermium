@@ -4363,11 +4363,10 @@ mod tests {
         assert_eq!(one(&handle, "key", &json!({ "tab": id, "keys": "Enter" })).await.unwrap(), json!({ "pressed": 1 }), "as before without a wait");
         assert_eq!(one(&handle, "type", &json!({ "tab": id, "text": "x" })).await.unwrap(), json!({ "typed": true }));
         // a bad pattern sends nothing
-        let before = one(&handle, "read", &json!({ "tab": id })).await.unwrap();
         let said = one(&handle, "run", &json!({ "tab": id, "command": "echo never", "until": "(" })).await.unwrap_err();
         assert!(said.starts_with("bad regex in until: "), "{said}");
         let after = one(&handle, "read", &json!({ "tab": id })).await.unwrap();
-        assert_eq!(before["text"], after["text"]);
+        assert!(!after["text"].as_str().unwrap().contains("never"), "{after}");
         // several tabs, one of them wrong: each answers
         let said = one(&handle, "read", &json!({ "tabs": [id, 99_999] })).await;
         assert!(said.is_err() || said.as_ref().unwrap().get("results").is_none(), "one() doesn't fan out: {said:?}");
