@@ -2973,7 +2973,7 @@ fn unique(p: PathBuf, dir: bool) -> (PathBuf, Claim) {
 }
 
 /// `a.txt` → `a (1).txt`. A folder's dot starts no extension: `v1.2` → `v1.2 (1)`.
-fn numbered(name: &str, i: u32, dir: bool) -> String {
+pub(crate) fn numbered(name: &str, i: u32, dir: bool) -> String {
     match name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty() && !dir) {
         Some((stem, ext)) => format!("{stem} ({i}).{ext}"),
         None => format!("{name} ({i})"),

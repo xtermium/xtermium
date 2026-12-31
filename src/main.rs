@@ -3247,7 +3247,9 @@ fn main() {
         // and that hook is what hands Win+…, Alt+Tab and Ctrl+Esc to a remote desktop
         // (rdp.rs `grab`; tauri-apps/wry#1761).
         .device_event_filter(tauri::DeviceEventFilter::Always)
-        .plugin(tauri_plugin_opener::init())
+        // Without its link script, which it puts in every webview: in a website tab that swallows a
+        // click on a link for a new window, then calls a command those views may not.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
