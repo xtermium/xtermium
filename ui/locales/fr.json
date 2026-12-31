@@ -984,7 +984,6 @@
   "Passwords you told xtermium to remember when it asked for them, for every workspace. They stay on this device, encrypted with the rest of your data. A password that stops working is forgotten automatically.": "Mots de passe que vous avez demandé à xtermium de mémoriser quand il les a demandés, pour chaque espace de travail. Ils restent sur cet appareil, chiffrés avec le reste de vos données. Un mot de passe qui ne marche plus est oublié tout seul.",
   "Password for {who}": "Mot de passe pour {who}",
   "Forget": "Oublier",
-  "Forget the password for {who}": "Oublier le mot de passe pour {who}",
   "One password for many sessions goes in a shared login:": "Un mot de passe pour plusieurs sessions va dans un identifiant partagé :",
   "Key pairs in {dir}, where SSH sessions look for keys. Add a public key to a server's ~/.ssh/authorized_keys to log in there with its private key.": "Paires de clés dans {dir}, où les sessions SSH cherchent des clés. Ajoutez une clé publique au ~/.ssh/authorized_keys d'un serveur pour s'y connecter avec sa clé privée.",
   "Search keys by name, comment or fingerprint": "Rechercher des clés par nom, commentaire ou empreinte",

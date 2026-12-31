@@ -190,7 +190,6 @@
   "For SSH sessions that don't have their own, and for tunnels.": "SSH-istunnoille, joilla ei ole omaa, sekä tunneleille.",
   "For every terminal. To make one tab's text bigger or smaller, use the font shortcuts in it:": "Kaikille päätteille. Yhden välilehden tekstiä voi suurentaa tai pienentää sen fonttipikanäppäimillä:",
   "Forget": "Unohda",
-  "Forget the password for {who}": "Unohda käyttäjän {who} salasana",
   "Forward": "Edelleen",
   "Forward my SSH agent (for git or hopping on from this server; trusted servers only)": "Välitä SSH-agenttini edelleen (gitiä tai tältä palvelimelta jatkamista varten; vain luotetut palvelimet)",
   "Forward ports over SSH": "Välitä portteja SSH:n yli",

@@ -46,7 +46,7 @@
     Object.assign(s, { sync: true, sync_token: token, sync_email: account.email, sync_pro: !!account.pro.active, account_button: true });
     app.sync.account = account;
     // The backend syncs with the settings it has: hand them over before the first sync.
-    await invoke("save_settings", { settings: $state.snapshot(s) });
+    s.sync_token = (await invoke<typeof s>("save_settings", { settings: $state.snapshot(s) })).sync_token;
     app.signIn = false;
     loadAccount();
     syncNow();

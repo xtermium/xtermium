@@ -983,7 +983,6 @@
   "Passwords you told xtermium to remember when it asked for them, for every workspace. They stay on this device, encrypted with the rest of your data. A password that stops working is forgotten automatically.": "記憶するよう xtermium に頼んだパスワード。すべてのワークスペースで共通です。このデバイスに残り、ほかのデータと一緒に暗号化されます。使えなくなったパスワードは自動的に忘れられます。",
   "Password for {who}": "{who} のパスワード",
   "Forget": "忘れる",
-  "Forget the password for {who}": "{who} のパスワードを忘れる",
   "One password for many sessions goes in a shared login:": "複数のセッションで 1 つのパスワードを使うには、共有ログインに入れます:",
   "Key pairs in {dir}, where SSH sessions look for keys. Add a public key to a server's ~/.ssh/authorized_keys to log in there with its private key.": "{dir} 内の鍵ペア。SSH セッションはここで鍵を探します。サーバーの ~/.ssh/authorized_keys に公開鍵を追加すると、秘密鍵でログインできます。",
   "Search keys by name, comment or fingerprint": "名前、コメント、フィンガープリントで鍵を検索",

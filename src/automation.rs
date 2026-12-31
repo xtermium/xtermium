@@ -919,7 +919,7 @@ fn store_changed(app: &App, handle: &AppHandle, mut store: crate::config::Store)
     }
     app.save_store()?;
     let store = app.store.lock().unwrap().clone();
-    crate::wins::tell_others(handle, "", "store", &store);
+    crate::wins::tell_others(handle, "", "store", crate::shown::Page::from(&store));
     Ok(())
 }
 

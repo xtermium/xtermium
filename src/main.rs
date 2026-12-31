@@ -42,6 +42,7 @@ mod send_files;
 mod s3;
 mod settings;
 mod shield;
+mod shown;
 mod snapshot;
 mod sound;
 mod preview;
@@ -64,6 +65,7 @@ mod wins;
 use config::{Kind, Session, Store};
 use prompt::Prompter;
 use serde::Serialize;
+use shown::Page;
 use settings::{Scheme, Settings};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -297,8 +299,14 @@ impl App {
             workspace_list: self.workspace_list(),
             workspaces: self.workspaces(),
             workspace: config::workspace(),
-            store: self.store.lock().unwrap().clone(),
+            store: Page::from(&*self.store.lock().unwrap()),
         }
+    }
+
+    /// Runs `f` with what the page's marks for saved passwords stand for (shown.rs).
+    fn marks<R>(&self, f: impl FnOnce(shown::Marks) -> R) -> R {
+        let settings = self.settings.lock().unwrap().clone();
+        f(shown::Marks { credentials: &self.store.lock().unwrap().credentials, settings: &settings })
     }
 
     /// Keeps a restore point of everything as it is now (snapshot.rs): a full backup's contents
@@ -394,7 +402,7 @@ fn apply_defaults(s: &Settings) {
 
 #[derive(Serialize)]
 struct Boot {
-    store: Store,
+    store: Page<Store>,
     notice: String,
     /// Some(recoverable) when the UI must ask for the recovery passphrase first.
     locked: Option<bool>,
@@ -403,7 +411,7 @@ struct Boot {
     recovery: bool,
     /// What is saved now can't be read again at the next start (`config::unkept`).
     unkept: bool,
-    settings: Settings,
+    settings: Page<Settings>,
     /// Tabs to reopen (Settings > General), empty unless that's on, and the names they were given.
     tabs: Vec<Session>,
     labels: Vec<String>,
@@ -439,7 +447,7 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
         tabs.labels.push(String::new());
     }
     Boot {
-        store: app.store.lock().unwrap().clone(),
+        store: Page::from(&*app.store.lock().unwrap()),
         notice: app.notice.lock().unwrap().clone(),
         locked: *app.locked.lock().unwrap(),
         lock: lock::is_locked(),
@@ -453,7 +461,7 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
         workspace_list,
         workspaces: app.workspaces(),
         workspace: config::workspace(),
-        settings,
+        settings: Page::from(&settings),
         schemes: settings::SCHEMES,
         ciphers: &ssh::CIPHERS,
         version: env!("CARGO_PKG_VERSION"),
@@ -471,12 +479,13 @@ async fn save_store(
     window: tauri::Window,
     store: serde_json::Value,
     workspace: String,
-) -> Res<Store> {
+) -> Res<Page<Store>> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut store = sent_store(store)?;
         let app = handle.state::<App>();
         // First thing, so a switch, import or restore asked for after this save comes after it.
         let switching = SWITCHING.lock().unwrap();
+        app.marks(|m| m.store(&mut store));
         store.sanitize();
         store.workspaces.clear();
         let in_use = workspace == config::workspace();
@@ -494,6 +503,7 @@ async fn save_store(
         }
         drop(switching);
         app.save_store()?;
+        let store = Page::from(&store);
         if in_use {
             wins::tell_others(&handle, window.label(), "store", &store);
         }
@@ -549,8 +559,10 @@ struct Workspaces {
     workspaces: Vec<String>,
     workspace: String,
     /// The data of the workspace in use.
-    store: Store,
+    store: Page<Store>,
 }
+
+impl shown::ForPage for Workspaces {}
 
 /// Settings > Workspaces, and the sidebar's switcher. The default workspace ("") always stays.
 #[tauri::command]
@@ -694,8 +706,23 @@ fn move_op(app: &App, to: &str, sessions: &[usize], folders: &[String]) -> Res<W
 
 /// The passwords saved when asked for (Settings > Saved logins), every workspace's.
 #[tauri::command]
-fn saved_logins() -> Res<Vec<config::Login>> {
-    config::logins(|l| l.clone()).map_err(fail)
+fn saved_logins() -> Res<Page<Vec<config::Login>>> {
+    config::logins(|l| Page::from(l.clone())).map_err(fail)
+}
+
+/// Puts a saved password the page has the mark of on the clipboard, or a text of its own with the
+/// automation token in place: neither goes through the page. As the lock's settings, it takes an
+/// unlock first where there is a lock.
+#[tauri::command]
+async fn secret_copy(app: State<'_, App>, text: String) -> Res<()> {
+    if !lock::confirmed() {
+        return Err("Confirm it's you first.".into());
+    }
+    let real = zeroize::Zeroizing::new(app.marks(|m| m.with_token(&m.real(&text))));
+    if real.is_empty() {
+        return Err("That password is gone.".into());
+    }
+    term::clipboard(|c| c.set_text(real.as_str())).ok_or("The clipboard couldn't be reached.".into())
 }
 
 
@@ -703,6 +730,8 @@ fn saved_logins() -> Res<Vec<config::Login>> {
 #[tauri::command]
 fn set_login(id: String, password: Option<String>) -> Res<()> {
     match password {
+        // Sent back as it was shown: nothing was typed.
+        Some(p) if shown::is_mark(&p) => Ok(()),
         Some(p) => config::remember(&id, &p).map_err(fail),
         None => {
             config::forget(&id);
@@ -713,7 +742,8 @@ fn set_login(id: String, password: Option<String>) -> Res<()> {
 
 /// Stores and applies the settings; returns them as stored (an empty object resets to defaults).
 #[tauri::command]
-fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings) -> Res<Settings> {
+fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings) -> Res<Page<Settings>> {
+    app.marks(|m| m.settings(&mut settings));
     settings.sanitize();
     // The automation token only changes when "New token" sends one: a save without it (a reset,
     // an older copy of the settings) keeps the one there is.
@@ -753,7 +783,7 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
 /// Makes `settings` the ones in use: applies them (SSH defaults, automation, the tray, terminals'
 /// looks), stores them and tells the windows other than `from`, which has them.
 /// A save from the UI (`save_settings`) and settings pulled by sync both end here.
-fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings) -> Res<Settings> {
+fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings) -> Res<Page<Settings>> {
     let old = std::mem::replace(&mut *app.settings.lock().unwrap(), settings.clone());
     apply_defaults(&settings);
     apply_automation(app, handle);
@@ -768,9 +798,19 @@ fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings
     }
     settings.save().map_err(|e| format!("settings: {e:#}"))?;
     // Detached tabs' windows follow (pane padding, theme).
-    let _ = handle.emit("settings", &settings);
-    wins::tell_others(handle, from, "settings-changed", &settings);
-    Ok(settings)
+    let shown = Page::from(&settings);
+    let _ = handle.emit("settings", &shown);
+    wins::tell_others(handle, from, "settings-changed", &shown);
+    Ok(shown)
+}
+
+/// "New token": the one there was stops working. The page isn't given either.
+#[tauri::command]
+fn automation_new_token(app: State<App>, window: tauri::Window) -> Res<()> {
+    let mut settings = app.settings.lock().unwrap().clone();
+    settings.automation_token.clear();
+    settings.ensure_token();
+    commit_settings(&app, window.app_handle(), window.label(), settings).map(drop)
 }
 
 /// A background's picture (a `data:` URL) or shader source, "" for none. `workspace`: "" for
@@ -785,7 +825,14 @@ fn background_get(workspace: String) -> Res<String> {
 /// a `data:` URL, "shader" with GLSL source (the UI compiled it already), or "" for nothing (a
 /// workspace then shows every workspace's again). Returns the settings as stored.
 #[tauri::command]
-fn background_set(app: State<App>, window: tauri::Window, workspace: String, kind: String, name: String, data: String) -> Res<Settings> {
+fn background_set(
+    app: State<App>,
+    window: tauri::Window,
+    workspace: String,
+    kind: String,
+    name: String,
+    data: String,
+) -> Res<Page<Settings>> {
     let file = Settings::default().background_of(&workspace).ok_or("No such workspace.")?.1;
     let data = match kind.as_str() {
         "" => String::new(),
@@ -892,8 +939,8 @@ fn set_dark(app: State<App>, dark: bool) {
 
 /// What every setting is until someone changes it, for the reset buttons in Settings.
 #[tauri::command]
-fn default_settings() -> Settings {
-    Settings::default()
+fn default_settings() -> Page<Settings> {
+    Page::from(&Settings::default())
 }
 
 /// Installed monospace font families, sorted.
@@ -924,13 +971,13 @@ fn serial_ports() -> Vec<String> {
 }
 
 /// Adds what an import brought that isn't there yet.
-fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize) -> Res<(Store, String)> {
+fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize) -> Res<(Page<Store>, String)> {
     let _switching = SWITCHING.lock().unwrap();
     incoming.sanitize();
     incoming.workspaces.clear();
     let (s, t) = app.store.lock().unwrap().merge(incoming);
     app.save_store()?;
-    let store = app.store.lock().unwrap().clone();
+    let store = Page::from(&*app.store.lock().unwrap());
     wins::tell_others(window.app_handle(), window.label(), "store", &store);
     let mut msg = format!("Imported {s} sessions and {t} tunnels.");
     if skipped > 0 {
@@ -947,7 +994,13 @@ async fn import_sources() -> Vec<formats::Source> {
 
 /// Imports a file the user picked. Encrypted `.xtermium` exports need their passphrase.
 #[tauri::command]
-async fn import_file(handle: AppHandle, window: tauri::Window, name: String, data: Vec<u8>, passphrase: String) -> Res<(Store, String)> {
+async fn import_file(
+    handle: AppHandle,
+    window: tauri::Window,
+    name: String,
+    data: Vec<u8>,
+    passphrase: String,
+) -> Res<(Page<Store>, String)> {
     let format = formats::Format::detect(&name, &data).ok_or(
         "Not a file xtermium can import: use a .xtermium export, a MobaXterm .mxtsessions/.ini, an mRemoteNG .xml, or an OpenSSH config.",
     )?;
@@ -966,7 +1019,12 @@ async fn import_file(handle: AppHandle, window: tauri::Window, name: String, dat
 
 /// Imports one of [`import_sources`].
 #[tauri::command]
-fn import_path(app: State<App>, window: tauri::Window, format: formats::Format, path: String) -> Res<(Store, String)> {
+fn import_path(
+    app: State<App>,
+    window: tauri::Window,
+    format: formats::Format,
+    path: String,
+) -> Res<(Page<Store>, String)> {
     let data = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let r = format.import(&data).map_err(fail)?;
     merge(&app, &window, Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
@@ -1193,7 +1251,7 @@ struct SyncReply {
     trouble: Option<sync::Trouble>,
     /// The settings, when a pull changed them (the synced settings or backgrounds): the UI takes
     /// these as its own.
-    settings: Option<Settings>,
+    settings: Option<Page<Settings>>,
     /// The workspace in use's data, and the workspaces (a pull may bring new ones).
     #[serde(flatten)]
     data: Workspaces,
@@ -1311,7 +1369,13 @@ fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool, 
 /// device sent (`sent`). The saved logins and the background's file are written, then the
 /// settings are applied over this device's own (`Settings::applied_over`). Returns the settings
 /// when they changed.
-fn apply_pulled(app: &App, handle: &AppHandle, from: &str, sent: &sync::Extras, now: &sync::Extras) -> Res<Option<Settings>> {
+fn apply_pulled(
+    app: &App,
+    handle: &AppHandle,
+    from: &str,
+    sent: &sync::Extras,
+    now: &sync::Extras,
+) -> Res<Option<Page<Settings>>> {
     if now == sent {
         return Ok(None);
     }
@@ -1356,28 +1420,35 @@ async fn account_device_start() -> Res<sync::DeviceCode> {
     sync::device_start("").await.map_err(fail)
 }
 
-/// One poll of the sign-in: pending, slow down, or the token, which the UI keeps in Settings.
+/// One poll of the sign-in: pending, slow down, or the token (its mark, shown.rs), which the UI
+/// saves in Settings.
 #[tauri::command]
 async fn account_device_poll(device_code: String) -> Res<sync::Poll> {
-    sync::device_poll("", &device_code).await.map_err(fail)
+    Ok(match sync::device_poll("", &device_code).await.map_err(fail)? {
+        sync::Poll::Token { token } => sync::Poll::Token { token: shown::arrived(token) },
+        p => p,
+    })
 }
 
 /// Who is signed in, and whether the account has Pro.
 #[tauri::command]
-async fn account_info(token: String) -> Res<sync::Account> {
+async fn account_info(app: State<'_, App>, token: String) -> Res<sync::Account> {
+    let token = app.marks(|m| m.real(&token));
     sync::account("", &token).await.map_err(fail)
 }
 
 /// The address of the subscription's portal (cancel, change the card, invoices).
 #[tauri::command]
-async fn account_portal(token: String) -> Res<String> {
+async fn account_portal(app: State<'_, App>, token: String) -> Res<String> {
+    let token = app.marks(|m| m.real(&token));
     sync::portal("", &token).await.map_err(fail)
 }
 
 /// Ends the session on the server (`everywhere`: every session of the account); the UI forgets
 /// the token whatever the answer.
 #[tauri::command]
-async fn account_sign_out(token: String, everywhere: bool) -> Res<()> {
+async fn account_sign_out(app: State<'_, App>, token: String, everywhere: bool) -> Res<()> {
+    let token = app.marks(|m| m.real(&token));
     sync::sign_out("", &token, everywhere).await.map_err(fail)
 }
 
@@ -2205,7 +2276,7 @@ fn remember(handle: &AppHandle, of: &ports::Forwards, change: impl FnOnce(&mut c
     if done == Some(true) {
         app.save_store()?;
         if let Some(store) = shown {
-            wins::tell_others(handle, "", "store", &store);
+            wins::tell_others(handle, "", "store", Page::from(&store));
         }
     }
     Ok(())
@@ -2643,7 +2714,9 @@ async fn term_key(app: State<'_, App>, handle: AppHandle, id: u32, key: term::Ke
 }
 
 #[tauri::command]
-fn term_text(app: State<App>, handle: AppHandle, id: u32, text: String) {
+fn term_text(app: State<App>, handle: AppHandle, id: u32, text: String, token: Option<bool>) {
+    // `token`: a command of the MCP page, which has a place for the automation token.
+    let text = if token == Some(true) { app.marks(|m| m.with_token(&text)) } else { text };
     // Line breaks (snippets) press Enter, encoded for the terminal's mode like a typed one.
     type_into(&app, &handle, &app.tabs.lock().unwrap(), id, &term::typed(&text));
 }
@@ -3252,7 +3325,9 @@ fn main() {
             set_explorer_menu,
             save_store,
             workspace,
+            automation_new_token,
             saved_logins,
+            secret_copy,
             set_login,
             detach_tab,
             tab_attach,

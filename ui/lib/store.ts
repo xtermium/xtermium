@@ -10,6 +10,12 @@ export function howPort(port: number, how: FilesHow): number {
   return !portOk(port) || [21, 22, 443, 990].includes(port) ? { sftp: 22, s3: 443, ftp: 21 }[how] : port;
 }
 
+/** Whether a saved password's field holds its mark: one is set, and only the backend has it
+ *  (src/shown.rs). */
+export const isMark = (secret: string) => secret.startsWith("\u0001");
+/** Where the backend puts the automation token in a text made here (src/shown.rs `with_token`). */
+export const TOKEN = "{{xtermium-token}}";
+
 /** Whether two plain values hold the same, whatever order their fields come in; a field left
  *  undefined is as good as none. */
 export function same(a: unknown, b: unknown): boolean {
