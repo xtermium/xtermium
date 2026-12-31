@@ -804,21 +804,34 @@ pub async fn page_click(handle: &AppHandle, id: u32, target: &Target) -> Res<ser
   el.scrollIntoView({{ block: 'center', inline: 'center' }});
   {}
   const r = el.getBoundingClientRect(), at = {{ bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 }};
-  // What a person's click sends, for pages that act on the press rather than the click.
-  el.dispatchEvent(new PointerEvent('pointerdown', at)); el.dispatchEvent(new MouseEvent('mousedown', at));
-  if (el.focus) el.focus();
-  el.dispatchEvent(new PointerEvent('pointerup', at)); el.dispatchEvent(new MouseEvent('mouseup', at));
-  el.click();
+  // What a person's click sends, for pages that act on the press rather than the click (`go`).
+  (window.__xtermium ||= {{}}).go = () => {{
+    el.dispatchEvent(new PointerEvent('pointerdown', at)); el.dispatchEvent(new MouseEvent('mousedown', at));
+    if (el.focus) el.focus();
+    el.dispatchEvent(new PointerEvent('pointerup', at)); el.dispatchEvent(new MouseEvent('mouseup', at));
+    el.click();
+  }};
   return {{ clicked: nameOf(el) || el.tagName.toLowerCase() }};
 }}"#,
         target.js(),
         hand(id, false)
     );
     let r = page_run(handle, id, &script, Duration::from_secs(10)).await?;
-    // A click that goes to another page starts loading a moment later.
+    go(handle, id).await?;
+    Ok(r)
+}
+
+/// Has the page do what it prepared as `__xtermium.go`, a click or a form sent, and waits for a page that opens to load.
+/// Apart from the script that finds the element: one that leaves the page takes its answer along.
+async fn go(handle: &AppHandle, id: u32) -> Res<()> {
+    let view = site_view(handle, id)?;
+    let act = "(() => { const s = window.__xtermium, go = s && s.go; if (go) { delete s.go; go(); } return ''; })()";
+    // (No answer is what a page that left gives.)
+    let _ = tokio::time::timeout(Duration::from_secs(5), eval(&view, act.into())).await;
+    // Another page starts loading a moment later.
     tokio::time::sleep(Duration::from_millis(300)).await;
     settle(id, Duration::from_secs(15)).await;
-    Ok(r)
+    Ok(())
 }
 
 /// Puts `value` in a field of a website tab's page as typing would (the page sees input and change),
@@ -846,10 +859,10 @@ pub async fn page_fill(handle: &AppHandle, id: u32, target: &Target, value: &str
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
   }} else throw new Error('that element takes no text: ' + el.tagName.toLowerCase());
   el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-  if ({submit}) {{
+  if ({submit}) (window.__xtermium ||= {{}}).go = () => {{
     if (el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
     else for (const type of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(type, {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }}));
-  }}
+  }};
   return {{ filled: nameOf(el) || el.tagName.toLowerCase() }};
 }}"#,
         target = target.js(),
@@ -857,8 +870,7 @@ pub async fn page_fill(handle: &AppHandle, id: u32, target: &Target, value: &str
     );
     let r = page_run(handle, id, &script, Duration::from_secs(10)).await?;
     if submit {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        settle(id, Duration::from_secs(15)).await;
+        go(handle, id).await?;
     }
     Ok(r)
 }
