@@ -16,8 +16,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
-pub type Key = [u8; 32];
+/// A key someone holds: wiped once dropped.
+pub type Key = Zeroizing<[u8; 32]>;
 
 const FILE_MAGIC: &[u8; 4] = b"XTM1";
 const EXPORT_MAGIC: &[u8; 4] = b"XTMX";
@@ -30,28 +32,28 @@ pub fn random<const N: usize>() -> [u8; N] {
     b
 }
 
-fn seal_raw(key: &Key, aad: &[u8], plain: &[u8]) -> ([u8; 24], Vec<u8>) {
+fn seal_raw(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> ([u8; 24], Vec<u8>) {
     let nonce = random::<24>();
-    let ct = XChaCha20Poly1305::new(&(*key).into())
+    let ct = XChaCha20Poly1305::new(key.into())
         .encrypt(&nonce.into(), Payload { msg: plain, aad })
         .expect("encryption cannot fail for in-memory data");
     (nonce, ct)
 }
 
-fn open_raw(key: &Key, aad: &[u8], nonce: &[u8], ct: &[u8]) -> Result<Vec<u8>> {
+fn open_raw(key: &[u8; 32], aad: &[u8], nonce: &[u8], ct: &[u8]) -> Result<Vec<u8>> {
     let nonce: [u8; 24] = nonce.try_into().map_err(|_| anyhow!("truncated data"))?;
-    XChaCha20Poly1305::new(&(*key).into())
+    XChaCha20Poly1305::new(key.into())
         .decrypt(&nonce.into(), Payload { msg: ct, aad })
         .map_err(|_| anyhow!("wrong key or damaged data"))
 }
 
 /// Encrypts a file's contents; `name` binds it to its purpose.
-pub fn seal(key: &Key, name: &str, plain: &[u8]) -> Vec<u8> {
+pub fn seal(key: &[u8; 32], name: &str, plain: &[u8]) -> Vec<u8> {
     let (nonce, ct) = seal_raw(key, name.as_bytes(), plain);
     [FILE_MAGIC.as_slice(), &nonce, &ct].concat()
 }
 
-pub fn open(key: &Key, name: &str, data: &[u8]) -> Result<Vec<u8>> {
+pub fn open(key: &[u8; 32], name: &str, data: &[u8]) -> Result<Vec<u8>> {
     let rest = data.strip_prefix(FILE_MAGIC).context("not an xtermium encrypted file")?;
     if rest.len() < 24 {
         bail!("truncated encrypted file");
@@ -66,9 +68,9 @@ fn derive(passphrase: &str, salt: &[u8], m_cost: u32, t_cost: u32) -> Result<Key
         bail!("unsupported key-derivation settings");
     }
     let params = Params::new(m_cost, t_cost, 1, Some(32)).map_err(|e| anyhow!("{e}"))?;
-    let mut key = [0u8; 32];
+    let mut key = Key::default();
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(passphrase.as_bytes(), salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), salt, key.as_mut_slice())
         .map_err(|e| anyhow!("{e}"))?;
     Ok(key)
 }
@@ -84,7 +86,7 @@ pub struct Recovery {
     pub sealed_key: String,
 }
 
-pub fn wrap(passphrase: &str, key: &Key) -> Result<Recovery> {
+pub fn wrap(passphrase: &str, key: &[u8; 32]) -> Result<Recovery> {
     let salt = random::<16>();
     let kek = derive(passphrase, &salt, M_COST, T_COST)?;
     let (nonce, ct) = seal_raw(&kek, b"recovery", key);
@@ -95,20 +97,21 @@ pub fn unwrap(passphrase: &str, r: &Recovery) -> Result<Key> {
     let kek = derive(passphrase, &unhex(&r.salt)?, r.m_cost, r.t_cost)?;
     let key = open_raw(&kek, b"recovery", &unhex(&r.nonce)?, &unhex(&r.sealed_key)?)
         .map_err(|_| anyhow!("wrong recovery passphrase"))?;
-    key.try_into().map_err(|_| anyhow!("damaged recovery key"))
+    whole(&Zeroizing::new(key)).context("damaged recovery key")
 }
 
 /// A password or PIN made into something to check it against later (the lock, lock.rs):
 /// Argon2id with a salt of its own, as `salt:hash` in hex.
 pub fn hash_secret(secret: &str) -> Result<String> {
     let salt = random::<16>();
-    Ok(format!("{}:{}", hex(&salt), hex(&derive(secret, &salt, M_COST, T_COST)?)))
+    Ok(format!("{}:{}", hex(&salt), hex(derive(secret, &salt, M_COST, T_COST)?.as_slice())))
 }
 
 /// Whether `secret` is the one `hash_secret` made `stored` from, compared in constant time.
 pub fn check_secret(secret: &str, stored: &str) -> bool {
     let Some((Ok(salt), Ok(hash))) = stored.split_once(':').map(|(s, h)| (unhex(s), unhex(h))) else { return false };
-    derive(secret, &salt, M_COST, T_COST).is_ok_and(|k| hash.len() == k.len() && hash.iter().zip(k).fold(0, |d, (a, b)| d | (a ^ b)) == 0)
+    derive(secret, &salt, M_COST, T_COST)
+        .is_ok_and(|k| hash.len() == k.len() && hash.iter().zip(k.iter()).fold(0, |d, (a, b)| d | (a ^ b)) == 0)
 }
 
 /// A self-contained file protected by a passphrase (folder exports).
@@ -127,6 +130,13 @@ pub fn export_open(passphrase: &str, data: &[u8]) -> Result<Vec<u8>> {
     let u32_at = |i: usize| u32::from_le_bytes(rest[i..i + 4].try_into().unwrap());
     let key = derive(passphrase, &rest[..16], u32_at(16), u32_at(20))?;
     open_raw(&key, EXPORT_MAGIC, &rest[24..48], &rest[48..]).map_err(|_| anyhow!("wrong passphrase"))
+}
+
+/// The key that `b` is, if it is as long as one.
+pub fn whole(b: &[u8]) -> Option<Key> {
+    let mut key = Key::default();
+    (b.len() == key.len()).then(|| key.copy_from_slice(b))?;
+    Some(key)
 }
 
 pub fn hex(b: &[u8]) -> String {
@@ -208,7 +218,7 @@ mod tests {
     fn passphrases_unlock_keys_and_exports() {
         let key = random::<32>();
         let r = wrap("correct horse", &key).unwrap();
-        assert_eq!(unwrap("correct horse", &r).unwrap(), key);
+        assert_eq!(*unwrap("correct horse", &r).unwrap(), key);
         assert!(unwrap("wrong", &r).is_err());
 
         let file = export_seal("pw", b"folder").unwrap();

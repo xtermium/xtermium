@@ -722,7 +722,7 @@ const SEALED_LOG: &[u8; 4] = b"XTML";
 pub const SHOT: &str = "screenshot";
 
 /// One more piece of an encrypted log: what's held so far, sealed.
-fn seal_piece(file: &mut impl Write, key: &crate::vault::Key, held: &mut Vec<u8>, n: &mut u64) -> std::io::Result<()> {
+fn seal_piece(file: &mut impl Write, key: &[u8; 32], held: &mut Vec<u8>, n: &mut u64) -> std::io::Result<()> {
     if !held.is_empty() {
         let sealed = crate::vault::seal(key, &format!("log {n}"), held);
         file.write_all(&(sealed.len() as u32).to_le_bytes())?;
@@ -735,7 +735,7 @@ fn seal_piece(file: &mut impl Write, key: &crate::vault::Key, held: &mut Vec<u8>
 
 /// An encrypted log or screenshot (`.xtm` in the logs and screenshots folders) as it was before
 /// sealing. A log cut short (a crash) gives the pieces that are whole.
-pub fn unsealed(key: &crate::vault::Key, data: &[u8]) -> Result<Vec<u8>, String> {
+pub fn unsealed(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
     let Some(mut rest) = data.strip_prefix(SEALED_LOG) else {
         return crate::vault::open(key, SHOT, data).map_err(|e| e.to_string());
     };
@@ -873,7 +873,12 @@ pub fn secret_line(text: &str) -> Option<usize> {
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
 /// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
 /// a piece each quiet moment or 64 KB.
-fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault::Key>, mut n: u64, held: Option<Held>) -> std::sync::mpsc::Sender<String> {
+fn writer(
+    mut file: std::io::BufWriter<std::fs::File>,
+    key: Option<crate::shield::Shielded>,
+    mut n: u64,
+    held: Option<Held>,
+) -> std::sync::mpsc::Sender<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         // The file is this thread's until its last piece is written.
@@ -889,7 +894,7 @@ fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault:
                 }
                 (Ok(text), Some(key)) => {
                     held.extend_from_slice(text.as_bytes());
-                    if held.len() >= 1 << 16 && seal_piece(&mut file, key, &mut held, &mut n).is_err() {
+                    if held.len() >= 1 << 16 && seal_piece(&mut file, &key.open_key(), &mut held, &mut n).is_err() {
                         return;
                     }
                 }
@@ -898,11 +903,11 @@ fn writer(mut file: std::io::BufWriter<std::fs::File>, key: Option<crate::vault:
                     let _ = file.flush();
                 }
                 (Err(RecvTimeoutError::Timeout), Some(key)) => {
-                    let _ = seal_piece(&mut file, key, &mut held, &mut n);
+                    let _ = seal_piece(&mut file, &key.open_key(), &mut held, &mut n);
                 }
                 (Err(RecvTimeoutError::Disconnected), key) => {
                     let _ = match key {
-                        Some(key) => seal_piece(&mut file, key, &mut held, &mut n),
+                        Some(key) => seal_piece(&mut file, &key.open_key(), &mut held, &mut n),
                         None => file.flush(),
                     };
                     return;
@@ -919,7 +924,7 @@ impl Log {
     /// can't be made (or is to be added to and isn't a log of the same kind).
     fn open(session: &Session, to: &LogTo) -> Option<Self> {
         use std::io::Seek;
-        let key = if to.encrypt { Some(crate::config::key().ok()?) } else { None };
+        let key = if to.encrypt { Some(crate::config::shielded_key()?) } else { None };
         let now = chrono::Local::now();
         let (mut pieces_before, mut held) = (0, None);
         let mut file = if to.path.trim().is_empty() {

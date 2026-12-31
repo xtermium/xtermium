@@ -3,7 +3,7 @@
 //! once a day at start, and before a restore replaces everything; the newest `KEEP` stay.
 
 use crate::config::{self, Store};
-use crate::vault::{self, Key};
+use crate::vault;
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -66,7 +66,10 @@ pub fn take(text: &str, reason: &str) -> Result<()> {
         at += 1;
     }
     let id = format!("{at}-{reason}");
-    config::write_plain(&folder().join(format!("{id}.xtm")), &vault::seal(&config::key()?, "restore-point", text.as_bytes()))?;
+    config::write_plain(
+        &folder().join(format!("{id}.xtm")),
+        &vault::seal(&*config::key()?, "restore-point", text.as_bytes()),
+    )?;
     for old in ids().iter().skip(KEEP) {
         let _ = std::fs::remove_file(folder().join(format!("{old}.xtm")));
     }
@@ -84,7 +87,7 @@ pub fn read(id: &str) -> Result<String> {
         bail!("no such restore point");
     }
     let data = std::fs::read(folder().join(format!("{id}.xtm")))?;
-    Ok(String::from_utf8(vault::open(&config::key()?, "restore-point", &data)?)?)
+    Ok(String::from_utf8(vault::open(&*config::key()?, "restore-point", &data)?)?)
 }
 
 /// The restore points, newest first, with what's in them; ones that can't be read are left out.
@@ -115,7 +118,7 @@ pub fn delete(id: &str) -> Result<()> {
 /// Encrypts the restore points again under a new data key (config.rs `rekey`), so they still
 /// open after joining a synced account. One that doesn't open now (damaged, or left under a key that
 /// is gone) stays as it is: it was no use before either, and mustn't stop the rest.
-pub fn rekey(old: &Key, new: &Key) {
+pub fn rekey(old: &[u8; 32], new: &[u8; 32]) {
     for id in ids() {
         let path = folder().join(format!("{id}.xtm"));
         let Some(plain) = std::fs::read(&path).ok().and_then(|b| vault::open(old, "restore-point", &b).ok()) else { continue };
