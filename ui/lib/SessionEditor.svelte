@@ -123,7 +123,7 @@
     if (k.type === "file") return k.path.trim().split(/[\\/]/).pop() || _("File");
     if (k.type === "files" && k.how === "s3") return (k.bucket ?? "").trim() || "S3";
     if (k.type === "containers") return k.pin?.name || ENGINES.find(([id]) => id === k.engine)?.[1] || "";
-    if (k.type === "agent") return k.tool === "custom" ? (k.args.trim().split(/\s+/)[0] ?? "") : (AGENTS.find(([id]) => id === k.tool)?.[1] ?? "");
+    if (k.type === "agent") return k.tool === "custom" ? (/^\s*(?:"([^"]*)"|'([^']*)'|(\S*))/.exec(k.args)?.slice(1).find((w) => w !== undefined) ?? "") : (AGENTS.find(([id]) => id === k.tool)?.[1] ?? "");
     return hostOf(k);
   });
 

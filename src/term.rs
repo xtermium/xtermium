@@ -2823,9 +2823,8 @@ fn winrm_argv(host: &str, port: u16, user: &str, https: bool, insecure: bool) ->
     [if pwsh { "pwsh" } else { "powershell" }, "-NoLogo", "-NoProfile", "-NoExit", "-Command", &cmd].map(String::from).to_vec()
 }
 
-/// The words of a command line a person typed: a shell's Program, an agent's custom command. The
-/// program may hold spaces, in double quotes or as the whole line naming a file that is there; the
-/// arguments are split on spaces as they are, quotes and all.
+/// The words of a command line a person typed: a shell's Program, an agent's custom command. A path with
+/// spaces may be the whole line, naming a file that is there, or stand in quotes (`config::split_words`).
 pub(crate) fn command_words(line: &str) -> Vec<String> {
     let line = line.trim();
     if line.contains(char::is_whitespace)
@@ -2833,12 +2832,7 @@ pub(crate) fn command_words(line: &str) -> Vec<String> {
     {
         return vec![line.into()];
     }
-    let quoted = line.strip_prefix('"').and_then(|l| l.split_once('"'));
-    let (program, rest) = match quoted {
-        Some((program, rest)) => (Some(program), rest),
-        None => (None, line),
-    };
-    program.into_iter().chain(rest.split_whitespace()).map(String::from).collect()
+    config::split_words(line)
 }
 
 /// Runs `program` (`command_words`) in folder `dir`, "" being the home folder.
@@ -4064,7 +4058,7 @@ mod tests {
         let f = file.to_string_lossy().into_owned();
         assert_eq!(command_words(&f), [f.as_str()]);
         assert_eq!(command_words(&format!("  \"{f}\" ")), [f.as_str()]);
-        assert_eq!(command_words(&format!("\"{f}\" -l  \"a b\"")), [f.as_str(), "-l", "\"a", "b\""]);
+        assert_eq!(command_words(&format!("\"{f}\" -l  \"a b\"")), [f.as_str(), "-l", "a b"]);
         assert_eq!(command_words("cmd /k x"), ["cmd", "/k", "x"]);
         assert_eq!(command_words("\"/not/there at all\" -i"), ["/not/there at all", "-i"]);
         assert_eq!(command_words("\"unclosed x"), ["\"unclosed", "x"]);

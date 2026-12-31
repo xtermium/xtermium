@@ -904,7 +904,7 @@ impl Kind {
         if tool == "custom" {
             return crate::term::command_words(args);
         }
-        v.extend(args.split_whitespace().map(String::from));
+        v.extend(split_words(args));
         v
     }
 
@@ -931,6 +931,30 @@ impl Kind {
             .filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
             .collect()
     }
+}
+
+/// The words of a line of arguments. What is in quotes is one word, the quotes off, as a shell reads it. A quote
+/// does that only at the start of a word or after `=`, and with its partner, so `don't` and `{"a":1}` stay as typed;
+/// a backslash is a letter (Windows paths).
+pub fn split_words(line: &str) -> Vec<String> {
+    let mut words = vec![];
+    let mut word: Option<String> = None;
+    let mut rest = line.chars();
+    while let Some(c) = rest.next() {
+        if c.is_whitespace() {
+            words.extend(word.take());
+            continue;
+        }
+        let w = word.get_or_insert_default();
+        if matches!(c, '"' | '\'') && (w.is_empty() || w.ends_with('=')) && let Some((quoted, after)) = rest.as_str().split_once(c) {
+            w.push_str(quoted);
+            rest = after.chars();
+        } else {
+            w.push(c);
+        }
+    }
+    words.extend(word);
+    words
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]

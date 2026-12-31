@@ -40,6 +40,8 @@ pub struct Page {
 struct Notice {
     id: u32,
     message: String,
+    /// Where a download went: the tab says so in the person's language.
+    saved: Option<String>,
 }
 
 /// A page asked for a new window: the tab it came from, and the address.
@@ -193,19 +195,43 @@ pub async fn web_open(
             }
             NewWindowResponse::Deny
         });
-    if let Some(v) = vendor.clone() {
-        // A Java console comes as a .jnlp file to download, which no browser view runs: it's
-        // refused, and the tab says what to change on the BMC.
+    // A console's view asks first; the other website tabs do too, except on Windows, where WebView2
+    // shows its own downloads and a handler would hide them. Elsewhere a download shows nothing.
+    if vendor.is_some() || !cfg!(windows) {
         let h = window.app_handle().clone();
-        builder = builder.on_download(move |_, e| match e {
-            tauri::webview::DownloadEvent::Requested { url, destination } => {
-                let java = url.path().contains(".jnlp") || destination.extension().is_some_and(|x| x == "jnlp");
-                if java {
-                    let _ = h.emit("web-notice", Notice { id, message: crate::kvm::java_hint(&v).into() });
+        let v = vendor.clone();
+        // What each download was saved as: macOS doesn't say when one is done.
+        let going = Mutex::new(BTreeMap::<String, PathBuf>::new());
+        builder = builder.on_download(move |_, e| {
+            match e {
+                tauri::webview::DownloadEvent::Requested { url, destination } => {
+                    // A Java console comes as a .jnlp file to download, which no browser view runs: it's
+                    // refused, and the tab says what to change on the BMC.
+                    let java = url.path().contains(".jnlp") || destination.extension().is_some_and(|x| x == "jnlp");
+                    if let Some(v) = v.as_deref().filter(|_| java) {
+                        let _ = h.emit("web-notice", Notice { id, message: crate::kvm::java_hint(v).into(), saved: None });
+                        return false;
+                    }
+                    if !cfg!(windows) {
+                        // With no download folder set the view would save into the app's current folder.
+                        if h.path().download_dir().is_err()
+                            && let Ok(home) = h.path().home_dir()
+                            && let Some(name) = destination.file_name().map(|n| n.to_string_lossy().into_owned())
+                        {
+                            *destination = free_file(&home, &name);
+                        }
+                        going.lock().unwrap().insert(url.to_string(), destination.clone());
+                    }
                 }
-                !java
+                tauri::webview::DownloadEvent::Finished { url, path, success } => {
+                    let kept = going.lock().unwrap().remove(url.as_str());
+                    if let Some(p) = path.or(kept).filter(|_| success && !cfg!(windows)) {
+                        let _ = h.emit("web-notice", Notice { id, message: String::new(), saved: Some(p.display().to_string()) });
+                    }
+                }
+                _ => {}
             }
-            _ => true,
+            true
         });
     }
     if kvm {
@@ -660,6 +686,17 @@ fn site_view(handle: &AppHandle, id: u32) -> Res<tauri::Webview> {
     }
 }
 
+/// `name` in `dir`, numbered (`a (1).txt`) if there is one already: a download overwrites nothing.
+fn free_file(dir: &std::path::Path, name: &str) -> PathBuf {
+    let mut path = dir.join(name);
+    let mut i = 0;
+    while path.exists() {
+        i += 1;
+        path = dir.join(crate::files::numbered(name, i, false));
+    }
+    path
+}
+
 /// Runs `script` in the view and gives back its value as the view reports it (JSON text).
 async fn eval(view: &tauri::Webview, script: String) -> Res<String> {
     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
@@ -694,6 +731,18 @@ pub async fn page_run(handle: &AppHandle, id: u32, function: &str, limit: Durati
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let view = site_view(handle, id)?;
     settle(id, Duration::from_secs(15)).await;
+    // A script that doesn't parse takes the whole wrapper below with it, and no answer ever comes:
+    // parsed by itself first. (A page whose policy forbids `new Function` says nothing here.)
+    let source = serde_json::to_string(function).unwrap_or_default();
+    let unparsed = eval(&view, format!(
+        "(() => {{ try {{ new Function('return (' + {source} + '\\n)'); }} catch (e) {{ if (e instanceof SyntaxError) return e.message; }} return ''; }})()"
+    ))
+    .await?;
+    if let Ok(why) = serde_json::from_str::<String>(&unparsed)
+        && !why.is_empty()
+    {
+        return Err(format!("SyntaxError: {why}"));
+    }
     // The answer waits in the page under a key of its own, fetched below: the views' own script
     // calls don't wait for a promise, and an async function is the usual kind.
     let key = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -702,7 +751,8 @@ pub async fn page_run(handle: &AppHandle, id: u32, function: &str, limit: Durati
   const put = (r) => {{ (window.__xtermium ||= {{}})[{key}] = r; }};
   const err = (e) => put({{ ok: false, e: String((e && e.message) || e) }});
   const safe = (v) => {{ if (v instanceof Element) return v.outerHTML.slice(0, 5000); try {{ return JSON.parse(JSON.stringify(v === undefined ? null : v)); }} catch {{ return String(v); }} }};
-  try {{ const f = ({function}); Promise.resolve(typeof f === 'function' ? f() : f).then((v) => put({{ ok: true, v: safe(v) }}), err); }} catch (e) {{ err(e); }}
+  try {{ const f = ({function}
+  ); Promise.resolve(typeof f === 'function' ? f() : f).then((v) => put({{ ok: true, v: safe(v) }}), err); }} catch (e) {{ err(e); }}
 }})()"#
     ))
     .await?;
@@ -850,13 +900,21 @@ pub async fn page_fill(handle: &AppHandle, id: u32, target: &Target, value: &str
     if (!o) throw new Error('the list has no option ' + v + ': ' + [...el.options].map((o) => o.text.trim()).join(', '));
     el.value = o.value;
   }} else if (el.type === 'checkbox' || el.type === 'radio') {{
-    if (el.checked !== !/^(false|no|off|0|)$/i.test(v)) el.click();
+    const on = v === el.value || /^(true|yes|on|1|checked)$/i.test(v);
+    if (!on && !/^(false|no|off|0|unchecked|)$/i.test(v)) throw new Error('a box takes "true" or "false", not ' + v);
+    if (el.checked !== on) el.click();
   }} else if (el.isContentEditable) {{
     document.execCommand('selectAll'); document.execCommand('insertText', false, v);
   }} else if ('value' in el) {{
     // The element's own setter, so pages that watch the value (React and the like) see the change.
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+    const set = Object.getOwnPropertyDescriptor(proto, 'value').set, old = el.value;
+    set.call(el, v);
+    // A date or number field empties itself on what it can't read: put back what was there.
+    if (el.value === '' && v.replace(/[\r\n]/g, '') !== '') {{
+      set.call(el, old);
+      throw new Error('the ' + el.type + ' field takes no "' + v + '"' + (el.type === 'date' ? ': give it as 2027-02-03' : ''));
+    }}
   }} else throw new Error('that element takes no text: ' + el.tagName.toLowerCase());
   el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }}));
   if ({submit}) (window.__xtermium ||= {{}}).go = () => {{
@@ -889,6 +947,17 @@ pub async fn page_go(handle: &AppHandle, id: u32, to: &str) -> Res<serde_json::V
     };
     r.map_err(|e| e.to_string())?;
     let loaded = settle(id, Duration::from_secs(30)).await;
+    // The view finishes loading its error page too: asked what it is on, which is `chrome-error:`
+    // (WebView2) or `about:blank` with the error as its text (WebKitGTK).
+    if loaded {
+        let here = "() => [location.href, document.body ? document.body.innerText.slice(0, 300) : '']";
+        if let Ok(seen) = page_run(handle, id, here, Duration::from_secs(5)).await
+            && let (Some(at), Some(said)) = (seen[0].as_str(), seen[1].as_str())
+            && (at.starts_with("chrome-error:") || at == "about:blank" && !said.trim().is_empty())
+        {
+            return Err(format!("{to} didn't load: {}", said.trim()));
+        }
+    }
     let url = view.url().map(|u| u.to_string()).unwrap_or_default();
     let title = OPEN.lock().unwrap().get(&id).map(|o| o.title.clone()).unwrap_or_default();
     Ok(serde_json::json!({ "url": url, "title": title, "loaded": loaded }))
