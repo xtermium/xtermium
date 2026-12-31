@@ -972,7 +972,8 @@ fn kube_argv(place: &Place, mut out: Vec<String>, action: &Action, target: Optio
     Ok(out)
 }
 
-/// One container's status from a pod line: `name=ready=restarts=startedAt=waiting=terminated=lastTerminated`.
+/// One container's status from a pod line: `name=ready=restarts=startedAt=waiting=terminated=lastTerminated`,
+/// and `=started` for an init container.
 #[derive(Default, Clone, Copy)]
 struct Cs<'a> {
     name: &'a str,
@@ -982,6 +983,7 @@ struct Cs<'a> {
     waiting: &'a str,
     terminated: &'a str,
     last: &'a str,
+    started: bool,
 }
 
 impl Cs<'_> {
@@ -997,7 +999,7 @@ fn statuses(s: &str) -> Vec<Cs<'_>> {
         .map(|e| {
             let mut f = e.split('=');
             let mut next = || f.next().unwrap_or("");
-            Cs { name: next(), ready: next() == "true", restarts: next().parse().unwrap_or(0), running: !next().is_empty(), waiting: next(), terminated: next(), last: next() }
+            Cs { name: next(), ready: next() == "true", restarts: next().parse().unwrap_or(0), running: !next().is_empty(), waiting: next(), terminated: next(), last: next(), started: next() == "true" }
         })
         .collect()
 }
@@ -1031,12 +1033,16 @@ fn pod(line: &str) -> Option<Option<Item>> {
     let specs: Vec<(&str, &str)> = specs.split(',').filter(|e| !e.is_empty()).map(|e| e.split_once(' ').unwrap_or((e, ""))).collect();
     let list = |s: &str| s.split(',').filter(|e| !e.is_empty()).map(String::from).collect::<Vec<_>>();
     let (inits, ephemerals) = (list(inits), list(ephemerals));
+    // `name=restartPolicy`: an init container that is always restarted is a sidecar, which stays running
+    let sidecars: Vec<&str> = inits.iter().filter_map(|e| e.strip_suffix("=Always")).collect();
+    let inits: Vec<&str> = inits.iter().map(|e| e.split_once('=').map_or(e.as_str(), |(n, _)| n)).collect();
     let deleting = !deleted.is_empty();
     // kubectl's own order: what is wrong with an init container first, then the containers from the last
     let mut state = if reason.is_empty() { phase.to_string() } else { reason.to_string() };
     let mut initializing = false;
     for (n, c) in ics.iter().enumerate() {
-        if c.terminated == "Completed" {
+        // a sidecar that has started holds nothing up: kubectl counts it with the containers
+        if c.terminated == "Completed" || (c.started && sidecars.contains(&c.name)) {
             continue;
         }
         state = match (c.terminated, c.waiting) {
@@ -1065,8 +1071,10 @@ fn pod(line: &str) -> Option<Option<Item>> {
     if deleting {
         state = "Terminating".into();
     }
-    let ready_n = cs.iter().filter(|c| c.ready).count();
-    let ready = !deleting && phase == "Running" && !specs.is_empty() && ready_n == specs.len();
+    let side = || ics.iter().filter(|c| sidecars.contains(&c.name));
+    let total = specs.len() + sidecars.len();
+    let ready_n = cs.iter().chain(side()).filter(|c| c.ready).count();
+    let ready = !deleting && phase == "Running" && !specs.is_empty() && ready_n == total;
     let (group, owner) = owner_of(owner_kind, owner_name, hash);
     let text = |s: &str| shown(&cut(s, MAX_FIELD), false);
     let known = |n: &str, all: &[Cs], ok: &dyn Fn(&Cs) -> bool| all.iter().any(|c| c.name == n && ok(c));
@@ -1074,12 +1082,12 @@ fn pod(line: &str) -> Option<Option<Item>> {
     let shell: Vec<String> = if deleting {
         vec![]
     } else {
-        specs.iter().map(|(n, _)| *n).chain(ephemerals.iter().map(String::as_str)).filter(|n| known(n, &cs, &|c| c.running) || known(n, &ecs, &|c| c.running)).map(text).collect()
+        specs.iter().map(|(n, _)| *n).chain(sidecars.iter().copied()).chain(ephemerals.iter().map(String::as_str)).filter(|n| known(n, &cs, &|c| c.running) || known(n, &ics, &|c| c.running && sidecars.contains(&c.name)) || known(n, &ecs, &|c| c.running)).map(text).collect()
     };
-    let init: Vec<String> = inits.iter().map(String::as_str).filter(|n| known(n, &ics, &|c| c.ran())).map(text).collect();
+    let init: Vec<String> = inits.iter().copied().filter(|n| known(n, &ics, &|c| c.ran())).map(text).collect();
     let logged: Vec<String> = inits
         .iter()
-        .map(String::as_str)
+        .copied()
         .filter(|n| known(n, &ics, &|c| c.ran()))
         .chain(specs.iter().map(|(n, _)| *n).chain(ephemerals.iter().map(String::as_str)).filter(|n| known(n, &cs, &|c| c.ran()) || known(n, &ecs, &|c| c.ran())))
         .map(text)
@@ -1092,8 +1100,8 @@ fn pod(line: &str) -> Option<Option<Item>> {
     let mut i = item(ItemKind::Pod, text(uid), name, text(&image), text(&state), ready, String::new());
     i.group = if group.is_empty() { String::new() } else { format!("{} · {ns}", text(&group)) };
     (i.owner, i.namespace, i.node) = (text(&owner), text(ns), text(node));
-    i.ready = format!("{ready_n}/{}", specs.len());
-    i.restarts = cs.iter().fold(0, |sum: u32, c| sum.saturating_add(c.restarts));
+    i.ready = format!("{ready_n}/{total}");
+    i.restarts = cs.iter().chain(side()).fold(0, |sum: u32, c| sum.saturating_add(c.restarts));
     (i.containers, i.logged, i.init) = (shell, logged, init);
     Some(Some(i))
 }
@@ -4251,6 +4259,19 @@ mod tests {
         assert_eq!(pod(many).unwrap().unwrap().restarts, u32::MAX);
         let ports = podman_ports(&serde_json::json!({ "Ports": [{ "host_ip": "", "host_port": u64::MAX, "container_port": u64::MAX, "range": 9, "protocol": "tcp" }] }));
         assert!(!ports.is_empty(), "{ports}");
+    }
+
+    /// A native sidecar (an init container that is always restarted) runs as long as its pod: once started it isn't
+    /// what the pod waits for, and it counts and opens like any container, as `kubectl get pods` has it.
+    #[test]
+    fn a_started_sidecar_is_no_init_in_progress() {
+        let up = "shop\tp\tu1\tRunning\t\t\t\t\t\tn\tapp img,\tproxy=Always,\t\tapp=true=1=2026-01-01T00:00:00Z====,\tproxy=true=2=2026-01-01T00:00:00Z====true,\t";
+        let i = pod(up).unwrap().unwrap();
+        assert_eq!((i.state.as_str(), i.ready.as_str(), i.running, i.restarts), ("Running", "2/2", true, 3));
+        assert_eq!((i.containers, i.init), (v(&["app", "proxy"]), v(&["proxy"])));
+        let starting = up.replace("====true,", "====false,");
+        assert_eq!(pod(&starting).unwrap().unwrap().state, "Init:0/1");
+        assert!(PODS.contains("{.restartPolicy}") && PODS.contains("{.started}"));
     }
 
     /// What the page shows of each state, and what each offers: from the sample's pods (real) and, said as such, a

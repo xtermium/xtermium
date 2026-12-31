@@ -324,6 +324,18 @@ pub struct Key {
     pub meta: bool,
 }
 
+impl Key {
+    /// Whether it copies the selection to the clipboard (`Tab::key`).
+    pub fn copies(&self) -> bool {
+        ((self.ctrl && self.shift) || self.meta) && self.key.eq_ignore_ascii_case("c")
+    }
+
+    /// Whether it pastes the clipboard (`Tab::key`).
+    pub fn pastes(&self) -> bool {
+        (((self.ctrl && self.shift) || self.meta) && self.key.eq_ignore_ascii_case("v")) || (self.shift && self.key == "Insert")
+    }
+}
+
 /// A pointer event over the grid. `x`/`y` are device pixels from the grid's top-left corner.
 #[derive(Serialize, Deserialize)]
 pub struct Mouse {
@@ -1205,6 +1217,8 @@ impl Inner {
                 (ended, refused) = (e.ended, e.refused);
             }
         }
+        // What is said below is output too: a call waiting for quiet (automation `Wait`) sees it.
+        self.last_output = std::time::Instant::now();
         self.ended = ended;
         self.lost = lost;
         self.refused = refused;
@@ -1587,14 +1601,15 @@ impl Tab {
         (i.size, (c.x, c.y))
     }
 
-    /// Automation: a click on a cell (column and row on screen, from 0), as the mouse would make
-    /// it: to the program if it takes the mouse, else it moves the selection.
+    /// Automation: a click on a cell (column and row on screen, from 0), as a Co-op viewer's
+    /// (`mouse_remote`): to the program if it takes the mouse, else nothing. A tool's click never
+    /// reads or writes the person's clipboard, nor moves their selection.
     pub fn click_cell(&self, col: usize, row: usize, button: u8) {
         let (cw, ch) = self.inner.lock().unwrap().cell;
         let (x, y) = ((col as f32 + 0.5) * cw, (row as f32 + 0.5) * ch);
         for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
             let m = Mouse { kind, button, x, y, lines: 0, ctrl: false, alt: false, shift: false, clicks: 1 };
-            self.mouse(&m);
+            self.mouse_remote(&m, (cw, ch));
         }
     }
 
@@ -1632,7 +1647,6 @@ impl Tab {
             }
             return None;
         }
-        let ch = |c: &str| k.key.eq_ignore_ascii_case(c);
         if k.shift && matches!(k.key.as_str(), "PageUp" | "PageDown") {
             let rows = i.size.1;
             let max = i.term.screen().scrollback_rows().saturating_sub(rows);
@@ -1642,13 +1656,13 @@ impl Tab {
             self.notify.notify_one();
             return None;
         }
-        if (k.ctrl && k.shift && ch("c")) || (k.meta && ch("c")) {
+        if k.copies() {
             if let Some(s) = selection_text(&i) {
                 clipboard(|c| c.set_text(s));
             }
             return None;
         }
-        if (k.ctrl && k.shift && ch("v")) || (k.shift && k.key == "Insert") || (k.meta && ch("v")) {
+        if k.pastes() {
             return i.look.pasted().map(Typed::Paste);
         }
         keycode(k).map(|code| Typed::Key(code, kmods(k.ctrl, k.alt, k.shift)))
@@ -4038,6 +4052,30 @@ mod tests {
             }
         }
         assert_eq!(String::from_utf8(sent).unwrap(), "\x1b[200~rm -rf build\necho done\x1b[201~");
+    }
+
+    /// A tool's click is a viewer's: it never selects, and so never reaches the clipboard (a right
+    /// click used to paste the person's into the shell).
+    #[test]
+    fn a_tools_click_leaves_the_persons_selection_and_clipboard_alone() {
+        let handle = crate::tests::app();
+        let app = tauri::Manager::state::<crate::App>(&handle);
+        let session = Session::new("xtm-click", "", Kind::Shell { program: "xtm-no-such-program".into(), dir: Default::default() });
+        let tab = Tab::open(session.clone(), app.look(&session), app.prompter.clone(), Channel::new(|_| Ok(())));
+        // The program that isn't there ends at once, and a click only reaches a live tab: wait, then say it lives.
+        for _ in 0..200 {
+            if !tab.alive() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!tab.alive());
+        let mut i = tab.inner.lock().unwrap();
+        (i.alive, i.size, i.cell, i.sel) = (true, (80, 24), (8.0, 16.0), Some(((0, 0), (0, 3))));
+        drop(i);
+        tab.click_cell(5, 0, 0);
+        let sel = tab.inner.lock().unwrap().sel;
+        assert_eq!(sel, Some(((0, 0), (0, 3))), "not taken the way the person's mouse is");
     }
 
     /// A viewer with bigger cells clicks the same cell on the owner's screen.
