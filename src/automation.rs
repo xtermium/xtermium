@@ -2205,7 +2205,14 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 None => None,
             };
             let name = args.get("name").and_then(Value::as_str).map(|n| crate::clean::text(n).chars().take(60).collect::<String>());
-            handle.emit("automation-tab", json!({ "tab": id, "name": name, "color": color, "window": window })).map_err(|e| e.to_string())?;
+            let moving = window.is_some();
+            let payload = json!({ "tab": id, "name": name, "color": color, "window": window });
+            // A move can be refused (an unsaved editor reads a file over the tab): wait for the window to say.
+            if !moving {
+                handle.emit("automation-tab", payload).map_err(|e| e.to_string())?;
+            } else if asked(&app, handle, None, "automation-tab", payload).await? == 0 {
+                return Err(format!("tab {id} didn't move: an unsaved editor reading a file over it keeps it here until the person saves. A name or colour given was set."));
+            }
             Ok(json!({ "changed": true }))
         }
         "panes" => {
@@ -3858,6 +3865,37 @@ mod tests {
         // (the place opens in a window's page: with none here it fails there, no longer for being Kubernetes')
         assert!(!one(&handle, "open", &json!({ "session": "xtm-ct6-kube" })).await.unwrap_err().contains("can't be opened yet"));
         state.store.lock().unwrap().sessions.retain(|s| s.name != "xtm-ct6-kube");
+    }
+
+    /// `tab_edit` with a window says so when the window kept the tab, not that it changed.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // as below: no other test may lock the app meanwhile
+    async fn a_move_the_window_refuses_is_an_error() {
+        use tauri::Listener;
+        let _one = crate::lock::TESTING.lock().unwrap();
+        let handle = crate::tests::app();
+        let app = handle.state::<App>();
+        let session = Session::new("xtm-move-tab", "", Kind::Shell { program: if cfg!(windows) { "cmd".into() } else { "sh".into() }, dir: Default::default() });
+        let tab = crate::term::Tab::open(session.clone(), app.look(&session), app.prompter.clone(), tauri::ipc::Channel::new(|_| Ok(())));
+        let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        app.tabs.lock().unwrap().insert(id, Tab::Term(Box::new(tab)));
+        // The window's page: it moves the tab the second time only.
+        let (page, mut moves) = (handle.clone(), false);
+        let moves_now = std::sync::Mutex::new(move || std::mem::replace(&mut moves, true));
+        let heard = handle.listen("automation-tab", move |e| {
+            let p: Value = serde_json::from_str(e.payload()).unwrap();
+            let Some(req) = p["req"].as_u64() else { return };
+            let reply = page.state::<App>().opens.lock().unwrap().remove(&(req as u32));
+            let moved = (moves_now.lock().unwrap())();
+            reply.map(|r| r.send(if moved { p["tab"].as_u64().unwrap() as u32 } else { 0 }));
+        });
+        let edit = json!({ "tab": id, "window": "" });
+        let said = one(&handle, "tab_edit", &edit).await.unwrap_err();
+        assert!(said.contains("didn't move"), "{said}");
+        assert_eq!(one(&handle, "tab_edit", &edit).await.unwrap()["changed"], true);
+        handle.unlisten(heard);
+        app.tabs.lock().unwrap().remove(&id);
     }
 
     /// Typing a command shows its output after its echo: found when the screen wrapped the echo, and `until` is never
