@@ -177,8 +177,14 @@ pub fn host_algorithms(host: &str, id: &str) -> Vec<Algorithm> {
         Algorithm::Rsa { hash: Some(HashAlg::Sha256) },
     ]
     .into_iter()
-    .filter(|a| pinned.is_none_or(|p| p == a.as_str() || (p == "ssh-rsa" && matches!(a, Algorithm::Rsa { .. }))))
+    .filter(|a| pinned.is_none_or(|p| of_kind(a, p)))
     .collect()
+}
+
+/// Whether `a` signs with a key written as `kind` in a known_hosts line: an RSA key is `ssh-rsa`
+/// there, whichever hash signs.
+pub fn of_kind(a: &Algorithm, kind: &str) -> bool {
+    kind == a.as_str() || (kind == "ssh-rsa" && matches!(a, Algorithm::Rsa { .. }))
 }
 
 /// Whether `cert` proves it's `host`: signed by an authority trusted for that host, now valid, and
