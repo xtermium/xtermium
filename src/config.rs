@@ -1246,10 +1246,10 @@ fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
     Key::try_from(vault::unhex(&entry?.get_password().ok()?).ok()?).ok()
 }
 
-/// Puts the key in the keychain, under the folder's path and its id; false when it can't be kept
-/// by the path. An entry that has it already isn't written again: a keychain may ask at each.
-fn keep_key(k: &Key) -> bool {
-    keep_key_in(&dir(), k)
+/// Puts the key in the keychain, under the folder's path and its id, and notes whether it's kept
+/// by the path (`no_keychain`). An entry that has it already isn't written again: a keychain may ask at each.
+fn keep_key(k: &Key) {
+    UNKEPT.store(!keep_key_in(&dir(), k), std::sync::atomic::Ordering::Relaxed);
 }
 
 fn keep_key_in(dir: &Path, k: &Key) -> bool {
@@ -1304,13 +1304,18 @@ pub fn key() -> Result<Key> {
     KEY.lock().unwrap().ok_or_else(|| anyhow::anyhow!("sessions are locked"))
 }
 
-/// Set when this run's key is new and no keychain took it.
+/// Set while this run has a key that no keychain took.
 static UNKEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether what is saved now can't be read again at the next start: no keychain holds the key (a Linux desktop
-/// without one, or a new account's first sign-in) and there is no recovery passphrase to bring it back.
+/// Whether no keychain holds this run's key: a Linux desktop without one, or a new account's first sign-in.
+pub fn no_keychain() -> bool {
+    UNKEPT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether what is saved now can't be read again at the next start: no keychain, and no recovery passphrase to
+/// bring the key back.
 pub fn unkept() -> bool {
-    UNKEPT.load(std::sync::atomic::Ordering::Relaxed) && !has_recovery()
+    no_keychain() && !has_recovery()
 }
 
 /// Loads the key from the keychain, or makes one on first run.
@@ -1319,7 +1324,8 @@ pub fn init_key() -> KeyState {
     let by_id = || folder_id(&dir).and_then(|id| kept(keychain_by_id(&id)));
     if let Some(k) = choose(kept(keychain()), by_id, |k| opens(&dir, k)) {
         set_key(k);
-        keep_key(&k);
+        // (It came from the keychain: whether both entries can be written now changes nothing.)
+        keep_key_in(&dir, &k);
         return KeyState::Ready;
     }
     if files().iter().any(|f| path(f).exists()) {
@@ -1327,7 +1333,7 @@ pub fn init_key() -> KeyState {
     }
     let k = vault::random::<32>();
     set_key(k);
-    UNKEPT.store(!keep_key(&k), std::sync::atomic::Ordering::Relaxed);
+    keep_key(&k);
     KeyState::Ready
 }
 

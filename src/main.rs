@@ -465,7 +465,12 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
 /// encrypting and writing 2000 sessions take 8 ms (47 ms in a debug build), on every edit. The UI
 /// sends one save at a time, so they land in order.
 #[tauri::command]
-async fn save_store(handle: AppHandle, window: tauri::Window, store: serde_json::Value, workspace: String) -> Res<Store> {
+async fn save_store(
+    handle: AppHandle,
+    window: tauri::Window,
+    store: serde_json::Value,
+    workspace: String,
+) -> Res<Store> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut store = sent_store(store)?;
         let app = handle.state::<App>();
@@ -503,7 +508,8 @@ fn sent_store(sent: serde_json::Value) -> Res<Store> {
     let sessions = sent["session"].as_array().cloned().unwrap_or_default();
     for s in sessions {
         let name = s["name"].as_str().unwrap_or_default().to_string();
-        serde_json::from_value::<config::Session>(s).map_err(|e| format!("The session \"{name}\" has a value that can't be saved ({e})."))?;
+        serde_json::from_value::<config::Session>(s)
+            .map_err(|e| format!("The session \"{name}\" has a value that can't be saved ({e})."))?;
     }
     serde_json::from_value(sent).map_err(|e| e.to_string())
 }
@@ -1258,7 +1264,16 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         if out.pulled {
             wins::tell_others(&handle, window.label(), "workspaces", &app.in_use());
         }
-        return Ok(SyncReply { join: false, conflict: None, pulled: out.pulled, pushed, quota: out.quota, trouble: None, settings, data: app.in_use() });
+        return Ok(SyncReply {
+            join: false,
+            conflict: None,
+            pulled: out.pulled,
+            pushed,
+            quota: out.quota,
+            trouble: None,
+            settings,
+            data: app.in_use(),
+        });
     }
     Err("Your sessions kept changing during the sync; try again.".into())
 }

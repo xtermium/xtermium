@@ -621,19 +621,18 @@ fn parse(args: &[String]) -> Option<Result<Call, String>> {
 
 /// Calls a tool over the automation server.
 fn call((tool, arguments): Call) -> Result<Value, String> {
-    let s = settings()?;
-    if !s.automation || s.automation_token.is_empty() {
+    let (port, token) = server()?;
+    if token.is_empty() {
         return Err("Automation is off: turn it on in xtermium, Settings > MCP.".into());
     }
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments, "structured": true } }).to_string();
-    let port = s.automation_port;
     let mut sock = TcpStream::connect(("127.0.0.1", port))
         .map_err(|e| format!("xtermium isn't running (or not on port {port}): {e}"))?;
     // A tool may wait ten minutes for output, after up to two for the person's yes (agent_guard.rs).
     sock.set_read_timeout(Some(Duration::from_secs(780))).ok();
     let req = format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Session-Id: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        s.automation_token,
+        token,
         crate::automation::session_id(crate::automation::COMMAND_LINE),
         body.len()
     );
@@ -653,10 +652,16 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
     Ok(result["structuredContent"].clone())
 }
 
-fn settings() -> Result<crate::Settings, String> {
+/// The automation server's port, and its token ("" while automation is off).
+fn server() -> Result<(u16, String), String> {
     match crate::config::init_key() {
-        crate::config::KeyState::Ready => Ok(crate::Settings::load()),
-        crate::config::KeyState::Locked { .. } => Err("xtermium's data is locked: unlock it in the app first.".into()),
+        crate::config::KeyState::Ready => {
+            let s = crate::Settings::load();
+            Ok((s.automation_port, if s.automation { s.automation_token } else { String::new() }))
+        }
+        // No keychain has the key: the running xtermium, once unlocked, says it.
+        crate::config::KeyState::Locked { .. } => crate::instance::automation(&crate::config::dir())
+            .ok_or_else(|| "xtermium's data is locked: unlock it in the app first.".into()),
     }
 }
 

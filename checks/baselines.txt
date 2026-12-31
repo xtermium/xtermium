@@ -1,4 +1,4 @@
 # What scripts/check.sh compares with; they may only get better. (Coverage was 62 on 2026-12-30: a point of slack, as
 # some tests depend on timing.)
-fmt 1614
+fmt 1612
 coverage 61
