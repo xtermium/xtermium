@@ -523,7 +523,7 @@
   "The tunnel is running: stop it to save the changes.": "Tunneli on käynnissä: pysäytä se tallentaaksesi muutokset.",
   "The unreadable files are kept next to the new ones (ending in .unreadable), so a backup of the key could still open them later.": "Lukukelvottomat tiedostot säilytetään uusien vieressä (päättyen .unreadable), joten avaimen varmuuskopio voisi vielä avata ne myöhemmin.",
   "Theme": "Teema",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "Tilillä on jo toisen laitteen tietoja. Anna siellä asetettu palautustunnuslause; tämän laitteen istunnot lisätään tilin istuntoihin.",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "Tilillä on jo toisen laitteen tietoja. Anna siellä asetettu palautustunnuslause. Jos tällä laitteella on omia istuntoja, valitset itse, kumpi kopio säilytetään.",
   "This computer": "Tämä tietokone",
   "This deletes the folder, its subfolders and the {n} sessions in them. Export it first if you might want them back.": "Tämä poistaa kansion, sen alikansiot ja niissä olevat {n} istuntoa. Vie se ensin, jos saatat haluta ne takaisin.",
   "This deletes the picked sessions, and the {n} picked folders with everything in them. Export them first if you might want them back.": "Tämä poistaa valitut istunnot ja {n} valittua kansiota kaikkine sisältöineen. Vie ne ensin, jos saatat haluta ne takaisin.",

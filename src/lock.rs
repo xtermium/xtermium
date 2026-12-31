@@ -235,9 +235,15 @@ pub fn unlock(proof: Proof, hwnd: isize) -> Result<()> {
         Some(w) => Err(anyhow!("Too many tries. Try again in {} s.", (w - Instant::now()).as_secs() + 1)),
         None => Ok(s.config.clone()),
     })?;
+    // Not a wrong try: there is nothing to guess, and it would make the first try at one set later wait.
+    match &proof {
+        Proof::Password { .. } => ensure!(!config.password.is_empty(), "No password is set."),
+        Proof::Pin { .. } => ensure!(!config.pin.is_empty(), "No PIN is set."),
+        _ => {}
+    }
     let (ok, wrong) = match &proof {
-        Proof::Password { secret } => (!config.password.is_empty() && vault::check_secret(secret, &config.password), "Wrong password."),
-        Proof::Pin { secret } => (!config.pin.is_empty() && vault::check_secret(secret, &config.pin), "Wrong PIN."),
+        Proof::Password { secret } => (vault::check_secret(secret, &config.password), "Wrong password."),
+        Proof::Pin { secret } => (vault::check_secret(secret, &config.pin), "Wrong PIN."),
         Proof::Passkey { auth, client, sig } => {
             let p = config.passkey.as_ref().ok_or_else(|| anyhow!("No passkey is set."))?;
             let key = STANDARD.decode(&p.key)?;

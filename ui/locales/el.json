@@ -318,7 +318,7 @@
   "Not synced yet.": "Δεν έχει συγχρονιστεί ακόμη.",
   "Set a recovery passphrase first (Settings › Security): your other devices join with it.": "Ορίστε πρώτα φράση ανάκτησης (Ρυθμίσεις › Ασφάλεια): οι άλλες συσκευές σας συνδέονται με αυτήν.",
   "Join your account's data": "Σύνδεση με τα δεδομένα του λογαριασμού σας",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "Αυτός ο λογαριασμός έχει ήδη δεδομένα από άλλη συσκευή. Εισαγάγετε τη φράση ανάκτησης που ορίστηκε εκεί· οι συνεδρίες αυτής της συσκευής προστίθενται σε εκείνες του λογαριασμού.",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "Αυτός ο λογαριασμός έχει ήδη δεδομένα από άλλη συσκευή. Εισαγάγετε τη φράση ανάκτησης που ορίστηκε εκεί. Αν αυτή η συσκευή έχει δικές της συνεδρίες, επιλέγετε εσείς ποιο αντίγραφο θα κρατήσετε.",
   "Join": "Σύνδεση",
   "Sync now": "Συγχρονισμός τώρα",
   "Click again to delete it": "Κάντε κλικ ξανά για διαγραφή",

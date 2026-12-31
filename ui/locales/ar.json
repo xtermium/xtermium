@@ -318,7 +318,7 @@
   "Not synced yet.": "لم تتم المزامنة بعد.",
   "Set a recovery passphrase first (Settings › Security): your other devices join with it.": "اضبط أولًا عبارة مرور استردادية (الإعدادات › الأمان): تنضم بها أجهزتك الأخرى.",
   "Join your account's data": "الانضمام إلى بيانات حسابك",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "يحتوي هذا الحساب بالفعل على بيانات من جهاز آخر. أدخل عبارة المرور الاستردادية المضبوطة هناك؛ تُضاف جلسات هذا الجهاز إلى جلسات الحساب.",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "يحتوي هذا الحساب بالفعل على بيانات من جهاز آخر. أدخل عبارة المرور الاستردادية المضبوطة هناك. إذا كانت لهذا الجهاز جلسات خاصة به، فأنت تختار النسخة التي تُبقيها.",
   "Join": "انضمام",
   "Sync now": "مزامنة الآن",
   "Click again to delete it": "انقر مجددًا لحذفها",

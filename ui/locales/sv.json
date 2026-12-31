@@ -318,7 +318,7 @@
   "Not synced yet.": "Inte synkroniserad än.",
   "Set a recovery passphrase first (Settings › Security): your other devices join with it.": "Ange först en återställningslösenfras (Inställningar › Säkerhet): dina andra enheter ansluter med den.",
   "Join your account's data": "Anslut till ditt kontos data",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "Det här kontot innehåller redan data från en annan enhet. Ange återställningslösenfrasen som angavs där; den här enhetens sessioner läggs till kontots.",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "Det här kontot innehåller redan data från en annan enhet. Ange återställningslösenfrasen som angavs där. Om den här enheten har egna sessioner väljer du vilken kopia du vill behålla.",
   "Join": "Anslut",
   "Sync now": "Synkronisera nu",
   "Click again to delete it": "Klicka igen för att ta bort den",

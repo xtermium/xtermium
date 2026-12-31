@@ -318,7 +318,7 @@
   "Not synced yet.": "Noch nicht synchronisiert.",
   "Set a recovery passphrase first (Settings › Security): your other devices join with it.": "Legen Sie zuerst eine Wiederherstellungs-Passphrase fest (Einstellungen › Sicherheit): Ihre anderen Geräte treten damit bei.",
   "Join your account's data": "Den Daten Ihres Kontos beitreten",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "Dieses Konto enthält bereits Daten von einem anderen Gerät. Geben Sie die dort festgelegte Wiederherstellungs-Passphrase ein; die Sitzungen dieses Geräts werden zu denen des Kontos hinzugefügt.",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "Dieses Konto enthält bereits Daten von einem anderen Gerät. Geben Sie die dort festgelegte Wiederherstellungs-Passphrase ein. Hat dieses Gerät eigene Sitzungen, wählen Sie, welche Kopie Sie behalten.",
   "Join": "Beitreten",
   "Sync now": "Jetzt synchronisieren",
   "Click again to delete it": "Zum Löschen erneut klicken",

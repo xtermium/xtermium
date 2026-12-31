@@ -523,7 +523,7 @@
   "The tunnel is running: stop it to save the changes.": "Tunnelen kjører: stopp den for å lagre endringene.",
   "The unreadable files are kept next to the new ones (ending in .unreadable), so a backup of the key could still open them later.": "De uleselige filene beholdes ved siden av de nye (med endelsen .unreadable), så en sikkerhetskopi av nøkkelen fortsatt kan åpne dem senere.",
   "Theme": "Tema",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "Denne kontoen har allerede data fra en annen enhet. Skriv inn gjenopprettingspassfrasen som ble angitt der; denne enhetens økter legges til kontoens.",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "Denne kontoen har allerede data fra en annen enhet. Skriv inn gjenopprettingspassfrasen som ble angitt der. Har denne enheten egne økter, velger du hvilken kopi du vil beholde.",
   "This computer": "Denne datamaskinen",
   "This deletes the folder, its subfolders and the {n} sessions in them. Export it first if you might want them back.": "Dette sletter mappen, undermappene og de {n} øktene i dem. Eksporter den først hvis du kanskje vil ha dem tilbake.",
   "This deletes the picked sessions, and the {n} picked folders with everything in them. Export them first if you might want them back.": "Dette sletter de valgte øktene, og de {n} valgte mappene med alt i dem. Eksporter dem først hvis du kanskje vil ha dem tilbake.",

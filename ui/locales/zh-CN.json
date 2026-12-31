@@ -318,7 +318,7 @@
   "Not synced yet.": "尚未同步。",
   "Set a recovery passphrase first (Settings › Security): your other devices join with it.": "请先设置恢复口令（设置 › 安全）：你的其他设备要用它加入。",
   "Join your account's data": "加入你账户的数据",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "此账户已有来自其他设备的数据。请输入在那里设置的恢复口令；本设备的会话会被添加到账户中。",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "此账户已有来自其他设备的数据。请输入在那里设置的恢复口令。如果本设备有自己的会话，由你选择保留哪一份。",
   "Join": "加入",
   "Sync now": "立即同步",
   "Click again to delete it": "再次单击以删除",

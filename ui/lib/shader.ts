@@ -152,10 +152,12 @@ let quality = 1;
 let late = 0;
 let fine = 0;
 let wait = 10;
-/** Whether a frame takes so long to draw that it is to be drawn less often too: without a graphics card the
- *  processor draws them, in time but with all it has. Measured now and then (`weigh`). */
-let heavy = false;
-const HEAVY_MS = 8;
+/** Without a graphics card the processor puts the whole window together again for each frame, whatever is drawn
+ *  in it, with all it has. It shows in the page being called back late after a drawn frame (`held`, in ms, over the last ones)
+ *  on a screen that calls it back sooner otherwise (`brisk`, how often it was): then a few frames a second have to do. */
+let slow = false;
+const SLOW_FPS = 8;
+let [held, brisk, called, drew] = [0, 0, 0, false];
 const start = performance.now();
 /** The seconds after which a shader's time starts over. Its numbers have seven digits or so: after a
  *  day too few of them are left for what's between two pixels, and smooth shapes tear into stripes.
@@ -220,8 +222,15 @@ function pace() {
 function tick(now: number) {
   if (asleep || lock.locked) return void (raf = 0);
   raf = requestAnimationFrame(tick);
+  const gap = now - called;
+  called = now;
+  if (gap < 20) brisk++;
+  if (drew && gap < 250) held += (gap - held) / 10;
+  drew = false;
+  if (brisk > 10 && held > 28 && (fps === FPS || quality <= 0.4)) slow = true;
+  else if (held < 20) slow = false;
   // 4 ms of slack: a 60 Hz screen's frames come a little early or late, and 144 Hz skips every other.
-  if (now - last < 1000 / (heavy ? FPS : fps) - 4) return;
+  if (now - last < 1000 / (slow ? SLOW_FPS : fps) - 4) return;
   const dt = (now - last) / 1000;
   last = now;
   hear(dt);
@@ -229,7 +238,7 @@ function tick(now: number) {
   // been a busy terminal, so it gets sharper again later, after twice as long each time. A long gap
   // is the window having been hidden, or the page busy once.
   // ponytail: a screen slower than 40 Hz counts as late too, and settles for the coarsest.
-  if (fps === SHARP_FPS && !heavy && dt < 0.25) {
+  if (fps === SHARP_FPS && !slow && dt < 0.25) {
     if (dt > 1.5 / fps) late++;
     else [late, fine] = [Math.max(0, late - 1), fine + 1];
   }
@@ -251,7 +260,6 @@ function tick(now: number) {
   if (!g || g.isContextLost()) return;
   const d = new Date();
   const light = +(document.documentElement.dataset.theme === "light");
-  const began = performance.now();
   frames++;
   const all = [...by.values()].map(size);
   // One size for all of them, the biggest's: a canvas that changes size between two makes its
@@ -303,18 +311,7 @@ function tick(now: number) {
         v.ctx.globalCompositeOperation = "source-over";
       }
       v.drawn = still(v);
+      drew = true;
     }
   }
-  if (fps === SHARP_FPS && frames % 30 === 0) weigh(g, began);
-}
-
-/** How long the frame begun at `began` took to draw: reading a pixel of it waits until it is. */
-function weigh(g: WebGL2RenderingContext, began: number) {
-  g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4));
-  const took = performance.now() - began;
-  if (took > HEAVY_MS) {
-    heavy = true;
-    if (quality > 0.4) [quality, wait] = [quality * 0.8, wait * 2];
-    late = fine = 0;
-  } else if (took < HEAVY_MS / 4) heavy = false;
 }

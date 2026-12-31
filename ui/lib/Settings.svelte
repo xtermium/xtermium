@@ -1307,7 +1307,7 @@ xtermium close 3`}</pre>
       {#if app.sync.join}
         <h3>{_("Join your account's data")}</h3>
         <p>
-          {_("This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.")}
+          {_("This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.")}
         </p>
         <div class="row">
           <input class="grow" type="password" bind:value={join.pass} autocomplete="off" onkeydown={(e) => e.key === "Enter" && join.pass && joinAccount()} />

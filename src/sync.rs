@@ -128,6 +128,10 @@ pub struct State {
     pub revision: u64,
     /// Digest of what was in sync then; anything else means this device changed since.
     pub synced: String,
+    /// Which optional files (`NAMES`) were ticked then. One ticked since is no change made here: the
+    /// account's copy of it wins. None: written by an older version, or never in sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<[bool; 4]>,
 }
 
 /// Which copy wins a conflict.
@@ -166,6 +170,8 @@ pub struct Outcome {
     pub pulled: bool,
     /// This device's changes went up.
     pub pushed: bool,
+    /// Among them the account's copy of an optional file ticked here since the last sync, over this device's own.
+    pub took: bool,
     /// Both sides changed: nothing happened yet; ask, then sync again with a [`Choice`].
     pub conflict: Option<Conflict>,
     /// The account's storage, as the server last said.
@@ -619,7 +625,30 @@ impl Device {
     }
 
     fn synced_at(&mut self, revision: u64) {
-        self.state = State { revision, synced: self.digest() };
+        self.state = State { revision, synced: self.digest(), picked: Some(std::array::from_fn(|i| self.pick.has(i))) };
+    }
+
+    /// Whether optional file `i` was ticked since the last sync.
+    fn fresh(&self, i: usize) -> bool {
+        self.pick.has(i) && self.state.picked.is_some_and(|was| !was[i])
+    }
+
+    /// `e` without the files ticked since the last sync.
+    fn settled(&self, mut e: Extras) -> Extras {
+        for (i, slot) in e.slots_mut().into_iter().enumerate() {
+            if self.fresh(i) {
+                *slot = None;
+            }
+        }
+        e
+    }
+
+    /// Whether something was edited here since the last sync. (A device with nothing on it that was never in
+    /// sync has no edit to keep.)
+    fn changed(&self) -> bool {
+        (self.has_data() || !self.state.synced.is_empty())
+            && digest(&self.store, &self.known, self.recovery.as_deref(), &self.settled(self.wanted()))
+                != self.state.synced
     }
 
     fn side(&self) -> Side {
@@ -708,7 +737,7 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
     let mut out = Outcome::default();
     // Another device can put between our get and put: then look again.
     for _ in 0..5 {
-        let changed = dev.digest() != dev.state.synced;
+        let changed = dev.changed();
         let base = match api.get().await? {
             None => {
                 // The first device: its recovery key is how the others will join.
@@ -720,6 +749,14 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
             Some(remote) => {
                 out.quota = remote.quota;
                 let theirs = open(&dev.key, &remote).map_err(|_| NeedsPassphrase)?;
+                if choice != Some(Choice::Local) {
+                    for (i, copy) in theirs.extras.slots().into_iter().enumerate() {
+                        if dev.fresh(i) && copy.is_some() && dev.extras.slots()[i] != copy {
+                            dev.extras.slots_mut()[i].clone_from(copy);
+                            (out.pulled, out.took, out.cloud_keys) = (true, true, theirs.extras.ssh_keys.clone());
+                        }
+                    }
+                }
                 if digest(&theirs.store, &theirs.known, Some(&remote.recovery), &theirs.extras.picked(dev.pick)) == dev.digest() {
                     dev.synced_at(remote.revision);
                     return Ok(out);
@@ -730,7 +767,7 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
                 let only_keys = || {
                     let mut e = theirs.extras.picked(dev.pick);
                     e.ssh_keys = dev.wanted().ssh_keys;
-                    digest(&theirs.store, &theirs.known, Some(&remote.recovery), &e) == dev.state.synced
+                    digest(&theirs.store, &theirs.known, Some(&remote.recovery), &dev.settled(e)) == dev.state.synced
                 };
                 let moved = remote.revision != dev.state.revision && !(changed && only_keys());
                 if moved && (!changed || choice == Some(Choice::Remote)) {
@@ -791,7 +828,7 @@ pub async fn join(dev: &mut Device, api: &Api, passphrase: &str, choice: Option<
     dev.recovery = Some(remote.recovery);
     if dev.has_data() && differs && choice == Some(Choice::Local) {
         // This device's data, now under the account's key, replaces the account's.
-        dev.state = State { revision: remote.revision, synced: String::new() };
+        dev.state = State { revision: remote.revision, ..Default::default() };
         return sync(dev, api, Some(Choice::Local)).await;
     }
     dev.store = theirs.store;
@@ -1118,9 +1155,34 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert_eq!(b.extras.background, texts().background);
         assert!(b.extras.settings.is_none() && b.extras.logins.is_none());
 
-        // Ticking the settings on B is a change of its own, and goes up. B doesn't sync the saved
-        // logins, so the new revision has none.
+        // Ticking the settings on B, with its own at hand, takes the account's: nobody changed any. The same
+        // after another device's upload, and with an edit made on B, which goes up.
+        for case in 0..3 {
+            let (mut a, mut b) = (a.clone(), b.clone());
+            let held = vault.lock().unwrap().clone();
+            if case == 1 {
+                add(&mut a, "a2");
+                assert!(sync(&mut a, &api, None).await.unwrap().pushed);
+            } else if case == 2 {
+                add(&mut b, "b2");
+            }
+            b.pick.settings = true;
+            b.extras.settings = Some("theme = \"Light\"\n".into());
+            let o = sync(&mut b, &api, None).await.unwrap();
+            assert!(o.pulled && o.took && o.conflict.is_none() && o.pushed == (case == 2), "{case}: {o:?}");
+            assert_eq!(b.extras.settings, texts().settings, "{case}");
+            assert_eq!(
+                open(&a.key, &api.get().await.unwrap().unwrap()).unwrap().extras.settings,
+                texts().settings,
+                "{case}"
+            );
+            assert!(!sync(&mut b, &api, None).await.unwrap().pushed, "{case}: level");
+            *vault.lock().unwrap() = held;
+        }
+
+        // Changed on B once it syncs them, they go up. B doesn't sync the saved logins, so the new revision has none.
         b.pick.settings = true;
+        assert!(!sync(&mut b, &api, None).await.unwrap().pushed);
         b.extras.settings = Some("theme = \"Light\"\n".into());
         assert!(sync(&mut b, &api, None).await.unwrap().pushed);
         assert!(vault.lock().unwrap().as_ref().unwrap().1.get("logins").is_none());

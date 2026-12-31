@@ -318,7 +318,7 @@
   "Not synced yet.": "अभी सिंक नहीं हुआ।",
   "Set a recovery passphrase first (Settings › Security): your other devices join with it.": "पहले रिकवरी पासफ़्रेज़ सेट करें (सेटिंग्स › सुरक्षा): आपके दूसरे डिवाइस इसी से जुड़ते हैं।",
   "Join your account's data": "अपने खाते के डेटा से जुड़ें",
-  "This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.": "इस खाते में पहले से किसी दूसरे डिवाइस का डेटा है। वहाँ सेट किया गया रिकवरी पासफ़्रेज़ डालें; इस डिवाइस के सत्र खाते के सत्रों में जोड़ दिए जाएँगे।",
+  "This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.": "इस खाते में पहले से किसी दूसरे डिवाइस का डेटा है। वहाँ सेट किया गया रिकवरी पासफ़्रेज़ डालें। अगर इस डिवाइस के अपने सत्र हैं, तो आप चुनते हैं कि कौन-सी प्रति रखनी है।",
   "Join": "जुड़ें",
   "Sync now": "अभी सिंक करें",
   "Click again to delete it": "हटाने के लिए फिर क्लिक करें",

@@ -1343,7 +1343,8 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         // Something was edited, or a server trusted, while the cloud's copy came: taking that copy would
         // undo it, and keeping ours as synced would undo the other device's. So the sync starts again with
         // both sides changed, and asks.
-        let asked = choice.is_some() || passphrase.is_some();
+        // (Asked for by a tick as well: the account's copy of a file goes over this device's.)
+        let asked = choice.is_some() || passphrase.is_some() || out.took;
         if !land(&app, &before, &mut dev, out.pulled, asked)? {
             continue;
         }
