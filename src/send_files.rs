@@ -770,7 +770,7 @@ mod tests {
             ("a\u{202e}gpj.exe", "a_gpj.exe"),
             ("line\nfeed\u{0}", "line_feed_"),
             ("what?*<>|\"", "what______"),
-            ("δοκιμή 👨‍👩‍👧.txt", "δοκιμή 👨‍👩‍👧.txt"),
+            ("\u{3b4}\u{3bf}\u{3ba}\u{3b9}\u{3bc}\u{3ae} 👨‍👩‍👧.txt", "\u{3b4}\u{3bf}\u{3ba}\u{3b9}\u{3bc}\u{3ae} 👨‍👩‍👧.txt"),
         ] {
             assert_eq!(safe_name(from), to, "{from:?}");
         }
@@ -778,7 +778,7 @@ mod tests {
         assert!(super::long(&long) <= MAX_NAME && long.ends_with(".gz"), "{long}");
         assert!(safe_name(&"x".repeat(1000)).len() <= MAX_NAME);
         // A name NTFS holds keeps all of itself there.
-        let greek = format!("{}.txt", "δ".repeat(125));
+        let greek = format!("{}.txt", "\u{3b4}".repeat(125));
         assert_eq!(safe_name(&greek) == greek, cfg!(windows));
     }
 

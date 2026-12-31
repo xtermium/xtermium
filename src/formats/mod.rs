@@ -27,6 +27,8 @@ pub struct Import {
     pub tunnels: Vec<crate::config::Tunnel>,
     /// Entries of a kind xtermium has no equivalent for.
     pub skipped: usize,
+    /// Parts of the file that were left unread, to tell the person.
+    pub unread: Vec<&'static str>,
 }
 
 pub struct Export {
@@ -48,20 +50,29 @@ impl Format {
             Format::Mobaxterm
         } else if text.contains("http://mremoteng.org") {
             Format::Mremoteng
-        } else if text.lines().any(|l| l.trim_start().to_lowercase().starts_with("host ")) {
+        } else if text
+            .lines()
+            .any(|l| l.trim_start().to_lowercase().starts_with("host ") || l.trim_start().starts_with("Include "))
+        {
             Format::Openssh
         } else {
             return None;
         })
     }
 
-    pub fn import(self, data: &[u8]) -> Result<Import> {
+    /// `from`: the file's path, when it was picked by one.
+    pub fn import(self, data: &[u8], from: Option<&Path>) -> Result<Import> {
         let text = decode(data);
         Ok(match self {
             Format::Xtermium => bail!("encrypted exports need their passphrase"),
-            Format::Mobaxterm => mobaxterm::parse(&text),
+            Format::Mobaxterm => mobaxterm::parse(&code_page(data).unwrap_or(text)),
             Format::Mremoteng => mremoteng::parse(&text)?,
-            Format::Openssh => openssh::parse(&text),
+            Format::Openssh => {
+                // ssh's own file is known by its contents when it was picked without a path.
+                let own = user_ssh_config();
+                let from = from.or_else(|| (std::fs::read(&own).ok()? == data).then_some(own.as_path()));
+                openssh::parse(&text, from.and_then(Path::parent))
+            }
         })
     }
 
@@ -94,6 +105,32 @@ pub fn decode(data: &[u8]) -> String {
     }
 }
 
+/// The text of a file that isn't Unicode, read in the computer's own code page, as Windows
+/// programs such as MobaXterm save it; None for Unicode, which `decode` reads.
+fn code_page(data: &[u8]) -> Option<String> {
+    if matches!(data, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] | [0xEF, 0xBB, 0xBF, ..]) || std::str::from_utf8(data).is_ok()
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+        let mut wide = vec![0u16; data.len()];
+        let n = unsafe { MultiByteToWideChar(CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), data, Some(&mut wide)) };
+        let text = String::from_utf16_lossy(&wide[..n.max(0) as usize]);
+        // Not so when the code page is UTF-8 itself.
+        if n > 0 && !text.contains('\u{FFFD}') {
+            return Some(text);
+        }
+    }
+    // Latin-1: every byte stays itself, and most Western names are right.
+    Some(data.iter().map(|&b| char::from(b)).collect())
+}
+
+fn user_ssh_config() -> PathBuf {
+    directories::UserDirs::new().map(|d| d.home_dir().join(".ssh").join("config")).unwrap_or_default()
+}
+
 /// A file or folder another app on this computer keeps its sessions in.
 #[derive(Serialize, Clone)]
 pub struct Source {
@@ -103,11 +140,10 @@ pub struct Source {
 
 /// Session files of other apps, in their usual places.
 pub fn sources() -> Vec<Source> {
-    let home = directories::UserDirs::new().map(|d| d.home_dir().to_path_buf()).unwrap_or_default();
     let config = directories::BaseDirs::new().map(|d| d.config_dir().to_path_buf()).unwrap_or_default();
     let docs = directories::UserDirs::new().and_then(|d| d.document_dir().map(Path::to_path_buf)).unwrap_or_default();
     let candidates: [(Format, PathBuf); 4] = [
-        (Format::Openssh, home.join(".ssh").join("config")),
+        (Format::Openssh, user_ssh_config()),
         (Format::Mobaxterm, config.join("MobaXterm").join("MobaXterm.ini")),
         (Format::Mobaxterm, docs.join("MobaXterm").join("MobaXterm.ini")),
         (Format::Mremoteng, config.join("mRemoteNG").join("confCons.xml")),
@@ -192,6 +228,17 @@ pub(crate) mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// Bytes that aren't Unicode keep a letter each, and Unicode is left to `decode`.
+    #[test]
+    fn code_page_text_loses_no_letters() {
+        assert_eq!(code_page("\u{392}\u{3ac}\u{3c3}\u{3b5}\u{3b9}\u{3c2}".as_bytes()), None);
+        let file = b"[Bookmarks]\r\nSubRep=Prod\\\xC2\xDC\xF3\r\nImgNum=41\r\nweb=#109#0%10.0.0.1%22%root%\r\n";
+        let got = Format::Mobaxterm.import(file, None).unwrap().sessions;
+        assert!(got.len() == 1 && !got[0].folder.contains('\u{fffd}'), "{:?}", got.first().map(|s| &s.folder));
+        let text = code_page(b"Prod\\\xC2\xDC\xF3").unwrap();
+        assert!(text.starts_with("Prod\\") && text.chars().count() == 8 && !text.contains('\u{FFFD}'), "{text}");
     }
 
     /// The named sessions come back with the same connection settings and folder.

@@ -59,7 +59,7 @@
   // says so (Windows), and this pane becomes the focused one.
   const unfocus = listen<number>("web-focus", ({ payload }) => payload === id && onfocus());
   // What the view can't show, said in the status line (the view covers the tab's own area).
-  const unnotice = listen<{ id: number; message: string }>("web-notice", ({ payload: n }) => n.id === id && (app.status = n.message));
+  const unnotice = listen<{ id: number; message: string; saved: string | null }>("web-notice", ({ payload: n }) => n.id === id && (app.status = n.saved ? _("Saved {path}", { path: n.saved }) : n.message));
 
   type Page = { id: number; url: string; title: string | null; loading: boolean };
   const unlisten = listen<Page>("web-page", ({ payload: p }) => {

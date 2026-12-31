@@ -988,7 +988,11 @@ impl Fs {
             Fs::Sftp(s, _) => {
                 let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
                 let dst = s.open_with_flags_and_attributes(remote, flags, permissions(mode)).await.map_err(|e| e.to_string())?;
-                copy(src, dst, m).await.map_err(|e| e.to_string())
+                copy(src, dst, m).await.map_err(|e| match e.to_string() {
+                    // All SFTP has to say about a full disk or a quota.
+                    e if e == "Failure" => format!("{remote}: the server couldn't write it (its disk may be full)"),
+                    e => e,
+                })
             }
             Fs::Smb(smb) => {
                 let (share, p) = in_share(remote)?;
@@ -1053,7 +1057,7 @@ impl Fs {
         let n = match self.take(&new, from, path, 0o600, m).await {
             Ok(n) => n,
             Err(e) => {
-                let _ = self.delete(&new, false, false).await;
+                self.tidy(&new).await;
                 return Err(e);
             }
         };
@@ -1141,10 +1145,18 @@ impl Fs {
         self.fresh(remote, "xtermium-new", 0o600).await
     }
 
+    /// Deletes what a stopped or failed copy left. Over a link that says nothing it isn't waited for: the
+    /// server gets it when the link comes back.
+    async fn tidy(&self, path: &str) {
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.delete(path, false, false)).await;
+    }
+
     /// Makes a new empty file beside `remote`, its name ending in `ext`; None where it can't.
     async fn fresh(&self, remote: &str, ext: &str, mode: u32) -> Option<String> {
         let Fs::Sftp(s, _) = self else { return None };
-        // Never one that's there: what a lost connection left may be all there is of a file.
+        // (Names have 255 bytes at most.) Never one that's there: what a lost connection left may be all there
+        // is of a file.
+        let remote = room(remote);
         for i in 0..10 {
             let new = if i == 0 { format!("{remote}.{ext}") } else { format!("{remote}.{ext}{i}") };
             match s.symlink_metadata(&new).await {
@@ -1224,9 +1236,10 @@ impl Fs {
         if old.as_ref().is_some_and(|o| o.permissions().readonly()) {
             return Err(format!("{} is read-only", local.display()));
         }
-        let mut part = local.clone().into_os_string();
-        part.push(".part");
-        let (part, _claim) = unique(part.into(), false);
+        // A name may have 255 bytes on most disks: room is left for `.part` and a number.
+        let name = local.file_name().unwrap_or_default().to_string_lossy();
+        let part = local.with_file_name(format!("{}.part", &name[..name.floor_char_boundary(240)]));
+        let (part, _claim) = unique(part, false);
         let r = async {
             let n = self.download(remote, &part, m).await?;
             let mode = match mode {
@@ -1578,7 +1591,7 @@ async fn copy_tree(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, target: &str, repla
                         // Half a file is nothing to keep, but what was there before isn't ours.
                         // (On this computer `fetch` leaves nothing of one that failed.)
                         if old.is_none() && !matches!(**to, Fs::Local) {
-                            let _ = to.delete(&dst, false, false).await;
+                            to.tidy(&dst).await;
                         }
                         Err(e)
                     }
@@ -2564,7 +2577,16 @@ impl Browser {
                 st.hidden = hidden;
                 st.cwd = path;
             }
-            Err(e) => self.state.lock().unwrap().error = format!("{path}: {e}"),
+            Err(e) => {
+                let mut st = self.state.lock().unwrap();
+                // Its SSH connection is gone, and with it this way to the files: the panel offers to try again.
+                if matches!(fs, Fs::Sftp(..)) && gone(&e) {
+                    st.fs = None;
+                    st.error = "The connection was lost.".into();
+                } else {
+                    st.error = format!("{path}: {e}");
+                }
+            }
         }
     }
 
@@ -2681,7 +2703,7 @@ async fn send(
         match fs {
             Fs::Local => drop(tokio::fs::remove_file(remote).await),
             Fs::S3(_) => {}
-            _ => drop(fs.delete(remote, false, false).await),
+            _ => fs.tidy(remote).await,
         }
     }
     if r.is_err() && stop.load(Relaxed) { Err(STOPPED.into()) } else { r }
@@ -2736,6 +2758,18 @@ impl Job {
     }
 }
 
+/// `remote` with its last part cut to what leaves room for an ending. A path without a folder stays one of the
+/// home folder.
+fn room(remote: &str) -> &str {
+    let name = remote.rfind('/').map_or(0, |i| i + 1);
+    &remote[..name + remote[name..].floor_char_boundary(230)]
+}
+
+/// Whether an SFTP error says that the connection under it has ended (russh-sftp's words).
+fn gone(e: &str) -> bool {
+    e.contains("session closed") || e.contains("sender dropped")
+}
+
 /// Copy with a live byte counter: how many bytes it was. Transfers are binary,
 /// byte for byte, both ways: SFTP 3 has no text mode, and nothing here touches line endings
 /// (ssh.rs tests send every byte value through and back).
@@ -2743,17 +2777,28 @@ async fn copy(mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, m: 
     let mut buf = vec![0u8; 256 * 1024];
     let mut all = 0;
     loop {
-        let n = r.read(&mut buf).await?;
+        let n = heard(m, r.read(&mut buf)).await?;
         if n == 0 {
             break;
         }
-        w.write_all(&buf[..n]).await?;
+        heard(m, w.write_all(&buf[..n])).await?;
         all += n as u64;
         m.add(n as u64);
         m.go().map_err(std::io::Error::other)?;
     }
-    w.shutdown().await?;
+    heard(m, w.shutdown()).await?;
     Ok(all)
+}
+
+/// `step` of a copy, given up when the person stops it: on a slow or silent link one may take minutes.
+async fn heard<T>(m: &Meter<'_>, step: impl Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
+    let mut step = std::pin::pin!(step);
+    loop {
+        match tokio::time::timeout(Duration::from_millis(200), &mut step).await {
+            Ok(done) => return done,
+            Err(_) => m.go().map_err(std::io::Error::other)?,
+        }
+    }
 }
 
 /// Whether renaming `from` to `to` only changes the case of its name, and the folder holds nothing else
@@ -2962,7 +3007,7 @@ fn unique(p: PathBuf, dir: bool) -> (PathBuf, Claim) {
 }
 
 /// `a.txt` → `a (1).txt`. A folder's dot starts no extension: `v1.2` → `v1.2 (1)`.
-fn numbered(name: &str, i: u32, dir: bool) -> String {
+pub(crate) fn numbered(name: &str, i: u32, dir: bool) -> String {
     match name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty() && !dir) {
         Some((stem, ext)) => format!("{stem} ({i}).{ext}"),
         None => format!("{name} ({i})"),
@@ -3000,6 +3045,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_name_leaves_room_for_an_ending() {
+        assert_eq!([room("notes.txt"), room("dir/x"), room("/x")], ["notes.txt", "dir/x", "/x"]);
+        assert_eq!(room(&format!("/a/{}", "x".repeat(255))).len(), 233);
+        assert_eq!(room(&"\u{e9}".repeat(127)).len(), 230);
+    }
+
+    #[test]
     fn a_login_names_its_desktop_folder() {
         assert_eq!(desktop_in("# comment\nXDG_DESKTOP_DIR=\"$HOME/Schreibtisch\"\nXDG_MUSIC_DIR=\"$HOME/Musik\"\n", "/home/me").as_deref(), Some("/home/me/Schreibtisch"));
         assert_eq!(desktop_in("XDG_DESKTOP_DIR=\"/data/desk\"", "/home/me").as_deref(), Some("/data/desk"));
@@ -3008,7 +3060,23 @@ mod tests {
 
     #[test]
     fn names_sort_as_a_person_counts() {
-        let sorted = [".bashrc", "1.txt", "2.txt", "10.txt", "a", "a1", "A2", "a10", "a10b", "ab", "log-9", "log-010", "log-99999999999999999999999", "log-100000000000000000000000", "ζ1"];
+        let sorted = [
+            ".bashrc",
+            "1.txt",
+            "2.txt",
+            "10.txt",
+            "a",
+            "a1",
+            "A2",
+            "a10",
+            "a10b",
+            "ab",
+            "log-9",
+            "log-010",
+            "log-99999999999999999999999",
+            "log-100000000000000000000000",
+            "\u{3b6}1",
+        ];
         let mut names = sorted;
         names.reverse();
         names.sort_by_cached_key(|n| counted(n));

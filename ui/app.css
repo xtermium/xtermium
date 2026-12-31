@@ -513,6 +513,11 @@ button.selected {
   /* in a narrow window or a language with long words, its choices take a second line */
   flex-wrap: wrap;
 }
+/* what stands beside it goes to the next line instead */
+.seg.whole {
+  flex: none;
+  flex-wrap: nowrap;
+}
 .seg button {
   max-width: 100%;
   white-space: normal;

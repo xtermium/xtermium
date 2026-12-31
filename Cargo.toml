@@ -54,8 +54,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # Since 0.66 each algorithm family is a feature: these are the ones 0.65 had with ring + rsa
 # (AES CBC/CTR/GCM, DH, ECDH, mlkem768x25519, ECDSA and RSA keys, encrypted key files, SHA-1).
 russh = { version = "0.67", default-features = false, features = [
-    "flate2", "ring", "rsa", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
-    "kex-mlkem", "key-ecdsa", "key-encryption", "hash-sha1",
+    "flate2", "ring", "rsa", "cipher-3des", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
+    "kex-mlkem", "key-dsa", "key-ecdsa", "key-encryption", "hash-sha1",
     # Post-quantum ML-DSA hybrid keys (Settings › SSH keys makes mldsa44-ed25519 by default).
     "key-mldsa",
 ] }
@@ -101,7 +101,7 @@ trash = { version = "5.4.2", default-features = false, features = ["coinit_apart
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 # WindowsWebServices: webauthn.h's types, for SSH security keys (fido.rs).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Memory", "Win32_System_ErrorReporting", "Win32_System_WinRT", "Security_Credentials_UI"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Memory", "Win32_System_ErrorReporting", "Win32_System_WinRT", "Security_Credentials_UI"] }
 # Waits on Windows Hello's answer (lock.rs); the `windows` crate's own async types.
 windows-future = "0.3"
 

@@ -40,6 +40,27 @@ struct Config {
     /// Minutes without input before it locks; 0 for never.
     #[serde(default)]
     idle: u32,
+    /// Wrong passwords and PINs in a row, and when the last one was (Unix seconds): kept, so that
+    /// quitting doesn't end the wait.
+    #[serde(default)]
+    fails: u32,
+    #[serde(default)]
+    tried: u64,
+}
+
+/// How long the next try waits after `fails` wrong ones in a row.
+fn wait_after(fails: u32) -> Option<Duration> {
+    (fails >= 5).then(|| Duration::from_secs(30 << (fails - 5).min(5)))
+}
+
+/// What is left of that wait at `now`, for one that began at `tried`. Never more than the whole
+/// wait, wherever the clock was set since.
+fn wait_left(fails: u32, tried: u64, now: u64) -> Option<Duration> {
+    wait_after(fails)?.checked_sub(Duration::from_secs(now.saturating_sub(tried))).filter(|d| !d.is_zero())
+}
+
+fn unix() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 impl Config {
@@ -70,8 +91,7 @@ struct State {
     confirmed: Option<Instant>,
     /// The challenge a passkey is to sign, and when it was made.
     challenge: Option<(Vec<u8>, Instant)>,
-    /// Wrong passwords and PINs in a row, and until when the next try waits.
-    fails: u32,
+    /// Until when the next try waits.
     wait: Option<Instant>,
     /// The last input the window reported: idle time where the OS doesn't tell (`os_idle`).
     active: Option<Instant>,
@@ -84,10 +104,34 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 /// The stored data can be read (xtermium started, or the recovery passphrase opened it): the
-/// lock's settings load, and it locks if there is a way to unlock.
-pub fn start() {
-    let config: Config = crate::config::read("lock").ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
-    *STATE.lock().unwrap() = Some(State { locked: config.any(), config, active: Some(Instant::now()), ..Default::default() });
+/// lock's settings load, and it locks if there is a way to unlock. Settings that can't be read are
+/// set aside, and there is no lock then (not opening at all would shut the person out of their
+/// data); returns what to tell them.
+pub fn start() -> Option<String> {
+    let read = crate::config::read("lock").and_then(|t| Ok(toml::from_str::<Config>(&t)?));
+    let (mut config, notice) = match read {
+        Ok(c) => (c, None),
+        Err(e) => (
+            Config::default(),
+            Some(match crate::config::set_aside("lock") {
+                Ok(kept) => format!(
+                    "The lock settings couldn't be read ({e:#}), so there is no lock now: set it again in Settings › Security. The old file is kept as {kept}."
+                ),
+                Err(_) => format!(
+                    "The lock settings couldn't be read ({e:#}), so xtermium isn't locked. Restart it to try again."
+                ),
+            }),
+        ),
+    };
+    // The clock was set back since: the wait begins now, once, not again at every start.
+    if config.tried > unix() {
+        config.tried = unix();
+        let _ = toml::to_string(&config).map(|t| crate::config::write("lock", &t));
+    }
+    let wait = wait_left(config.fails, config.tried, unix()).map(|d| Instant::now() + d);
+    *STATE.lock().unwrap() =
+        Some(State { locked: config.any(), config, wait, active: Some(Instant::now()), ..Default::default() });
+    notice
 }
 
 /// What the UI shows: the ways to unlock that are set (never their secrets) and the state.
@@ -191,9 +235,15 @@ pub fn unlock(proof: Proof, hwnd: isize) -> Result<()> {
         Some(w) => Err(anyhow!("Too many tries. Try again in {} s.", (w - Instant::now()).as_secs() + 1)),
         None => Ok(s.config.clone()),
     })?;
+    // Not a wrong try: there is nothing to guess, and it would make the first try at one set later wait.
+    match &proof {
+        Proof::Password { .. } => ensure!(!config.password.is_empty(), "No password is set."),
+        Proof::Pin { .. } => ensure!(!config.pin.is_empty(), "No PIN is set."),
+        _ => {}
+    }
     let (ok, wrong) = match &proof {
-        Proof::Password { secret } => (!config.password.is_empty() && vault::check_secret(secret, &config.password), "Wrong password."),
-        Proof::Pin { secret } => (!config.pin.is_empty() && vault::check_secret(secret, &config.pin), "Wrong PIN."),
+        Proof::Password { secret } => (vault::check_secret(secret, &config.password), "Wrong password."),
+        Proof::Pin { secret } => (vault::check_secret(secret, &config.pin), "Wrong PIN."),
         Proof::Passkey { auth, client, sig } => {
             let p = config.passkey.as_ref().ok_or_else(|| anyhow!("No passkey is set."))?;
             let key = STANDARD.decode(&p.key)?;
@@ -207,13 +257,16 @@ pub fn unlock(proof: Proof, hwnd: isize) -> Result<()> {
     };
     let counts = matches!(proof, Proof::Password { .. } | Proof::Pin { .. });
     with(|s| {
+        let before = s.config.fails;
         if ok {
-            (s.locked, s.confirmed, s.fails, s.wait) = (false, Some(Instant::now()), 0, None);
+            (s.locked, s.confirmed, s.wait, s.config.fails, s.config.tried) = (false, Some(Instant::now()), None, 0, 0);
         } else if counts {
-            s.fails += 1;
-            if s.fails >= 5 {
-                s.wait = Some(Instant::now() + Duration::from_secs(30 << (s.fails - 5).min(5)));
-            }
+            (s.config.fails, s.config.tried) = (s.config.fails.saturating_add(1), unix());
+            s.wait = wait_after(s.config.fails).map(|d| Instant::now() + d);
+        }
+        if s.config.fails != before {
+            // A count that can't be written is still held until xtermium quits.
+            let _ = toml::to_string(&s.config).map_err(Into::into).and_then(|t| crate::config::write("lock", &t));
         }
     });
     ensure!(ok, "{wrong}");
@@ -394,6 +447,45 @@ mod tests {
     use super::*;
     use ring::rand::SystemRandom;
     use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
+
+    /// The wait after wrong tries goes on after a restart, and a damaged lock.xtm is set aside and said.
+    #[test]
+    fn the_wait_and_a_damaged_file_outlive_a_restart() {
+        assert_eq!(wait_left(4, 100, 100), None);
+        assert_eq!(wait_left(5, 100, 110), Some(Duration::from_secs(20)));
+        assert_eq!(wait_left(5, 100, 130), None, "waited out while xtermium was closed");
+        assert_eq!(
+            wait_left(5, 1000, 10),
+            Some(Duration::from_secs(30)),
+            "the clock set back: no longer than the wait"
+        );
+        assert_eq!(wait_left(u32::MAX, 0, 0), Some(Duration::from_secs(960)));
+
+        let _one = TESTING.lock().unwrap();
+        crate::ssh::tests::test_home();
+        let file = crate::config::dir().join("lock.xtm");
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(start(), None, "none set");
+        set(Change::Pin { secret: "1234".into() }, 0).unwrap();
+        let wrong = || unlock(Proof::Pin { secret: "0000".into() }, 0).unwrap_err().to_string();
+        start();
+        for _ in 0..5 {
+            assert_eq!(wrong(), "Wrong PIN.");
+        }
+        start();
+        assert!(wrong().starts_with("Too many"), "still waiting after a restart");
+        let kept = || toml::from_str::<Config>(&crate::config::read("lock").unwrap()).unwrap().tried;
+        let later = Config { tried: unix() + 9000, ..with(|s| s.config.clone()) };
+        crate::config::write("lock", &toml::to_string(&later).unwrap()).unwrap();
+        start();
+        assert!(kept() <= unix(), "a clock set back starts the wait once");
+
+        crate::config::write_plain(&file, b"random bytes").unwrap();
+        assert!(start().is_some_and(|n| n.contains("lock.xtm.unreadable")));
+        assert!(!is_locked() && !file.exists());
+        assert_eq!(start(), None, "said once");
+        *STATE.lock().unwrap() = None;
+    }
 
     /// A passkey's answer passes with the right key, challenge, origin and flags, and fails when
     /// any of them is off; SubjectPublicKeyInfo comes apart into the key ring checks with.

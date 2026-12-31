@@ -167,6 +167,16 @@ impl Crossed {
         }
     }
 
+    /// `offer`, handed to `send`. What didn't leave (false: the helper hasn't started) isn't
+    /// noted as offered, so the next chance offers it.
+    fn hand(&mut self, seen: Option<u32>, now: Option<(Clipped, ToHelper)>, send: impl FnOnce(ToHelper) -> bool) {
+        if let Some(m) = self.offer(seen, now)
+            && !send(m)
+        {
+            *self = Crossed::default();
+        }
+    }
+
     /// The desktop copied something: it holds its own clipboard now.
     fn desktop_copied(&mut self, seen: Option<u32>) {
         // What is on the clipboard here is offered again at the next chance, even if it crossed
@@ -402,6 +412,28 @@ impl RdpTab {
                 Err(e) => return status(&format!("cannot start xtermium-rdp helper: {e}"), true),
             };
             let helper_out = c.stdout.take().unwrap();
+            // Written before the tab has the pipe: what it sends (a clipboard offer) must not get
+            // to the helper ahead of this.
+            let mut to_helper = c.stdin.take().map(BufWriter::new);
+            if let Some(w) = to_helper.as_mut() {
+                let connect = ToHelper::Connect {
+                    host: to_host,
+                    port: to_port,
+                    user,
+                    domain,
+                    password: password.clone(),
+                    width: size[0],
+                    height: size[1],
+                    quality,
+                    sound,
+                    scale: size[2],
+                    folder,
+                    microphone,
+                    kdc,
+                    gateway: rd_gateway.clone(),
+                };
+                let _ = connect.write(w);
+            }
             {
                 // Closed while the helper started: `drop` found none to end, so it ends here. (It says
                 // the tab is closed before it looks, so one of the two always sees the other.)
@@ -411,7 +443,7 @@ impl RdpTab {
                     let _ = c.wait();
                     return;
                 }
-                *stdin.lock().unwrap() = c.stdin.take().map(BufWriter::new);
+                *stdin.lock().unwrap() = to_helper;
                 *slot = Some(c);
             }
             let send = |m: ToHelper| {
@@ -419,22 +451,6 @@ impl RdpTab {
                     let _ = m.write(w);
                 }
             };
-            send(ToHelper::Connect {
-                host: to_host,
-                port: to_port,
-                user,
-                domain,
-                password: password.clone(),
-                width: size[0],
-                height: size[1],
-                quality,
-                sound,
-                scale: size[2],
-                folder,
-                microphone,
-                kdc,
-                gateway: rd_gateway.clone(),
-            });
             status("connecting…", false);
 
             let mut last = String::new();
@@ -669,10 +685,8 @@ impl RdpTab {
                 }
                 let mut c = self.clipped.lock().unwrap();
                 let seen = sequence();
-                if c.changed(seen)
-                    && let Some(m) = c.offer(seen, clipboard_now())
-                {
-                    self.send(m);
+                if c.changed(seen) {
+                    c.hand(seen, clipboard_now(), |m| self.send(m));
                 }
             }
         }
@@ -1410,6 +1424,26 @@ mod tests {
         assert_eq!(c.offer(None, None), None, "maybe busy: nothing is taken away");
     }
 
+    /// An offer the helper never got (not started yet) is made again at the next chance, also
+    /// without the clipboard having changed.
+    #[test]
+    fn an_offer_that_did_not_leave_is_made_again() {
+        use super::{Clipped, Crossed, ToHelper};
+        let text = || Some((Clipped::Text("a".into()), ToHelper::ClipText("a".into())));
+        for seen in [Some(1), None] {
+            let mut c = Crossed::default();
+            c.hand(seen, text(), |_| false);
+            assert!(c.changed(seen));
+            let mut got = vec![];
+            c.hand(seen, text(), |m| {
+                got.push(m);
+                true
+            });
+            assert_eq!(got, [ToHelper::ClipText("a".into())]);
+            c.hand(seen, text(), |_| panic!("it has it"));
+        }
+    }
+
     /// Big frames go deflated and inflate to the same areas; small ones go as they are.
     #[test]
     fn big_frames_go_packed() {
@@ -1505,7 +1539,7 @@ mod tests {
     #[test]
     fn what_typing_sends() {
         use crate::rdp_proto::ToHelper::{Typed, Unicode};
-        assert_eq!(super::keyed("α", Some("KeyA")), [Typed { scancode: 0x1E, c: 'α' }]);
+        assert_eq!(super::keyed("\u{3b1}", Some("KeyA")), [Typed { scancode: 0x1E, c: '\u{3b1}' }]);
         assert_eq!(super::keyed("", Some("Semicolon")), [Typed { scancode: 0x27, c: '\0' }], "a dead key");
         assert_eq!(super::keyed("é", None), [Unicode('é')], "an input method's");
         assert_eq!(super::keyed("é", Some("")), [Unicode('é')], "a key with no code");

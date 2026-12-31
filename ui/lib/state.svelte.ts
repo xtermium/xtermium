@@ -198,6 +198,9 @@ listen<CoopEvent>("coop", ({ payload: p }) => {
         : p.ended === "kicked"
           ? _("The owner removed you from the ring.")
           : _("The ring ended.")),
+    // A connection that broke while nobody looked (a laptop asleep) is still said when they are back.
+    p.ended === "lost" ? { label: _("OK"), run() {} } : undefined,
+    p.ended === "lost",
   );
 });
 /** How long a click stays drawn, in milliseconds. */

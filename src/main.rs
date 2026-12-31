@@ -151,7 +151,8 @@ fn apply_automation(app: &App, handle: &AppHandle) {
     if running.as_ref().map(|(p, t, n, _)| (*p, t.clone(), *n)) == want {
         return;
     }
-    if let Some((.., task)) = running.take() {
+    let old = running.take().map(|(.., task)| task);
+    if let Some(task) = &old {
         task.abort();
     }
     app.automation_error.lock().unwrap().clear();
@@ -159,6 +160,10 @@ fn apply_automation(app: &App, handle: &AppHandle) {
         let (h, error) = (handle.clone(), app.automation_error.clone());
         let t = token.clone();
         let task = tauri::async_runtime::spawn(async move {
+            // The old one lets go of the port first, which is most often the same one.
+            if let Some(old) = old {
+                let _ = old.await;
+            }
             if let Err(e) = automation::serve(h, port, t, network).await {
                 *error.lock().unwrap() = format!("port {port}: {e}");
             }
@@ -312,9 +317,19 @@ impl App {
     /// Keeps a restore point of everything as it is now (snapshot.rs): a full backup's contents
     /// and the saved logins.
     fn snapshot(&self, reason: &str) -> Res<()> {
+        self.snapshot_with(reason, None)
+    }
+
+    /// With the window's `background` in it too, where that is about to be replaced (`replace_all`).
+    fn snapshot_with(&self, reason: &str, background: Option<&String>) -> Res<()> {
         let known = config::Known::with(|k| k.clone()).map_err(fail)?;
         let text = backup(&self.all(), &self.settings.lock().unwrap(), &known).map_err(fail)?;
-        let text = with_logins(&text, &config::logins_text().map_err(fail)?).map_err(fail)?;
+        let mut text = with_logins(&text, &config::logins_text().map_err(fail)?).map_err(fail)?;
+        if let Some(data) = background {
+            let mut t: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
+            t.insert(BACKGROUND_DATA.into(), data.clone().into());
+            text = toml::to_string_pretty(&t).map_err(|e| e.to_string())?;
+        }
         snapshot::take(&text, reason).map_err(fail)
     }
 
@@ -368,12 +383,28 @@ impl App {
         apply_defaults(&settings);
         // Encrypts the old plain-text known_hosts / known_rdp now rather than on first connect.
         let notice = match config::Known::with(|_| ()) {
-            Err(e) if notice.is_empty() => format!("could not load trusted server keys: {e:#}"),
-            _ => notice,
+            Ok(()) => notice,
+            // Left there it stops every SSH connection and every restore point.
+            Err(e) => {
+                let keys = match config::set_aside("known") {
+                    Ok(kept) => {
+                        // As a computer that never synced, so an empty list isn't pushed over the cloud copy.
+                        let _ = sync::State::default().save();
+                        format!(
+                            "Your trusted server keys couldn't be read ({e:#}), so servers are asked about again. The file is kept as {kept}."
+                        )
+                    }
+                    Err(_) => format!("could not load trusted server keys: {e:#}"),
+                };
+                format!("{keys} {notice}").trim_end().to_string()
+            }
         };
         *self.settings.lock().unwrap() = settings;
         *self.locked.lock().unwrap() = None;
-        lock::start();
+        let notice = match lock::start() {
+            Some(lost) => format!("{lost} {notice}"),
+            None => notice,
+        };
         // The daily restore point, of data that loaded.
         let notice = if notice.is_empty() && snapshot::due() {
             self.snapshot("daily").err().map(|e| format!("could not keep a restore point: {e}")).unwrap_or_default()
@@ -740,6 +771,12 @@ fn set_login(id: String, password: Option<String>) -> Res<()> {
     }
 }
 
+/// Says why the system refused a setting. That one alone goes back to what it was: the page sends all of
+/// them together, and one that can't be had mustn't keep the others from being saved.
+fn refused(window: &tauri::Window, why: String) {
+    let _ = window.emit_to(window.label(), "settings-trouble", why);
+}
+
 /// Stores and applies the settings; returns them as stored (an empty object resets to defaults).
 #[tauri::command]
 fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings) -> Res<Page<Settings>> {
@@ -760,10 +797,17 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     // neither a window's older copy nor a restored backup changes it.
     settings.agent_grants = have.agent_grants.clone();
     if settings.start_at_login != have.start_at_login && profiles::id() == profiles::DEFAULT {
-        support::autostart(window.app_handle(), settings.start_at_login).map_err(|e| format!("Start at login: {e}"))?;
+        if let Err(e) = support::autostart(window.app_handle(), settings.start_at_login) {
+            refused(&window, format!("Start at login: {e}"));
+            settings.start_at_login = have.start_at_login;
+        }
     }
-    if settings.high_priority && !have.high_priority {
-        support::priority()?;
+    if settings.high_priority
+        && !have.high_priority
+        && let Err(e) = support::priority()
+    {
+        refused(&window, e);
+        settings.high_priority = false;
     }
     let theirs = std::mem::take(&mut settings.workspace_backgrounds);
     settings.workspace_backgrounds = have.workspace_backgrounds.clone();
@@ -971,7 +1015,13 @@ fn serial_ports() -> Vec<String> {
 }
 
 /// Adds what an import brought that isn't there yet.
-fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize) -> Res<(Page<Store>, String)> {
+fn merge(
+    app: &App,
+    window: &tauri::Window,
+    mut incoming: Store,
+    skipped: usize,
+    unread: &[&str],
+) -> Res<(Page<Store>, String)> {
     let _switching = SWITCHING.lock().unwrap();
     incoming.sanitize();
     incoming.workspaces.clear();
@@ -982,6 +1032,9 @@ fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize)
     let mut msg = format!("Imported {s} sessions and {t} tunnels.");
     if skipped > 0 {
         msg.push_str(&format!(" {skipped} entries of unsupported kinds were skipped."));
+    }
+    if !unread.is_empty() {
+        msg.push_str(&format!(" Not read: {}.", unread.join(", ")));
     }
     Ok((store, msg))
 }
@@ -1004,17 +1057,17 @@ async fn import_file(
     let format = formats::Format::detect(&name, &data).ok_or(
         "Not a file xtermium can import: use a .xtermium export, a MobaXterm .mxtsessions/.ini, an mRemoteNG .xml, or an OpenSSH config.",
     )?;
-    let (incoming, skipped) = if format == formats::Format::Xtermium {
+    let (incoming, skipped, unread) = if format == formats::Format::Xtermium {
         let plain = tauri::async_runtime::spawn_blocking(move || vault::export_open(&passphrase, &data))
             .await
             .map_err(|e| e.to_string())?
             .map_err(fail)?;
-        (toml::from_str(&String::from_utf8_lossy(&plain)).map_err(|e| e.to_string())?, 0)
+        (toml::from_str(&String::from_utf8_lossy(&plain)).map_err(|e| e.to_string())?, 0, vec![])
     } else {
-        let r = format.import(&data).map_err(fail)?;
-        (Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
+        let r = format.import(&data, None).map_err(fail)?;
+        (Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped, r.unread)
     };
-    merge(&handle.state::<App>(), &window, incoming, skipped)
+    merge(&handle.state::<App>(), &window, incoming, skipped, &unread)
 }
 
 /// Imports one of [`import_sources`].
@@ -1026,8 +1079,8 @@ fn import_path(
     path: String,
 ) -> Res<(Page<Store>, String)> {
     let data = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-    let r = format.import(&data).map_err(fail)?;
-    merge(&app, &window, Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
+    let r = format.import(&data, Some(std::path::Path::new(&path))).map_err(fail)?;
+    merge(&app, &window, Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped, &r.unread)
 }
 
 /// Saves `folder` and everything in it (everything, for "") to a file the user picks. The
@@ -1100,6 +1153,22 @@ fn backup(store: &Store, settings: &Settings, known: &config::Known) -> anyhow::
     t.insert("settings".into(), toml::Value::try_from(settings)?);
     t.insert("known".into(), toml::Value::try_from(known)?);
     Ok(toml::to_string_pretty(&t)?)
+}
+
+/// Where a restore point keeps the background's file.
+const BACKGROUND_DATA: &str = "background_data";
+
+/// The background of a file that came from the cloud or a restore point. The picture's own name and kind aren't
+/// kept (`Settings::for_cloud`): a picture is a `data:` URL, anything else a shader.
+fn background_of(data: &str, had: settings::Background) -> settings::Background {
+    let kind = if data.is_empty() {
+        ""
+    } else if data.starts_with("data:") {
+        "image"
+    } else {
+        "shader"
+    };
+    settings::Background { kind: kind.into(), name: String::new(), stamp: stamp(), ..had }
 }
 
 /// A restore point's text: a backup with the saved logins (`logins_text`) in it. Put in as a
@@ -1175,6 +1244,13 @@ fn replace_all(app: State<App>, window: tauri::Window, text: &str) -> Res<()> {
         config::Known::with(|cur| *cur = k).map_err(fail)?;
     }
     config::restore_logins(text).map_err(fail)?;
+    if let Some(data) =
+        toml::from_str::<toml::Table>(text).ok().as_ref().and_then(|t| t.get(BACKGROUND_DATA)).and_then(|d| d.as_str())
+    {
+        config::write("background", data).map_err(fail)?;
+        let mut mine = app.settings.lock().unwrap(); // `save_settings` keeps the background there is
+        mine.background = background_of(data, mine.background.clone());
+    }
     wins::tell_others(window.app_handle(), window.label(), "workspaces", &app.in_use());
     save_settings(app, window, settings).map(|_| ())
 }
@@ -1305,8 +1381,14 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         // Something was edited, or a server trusted, while the cloud's copy came: taking that copy would
         // undo it, and keeping ours as synced would undo the other device's. So the sync starts again with
         // both sides changed, and asks.
-        let asked = choice.is_some() || passphrase.is_some();
-        if !land(&app, &before, &mut dev, out.pulled, asked)? {
+        // Data of this device's own that goes is kept first: when the person picked the account's copy, or
+        // ticked a file the account has (its settings, logins or background).
+        if out.took || (out.pulled && (choice.is_some() || passphrase.is_some()) && before.has_data()) {
+            let background = before.extras.background.as_ref().filter(|b| dev.extras.background.as_ref() != Some(b));
+            app.snapshot_with("before-cloud", background)?;
+        }
+        // (What was sent as well is this device's own: only the optional files came.)
+        if !land(&app, &before, &mut dev, out.pulled && !out.pushed)? {
             continue;
         }
         let settings = apply_pulled(&app, &handle, window.label(), &before.extras, &dev.extras)?;
@@ -1339,17 +1421,13 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
 
 /// Puts what a sync brought in place: its key, its recovery key and, when it pulled, its sessions and
 /// trusted servers. False, with nothing done, when those here are no longer what the sync started
-/// from. No save or workspace switch lands in between (`SWITCHING`). A pull the person `asked` for over data
-/// of this device's own (a conflict, joining an account) keeps a restore point of that first.
-fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool, asked: bool) -> Res<bool> {
+/// from. No save or workspace switch lands in between (`SWITCHING`).
+fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool) -> Res<bool> {
     let _switching = SWITCHING.lock().unwrap();
     let text = |s: &Store, k: &config::Known| (toml::to_string(s).ok(), toml::to_string(k).ok());
     let known = config::Known::with(|k| k.clone()).map_err(fail)?;
     if pulled && text(&app.all(), &known) != text(&before.store, &before.known) {
         return Ok(false);
-    }
-    if pulled && asked && before.has_data() {
-        app.snapshot("before-cloud")?;
     }
     if dev.key != before.key {
         config::rekey(dev.key.clone()).map_err(fail)?;
@@ -1390,10 +1468,7 @@ fn apply_pulled(
     let mut settings = have.clone();
     if let Some(data) = new(&now.background, &sent.background) {
         config::write("background", &data).map_err(fail)?;
-        // The picture's own name and kind aren't synced (`Settings::for_cloud`): a picture is
-        // a `data:` URL, anything else a shader.
-        let kind = if data.is_empty() { "" } else if data.starts_with("data:") { "image" } else { "shader" };
-        settings.background = settings::Background { kind: kind.into(), name: String::new(), stamp: stamp(), ..settings.background.clone() };
+        settings.background = background_of(&data, settings.background.clone());
     }
     if let Some(theirs) = new(&now.settings, &sent.settings).and_then(|t| toml::from_str::<Settings>(&t).ok()) {
         settings = theirs.applied_over(&settings);
@@ -2955,7 +3030,7 @@ pub(crate) fn files_browser(app: &App, handle: AppHandle, id: u32) -> Res<Option
         // Over SMB the panel signs in first (`smb_connect`), as an RDP tab's does.
         Some(Tab::Term(t)) if t.is_ssh() && how(app, id, &t.session) == "smb" => t.files.as_ref(),
         Some(Tab::Term(t)) if t.is_ssh() => {
-            if t.files.is_none() || !t.alive() {
+            if t.files.as_ref().is_none_or(|b| b.failed()) || !t.alive() {
                 t.files = Some(files::Browser::sftp(t.tx(), handle, id));
             }
             t.files.as_ref()
@@ -3234,7 +3309,9 @@ fn main() {
         // and that hook is what hands Win+…, Alt+Tab and Ctrl+Esc to a remote desktop
         // (rdp.rs `grab`; tauri-apps/wry#1761).
         .device_event_filter(tauri::DeviceEventFilter::Always)
-        .plugin(tauri_plugin_opener::init())
+        // Without its link script, which it puts in every webview: in a website tab that swallows a
+        // click on a link for a new window, then calls a command those views may not.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

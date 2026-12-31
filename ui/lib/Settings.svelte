@@ -651,8 +651,13 @@
    *  nothing else), and the field shows it again once left. */
   type NumberKey = "close_grace" | "server_stats_secs" | "automation_port" | "scrollback" | "pane_step" | "ssh_keepalive" | "rdp_threads";
   const number = (key: NumberKey) => (el: HTMLInputElement) => {
-    if (el.value === "" || +el.value !== s[key]) el.value = String(s[key]);
-    el.oninput = () => el.value !== "" && (s[key] = Math.max(0, Math.round(+el.value)));
+    const now = s[key]; // (read each time, or the field would no longer follow it)
+    // (Not under who is typing: it is shown once the field is left.)
+    if (document.activeElement !== el && (el.value === "" || +el.value !== now)) el.value = String(now);
+    const take = () => el.value !== "" && (s[key] = Math.max(0, Math.round(+el.value)));
+    // A smaller scrollback drops lines of the open tabs at once: not at half a number.
+    if (key === "scrollback") el.onchange = take;
+    else el.oninput = take;
     el.onblur = () => (el.value = String(s[key]));
   };
 
@@ -662,8 +667,10 @@
   function resetTo(e: MouseEvent, keys: (keyof Settings)[]) {
     const pick = (from: Settings) => Object.fromEntries(keys.map((k) => [k, from[k]]));
     const before = pick(s);
+    const first = (e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>("input, button");
     Object.assign(s, pick(defaults!));
-    (e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>("input, button")?.focus();
+    // (Once the field shows the default: it takes no value while it has the keyboard.)
+    void tick().then(() => first?.focus());
     toast(_("Back to the default."), { label: _("Undo"), run: () => Object.assign(app.settings!, before) });
   }
 
@@ -1306,7 +1313,7 @@ xtermium close 3`}</pre>
       {#if app.sync.join}
         <h3>{_("Join your account's data")}</h3>
         <p>
-          {_("This account already holds data from another device. Enter the recovery passphrase set there; this device's sessions are added to the account's.")}
+          {_("This account already holds data from another device. Enter the recovery passphrase set there. If this device has sessions of its own, you choose which copy to keep.")}
         </p>
         <div class="row">
           <input class="grow" type="password" bind:value={join.pass} autocomplete="off" onkeydown={(e) => e.key === "Enter" && join.pass && joinAccount()} />
@@ -1482,10 +1489,10 @@ xtermium close 3`}</pre>
       <span>{_("Size")}</span>
       <div class="row" title={_("For every terminal. To make one tab's text bigger or smaller, use the font shortcuts in it:") + " " + _("Settings › Shortcuts")}><input type="range" min="8" max="32" step="0.5" bind:value={s.font_size} {@attach filled(s.font_size)} aria-label={_("Size")} /><span class="num">{s.font_size}</span>{@render back(["font_size"], (d) => String(d.font_size))}</div>
       <span>{_("Cursor")}</span>
-      <div class="row">
-        <div class="seg" role="group" aria-label={_("Cursor")}>
+      <div class="row" style:flex-wrap="wrap">
+        <div class="seg whole" role="group" aria-label={_("Cursor")}>
           {#each [N_("Block"), N_("Bar"), N_("Underline")] as CursorShape[] as c (c)}
-            <button class:selected={s.cursor === c} onclick={() => (s.cursor = c)}>{_(c)}</button>
+            <button class:selected={s.cursor === c} aria-pressed={s.cursor === c} onclick={() => (s.cursor = c)}>{_(c)}</button>
           {/each}
         </div>
         <label class="check"><input type="checkbox" bind:checked={s.cursor_blink} />{_("Blink")}</label>

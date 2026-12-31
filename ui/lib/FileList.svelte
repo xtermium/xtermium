@@ -456,8 +456,8 @@
     {#if !snap || !snap.connected}
       {#if snap?.error}
         <div class="error" role="alert">{snap.error}</div>
-        <!-- A server column of a File transfer tab that couldn't connect (a refused login, a question said no to) connects again from here. -->
-        {#if other !== undefined && !local}<div class="row"><button onclick={() => invoke("files_open", { id: tab }).catch(failed)}><Icon name="refresh" />{_("Try again")}</button></div>{/if}
+        <!-- A server that couldn't be reached (a refused login, a question said no to), or whose connection was lost, is tried again from here. -->
+        {#if !local && !onreauth}<div class="row"><button onclick={() => invoke("files_open", { id: tab }).catch(failed)}><Icon name="refresh" />{_("Try again")}</button></div>{/if}
         {#if onreauth}<div class="row"><button onclick={onreauth}>{_("Use another account")}</button></div>{/if}
       {:else}
         <div class="row"><Icon name="loader-alt" spin /> {how === "sftp" ? _("opening SFTP…") : how === "local" ? _("opening…") : _("connecting…")}</div>

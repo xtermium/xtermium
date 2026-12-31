@@ -221,6 +221,15 @@ impl VncInner {
                     },
                     0, // non-incremental: server sends entire framebuffer
                 ),
+                X11Event::Probe => ClientMsg::FramebufferUpdateRequest(
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                    0,
+                ),
                 X11Event::KeyEvent(key) => ClientMsg::KeyEvent(key.keycode, key.down),
                 X11Event::PointerEvent(mouse) => {
                     ClientMsg::PointerEvent(mouse.position_x, mouse.position_y, mouse.bottons)

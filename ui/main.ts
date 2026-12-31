@@ -17,6 +17,9 @@ if (!ownWindow(getCurrentWebview().label, window.top !== window)) throw new Erro
 window.addEventListener(
   "keydown",
   (e) => {
+    // Shift+Tab on X11 has a key of its own (ISO_Left_Tab), which WebKitGTK has no name for: it is Tab to
+    // all that listens after this.
+    if (e.key === "Unidentified" && e.code === "Tab") Object.defineProperty(e, "key", { value: "Tab" });
     const k = e.key.toLowerCase();
     // Ctrl+Shift+arrows (⇧⌘ on macOS) would select page text; outside text fields they belong to the terminal.
     // a synthetic event aimed at the document has no element to ask

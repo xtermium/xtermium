@@ -143,12 +143,19 @@ mod tests {
 
     fn login(id: &str, password: &str, gateway: &str) -> Credential {
         let gateway = Gateway { host: "gw".into(), password: gateway.into(), ..Default::default() };
-        Credential { id: id.into(), name: id.into(), password: password.into(), gateway: Some(gateway), ..Default::default() }
+        Credential {
+            id: id.into(),
+            name: id.into(),
+            password: password.into(),
+            gateway: Some(gateway),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn the_page_gets_no_password_and_a_save_keeps_them() {
-        let store = Store { credentials: vec![login("a", "secret-a", "secret-ga"), login("b", "", "")], ..Default::default() };
+        let store =
+            Store { credentials: vec![login("a", "secret-a", "secret-ga"), login("b", "", "")], ..Default::default() };
         let settings = Settings {
             ssh_password: "secret-ssh".into(),
             sync_token: "secret-sync".into(),
@@ -159,7 +166,10 @@ mod tests {
         let (shown, set) = (Page::from(&store), Page::from(&settings));
         let text = serde_json::to_string(&(&shown, &set)).unwrap();
         assert!(!text.contains("secret") && !text.contains("5ec2e7"), "{text}");
-        assert!(!shown.credentials[0].password.is_empty() && shown.credentials[1].password.is_empty(), "whether there is one shows");
+        assert!(
+            !shown.credentials[0].password.is_empty() && shown.credentials[1].password.is_empty(),
+            "whether there is one shows"
+        );
 
         // Sent back as it came, all is as it was.
         let mut back: Store = serde_json::from_str(&serde_json::to_string(&shown).unwrap()).unwrap();
@@ -168,7 +178,10 @@ mod tests {
         let mut back: Settings = serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap();
         marks.settings(&mut back);
         back.sanitize();
-        assert_eq!((back.ssh_password.as_str(), back.sync_token.as_str(), back.automation_token.as_str()), ("secret-ssh", "secret-sync", "5ec2e7"));
+        assert_eq!(
+            (back.ssh_password.as_str(), back.sync_token.as_str(), back.automation_token.as_str()),
+            ("secret-ssh", "secret-sync", "5ec2e7")
+        );
 
         // Changed, taken away, copied into another login's gateway, and of a login that is gone.
         let mut sent = (*shown).clone();
@@ -180,7 +193,9 @@ mod tests {
         gone.name = "gone".into();
         sent.credentials.push(gone);
         marks.store(&mut sent);
-        let of = |i: usize| (sent.credentials[i].password.as_str(), sent.credentials[i].gateway.as_ref().unwrap().password.as_str());
+        let of = |i: usize| {
+            (sent.credentials[i].password.as_str(), sent.credentials[i].gateway.as_ref().unwrap().password.as_str())
+        };
         assert_eq!((of(0), of(1), of(2)), (("", "secret-ga"), ("typed", "secret-a"), ("", "")));
         assert_eq!(marks.with_token("Bearer {{xtermium-token}}"), "Bearer 5ec2e7");
     }
@@ -193,7 +208,11 @@ mod tests {
                 let head = command.split('{').next().unwrap_or_default();
                 let gives = head.rsplit_once("->").map_or("", |(_, r)| r);
                 let bare = ["Store", "Settings", "Login"].iter().any(|t| {
-                    gives.replace(&format!("Page<{t}>"), "").replace("Page<Vec<config::Login>>", "").split(|c: char| !c.is_alphanumeric()).any(|w| w == *t)
+                    gives
+                        .replace(&format!("Page<{t}>"), "")
+                        .replace("Page<Vec<config::Login>>", "")
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|w| w == *t)
                 });
                 assert!(!bare, "{file}: {head}");
             }

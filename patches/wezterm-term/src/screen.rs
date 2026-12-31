@@ -94,6 +94,20 @@ impl Screen {
         self.keyboard_stack.clear();
     }
 
+    /// Takes a new configuration: with a smaller scrollback the oldest rows go at once.
+    pub(crate) fn set_config(&mut self, config: &Arc<dyn TerminalConfiguration>) {
+        self.config = Arc::clone(config);
+        let over = self
+            .lines
+            .len()
+            .saturating_sub(self.physical_rows + self.scrollback_size());
+        if over > 0 {
+            self.lines.drain(..over);
+            self.lines.shrink_to_fit();
+            self.stable_row_index_offset += over;
+        }
+    }
+
     fn scrollback_size(&self) -> usize {
         scrollback_size(&self.config, self.allow_scrollback)
     }
@@ -110,6 +124,7 @@ impl Screen {
         let mut logical_line: Option<Line> = None;
         let mut logical_cursor_x: Option<usize> = None;
         let mut adjusted_cursor = (cursor_x, cursor_y);
+        let mut cursor_row: Option<PhysRowIndex> = None;
 
         for (phys_idx, mut line) in self.lines.drain(..).enumerate() {
             line.update_last_change_seqno(seqno);
@@ -145,24 +160,12 @@ impl Screen {
                 let last_x = x - (num_lines * physical_cols);
                 adjusted_cursor = (last_x, rewrapped.len() + num_lines);
 
-                // Special case: if the cursor lands in column zero, we'll
-                // lose track of its logical association with the wrapped
-                // line and it won't resize with the line correctly.
-                // Put it back on the prior line. The cursor is now
-                // technically outside of the viewport width.
-                if x > 0 && adjusted_cursor.0 == 0 && adjusted_cursor.1 > 0 {
-                    if physical_cols < self.physical_cols {
-                        // getting smaller: preserve its original position
-                        // on the prior line
-                        adjusted_cursor.0 = cursor_x;
-                    } else {
-                        // getting larger; we were most likely in column 1
-                        // or somewhere close. Jump to the end of the
-                        // prior line.
-                        adjusted_cursor.0 = physical_cols;
-                    }
-                    adjusted_cursor.1 -= 1;
+                // After the last cell of a full row, with nothing after it: it stays with that row, past its
+                // end, or it would stand on the row of the next line and be printed over it.
+                if x > 0 && last_x == 0 && x >= line.len() {
+                    adjusted_cursor = (physical_cols, adjusted_cursor.1 - 1);
                 }
+                cursor_row = Some(adjusted_cursor.1);
             }
 
             if line.len() <= physical_cols {
@@ -170,6 +173,12 @@ impl Screen {
             } else {
                 for line in line.wrap(physical_cols, seqno) {
                     rewrapped.push_back(line);
+                }
+            }
+            // Spaces at a line's end aren't kept as rows, but the cursor may stand after them.
+            if let Some(row) = cursor_row.take() {
+                while rewrapped.len() <= row {
+                    rewrapped.push_back(Line::new(seqno));
                 }
             }
         }
@@ -181,7 +190,8 @@ impl Screen {
         // out first in the rewrap case so that we don't lose any
         // real information off the top of the scrollback
         let capacity = physical_rows + self.scrollback_size();
-        while self.lines.len() > capacity
+        // (Down to the cursor's row and no further: the next line would be printed over the last one.)
+        while self.lines.len() > capacity.max(adjusted_cursor.1 + 1)
             && self.lines.back().map(Line::is_whitespace).unwrap_or(false)
         {
             self.lines.pop_back();

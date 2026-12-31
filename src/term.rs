@@ -158,7 +158,8 @@ struct Search {
     /// One logical line: its text, and where each cell starts in it (offset, row, column, width).
     text: String,
     cells: Vec<(usize, StableRowIndex, usize, usize)>,
-    hits: Vec<(Cell, Cell)>,
+    /// The newest `MAX_HITS`: what somebody looks for in a log is most often near its end.
+    hits: std::collections::VecDeque<(Cell, Cell)>,
 }
 
 impl Search {
@@ -167,7 +168,7 @@ impl Search {
 
     fn new(query: &str, case: bool) -> Self {
         let query = if case { query.to_string() } else { query.to_lowercase() };
-        Self { query, case, text: String::new(), cells: vec![], hits: vec![] }
+        Self { query, case, text: String::new(), cells: vec![], hits: Default::default() }
     }
 
     /// The next rows, the first of them `row`.
@@ -197,9 +198,10 @@ impl Search {
         let at = |offset: usize| self.cells[self.cells.partition_point(|c| c.0 <= offset).saturating_sub(1)];
         for (start, m) in self.text.match_indices(&self.query) {
             let (a, b) = (at(start), at(start + m.len() - 1));
-            if self.hits.len() < MAX_HITS {
-                self.hits.push(((a.1, a.2), (b.1, b.2 + b.3.max(1) - 1)));
+            if self.hits.len() == MAX_HITS {
+                self.hits.pop_front();
             }
+            self.hits.push_back(((a.1, a.2), (b.1, b.2 + b.3.max(1) - 1)));
         }
         self.text.clear();
         self.cells.clear();
@@ -1146,7 +1148,7 @@ impl Finder {
         if i.finding != turn {
             return None;
         }
-        let r = i.show_hits(search.hits, of, step);
+        let r = i.show_hits(search.hits.into(), of, step);
         self.notify.notify_one();
         Some(r)
     }
@@ -1593,6 +1595,8 @@ impl Tab {
         let mut i = self.inner.lock().unwrap();
         i.highlighted.clear();
         i.term.set_config(Arc::new(TermConfig(look.palette.clone(), look.scrollback)));
+        // The rows may be fewer now: what find knows of them is looked for again.
+        i.term.increment_seqno();
         i.look = look;
         i.resend();
         drop(i);
@@ -2179,7 +2183,8 @@ impl Inner {
         let sel_bg = rgb32(pal.selection_bg);
         let screen = self.term.screen();
         // Find-bar matches on these rows, and whether each is the current one.
-        let (first, last) = (screen.phys_to_stable_row_index(start), screen.phys_to_stable_row_index(total.max(1) - 1));
+        let end = (start + rows).min(total);
+        let (first, last) = (screen.phys_to_stable_row_index(start), screen.phys_to_stable_row_index(end.max(1) - 1));
         if self.share.is_some() {
             let shown = &mut self.shown_from[self.term.is_alt_screen_active() as usize];
             *shown = Some(shown.map_or(first, |f| f.min(first)));
@@ -2200,8 +2205,9 @@ impl Inner {
         let mut placed: Vec<Placed> = vec![];
 
         // Not `with_phys_lines`: it mis-indexes once the scrollback ring wraps (more lines than
-        // the scrollback holds) and panics. This copies the visible rows, which is cheap.
-        let phys = screen.lines_in_phys_range(start..total);
+        // the scrollback holds) and panics. This copies the visible rows alone, which is cheap; those below
+        // a screen scrolled back may be hundreds of thousands.
+        let phys = screen.lines_in_phys_range(start..end);
         let default_fg = rgb32(pal.foreground);
         let rules = self.look.highlights.clone();
         let mut cached = std::mem::take(&mut self.highlighted);
@@ -2823,7 +2829,19 @@ fn winrm_argv(host: &str, port: u16, user: &str, https: bool, insecure: bool) ->
     [if pwsh { "pwsh" } else { "powershell" }, "-NoLogo", "-NoProfile", "-NoExit", "-Command", &cmd].map(String::from).to_vec()
 }
 
-/// Runs `program` (its words split on spaces) in folder `dir`, "" being the home folder.
+/// The words of a command line a person typed: a shell's Program, an agent's custom command. A path with
+/// spaces may be the whole line, naming a file that is there, or stand in quotes (`config::split_words`).
+pub(crate) fn command_words(line: &str) -> Vec<String> {
+    let line = line.trim();
+    if line.contains(char::is_whitespace)
+        && Some(crate::paths::expand(line)).is_some_and(|p| p.is_absolute() && p.is_file())
+    {
+        return vec![line.into()];
+    }
+    crate::config::split_words(line)
+}
+
+/// Runs `program` (`command_words`) in folder `dir`, "" being the home folder.
 fn run_pty(
     program: &str,
     dir: &str,
@@ -2832,7 +2850,7 @@ fn run_pty(
     rx: UnboundedReceiver<Ctl>,
     feed: impl FnMut(&[u8]),
 ) -> anyhow::Result<()> {
-    run_argv(program.split_whitespace().map(String::from).collect(), vec![], dir, term, size, rx, feed)
+    run_argv(command_words(program), vec![], dir, term, size, rx, feed)
 }
 
 /// Runs a program (`argv` empty: the default shell) with extra environment variables.
@@ -2922,11 +2940,28 @@ fn run_argv(
     };
     // In a Flatpak the program runs on the person's computer (flatpak.rs).
     let cmd = crate::flatpak::on_host_pty(cmd)?;
+    let folder = cmd.get_cwd().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     run_cmd(cmd, size, rx, feed).map_err(|e| match name {
         Some(p) if missing(&e) => anyhow::anyhow!("{p} wasn't found: install it, or check that it's on your PATH"),
         Some(p) if script(&e) => anyhow::anyhow!("{p} on your PATH is a script Windows can't start: there is no {p}.exe or {p}.cmd beside it. Install it again, or give its full path as a custom command"),
-        _ => e,
+        _ => plain(e, name.map_or("the shell", String::as_str), &folder),
     })
+}
+
+/// Windows's refusal to start a program without the call it came from (the whole command line and
+/// folder, escaped): what couldn't start, and the system's own words. Anything else stays.
+fn plain(e: anyhow::Error, program: &str, folder: &str) -> anyhow::Error {
+    let said = e.to_string();
+    match said.rsplit_once(" failed: ").filter(|_| said.starts_with("CreateProcessW")) {
+        // The folder is there (checked above), but Windows starts nothing in one this long.
+        Some((_, why)) if why.ends_with("(os error 267)") => {
+            anyhow::anyhow!(
+                "{program} couldn't be started in {folder}: Windows can't use that folder, or a path that long. {why}"
+            )
+        }
+        Some((_, why)) => anyhow::anyhow!("{program} couldn't be started: {why}"),
+        None => e,
+    }
 }
 
 /// Gives a program a UTF-8 language when nothing names one. An app started from the Dock has none, and
@@ -4019,6 +4054,42 @@ mod tests {
         assert!(run("no-such-agent", "~/no-such-xtermium-folder").contains("doesn't exist"));
     }
 
+    /// A program path with spaces starts, written plainly, in quotes, or in quotes with arguments.
+    #[test]
+    fn command_words_keep_a_path_with_spaces() {
+        let dir = std::env::temp_dir().join("xtermium words test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("my shell.exe");
+        std::fs::write(&file, "").unwrap();
+        let f = file.to_string_lossy().into_owned();
+        assert_eq!(command_words(&f), [f.as_str()]);
+        assert_eq!(command_words(&format!("  \"{f}\" ")), [f.as_str()]);
+        assert_eq!(command_words(&format!("\"{f}\" -l  \"a b\"")), [f.as_str(), "-l", "a b"]);
+        assert_eq!(command_words("cmd /k x"), ["cmd", "/k", "x"]);
+        assert_eq!(command_words("\"/not/there at all\" -i"), ["/not/there at all", "-i"]);
+        assert_eq!(command_words("\"unclosed x"), ["\"unclosed", "x"]);
+        assert!(command_words("  ").is_empty());
+        assert_eq!(Kind::agent_argv("custom", &format!("\"{f}\" --x"), "", "", "", ""), [f.as_str(), "--x"]);
+    }
+
+    /// A folder Windows can't start a program in is named in words, not as the call that failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_start_is_said_in_words() {
+        let dir = std::env::temp_dir().join("xtermium-long-test").join("a".repeat(150)).join("b".repeat(150));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_tx, rx) = unbounded_channel();
+        let e = run_pty("cmd /c exit", &dir.to_string_lossy(), "xterm-256color", (80, 24), rx, |_| {})
+            .unwrap_err()
+            .to_string();
+        // (`cmd` as found on the PATH, by its full path)
+        assert!(
+            e.to_ascii_lowercase().contains("cmd.exe couldn't be started in ") && e.ends_with("(os error 267)"),
+            "{e}"
+        );
+        assert!(!e.contains("CreateProcessW") && !e.contains("\\0"), "{e}");
+    }
+
     /// Agents installed with npm are `.cmd` shims on Windows; they run, in the session's folder.
     #[cfg(windows)]
     #[test]
@@ -4610,7 +4681,7 @@ mod tests {
         let (s, mut all) = (term.screen(), Search::new(query, case));
         all.add(s.phys_to_stable_row_index(0), &s.lines_in_phys_range(0..s.scrollback_rows()));
         all.flush();
-        all.hits
+        all.hits.into()
     }
 
     /// The find bar's search of a full scrollback, a slice at a time, gives what one in a single go
@@ -4813,6 +4884,119 @@ mod tests {
         assert!(shown >= 8, "{shown}");
     }
 
+    /// Scrolled up in a long history a frame takes no longer than at its end, with find open over all of
+    /// it too, and find knows the newest of more matches than it keeps.
+    #[test]
+    fn a_frame_far_up_costs_no_more() {
+        let mut i = inner(80, 24, None);
+        for n in 0..12_000 {
+            i.term.advance_bytes(format!("line {n:06} common\r\n"));
+        }
+        let hits = search(&i.term, "common", false);
+        assert_eq!(hits.len(), MAX_HITS);
+        let newest = i.term.screen().stable_row_to_phys(hits.last().unwrap().0.0).unwrap();
+        assert!(i.term.screen().lines_in_phys_range(newest..newest + 1)[0].as_str().contains("011999"));
+        i.show_hits(hits, ("common".into(), false, 0), 0);
+        let mut took = |scroll: usize| {
+            i.scroll = scroll;
+            let at = std::time::Instant::now();
+            for _ in 0..5 {
+                i.meta = None;
+                i.frame(true);
+            }
+            at.elapsed().as_micros().max(200)
+        };
+        took(0);
+        let (near, far) = (took(0), took(usize::MAX));
+        assert!(far < near * 20, "{near} µs at the end, {far} µs far up");
+    }
+
+    /// A wide character that fills a row is still there after a resize, with what comes next after it.
+    #[test]
+    fn a_resize_after_a_wide_character_keeps_it() {
+        for (cols, rows) in [(100, 24), (80, 30), (60, 24)] {
+            let mut i = inner(80, 24, None);
+            i.term.advance_bytes(format!("{}\u{65e5}", "x".repeat(78)));
+            i.reshape(cols, rows);
+            i.term.advance_bytes("y");
+            let mut got = String::new();
+            i.term.screen().for_each_phys_line(|_, l| got.push_str(l.as_str().trim_end()));
+            assert_eq!(got, format!("{}\u{65e5}y", "x".repeat(78)), "{cols}x{rows}");
+        }
+    }
+
+    /// With the scrollback full, a resize that wraps every line keeps the row the cursor is on: the next line
+    /// comes after the last one, not over its end.
+    #[test]
+    fn a_resize_with_a_full_scrollback_keeps_the_cursors_row() {
+        for quirks in [false, true] {
+            let mut i = inner(165, 40, None);
+            i.term.set_config(Arc::new(TermConfig(ColorPalette::default(), 100)));
+            if quirks {
+                i.term.enable_conpty_quirks();
+            }
+            let line = |n: usize| format!("n{n:03} {}", "x".repeat(60));
+            (0..300).for_each(|n| i.term.advance_bytes(format!("{}\r\n", line(n))));
+            assert_eq!(i.term.screen().scrollback_rows(), 140);
+            i.reshape(47, 40);
+            i.term.advance_bytes(line(300));
+            i.reshape(165, 40);
+            let mut last = vec![];
+            i.term.screen().for_each_phys_line(|_, l| {
+                last.extend(Some(l.as_str().trim_end().to_string()).filter(|l| !l.is_empty()))
+            });
+            assert_eq!(last[last.len() - 2..], [line(299), line(300)], "quirks {quirks}");
+        }
+    }
+
+    /// Resized again and again while a program prints, a terminal keeps every line whole and in order,
+    /// with Windows' console before it and without.
+    #[test]
+    fn resizing_under_output_keeps_every_line() {
+        for quirks in [false, true] {
+            let mut seed = 7u64;
+            let mut random = move |n: usize| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (seed >> 33) as usize % n
+            };
+            let mut i = inner(165, 40, None);
+            if quirks {
+                i.term.enable_conpty_quirks();
+            }
+            let line = |n: usize| format!("n{n:05} {}", "x".repeat(20 + n * 7 % 60));
+            let mut steps = vec![];
+            for n in 0..3000 {
+                let text = format!("{}\r\n", line(n));
+                // (Not between the CR and the LF: at the start of a wrapped row, the cursor goes with its text.)
+                let cut = random(text.len() - 1);
+                let (was, at) = (i.size, cut);
+                i.term.advance_bytes(&text[..cut]);
+                if random(4) == 0 {
+                    i.reshape([30, 47, 61, 80, 165][random(5)], [6, 20, 40][random(3)]);
+                }
+                i.term.advance_bytes(&text[cut..]);
+                if random(4) == 0 {
+                    i.reshape([30, 47, 61, 80, 165][random(5)], [6, 20, 40][random(3)]);
+                }
+                steps.push(format!("{n}: {was:?} cut {at} of {} then {:?}", text.len(), i.size));
+            }
+            i.reshape(400, 40);
+            let mut got = String::new();
+            i.term.screen().for_each_phys_line(|_, l| {
+                got.push_str(l.as_str().trim_end());
+                got.push('\n');
+            });
+            let got: Vec<&str> = got.lines().filter(|l| !l.is_empty()).collect();
+            let bad: Vec<_> = got.iter().enumerate().filter(|(n, l)| **l != line(*n)).take(4).collect();
+            assert!(
+                bad.is_empty() && got.len() == 3000,
+                "quirks {quirks}: {} lines, {bad:#?} {:#?}",
+                got.len(),
+                bad.first().map(|(n, _)| &steps[n.saturating_sub(2)..n + 2])
+            );
+        }
+    }
+
     /// A reconnect keeps what the screen showed, undoes the old session's modes, and points the
     /// terminal's answers at the new connection.
     #[test]
@@ -4908,7 +5092,7 @@ mod tests {
             "\r",
             "\t",
             "\x08",
-            "Γραμμή με τόνους ",
+            "\u{393}\u{3c1}\u{3b1}\u{3bc}\u{3bc}\u{3ae} \u{3bc}\u{3b5} \u{3c4}\u{3cc}\u{3bd}\u{3bf}\u{3c5}\u{3c2} ",
             "Кириллица ",
             "naïve façade ",
             "e\u{301}",
@@ -5076,7 +5260,7 @@ mod tests {
     fn logs_leave_out_an_echoed_password_and_unseal_whole() {
         // Tokens are put together here so the file holds none (scripts/private.test.mjs).
         let (gh, aws, jwt) = (format!("gh{}{}", "p_", "a".repeat(36)), format!("AK{}{}", "IA", "A".repeat(16)), format!("ey{0}.ey{0}.sig12345", "Jabcdefgh"));
-        let own = [regex::Regex::new(r"(?i)κωδικός: (\S+)").unwrap(), regex::Regex::new("ACME-[0-9]{4}").unwrap(), regex::Regex::new("Z*").unwrap()];
+        let own = [regex::Regex::new(r"(?i)\u{3ba}\u{3c9}\u{3b4}\u{3b9}\u{3ba}\u{3cc}\u{3c2}: (\S+)").unwrap(), regex::Regex::new("ACME-[0-9]{4}").unwrap(), regex::Regex::new("Z*").unwrap()];
         for (row, want) in [
             ("Password: hunter2\n".to_string(), "Password: [left out]\n".to_string()),
             ("[sudo] password for sotiris: \n".into(), "[sudo] password for sotiris: \n".into()),
@@ -5091,7 +5275,7 @@ mod tests {
             // What looks alike and is none: a commit, a checksum, a host named like a key.
             ("commit 3a4b98e0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 on sk-bratislava-web-01\n".into(), "commit 3a4b98e0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 on sk-bratislava-web-01\n".into()),
             // The person's own patterns: a group, a whole match, and one that matches nothing.
-            ("Κωδικός: μυστικό ACME-1234\n".into(), "Κωδικός: [left out] [left out]\n".into()),
+            ("\u{39a}\u{3c9}\u{3b4}\u{3b9}\u{3ba}\u{3cc}\u{3c2}: \u{3bc}\u{3c5}\u{3c3}\u{3c4}\u{3b9}\u{3ba}\u{3cc} ACME-1234\n".into(), "\u{39a}\u{3c9}\u{3b4}\u{3b9}\u{3ba}\u{3cc}\u{3c2}: [left out] [left out]\n".into()),
         ] {
             let mut r = row;
             redact(&mut r, &mut false, &own);

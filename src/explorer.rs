@@ -115,6 +115,18 @@ mod reg {
 mod tests {
     use super::*;
 
+    /// The uninstaller takes away every key written here (NSIS, so it says them again).
+    #[cfg(windows)]
+    #[test]
+    fn the_uninstaller_knows_the_keys() {
+        let hooks = include_str!("../assets/windows/hooks.nsh");
+        for key in KEYS {
+            let under = key.strip_prefix(r"Software\Classes\").unwrap();
+            assert!(hooks.contains(&format!("XTERMIUM_FORGET_MENU \"{under}\"")), "{under}");
+        }
+        assert!(include_str!("../tauri.windows.conf.json").contains("assets/windows/hooks.nsh"));
+    }
+
     #[test]
     fn folder_from_explorer() {
         assert_eq!(clean("C:\""), "C:\\", "a drive's trailing backslash, eaten by the quote");

@@ -157,7 +157,7 @@ pub fn tools() -> Value {
         tool("close", "Close a tab, ending its session.", json!({ "tab": tab, "tabs": tabs }), &[]),
         tool(
             "run",
-            "Run a command. With `session` or `sessions` (SSH): on a connection of its own, no tab to open; returns output, stderr, exit and ms. With `tab`: typed into that terminal with Enter; returns `row` at once, or with `until` or `wait_ms` waits for the output after the command, and `by` (until, quiet or timeout).",
+            "Run a command. With `session` or `sessions` (SSH): on a connection of its own, no tab to open; returns output, stderr, exit and ms. With `tab`: typed into that terminal with Enter; returns `row` at once, or with `until` or `wait_ms` waits for the output after the command, and `by` (until, quiet, stopped: it ended, or timeout).",
             json!({
                 "tab": tab,
                 "tabs": tabs,
@@ -180,7 +180,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "wait_for",
-            "Wait until a terminal tab's last lines match a regex: returns the match and lines, or matched: false after timeout_ms and the last 20 lines.",
+            "Wait until a terminal tab's last lines match a regex: returns the match and lines, or matched: false after timeout_ms (stopped: true if the program ended) and the last 20 lines.",
             json!({ "tab": tab, "tabs": tabs, "pattern": s(""), "timeout_ms": int("Default 30000"), "lines": int("Lines searched and returned (default 200)"), "grep": grep }),
             &["pattern"],
         ),
@@ -1605,28 +1605,41 @@ impl Wait {
         let window = usize::MAX / 2;
         loop {
             tokio::time::sleep(Duration::from_millis(20)).await;
-            let (output, tested, quiet, alt) = match app.tabs.lock().unwrap().get(&id) {
+            let (output, tested, quiet, silent, alt, alive) = match app.tabs.lock().unwrap().get(&id) {
                 Some(Tab::Term(t)) => {
+                    // Asked first: a tab that reads ended has all its output below.
+                    let alive = t.alive();
                     let (full, below) = (t.text_from(from, window), t.text_from(from + 1, window));
                     // Once the typed row has left the scrollback, so has the echo: what reads like it is output.
-                    let (shown, tested) = fresh(&full, &below, command.filter(|_| t.holds(from)));
-                    (shown.to_string(), tested.to_string(), t.quiet_for(), t.alt_screen())
+                    let echoed = command.filter(|_| t.holds(from));
+                    let (shown, tested) = fresh(&full, &below, echoed);
+                    // A command's echo is no output: nothing after it isn't quiet yet. Unless the command wiped it,
+                    // the screen cleared and the cursor back up.
+                    // (Of several lines one may not be echoed at all, a password: what is below counts then.)
+                    let silent = echoed.is_some_and(|c| {
+                        let after = after_echo(&full, c);
+                        after.unwrap_or(&below).trim().is_empty() && (t.cursor_row() > from || after.is_some())
+                    });
+                    (shown.to_string(), tested.to_string(), t.quiet_for(), silent, t.alt_screen(), alive)
                 }
                 _ => return Err(format!("tab {id} closed")),
             };
             let done = match &self.until {
                 Some(re) => re.is_match(&tested),
-                // Quiet for a moment (after the command had a chance to start).
+                // Quiet for a moment (after the command had a chance to start). One that says nothing
+                // has its next prompt after the echo.
                 None => {
-                    start.elapsed() > Duration::from_millis(300)
+                    (!silent || alt)
+                        && start.elapsed() > Duration::from_millis(300)
                         && quiet > Duration::from_millis(300)
                         && quiet < sent.elapsed()
                 }
             };
-            if done || start.elapsed() > self.wait {
+            if done || !alive || start.elapsed() > self.wait {
                 let by = match (done, self.until.is_some()) {
                     (true, true) => "until",
                     (true, false) => "quiet",
+                    _ if !alive => "stopped",
                     _ => "timeout",
                 };
                 let mut v = json!({ "output": only(tail(&output, self.lines), self.grep.as_ref()), "settled": done, "by": by, "row": from });
@@ -2046,13 +2059,17 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             let wait = Duration::from_millis(args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(30_000).min(600_000));
             let start = Instant::now();
             loop {
-                let output = term(id, &mut |t| Ok(json!(t.text(lines))))?;
-                let output = output.as_str().unwrap_or_default();
+                let now = term(id, &mut |t| Ok(json!((t.alive(), t.text(lines)))))?;
+                let (alive, output) = (now[0] == true, now[1].as_str().unwrap_or_default());
                 if let Some(m) = re.find(output) {
                     return Ok(json!({ "matched": true, "match": m.as_str(), "output": only(output.into(), grep) }));
                 }
-                if start.elapsed() > wait {
-                    return Ok(json!({ "matched": false, "output": tail(&only(output.into(), grep), 20) }));
+                if !alive || start.elapsed() > wait {
+                    let mut v = json!({ "matched": false, "output": tail(&only(output.into(), grep), 20) });
+                    if !alive {
+                        v["stopped"] = json!(true);
+                    }
+                    return Ok(v);
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
@@ -3100,7 +3117,8 @@ mod tests {
     /// be read as cmd's own, and Codex still reads the prompt as it was written.
     #[test]
     fn codex_prompt_holds_nothing_cmd_reads() {
-        let prompt = "Run the tests & format | a -> b < c ^ %PATH% (x) !y! \"q\" C:\\dir\\\nτέλος";
+        let prompt =
+            "Run the tests & format | a -> b < c ^ %PATH% (x) !y! \"q\" C:\\dir\\\n\u{3c4}\u{3ad}\u{3bb}\u{3bf}\u{3c2}";
         let mut argv = vec!["codex".to_string()];
         with_prompt("codex", prompt, &mut argv);
         let inner = argv[2].strip_prefix("developer_instructions=\"").and_then(|a| a.strip_suffix('"')).unwrap();
@@ -3143,6 +3161,21 @@ mod tests {
         assert_eq!(Kind::agent_argv("omp", "-c", "edit", "max", "opus", ""), ["omp", "--approval-mode", "write", "--thinking", "max", "--model", "opus", "-c"]);
         assert_eq!(Kind::agent_argv("omp", "", "", "", "", ""), ["omp"], "defaults add nothing");
         assert_eq!(Kind::agent_argv("custom", "aider --model sonnet", "auto", "", "", ""), ["aider", "--model", "sonnet"]);
+        // words in quotes are one argument; a path keeps its backslashes, and what a shell would have to be told
+        // stays as typed
+        assert_eq!(
+            Kind::agent_argv(
+                "custom",
+                r#""C:\Program Files\aider.exe" --x 'two  words' --y="a b" -c k="high" '' "dq" D:\a\"#,
+                "",
+                "",
+                "",
+                ""
+            ),
+            [r"C:\Program Files\aider.exe", "--x", "two  words", "--y=a b", "-c", "k=high", "", "dq", r"D:\a\"]
+        );
+        let kept = r#"--append don't stop --s {"a":1,"b":["c"]} 'open"#;
+        assert_eq!(Kind::agent_argv("custom", kept, "", "", "", ""), kept.split(' ').collect::<Vec<_>>());
         // Going on with a past conversation: Claude and omp by a flag, Codex by its subcommand first.
         assert_eq!(Kind::agent_argv("claude", "", "", "", "", "abc")[..], ["claude", "--resume", "abc"]);
         assert_eq!(Kind::agent_argv("codex", "", "", "", "", "abc")[..], ["codex", "resume", "abc", "--no-daemon"]);
@@ -4308,6 +4341,18 @@ mod tests {
         // quiet, and the answer to nothing asked for
         let said = one(&handle, "run", &json!({ "tab": id, "command": "echo quiet", "wait_ms": 5000 })).await.unwrap();
         assert_eq!((said["by"].as_str(), said["output"].as_str().unwrap().starts_with("quiet")), (Some("quiet"), true), "{said}");
+        // a command that is silent for a while isn't quiet yet: its echo is no output
+        let slow = if cfg!(windows) { "ping -n 3 127.0.0.1 >nul && echo fin" } else { "sleep 2; echo fin" };
+        let said = one(&handle, "run", &json!({ "tab": id, "command": slow, "wait_ms": 10_000 })).await.unwrap();
+        assert_eq!(
+            (said["by"].as_str(), said["output"].as_str().unwrap().starts_with("fin")),
+            (Some("quiet"), true),
+            "{said}"
+        );
+        // one that wipes the screen, echo and all, still settles
+        let clear = if cfg!(windows) { "cls" } else { "printf '\\033[H\\033[2J'" };
+        let said = one(&handle, "run", &json!({ "tab": id, "command": clear, "wait_ms": 10_000 })).await.unwrap();
+        assert_eq!(said["by"].as_str(), Some("quiet"), "{said}");
         let said = one(&handle, "run", &json!({ "tab": id, "command": "echo now" })).await.unwrap();
         assert!(said["sent"] == true && said["row"].is_i64() && said.get("by").is_none(), "{said}");
         // type a line, and a key: the same wait
@@ -4318,17 +4363,27 @@ mod tests {
         assert_eq!(one(&handle, "key", &json!({ "tab": id, "keys": "Enter" })).await.unwrap(), json!({ "pressed": 1 }), "as before without a wait");
         assert_eq!(one(&handle, "type", &json!({ "tab": id, "text": "x" })).await.unwrap(), json!({ "typed": true }));
         // a bad pattern sends nothing
-        let before = one(&handle, "read", &json!({ "tab": id })).await.unwrap();
         let said = one(&handle, "run", &json!({ "tab": id, "command": "echo never", "until": "(" })).await.unwrap_err();
         assert!(said.starts_with("bad regex in until: "), "{said}");
         let after = one(&handle, "read", &json!({ "tab": id })).await.unwrap();
-        assert_eq!(before["text"], after["text"]);
+        assert!(!after["text"].as_str().unwrap().contains("never"), "{after}");
         // several tabs, one of them wrong: each answers
         let said = one(&handle, "read", &json!({ "tabs": [id, 99_999] })).await;
         assert!(said.is_err() || said.as_ref().unwrap().get("results").is_none(), "one() doesn't fan out: {said:?}");
         let said = run(&handle, "read", &json!({ "tabs": [id, 99_999], "lines": 3 })).await.unwrap();
         let all = said["results"].as_array().unwrap();
         assert!(all[0]["text"].is_string() && all[0]["tab"] == id && all[1]["error"].is_string(), "{said}");
+        // a program that ends ends the wait: nothing more will come. A shell that fails leaves its tab up.
+        let exit = if cfg!(windows) { "exit /b 3 & exit 3" } else { "exit 3" };
+        let start = Instant::now();
+        let said = one(&handle, "run", &json!({ "tab": id, "command": exit, "until": "^never", "wait_ms": 20_000 }))
+            .await
+            .unwrap();
+        assert_eq!((said["by"].as_str(), said["settled"].as_bool()), (Some("stopped"), Some(false)), "{said}");
+        let said =
+            one(&handle, "wait_for", &json!({ "tab": id, "pattern": "^never", "timeout_ms": 20_000 })).await.unwrap();
+        assert_eq!((said["matched"].as_bool(), said["stopped"].as_bool()), (Some(false), Some(true)), "{said}");
+        assert!(start.elapsed() < Duration::from_secs(15), "{said}");
         app.tabs.lock().unwrap().remove(&id);
     }
 
@@ -4364,9 +4419,10 @@ mod tests {
         )
         .await;
         tokio::time::sleep(Duration::from_millis(400)).await;
+        // what was there before the keys went is no answer, and an ended program gives none
         let wait = Wait { until: None, wait: Duration::from_millis(800), lines: 50, grep: None };
         let said = wait.after(&app, id, 0, None, Instant::now()).await.unwrap();
-        assert_eq!((said["by"].as_str(), said["settled"].as_bool()), (Some("timeout"), Some(false)), "{said}");
+        assert_eq!((said["by"].as_str(), said["settled"].as_bool()), (Some("stopped"), Some(false)), "{said}");
         app.tabs.lock().unwrap().remove(&id);
     }
 
