@@ -1265,12 +1265,15 @@
     const t = tabs.find((t) => t.id === e.payload.tab);
     if (t) (e.payload.on ? detach : reattach)(t.key);
   });
-  listen<{ tab: number; name: string | null; color: string | null; window: string | null }>("automation-tab", ({ payload: p }) => {
+  listen<{ tab: number; name: string | null; color: string | null; window: string | null; req?: number }>("automation-tab", async ({ payload: p }) => {
     const t = tabs.find((t) => t.id === p.tab);
     if (!t) return; // another window's
     if (p.name !== null) t.label = p.name.trim() || undefined;
     if (p.color !== null) t.color = p.color || undefined;
-    if (p.window && p.window !== getCurrentWebview().label) give([t], p.window);
+    // Asked to move, the assistant waits to hear whether it did (0: it was kept here).
+    if (p.req === undefined) return;
+    const moved = p.window === getCurrentWebview().label || (await give([t], p.window!));
+    invoke("automation_opened", { req: p.req, id: moved ? p.tab : 0 });
   });
   listen<{ tabs: number[]; arrangement: Layout }>("automation-panes", ({ payload: p }) => {
     const keys = p.tabs.flatMap((id) => tabs.find((t) => t.id === id)?.key ?? []);
@@ -1299,7 +1302,8 @@
   // this window closes ----
   type Given = { tabs: (Omit<Tab, "key" | "closeTimer" | "attach"> & { closeTimer?: undefined })[]; groups: TabGroup[]; hidden: number[]; closing: boolean };
 
-  /** Lets go of these tabs and has window `to` ("": the other one used last) take them. */
+  /** Lets go of these tabs and has window `to` ("": the other one used last) take them; false when
+   *  none went. */
   async function give(list: Tab[], to: string, closing = false) {
     // One still starting has no number yet to be found by.
     // (A details tab never gets a number: it is the page's own text.)
@@ -1312,7 +1316,7 @@
       const { go, kept } = together(list, tabs, fileVia);
       if (kept) toast(_("Save {name} first: its changes wouldn't move with it.", { name: titleOf(kept) }));
       list = go;
-      if (!list.length) return;
+      if (!list.length) return false;
     }
     const held = list.map((t) => views[t.key] ?? desks[t.key] ?? pages[t.key] ?? transfers[t.key] ?? places[t.key]);
     const web = list.filter((t) => t.id && ["browser", "kvm"].includes(t.session.kind.type)).map((t) => t.id);
@@ -1330,12 +1334,14 @@
       await invoke("tabs_give", { to, tabs: given, web, close: closing });
     } catch (e) {
       for (const v of held) v?.release(false);
-      return void (app.status = String(e));
+      app.status = String(e);
+      return false;
     }
     for (const t of list) clearTimeout(t.closeTimer);
     const gone = new Set(list.map((t) => t.key));
     tabs = tabs.filter((t) => !gone.has(t.key));
     for (const key of gone) unpane(key);
+    return true;
   }
   mine<{ to: string }>("give-tabs", ({ payload }) => {
     if (broadcasting) toggleBroadcast();
