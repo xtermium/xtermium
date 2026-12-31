@@ -339,7 +339,12 @@ fn find(base: &Path, id: &str, folder: PathBuf) -> Res<()> {
 fn ours(name: &str) -> bool {
     const FOLDERS: [&str; 7] = ["logs", "screenshots", "webview", "websites", "temp", "restore-points", "troubleshoot"];
     const FILES: [&str; 5] = ["recovery.key", "folder.id", "instance.lock", "instance.port", "custom.css"];
-    FOLDERS.contains(&name) || FILES.contains(&name) || name.ends_with(".xtm") || name.ends_with(".xtm.unreadable")
+    // What was set aside as unreadable (`config::aside`), numbered or not, is ours too.
+    let name = match name.rsplit_once(".unreadable") {
+        Some((was, n)) if n.is_empty() || n.strip_prefix('-').is_some_and(|n| n.parse::<u32>().is_ok()) => was,
+        _ => name,
+    };
+    FOLDERS.contains(&name) || FILES.contains(&name) || name.ends_with(".xtm")
 }
 
 /// Takes a closed profile away: its folder and its key, then its place in the list. One in a folder picked

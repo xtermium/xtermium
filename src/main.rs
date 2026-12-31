@@ -368,12 +368,26 @@ impl App {
         apply_defaults(&settings);
         // Encrypts the old plain-text known_hosts / known_rdp now rather than on first connect.
         let notice = match config::Known::with(|_| ()) {
-            Err(e) if notice.is_empty() => format!("could not load trusted server keys: {e:#}"),
-            _ => notice,
+            Ok(()) => notice,
+            // Left there it stops every SSH connection and every restore point.
+            Err(e) => {
+                let keys = match config::set_aside("known") {
+                    Ok(kept) => {
+                        // As a computer that never synced, so an empty list isn't pushed over the cloud copy.
+                        let _ = sync::State::default().save();
+                        format!("Your trusted server keys couldn't be read ({e:#}), so servers are asked about again. The file is kept as {kept}.")
+                    }
+                    Err(_) => format!("could not load trusted server keys: {e:#}"),
+                };
+                format!("{keys} {notice}").trim_end().to_string()
+            }
         };
         *self.settings.lock().unwrap() = settings;
         *self.locked.lock().unwrap() = None;
-        lock::start();
+        let notice = match lock::start() {
+            Some(lost) => format!("{lost} {notice}"),
+            None => notice,
+        };
         // The daily restore point, of data that loaded.
         let notice = if notice.is_empty() && snapshot::due() {
             self.snapshot("daily").err().map(|e| format!("could not keep a restore point: {e}")).unwrap_or_default()
@@ -984,7 +998,7 @@ fn serial_ports() -> Vec<String> {
 }
 
 /// Adds what an import brought that isn't there yet.
-fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize) -> Res<(Page<Store>, String)> {
+fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize, unread: &[&str]) -> Res<(Page<Store>, String)> {
     let _switching = SWITCHING.lock().unwrap();
     incoming.sanitize();
     incoming.workspaces.clear();
@@ -995,6 +1009,9 @@ fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize)
     let mut msg = format!("Imported {s} sessions and {t} tunnels.");
     if skipped > 0 {
         msg.push_str(&format!(" {skipped} entries of unsupported kinds were skipped."));
+    }
+    if !unread.is_empty() {
+        msg.push_str(&format!(" Not read: {}.", unread.join(", ")));
     }
     Ok((store, msg))
 }
@@ -1017,17 +1034,17 @@ async fn import_file(
     let format = formats::Format::detect(&name, &data).ok_or(
         "Not a file xtermium can import: use a .xtermium export, a MobaXterm .mxtsessions/.ini, an mRemoteNG .xml, or an OpenSSH config.",
     )?;
-    let (incoming, skipped) = if format == formats::Format::Xtermium {
+    let (incoming, skipped, unread) = if format == formats::Format::Xtermium {
         let plain = tauri::async_runtime::spawn_blocking(move || vault::export_open(&passphrase, &data))
             .await
             .map_err(|e| e.to_string())?
             .map_err(fail)?;
-        (toml::from_str(&String::from_utf8_lossy(&plain)).map_err(|e| e.to_string())?, 0)
+        (toml::from_str(&String::from_utf8_lossy(&plain)).map_err(|e| e.to_string())?, 0, vec![])
     } else {
-        let r = format.import(&data).map_err(fail)?;
-        (Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
+        let r = format.import(&data, None).map_err(fail)?;
+        (Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped, r.unread)
     };
-    merge(&handle.state::<App>(), &window, incoming, skipped)
+    merge(&handle.state::<App>(), &window, incoming, skipped, &unread)
 }
 
 /// Imports one of [`import_sources`].
@@ -1039,8 +1056,8 @@ fn import_path(
     path: String,
 ) -> Res<(Page<Store>, String)> {
     let data = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-    let r = format.import(&data).map_err(fail)?;
-    merge(&app, &window, Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped)
+    let r = format.import(&data, Some(std::path::Path::new(&path))).map_err(fail)?;
+    merge(&app, &window, Store { sessions: r.sessions, tunnels: r.tunnels, ..Default::default() }, r.skipped, &r.unread)
 }
 
 /// Saves `folder` and everything in it (everything, for "") to a file the user picks. The
