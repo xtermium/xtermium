@@ -16,6 +16,7 @@
   import { nameOk, settled, switchEngine, type Typed } from "./containers";
   import { putBack } from "./pick";
   import { app, folderColor, saveStore, siteIcon } from "./state.svelte";
+  import { howPort } from "./store";
 
   /** `index`: the session being edited, or null for a new one. `onconnect` opens a saved one.
    *  `onadded` hears of a new one saved, and whether it is being opened too. */
@@ -95,10 +96,9 @@
   /** What was typed before a look at another way, to come back to: the user of SFTP and FTP, the
    *  access key id of S3, and SFTP's jump host. */
   const held: { user: string; key: string; jump: Files["jump"] } = { user: "", key: "", jump: null };
-  /** Another way brings its usual port, unless a port of the person's own is set. */
   function setHow(f: Files, how: FilesHow) {
     if (how === f.how) return;
-    if ([21, 22, 443, 990].includes(f.port)) f.port = { sftp: 22, s3: 443, ftp: 21 }[how];
+    f.port = howPort(f.port, how);
     if (f.how === "sftp") held.jump = f.jump;
     if (f.how === "s3") held.key = f.user;
     else held.user = f.user;

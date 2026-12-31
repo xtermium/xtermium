@@ -691,8 +691,7 @@ export function sshSessions(sessions: Session[]): { id: string; label: string }[
   return ssh.map((s) => ({ id: s.id, label: s.folder && ssh.filter((o) => o.name === s.name).length > 1 ? `${s.name} (${s.folder})` : s.name }));
 }
 
-/** A port the backend can store: a whole number from 1 to 65535. An emptied number box binds null. */
-export const portOk = (port: number | null) => Number.isInteger(port) && port! >= 1 && port! <= 65535;
+export { portOk } from "./store";
 export const newEndpoint = (): Endpoint => ({ host: "", port: 22, user: "", key: "" });
 export const newStyle = (): Style => ({
   font: "",
