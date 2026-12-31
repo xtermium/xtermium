@@ -205,8 +205,22 @@ impl ServerMsg {
                 // +--------------+--------------+--------------+
                 let mut padding = [0; 3];
                 reader.read_exact(&mut padding).await?;
+                // xtermium: a copy too large to take is read past and comes as no text,
+                // rather than ending the connection. A length past any real copy still does.
+                let length = reader.read_u32().await? as usize;
+                if length > crate::limits::MAX_COMPRESSED {
+                    return Err(VncError::General("VNC string exceeds size limit".into()));
+                }
+                let mut text = (&mut *reader).take(length as u64);
+                let mut bytes = Vec::new();
+                if length > crate::limits::MAX_TEXT {
+                    tokio::io::copy(&mut text, &mut tokio::io::sink()).await?;
+                } else {
+                    bytes.resize(length, 0);
+                    text.read_exact(&mut bytes).await?;
+                }
                 Ok(Self::ServerCutText(
-                    crate::limits::string(reader, crate::limits::MAX_TEXT).await?,
+                    String::from_utf8_lossy(&bytes).into_owned(),
                 ))
             }
             _ => Err(VncError::WrongServerMessage),

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use vnc::{PixelFormat, Rect, VncConnector, VncEncoding, VncEvent, X11Event};
+use vnc::{PixelFormat, Rect, ResizeError, VncConnector, VncEncoding, VncEvent, X11Event};
 
 // The same messages as an RDP tab (rdp.rs).
 const MSG_SIZE: u8 = 2;
@@ -49,6 +49,34 @@ enum Ctl {
 /// Where the messages go: the window showing the tab, another one's after `attach`.
 type Out = Arc<Mutex<Channel>>;
 
+/// What the tab keeps for Terminal Co-op, whether or not its session still runs: where the
+/// messages go as well, and the last status, for whoever starts showing the tab.
+#[derive(Clone, Default)]
+struct Ring {
+    sink: Arc<Mutex<Option<UnboundedSender<Vec<u8>>>>>,
+    status: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Ring {
+    fn send(&self, m: &[u8]) {
+        if let Some(s) = self.sink.lock().unwrap().as_ref() {
+            let _ = s.send(m.to_vec());
+        }
+    }
+
+    /// Shares with `sink` from now (None stops it) while there is no picture to send: it hears the
+    /// status at once.
+    fn join(&self, sink: Option<UnboundedSender<Vec<u8>>>) {
+        if let Some(s) = &sink {
+            let status = self.status.lock().unwrap().clone();
+            if !status.is_empty() {
+                let _ = s.send(status);
+            }
+        }
+        *self.sink.lock().unwrap() = sink;
+    }
+}
+
 /// A window gone (the tab moving to another) drops messages until `attach`, which sends all.
 fn tell(out: &Out, m: Vec<u8>) {
     let _ = out.lock().unwrap().send(InvokeResponseBody::Raw(m));
@@ -58,8 +86,9 @@ pub struct VncTab {
     pub session: Session,
     tx: UnboundedSender<Ctl>,
     out: Out,
-    /// The last status message, for a window that starts showing it.
-    status: Arc<Mutex<Vec<u8>>>,
+    /// The last status message and the Co-op sink, which outlive the session: an ended tab stays
+    /// shared and says how it ended.
+    ring: Ring,
     /// Where the file panel's SFTP goes: the desktop's host on port 22, as its shared login's
     /// user, and the login's gateway (main.rs `open_rdp`).
     pub sftp: Option<(config::Endpoint, Option<config::Endpoint>)>,
@@ -171,17 +200,18 @@ impl VncTab {
     pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
         let (tx, mut rx) = unbounded_channel();
         let config::Kind::Vnc { host, port, user, view_only, tls, jpeg, .. } = session.kind.clone() else { unreachable!("not VNC") };
-        let (out, last): (Out, Arc<Mutex<Vec<u8>>>) = (Arc::new(Mutex::new(out)), Default::default());
-        let tab = Self { session, tx, out: out.clone(), status: last.clone(), sftp: None, files: None };
+        let (out, ring): (Out, Ring) = (Arc::new(Mutex::new(out)), Default::default());
+        let tab = Self { session, tx, out: out.clone(), ring: ring.clone(), sftp: None, files: None };
         tauri::async_runtime::spawn(async move {
             let status = |s: &str, closed: bool| {
                 let mut m = vec![MSG_STATUS, closed as u8];
                 m.extend_from_slice(s.as_bytes());
-                *last.lock().unwrap() = m.clone();
+                *ring.status.lock().unwrap() = m.clone();
+                ring.send(&m);
                 tell(&out, m);
             };
             status("connecting…", false);
-            let mut with = With { user, password, saved: false, view_only, tls, jpeg, up: false, share: None, monitor: Default::default() };
+            let mut with = With { user, password, saved: false, view_only, tls, jpeg, up: false, share: ring.clone(), monitor: Default::default() };
             let mut tries = 0;
             let end = loop {
                 with.up = false;
@@ -203,7 +233,7 @@ impl VncTab {
                         _ = &mut wait => break false,
                         ctl = rx.recv() => match ctl {
                             Some(Ctl::Close) | None => break true,
-                            Some(Ctl::Share(sink)) => with.share = sink,
+                            Some(Ctl::Share(sink)) => with.share.join(sink),
                             _ => {}
                         },
                     }
@@ -213,6 +243,14 @@ impl VncTab {
                 }
             };
             status(&end, true);
+            // A share asked just as the session ended still hears how; a later one finds the
+            // channel closed (`share`).
+            rx.close();
+            while let Ok(ctl) = rx.try_recv() {
+                if let Ctl::Share(sink) = ctl {
+                    ring.join(sink);
+                }
+            }
         });
         tab
     }
@@ -221,7 +259,7 @@ impl VncTab {
     /// size and the whole picture if there is one.
     pub fn attach(&self, out: Channel) {
         *self.out.lock().unwrap() = out;
-        let status = self.status.lock().unwrap().clone();
+        let status = self.ring.status.lock().unwrap().clone();
         if !status.is_empty() {
             tell(&self.out, status);
         }
@@ -239,9 +277,11 @@ impl VncTab {
 
     /// Terminal Co-op: from now on the messages the window gets go to `sink` as well (None stops
     /// it), starting with the desktop's size and the whole picture; a viewer who joins later
-    /// gets that again by calling this again.
+    /// gets that again by calling this again. A tab whose session ended says how it ended.
     pub fn share(&self, sink: Option<UnboundedSender<Vec<u8>>>) {
-        let _ = self.tx.send(Ctl::Share(sink));
+        if let Err(tokio::sync::mpsc::error::SendError(Ctl::Share(sink))) = self.tx.send(Ctl::Share(sink)) {
+            self.ring.join(sink);
+        }
     }
 
     /// What the desktop shows now; None before it's connected (or after it closed). The future
@@ -487,7 +527,7 @@ struct With {
     /// The desktop came up in this connection.
     up: bool,
     /// Terminal Co-op: where the messages go as well, through a reconnect too.
-    share: Option<UnboundedSender<Vec<u8>>>,
+    share: Ring,
     /// The server shares a real monitor, which only has sizes of its own (`fits`): it keeps the one it had.
     monitor: Arc<AtomicBool>,
 }
@@ -556,12 +596,14 @@ async fn begin(
     let vnc = match started {
         Ok(v) => v,
         Err(e) => {
-            // A remembered password that no longer works is forgotten.
             // The link failing says nothing about the password, and is worth another try.
             if matches!(e, vnc::VncError::IoError(_)) {
                 anyhow::bail!("{e}");
             }
-            if with.saved {
+            // A remembered password the server refuses is forgotten; what goes wrong after the
+            // sign-in (a desktop we can't take) says nothing about it.
+            use vnc::VncError::{ArdAuthFailed, General, WrongPassword};
+            if with.saved && matches!(e, WrongPassword | ArdAuthFailed(_) | General(_)) {
                 crate::config::forget(&login_id);
             }
             with.password = None;
@@ -594,6 +636,7 @@ async fn run(
     // stops. What else comes meanwhile is kept for when the desktop is up.
     let mut early = std::collections::VecDeque::new();
     let (vnc, _fwd) = {
+        let ring = with.share.clone();
         let connecting = begin(host, port, gateway, with, prompt, says);
         tokio::pin!(connecting);
         loop {
@@ -603,19 +646,12 @@ async fn run(
                     Some(Ctl::Close) | None => return Ok(()),
                     // There is no picture yet: dropping the question says so.
                     Some(Ctl::Shot(_)) => {}
+                    Some(Ctl::Share(sink)) => ring.join(sink),
                     Some(c) => early.push_back(c),
                 },
             }
         }
-    }
-    .inspect_err(|_| {
-        // The ring's place is kept through a reconnect; the rest was for this desktop.
-        for c in early.drain(..) {
-            if let Ctl::Share(sink) = c {
-                with.share = sink;
-            }
-        }
-    })?;
+    }?;
 
     let mut screen: Option<Screen> = None;
     // The size the desktop had before it was asked for another.
@@ -630,6 +666,9 @@ async fn run(
     // Whether the server has been asked for what changes next (the library asks for the first
     // picture), and when: each ask is answered by one update at most.
     let (mut asked, mut asked_at) = (true, Instant::now());
+    // The pane's size, for the desktop to follow (`follow`).
+    let (pane, wanted) = tokio::sync::watch::channel(((0, 0), None));
+    tokio::spawn(follow(vnc.clone(), wanted, with.monitor.clone()));
     let mut tick = tokio::time::interval(PACE);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -662,10 +701,8 @@ async fn run(
                         let mut m = vec![MSG_SIZE];
                         m.extend_from_slice(&w.to_le_bytes());
                         m.extend_from_slice(&h.to_le_bytes());
-                        if let Some(s) = &with.share {
-                            let _ = s.send(m.clone());
-                            let _ = s.send(vec![MSG_STATUS, 0]);
-                        }
+                        with.share.send(&m);
+                        with.share.send(&[MSG_STATUS, 0]);
                         tell(out, m);
                         tell(out, vec![MSG_STATUS, 0]);
                         if !first {
@@ -690,15 +727,13 @@ async fn run(
                         }
                         VncEvent::SetCursor(r, rgba) => {
                             let m = pointer_msg(r, &rgba);
-                            if let Some(s) = &with.share {
-                                let _ = s.send(m.clone());
-                            }
+                            with.share.send(&m);
                             tell(out, m.clone());
                             pointer = Some(m);
                         }
                         // What was copied on the desktop is on this computer's clipboard too, if
                         // Settings › Defaults › Remote desktop lets it.
-                        VncEvent::Text(t) if !with.view_only && t != clip && crate::rdp::clipboard_allows(crate::rdp::FROM_DESKTOP) => {
+                        VncEvent::Text(t) if !with.view_only && takes_text(&t, &clip) && crate::rdp::clipboard_allows(crate::rdp::FROM_DESKTOP) => {
                             clip = t.clone();
                             crate::term::clipboard(|c| c.set_text(t));
                         }
@@ -715,28 +750,7 @@ async fn run(
                 // Looking only: nothing reaches the desktop, which keeps its size too.
                 Some(Ctl::Input(_)) if with.view_only => {}
                 Some(Ctl::Input(Input::Resize { .. })) if with.monitor.load(Relaxed) => {}
-                Some(Ctl::Input(Input::Resize { width, height, .. })) => {
-                    // The desktop follows the pane if the server can (ExtendedDesktopSize); the
-                    // answer can take seconds, and events must keep flowing meanwhile.
-                    let (v, monitor) = (vnc.clone(), with.monitor.clone());
-                    tokio::spawn(async move {
-                        let _ = v.resize_desktop(width, height).await;
-                        // TigerVNC's x0vncserver says no, and yet switches the real monitor to its nearest
-                        // mode, 640 × 480 for a small pane: whoever sits there gets their own size back, and
-                        // it's left alone from then on. So what counts is the size there is, not the answer.
-                        let Some(got) = v.desktop_layout().map(|l| (l.width, l.height)) else { return };
-                        if let Some((w, h)) = own.filter(|o| *o != got && !fits(got, (width, height))) {
-                            monitor.store(true, Relaxed);
-                            // Another resize may still be on its way: this one is tried until it's taken.
-                            for _ in 0..10 {
-                                if v.resize_desktop(w, h).await.is_ok() {
-                                    break;
-                                }
-                                tokio::time::sleep(Duration::from_millis(500)).await;
-                            }
-                        }
-                    });
-                }
+                Some(Ctl::Input(Input::Resize { width, height, .. })) => _ = pane.send(((width, height), own)),
                 // The view took the keyboard: what this computer copied since can be pasted on
                 // the desktop.
                 // ponytail: plain RFB cut text, sure only for ASCII; other text is still pasted
@@ -760,8 +774,10 @@ async fn run(
                 Some(Ctl::Share(sink)) => {
                     if let (Some(s), Some(scr)) = (&sink, &screen) {
                         catch_up(scr).into_iter().chain(pointer.clone()).for_each(|m| _ = s.send(m));
+                        *with.share.sink.lock().unwrap() = sink;
+                    } else {
+                        with.share.join(sink);
                     }
-                    with.share = sink;
                 }
                 Some(Ctl::Whole) => {
                     // Another window: it owes nothing for what the last one was sent.
@@ -789,15 +805,60 @@ async fn run(
         {
             // Packing a large frame takes milliseconds: other tasks needn't wait for it.
             let m = tokio::task::block_in_place(|| crate::rdp::frame_msg(&m[1..]));
-            if let Some(s) = &with.share {
-                let _ = s.send(m.clone());
-            }
+            with.share.send(&m);
             tell(out, m);
             (undrawn, sent) = (if waited >= STALL { 1 } else { undrawn + 1 }, Instant::now());
         }
     }
     let _ = vnc.close().await;
     Ok(())
+}
+
+/// The pane's size, and the desktop's own from before it was first changed.
+type Wanted = ((u16, u16), Option<(u16, u16)>);
+
+/// Has the desktop follow the pane, if the server can (ExtendedDesktopSize): one ask at a time
+/// and always for the latest size, as the answer can take seconds. Runs beside the session, whose
+/// events must keep flowing meanwhile.
+async fn follow(vnc: vnc::VncClient, mut wanted: tokio::sync::watch::Receiver<Wanted>, monitor: Arc<AtomicBool>) {
+    // The size there was at the last answer.
+    let mut seen = None;
+    while wanted.changed().await.is_ok() {
+        let ((width, height), own) = *wanted.borrow_and_update();
+        // TigerVNC's x0vncserver says no, and yet switches the real monitor to its nearest mode,
+        // 640 × 480 for a small pane: whoever sits there gets their own size back, and it's left
+        // alone from then on. So what counts is the size there is, not the answer. The switch can
+        // come after the answer: the next one finds it.
+        match vnc.resize_desktop(width, height).await {
+            Ok(_) | Err(ResizeError::Denied(_) | ResizeError::Uncertain) => {}
+            // The library asks nothing more on this connection, and a size that comes late is
+            // the one asked for.
+            Err(ResizeError::Timeout) => return,
+            // Not sent: it says nothing about the server.
+            Err(_) => continue,
+        }
+        let got = vnc.desktop_layout().map(|l| (l.width, l.height));
+        let Some(got) = got.filter(|got| seen.or(own) != Some(*got)) else { continue };
+        seen = Some(got);
+        if let Some((w, h)) = own.filter(|o| *o != got && !fits(got, (width, height))) {
+            monitor.store(true, Relaxed);
+            // The switch may still be settling: this one is tried until it's taken.
+            for _ in 0..10 {
+                if vnc.resize_desktop(w, h).await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            return;
+        }
+    }
+}
+
+/// Whether text copied on the desktop goes on this computer's clipboard: new, and undamaged.
+/// Plain RFB says Latin-1, which comes with U+FFFD for its accents and would replace what's
+/// there; servers that send UTF-8 come whole.
+fn takes_text(text: &str, last: &str) -> bool {
+    !text.is_empty() && text != last && !text.contains('\u{fffd}')
 }
 
 /// The desktop took the size it was asked for, give or take the rounding some servers do. A real monitor
@@ -994,7 +1055,7 @@ mod tests {
         let port = server.local_addr().unwrap().port();
         let (tx, mut rx) = unbounded_channel();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: None, monitor: Default::default() };
+            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
             let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
             run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
         });
@@ -1017,7 +1078,7 @@ mod tests {
         let port = server.local_addr().unwrap().port();
         let (prompter, asked) = Prompter::new();
         let session = tokio::spawn(async move {
-            let mut with = With { user: "ann".into(), password: None, saved: false, view_only: false, tls: false, jpeg: false, up: false, share: None, monitor: Default::default() };
+            let mut with = With { user: "ann".into(), password: None, saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
             begin("127.0.0.1", port, None, &mut with, &prompter, &|_| {}).await.map(|_| ()).map_err(|e| e.to_string())
         });
         let (mut conn, _) = server.accept().await.unwrap();
@@ -1083,6 +1144,224 @@ mod tests {
         assert!(matches!(up[..], [X11Event::KeyEvent(_), X11Event::PointerEvent(_)]), "{up:?}");
         assert_eq!(mask(up), [0]);
         assert!(events(Input::Release, &mut p).is_empty());
+    }
+
+    #[test]
+    fn only_new_undamaged_text_reaches_the_clipboard() {
+        assert!(takes_text("hello", "") && takes_text("Ωραία “café”", ""));
+        // Latin-1 "café" as the library decodes it, a copy too large to take, and the same again.
+        assert!(!takes_text("caf\u{fffd}", "") && !takes_text("", "old") && !takes_text("old", "old"));
+    }
+
+    /// A server with no password whose desktop is `w` × `h`, up to the first thing the client asks.
+    async fn server_init(server: tokio::net::TcpListener, w: u16, h: u16) -> tokio::net::TcpStream {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut conn, _) = server.accept().await.unwrap();
+        conn.write_all(b"RFB 003.008\n").await.unwrap();
+        conn.read_exact(&mut [0; 12]).await.unwrap();
+        conn.write_all(&[1, 1]).await.unwrap();
+        assert_eq!(conn.read_u8().await.unwrap(), 1);
+        conn.write_u32(0).await.unwrap();
+        conn.read_u8().await.unwrap();
+        conn.write_u16(w).await.unwrap();
+        conn.write_u16(h).await.unwrap();
+        conn.write_all(&[32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0]).await.unwrap();
+        conn.write_u32(0).await.unwrap();
+        conn
+    }
+
+    /// Two 4K screens side by side connect; and a desktop we can't take leaves a remembered
+    /// password alone.
+    #[tokio::test]
+    async fn a_large_desktop_connects_and_keeps_the_password() {
+        crate::config::set_key([7; 32]);
+        for (w, h, ok) in [(7680, 2160, true), (9000, 100, false)] {
+            let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = server.local_addr().unwrap().port();
+            let id = format!("vnc:127.0.0.1:{port}");
+            crate::config::remember(&id, "secret").unwrap();
+            let serving = tokio::spawn(server_init(server, w, h));
+            let mut with = With { user: String::new(), password: None, saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let got = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await;
+            assert_eq!(got.is_ok(), ok, "{w} × {h}: {:?}", got.err());
+            assert_eq!(crate::config::login(&id).as_deref(), Some("secret"), "{w} × {h}");
+            crate::config::forget(&id);
+            drop(serving.await.unwrap());
+        }
+    }
+
+    /// A copy too large to take is read past: the session stays up and takes the next one.
+    #[tokio::test]
+    async fn a_huge_copy_does_not_end_the_session() {
+        use tokio::io::AsyncWriteExt;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let serving = tokio::spawn(async move {
+            let mut conn = server_init(server, 80, 60).await;
+            for text in [vec![b'a'; (1 << 20) + 1], b"next".to_vec()] {
+                conn.write_all(&[3, 0, 0, 0]).await.unwrap();
+                conn.write_u32(text.len() as u32).await.unwrap();
+                conn.write_all(&text).await.unwrap();
+            }
+            conn
+        });
+        let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+        let (vnc, _fwd) = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await.unwrap();
+        let mut texts = vec![];
+        while texts.len() < 2 {
+            match tokio::time::timeout(Duration::from_secs(5), vnc.recv_event()).await.expect("no copy").unwrap() {
+                VncEvent::Text(t) => texts.push(t),
+                VncEvent::Error(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        assert_eq!(texts, ["", "next"]);
+        drop(serving.await.unwrap());
+    }
+
+    /// An ExtendedDesktopSize update: one screen of this size. `reason` 1: our own ask's answer,
+    /// refused if `status` isn't 0.
+    fn layout(reason: u16, status: u16, w: u16, h: u16) -> Vec<u8> {
+        let mut m = vec![0, 0, 0, 1];
+        for n in [reason, status, w, h] {
+            m.extend(n.to_be_bytes());
+        }
+        m.extend((-308i32).to_be_bytes());
+        m.extend([1, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0]);
+        m.extend(w.to_be_bytes());
+        m.extend(h.to_be_bytes());
+        m.extend([0; 4]);
+        m
+    }
+    /// The size in the client's next SetDesktopSize, past whatever else it sends.
+    async fn asked(conn: &mut tokio::net::TcpStream) -> (u16, u16) {
+        use tokio::io::AsyncReadExt;
+        loop {
+            let rest = match conn.read_u8().await.unwrap() {
+                0 => 19,
+                2 => {
+                    conn.read_u8().await.unwrap();
+                    conn.read_u16().await.unwrap() as usize * 4
+                }
+                3 => 9,
+                251 => {
+                    conn.read_u8().await.unwrap();
+                    let size = (conn.read_u16().await.unwrap(), conn.read_u16().await.unwrap());
+                    conn.read_exact(&mut [0; 18]).await.unwrap();
+                    return size;
+                }
+                t => panic!("message {t}"),
+            };
+            conn.read_exact(&mut vec![0; rest]).await.unwrap();
+        }
+    }
+
+    /// A second pane size asked while the first is still unanswered is asked for afterwards,
+    /// and the server isn't taken for a real monitor.
+    #[tokio::test]
+    async fn a_resize_waits_for_the_one_before() {
+        use tokio::io::AsyncWriteExt;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (tx, mut rx) = unbounded_channel();
+        let (frames, mut sized) = unbounded_channel();
+        let session = tokio::spawn(async move {
+            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let out: Out = Arc::new(Mutex::new(Channel::new(move |body| {
+                if let InvokeResponseBody::Raw(m) = body
+                    && m[0] == MSG_SIZE
+                {
+                    let _ = frames.send(());
+                }
+                Ok(())
+            })));
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+        });
+        let resize = |width, height| tx.send(Ctl::Input(Input::Resize { width, height, scale: 0 })).unwrap();
+        let soon = Duration::from_secs(3);
+        tokio::time::timeout(soon * 3, async {
+            let mut conn = server_init(server, 800, 600).await;
+            conn.write_all(&layout(0, 0, 800, 600)).await.unwrap();
+            sized.recv().await.unwrap();
+            // The layout is read right after the size the window hears of.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            resize(1000, 700);
+            assert_eq!(asked(&mut conn).await, (1000, 700));
+            conn.write_all(&layout(1, 0, 1000, 700)).await.unwrap();
+            sized.recv().await.unwrap();
+            resize(1100, 750);
+            assert_eq!(asked(&mut conn).await, (1100, 750));
+            resize(1200, 800);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            conn.write_all(&layout(1, 0, 1100, 750)).await.unwrap();
+            assert_eq!(asked(&mut conn).await, (1200, 800));
+            tx.send(Ctl::Close).unwrap();
+        })
+        .await
+        .expect("the desktop stopped following");
+        session.await.unwrap().unwrap();
+    }
+
+    /// x0vncserver says no and switches the monitor only after that answer: the next answer finds
+    /// it, and the monitor gets its own size back.
+    #[tokio::test]
+    async fn a_monitor_switched_late_gets_its_size_back() {
+        use tokio::io::AsyncWriteExt;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (tx, mut rx) = unbounded_channel();
+        let session = tokio::spawn(async move {
+            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+        });
+        let resize = |width, height| tx.send(Ctl::Input(Input::Resize { width, height, scale: 0 })).unwrap();
+        let settle = || tokio::time::sleep(Duration::from_millis(200));
+        tokio::time::timeout(Duration::from_secs(9), async {
+            let mut conn = server_init(server, 800, 600).await;
+            conn.write_all(&layout(0, 0, 800, 600)).await.unwrap();
+            settle().await;
+            resize(500, 400);
+            assert_eq!(asked(&mut conn).await, (500, 400));
+            conn.write_all(&layout(1, 1, 800, 600)).await.unwrap();
+            settle().await;
+            conn.write_all(&layout(0, 0, 640, 480)).await.unwrap();
+            settle().await;
+            resize(520, 420);
+            assert_eq!(asked(&mut conn).await, (520, 420));
+            conn.write_all(&layout(1, 1, 640, 480)).await.unwrap();
+            assert_eq!(asked(&mut conn).await, (800, 600));
+            tx.send(Ctl::Close).unwrap();
+        })
+        .await
+        .expect("the monitor kept the switched size");
+        session.await.unwrap().unwrap();
+    }
+
+    /// A Co-op guest of a tab whose connection fails hears how it ended, and the tab stays shared.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_ended_tab_stays_shared_and_says_so() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let session: Session = serde_json::from_value(serde_json::json!({ "name": "v", "kind": { "type": "vnc", "host": "127.0.0.1", "port": port } })).unwrap();
+        let tab = VncTab::open(session, Prompter::new().0, Channel::new(|_| Ok(())), Some("p".into()), None);
+        let (conn, _) = server.accept().await.unwrap();
+        let (sink, mut guest) = unbounded_channel();
+        tab.share(Some(sink));
+        drop(conn);
+        let soon = Duration::from_secs(5);
+        let ended = async |guest: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>| loop {
+            let m = tokio::time::timeout(soon, guest.recv()).await.expect("the guest hears nothing").expect("unshared");
+            if m[..2] == [MSG_STATUS, 1] {
+                break;
+            }
+        };
+        ended(&mut guest).await;
+        assert!(tokio::time::timeout(Duration::from_millis(100), guest.recv()).await.is_err(), "still shared");
+        // Shared again, or for the first time, after the end.
+        let (sink, mut late) = unbounded_channel();
+        tab.share(Some(sink));
+        ended(&mut late).await;
     }
 
     #[test]
@@ -1167,7 +1446,7 @@ mod tests {
         let (host, started) = (host.to_string(), Instant::now());
         let port = port.parse().unwrap();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password, saved: false, view_only: false, tls: std::env::var("XT_VNC_TLS").is_ok(), jpeg: std::env::var("XT_VNC_JPEG").is_ok(), up: false, share: None, monitor: Default::default() };
+            let mut with = With { user: String::new(), password, saved: false, view_only: false, tls: std::env::var("XT_VNC_TLS").is_ok(), jpeg: std::env::var("XT_VNC_JPEG").is_ok(), up: false, share: Default::default(), monitor: Default::default() };
             run(&host, port, None, &mut with, &prompt, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
         });
         let frames = |from: Instant| seen.lock().unwrap().iter().filter(|m| m.0 >= from && (m.1 == MSG_FRAME || m.1 == 8)).cloned().collect::<Vec<_>>();
