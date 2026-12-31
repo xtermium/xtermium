@@ -4588,6 +4588,90 @@ mod tests {
         assert!(s.has(r0, 4) && s.has(r1, 3) && !s.has(r1, 6) && !s.has(r2, 4));
     }
 
+    /// What a program prints is anyone's text (a server's, a log line's). Its pictures can come along in
+    /// it, but never be named as files or memory of this computer, and no answer says its words back:
+    /// the shell would run them.
+    #[test]
+    fn pictures_reach_no_files_and_type_nothing() {
+        use base64::Engine;
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let (tx, mut rx) = unbounded_channel();
+        let mut i = inner(40, 8, None);
+        i.reconnecting(tx);
+        let dir = std::env::temp_dir().join(format!("xtermium-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tty-graphics-protocol.txt");
+        std::fs::write(&file, "abc").unwrap();
+        // The same file by a name that starts as one in /tmp does, wherever this runs.
+        let there = file.to_string_lossy().replace('\\', "/");
+        let there = there.split_once(':').map_or(there.as_str(), |(_, p)| p);
+        let by_tmp = format!("/tmp/../../../../..{there}");
+        let mut said = String::new();
+        for (how, name) in [
+            ("t", by_tmp.as_str()),
+            ("t", &there),
+            ("f", &there),
+            ("s", "\r\ntouch owned\r\n"),
+            ("f", "no\rtouch owned\r"),
+        ] {
+            for what in ["a=q,i=1", "a=T,i=2", "a=t,i=3"] {
+                i.term.advance_bytes(format!("\x1b_G{what},t={how},f=24,s=1,v=1;{}\x1b\\", b64(name)));
+            }
+        }
+        // Neither is what comes along but isn't a picture.
+        i.term.advance_bytes("\x1b_Ga=q,i=4,t=d,f=24,s=1,v=1;!touch owned!\x1b\\\x1b[6n");
+        for _ in 0..200 {
+            while let Ok(Ctl::Input(b)) = rx.try_recv() {
+                said.push_str(&String::from_utf8_lossy(&b));
+            }
+            if said.ends_with('R') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(file.exists(), "a file here was deleted by printed text");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(said.ends_with('R'), "the terminal answered: {said:?}");
+        assert!(!said.contains("owned") && !said.contains(['\r', '\n']), "{said:?}");
+        assert!(!said.contains("i=1;OK"), "says whether a file exists: {said:?}");
+    }
+
+    /// Nor can a few bytes of it ask for more memory or time than there is.
+    #[test]
+    fn pictures_and_repeats_have_bounds() {
+        use base64::Engine;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let mut i = inner(40, 8, None);
+        i.term.resize(TerminalSize { rows: 8, cols: 40, pixel_width: 400, pixel_height: 160, dpi: 0 });
+        let widest = |i: &Inner| {
+            let mut n = 0;
+            i.term.screen().for_each_phys_line(|_, l| n = n.max(l.len()));
+            n
+        };
+        let from = std::time::Instant::now();
+        let dot = b64(&[0; 4]);
+        for size in ["c=3000000", "r=30000000", "c=3000000,r=30000000", "c=3000000,r=30000000,C=1"] {
+            i.term.advance_bytes(format!("\x1b_Ga=T,f=32,s=1,v=1,{size};{dot}\x1b\\"));
+        }
+        i.term.advance_bytes("x\x1b[300000000b");
+        assert!(widest(&i) <= 40, "a line of {} cells", widest(&i));
+        assert!(from.elapsed().as_secs() < 20, "{:?}", from.elapsed());
+        // 300 MB of nothing in 300 KB.
+        let mut zip = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::default());
+        zip.write_all(&vec![0; 300_000_000]).unwrap();
+        let bomb = zip.finish().unwrap();
+        let rows = i.term.screen().scrollback_rows();
+        i.term.advance_bytes(format!("\x1b_Ga=T,f=32,o=z,s=1,v=1;{}\x1b\\", b64(&bomb)));
+        assert_eq!(i.term.screen().scrollback_rows(), rows, "refused");
+        // One of an ordinary size is shown.
+        i.term.advance_bytes(format!("\r\n\x1b_Ga=T,f=32,s=1,v=1,c=4,r=2;{dot}\x1b\\"));
+        let mut shown = 0;
+        i.term
+            .screen()
+            .for_each_phys_line(|_, l| shown += l.visible_cells().filter(|c| c.attrs().images().is_some()).count());
+        assert!(shown >= 8, "{shown}");
+    }
+
     /// A reconnect keeps what the screen showed, undoes the old session's modes, and points the
     /// terminal's answers at the new connection.
     #[test]

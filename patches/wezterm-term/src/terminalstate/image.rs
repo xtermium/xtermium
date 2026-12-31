@@ -61,6 +61,11 @@ pub enum ImageAttachStyle {
     Kitty,
 }
 
+/// `pixels * whole / drawn`, whatever they are.
+fn scaled(pixels: usize, whole: u32, drawn: u32) -> u32 {
+    (pixels as u64 * u64::from(whole) / u64::from(drawn)).clamp(1, u64::from(u32::MAX)) as u32
+}
+
 impl TerminalState {
     pub(crate) fn assign_image_to_cells(
         &mut self,
@@ -121,10 +126,11 @@ impl TerminalState {
         let (fullcells_width, remainder_width_cell, x_delta_divisor) = params
             .columns
             .map(|cols| {
+                let cols = cols.min(physical_cols);
                 (
                     cols,
                     0,
-                    (cols * cell_pixel_width) as u32 * params.image_width / draw_width,
+                    scaled(cols * cell_pixel_width, params.image_width, draw_width),
                 )
             })
             .unwrap_or_else(|| {
@@ -137,10 +143,11 @@ impl TerminalState {
         let (fullcells_height, remainder_height_cell, y_delta_divisor) = params
             .rows
             .map(|rows| {
+                let rows = rows.min(MAX_IMAGE_ROWS);
                 (
                     rows,
                     0,
-                    (rows * cell_pixel_height) as u32 * params.image_height / draw_height,
+                    scaled(rows * cell_pixel_height, params.image_height, draw_height),
                 )
             })
             .unwrap_or_else(|| {
@@ -162,8 +169,11 @@ impl TerminalState {
 
         let cursor_x = self.cursor.x;
 
-        let width_in_cells = fullcells_width + one_or_zero::<usize>(remainder_width_cell > 0);
-        let height_in_cells = fullcells_height + one_or_zero::<usize>(remainder_height_cell > 0);
+        // No further than the screen's edge, nor more rows than anyone would look at.
+        let width_in_cells = (fullcells_width + one_or_zero::<usize>(remainder_width_cell > 0))
+            .min(physical_cols.saturating_sub(cursor_x).max(1));
+        let height_in_cells = (fullcells_height + one_or_zero::<usize>(remainder_height_cell > 0))
+            .min(MAX_IMAGE_ROWS);
         let height_in_cells = if params.do_not_move_cursor {
             height_in_cells.min(self.screen().physical_rows - self.cursor.y as usize)
         } else {
@@ -299,8 +309,11 @@ impl TerminalState {
     }
 }
 
+/// The most memory a picture may take, and the most rows one is shown on.
+pub(crate) const MAX_IMAGE_SIZE: u32 = 100_000_000;
+const MAX_IMAGE_ROWS: usize = 10_000;
+
 pub(crate) fn check_image_dimensions(width: u32, height: u32) -> anyhow::Result<()> {
-    const MAX_IMAGE_SIZE: u32 = 100_000_000;
     let size = width.saturating_mul(height).saturating_mul(4);
     if size > MAX_IMAGE_SIZE {
         anyhow::bail!(

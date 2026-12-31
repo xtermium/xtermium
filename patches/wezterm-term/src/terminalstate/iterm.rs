@@ -113,6 +113,11 @@ impl TerminalState {
             }
             (true, _) => match ::image::load_from_memory(&image.data) {
                 Ok(im) => {
+                    let (w, h) = (width.min(u32::MAX as usize), height.min(u32::MAX as usize));
+                    if let Err(err) = check_image_dimensions(w as u32, h as u32) {
+                        log::error!("{err:#}");
+                        return;
+                    }
                     let im = im.resize_exact(width as u32, height as u32, FilterType::CatmullRom);
                     let data = im.into_rgba8().into_vec();
                     ImageDataType::new_single_frame(width as u32, height as u32, data)

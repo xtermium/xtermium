@@ -109,21 +109,8 @@ impl KittyImageData {
 
         match t {
             "d" => Some(Self::Direct(String::from_utf8(payload.to_vec()).ok()?)),
-            "f" => Some(Self::File {
-                path: String::from_utf8(base64_decode(payload.to_vec()).ok()?).ok()?,
-                data_size: geti(keys, "S"),
-                data_offset: geti(keys, "O"),
-            }),
-            "t" => Some(Self::TemporaryFile {
-                path: String::from_utf8(base64_decode(payload.to_vec()).ok()?).ok()?,
-                data_size: geti(keys, "S"),
-                data_offset: geti(keys, "O"),
-            }),
-            "s" => Some(Self::SharedMem {
-                name: String::from_utf8(base64_decode(payload.to_vec()).ok()?).ok()?,
-                data_size: geti(keys, "S"),
-                data_offset: geti(keys, "O"),
-            }),
+            // A file ("f"), a temporary file to delete ("t") and shared memory ("s") are named by
+            // whoever wrote the text, on this computer: never.
             _ => None,
         }
     }

@@ -7,5 +7,8 @@ Copies of libraries with changes we need before (or without) their makers taking
   - `wezterm-escape-parser/src/parser/mod.rs`: `leading_text`, and its use in `Parser::parse`: text between sequences becomes one `PrintString`.
   - `wezterm-term/src/terminalstate/performer.rs`: `simple`, `print_simple` and its use in `flush_print`: a run of ASCII, Latin, Greek or Cyrillic that goes at a line's end is put there whole. Anything else goes the old way.
   - `wezterm-surface/src/line/`: `append_simple` in `line.rs` and `clusterline.rs`, which do that.
+  Then what printed text could do to this computer (it may be anyone's: a server's, a log line's):
+  - `wezterm-escape-parser/src/apc.rs`: pictures come along in the text, never as the name of a file or of shared memory here (`from_keys`).
+  - `wezterm-term/src/terminalstate/`: an answer to a picture says nothing of what was sent (`kitty.rs`); unpacked pictures, the cells they cover and repeats have bounds (`kitty.rs`, `image.rs`, `iterm.rs`, `Edit::Repeat` in `mod.rs`). `pictures_reach_no_files_and_type_nothing` and `pictures_and_repeats_have_bounds` in `src/term.rs` hold them.
 
 `runs_print_as_characters_do` in `src/term.rs` holds both ways to the same screen. Moving to a newer wezterm: copy the three crates again, make these changes in them, and run it.
