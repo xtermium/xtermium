@@ -9,6 +9,10 @@ it went in an issue or a pull request, and remove the item once it has held up.
 
 Needs two (or three) Pro accounts on separate machines, joined in one ring through the relay.
 Co-op itself works between Windows and Linux, both ways (2026-12-27); not yet tried on macOS.
+Seen on three machines at once (Ubuntu, Fedora and Windows 11 VMs on one network, so not through
+the relay, 2026-12-31): a shell, SSH, telnet, VNC, RDP and editor tab shared; one guest typing and
+driving the desktop, one only watching; a late guest, a network that drops, a tab no longer shared,
+a guest put out.
 What is left:
 
 - A ring of more than three people (up to nine): seen here with two, on one computer, against a
@@ -62,6 +66,13 @@ Still to see:
 - The mouse through the MegaRAC cursor layer (automation and Co-op desktop control).
 - iDRAC 7 and 8 after the shared changes (notes kept on the top window, key target).
 - The Java hints: an iLO with firmware older than 2.70, a MegaRAC with the H5Viewer disabled.
+
+## Local shells on Windows
+
+- The console host xtermium brings (conpty.dll and OpenConsole.exe, scripts/rdp.mjs), seen on Windows 11 25H2
+  (2026-12-31): cmd, floods, resizing, full-screen programs over SSH. Still to see: Windows 10, WSL, Git Bash,
+  an update installed while shells are open, and Defender or SmartScreen on a managed computer.
+- After narrowing and widening a window again, the shell's old prompt can sit a row above what is typed next.
 
 ## The data folder
 
@@ -214,14 +225,12 @@ a command and the login shell's environment read from the host. Not seen yet:
   this computer's default microphone (44.1 kHz, A-law) and a voice spoken here came out of the
   recording, its level following the microphone's second by second. Still to see: a Windows
   host, a call that lasts (drift, gaps), and macOS and Linux.
-- RDP with Kerberos (a session's Advanced › Kerberos). Never run against a domain: with a
-  domain controller named that didn't answer, the helper offered Kerberos first, GNOME chose
-  NTLM, and the sign-in went on with NTLM. Still to see: everything real, a domain that turned
-  NTLM off, a domain account as user@domain and as DOMAIN\user, and a clock out of step.
-- RDP through an RD Gateway (a session's Advanced › RD Gateway). Never run against one: a wrong
-  address fails in 3 seconds and says why. Still to see: a real gateway, its certificate being
-  one this computer doesn't trust, a gateway account other than the desktop's (not offered
-  yet), and a connection kept for hours.
+- RDP with Kerberos and through an RD Gateway (a session's Advanced). Seen from Ubuntu, Fedora and
+  Windows 11 against Windows Server 2025, a domain controller with a gateway (2026-12-31): sign-in as
+  user@domain and as DOMAIN\user, by NTLM, by Kerberos, by Kerberos alone (a member of Protected
+  Users), through the gateway, and shared folders. Still to see: a clock out of step, a gateway whose
+  certificate this computer doesn't trust, a gateway account other than the desktop's (not offered
+  yet), a connection kept for hours, and macOS.
 - RDP on the IronRDP of 2026-12-20 (connector 0.14, pdu 0.12, graphics 0.12). Seen from Windows
   against xrdp 0.9 (sign-in, picture, keys) and GNOME 50 on Fedora 44 with H.264 (picture, keys,
   the pointer). Still to see: a Windows host, RemoteFX progressive tiles through IronRDP's own
@@ -339,8 +348,6 @@ Still to see:
   SFTP from an RDP tab (an SSH connection of the panel's own to the desktop's host), the
   session's File transfer setting at Off or set the other way, an old RDP session's "no shared
   folders" carried over to Off.
-- An editor tab shared in a Terminal Co-op ring (the others read its text; protocol 7): only the
-  message's encoding is unit-tested. No ring has carried one, and nobody has seen the viewer's tab.
 - macOS and Linux.
 - Closing a window with unsaved editor tabs: seen asking, and Save all and close writing the file
   and closing (the only window, so xtermium quit). Not seen: the tray's Exit, several windows,
