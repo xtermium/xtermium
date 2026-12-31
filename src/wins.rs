@@ -274,7 +274,7 @@ pub fn watch(w: &WebviewWindow) {
             }
         }
         WindowEvent::CloseRequested { api, .. } => {
-            let keep = h.state::<App>().settings.lock().unwrap().keep_running;
+            let keep = h.state::<App>().settings.lock().unwrap().keep_running && tray::has_place();
             // (Asked before the lock below is taken: it looks at the windows' tabs.)
             let working = crate::working_in(&h, Some(&label)).is_some();
             let sending = crate::sending_unasked();
