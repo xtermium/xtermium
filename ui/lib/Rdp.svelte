@@ -233,13 +233,25 @@
     const c = document.createElement("canvas");
     [c.width, c.height] = [w, h];
     c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(pointer.slice(10, 10 + w * h * 4).buffer), w, h), 0, 0);
-    const url = c.toDataURL();
-    // The picture is scaled to fit: the pointer is drawn at the same scale (image-set's resolution),
-    // its hot spot with it. Where image-set isn't taken, the plain picture stays.
+    // The picture is scaled to fit: the pointer is drawn at the same scale, its hot spot with it.
     const r = canvas.getBoundingClientRect();
     const [dw, dh] = size ?? [w, h];
     const scale = Math.min(r.width / dw, r.height / dh) || 1;
     const hot = (v: number, max: number) => Math.min(Math.round(v * scale), Math.max(0, Math.round(max * scale) - 1));
+    if (scale > 1) {
+      // Bigger (a desktop smaller than its pane, as while it is made larger): drawn at that size. A resolution
+      // under 1x would do, but GTK's Wayland code divides by its whole part, 0, and takes xtermium down with it.
+      // (128 pixels is the biggest pointer the engines take.)
+      const k = Math.min(scale, 128 / Math.max(w, h));
+      const big = document.createElement("canvas");
+      [big.width, big.height] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+      big.getContext("2d")!.drawImage(c, 0, 0, big.width, big.height);
+      const at = (v: number, max: number) => Math.min(Math.round(v * k), max - 1);
+      canvas.style.cursor = `url(${big.toDataURL()}) ${at(hx, big.width)} ${at(hy, big.height)}, default`;
+      return;
+    }
+    // Smaller: image-set's resolution. Where it isn't taken, the plain picture stays.
+    const url = c.toDataURL();
     canvas.style.cursor = `url(${url}) ${Math.min(hx, w - 1)} ${Math.min(hy, h - 1)}, default`;
     canvas.style.cursor = `image-set(url(${url}) ${1 / scale}x) ${hot(hx, w)} ${hot(hy, h)}, default`;
   }
