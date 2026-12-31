@@ -554,11 +554,11 @@ seen there, except:
 
 - macOS: website tabs (a link to a new tab, a page that fails, a download's place), the shared folder of an RDP
   session, the opening question about old encryption.
-- Old encryption (SHA-1 key exchange) against a real switch or appliance; seen against an OpenSSH server limited to it.
+- Old encryption (SHA-1 key exchange) against a real switch or appliance; seen against an OpenSSH server limited to it, 3DES and DSA keys
+  only in a test.
 - VNC: Cyrillic and Central European letters typed on a real server (Greek was), and a dropped link noticed with macOS
   Screen Sharing, QEMU and krfb, which have to answer a request for one pixel (TigerVNC and x11vnc do).
-- A moving background on 30 Hz and 144 Hz screens, and on a computer whose browser engine draws without a graphics
-  card on Windows.
+- A moving background on 30 Hz and 144 Hz screens.
 - A tunnel whose network goes while it logs in again.
 - An edit saved in the moment a sync that also takes the account's files goes up.
 - The translations of the texts it added, which are machine-made.
