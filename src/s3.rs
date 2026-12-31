@@ -1208,7 +1208,6 @@ mod tests {
         r.method == "POST" && r.has("uploads")
     }
 
-    /// 40 MB, stopped after the first part: one upload begun, one part sent, one abort, no complete.
     /// `read_timeout` counts from a request's start: it must not cover the sending of a file.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_slow_upload_is_not_cut_off() {
@@ -1256,6 +1255,7 @@ mod tests {
         assert!(s.list("b", "", None).await.is_err(), "and the rest says it may not");
     }
 
+    /// 40 MB, stopped after the first part: one upload begun, one part sent, one abort, no complete.
     #[tokio::test]
     async fn a_stopped_upload_leaves_no_parts() {
         let stop = Arc::new(AtomicBool::new(false));
