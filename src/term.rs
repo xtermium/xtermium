@@ -3017,7 +3017,8 @@ fn run_cmd(
     Ok(())
 }
 
-/// The most output waiting for the terminal: beyond it the program waits, so Ctrl+C stops a flood at once.
+/// The most output waiting for the terminal (as much again may be in its hands): beyond it the program waits,
+/// so Ctrl+C stops a flood at once.
 const AHEAD: usize = 128 * 1024;
 
 /// Hands a program's output to `feed` until it ends, reading on a thread of its own: a terminal device
@@ -4794,7 +4795,7 @@ mod tests {
             if all.is_empty() {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 let ahead = read.load(std::sync::atomic::Ordering::SeqCst) as usize * 400;
-                assert!(ahead <= AHEAD + b.len() + 1200, "read {ahead} ahead of a terminal that takes nothing");
+                assert!(ahead <= 2 * AHEAD + 1200, "read {ahead} ahead of a terminal that takes nothing");
             }
             all.extend_from_slice(b);
         });
