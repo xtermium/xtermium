@@ -110,6 +110,13 @@
     zoom = zoomed(zoom, by);
   }
 
+  // There is no status bar here: what one would say shows over the tab for a while.
+  $effect(() => {
+    if (!app.status) return;
+    const timer = setTimeout(() => (app.status = ""), 8000);
+    return () => clearTimeout(timer);
+  });
+
   /** The right button opens the menu instead of reaching the terminal (no right-click paste here);
    *  on a remote desktop or a File transfer tab, Ctrl+right-click does, and the right button alone is
    *  the desktop's, or the file list's menu. */
@@ -160,7 +167,8 @@
         onzoom={(scope, by) => (scope === "tab" ? (zoom = zoomed(zoom, by)) : emitTo("main", "font-step", by))}
       />
     {/if}
-    {#if hint}<div class="hint" role="status"><Keys bare text={transfer || place ? _("Ctrl+right-click for xtermium's menu: put back, close") : _("Ctrl+right-click for xtermium's menu: put back, paste, close")} /></div>{/if}
+    {#if app.status}<div class="hint" role="status">{app.status}</div>
+    {:else if hint}<div class="hint" role="status"><Keys bare text={transfer || place ? _("Ctrl+right-click for xtermium's menu: put back, close") : _("Ctrl+right-click for xtermium's menu: put back, paste, close")} /></div>{/if}
   </div>
   {#if ctx}
     <div class="menu" {@attach menu(() => (ctx = null), ctx.x, ctx.y)}>
