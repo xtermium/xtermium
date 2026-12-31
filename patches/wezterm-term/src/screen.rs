@@ -94,6 +94,20 @@ impl Screen {
         self.keyboard_stack.clear();
     }
 
+    /// Takes a new configuration: with a smaller scrollback the oldest rows go at once.
+    pub(crate) fn set_config(&mut self, config: &Arc<dyn TerminalConfiguration>) {
+        self.config = Arc::clone(config);
+        let over = self
+            .lines
+            .len()
+            .saturating_sub(self.physical_rows + self.scrollback_size());
+        if over > 0 {
+            self.lines.drain(..over);
+            self.lines.shrink_to_fit();
+            self.stable_row_index_offset += over;
+        }
+    }
+
     fn scrollback_size(&self) -> usize {
         scrollback_size(&self.config, self.allow_scrollback)
     }

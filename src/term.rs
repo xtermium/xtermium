@@ -4921,11 +4921,14 @@ mod tests {
             }
             let line = |n: usize| format!("n{n:03} {}", "x".repeat(60));
             (0..300).for_each(|n| i.term.advance_bytes(format!("{}\r\n", line(n))));
+            assert_eq!(i.term.screen().scrollback_rows(), 140);
             i.reshape(47, 40);
             i.term.advance_bytes(line(300));
             i.reshape(165, 40);
             let mut last = vec![];
-            i.term.screen().for_each_phys_line(|_, l| last.extend(Some(l.as_str().trim_end().to_string()).filter(|l| !l.is_empty())));
+            i.term.screen().for_each_phys_line(|_, l| {
+                last.extend(Some(l.as_str().trim_end().to_string()).filter(|l| !l.is_empty()))
+            });
             assert_eq!(last[last.len() - 2..], [line(299), line(300)], "quirks {quirks}");
         }
     }

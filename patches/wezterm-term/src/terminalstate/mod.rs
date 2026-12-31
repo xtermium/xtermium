@@ -612,6 +612,8 @@ impl TerminalState {
     }
 
     pub fn set_config(&mut self, config: Arc<dyn TerminalConfiguration>) {
+        self.screen.screen.set_config(&config);
+        self.screen.alt_screen.set_config(&config);
         self.config = config;
     }
 
