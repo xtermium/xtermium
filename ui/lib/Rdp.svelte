@@ -106,6 +106,9 @@
   /** The scaling the desktop was last asked for. */
   let scaled = 100;
 
+  /** The size the desktop was opened at, [0, 0] for one attached to. */
+  let asked: [number, number] = [0, 0];
+
   /** Messages are handled one after another: a packed frame inflates asynchronously, and a size
    *  or a pointer that comes after it must not overtake it. */
   let inbox: Promise<void> = Promise.resolve();
@@ -138,7 +141,10 @@
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     const u16 = (at: number) => dv.getUint16(at, true);
     if (b[0] === 2) {
+      const first = !size;
       size = [u16(1), u16(3)];
+      // The pane may have changed while it was connecting, with no size yet to change.
+      if (first && (String(desktop(box.getBoundingClientRect())) !== String(asked) || scaling() !== scaled)) askSize();
       locks = ""; // a new connection: its lock keys are whatever the desktop had
       // A new connection with the keyboard here: right-click › Paste on it finds this computer's clipboard.
       if (focused) clip();
@@ -272,6 +278,7 @@
     // One moving here is attached to (once: reconnecting opens anew); if it's gone, it opens anew.
     const to = attached ? 0 : attach;
     attached = true;
+    asked = [0, 0];
     if (peer) {
       // Someone else's desktop: its frames come on this channel, and nothing here owns the tab.
       await invoke("coop_open_remote", { ringTab: peer, out }).catch(failed);
@@ -279,6 +286,7 @@
     } else if (to && (await invoke<boolean>("tab_attach", { id: to, out }))) id = to;
     else {
       insecure = !tunneled();
+      asked = [width, height];
       id = await invoke<number>("open_rdp", {
         session: $state.snapshot(session),
         out,
@@ -325,6 +333,12 @@
     const { x, y } = remote(e);
     invoke("coop_click", { tab: ringTab, col: x, row: y, button: e.button }).catch(() => {});
   };
+
+  /** A mouse button went down or up over the picture. */
+  function button(e: PointerEvent, down: boolean) {
+    if (down) (clicking(e), e.button === 2 && clip());
+    send({ t: "button", button: e.button, down, ...remote(e) });
+  }
 
   /** Where a desktop pixel is in the box, in CSS pixels: the picture is centred and scaled to fit. */
   function pixelAt(x: number, y: number): [number, number] {
@@ -532,8 +546,7 @@
 
   // Ask for the pane's size once it has stopped changing (dragging a splitter resizes it often).
   let resizeTimer = 0;
-  const observer = new ResizeObserver(() => {
-    room();
+  function askSize() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       const r = box.getBoundingClientRect();
@@ -543,6 +556,10 @@
       const scale = scaling();
       if (width !== size[0] || height !== size[1] || scale !== scaled) send({ t: "resize", width, height, scale: (scaled = scale) });
     }, 400);
+  }
+  const observer = new ResizeObserver(() => {
+    room();
+    askSize();
   });
 
   onMount(() => {
@@ -594,9 +611,16 @@
   <canvas
     bind:this={canvas}
     class:hidden={!size}
-    onpointerdown={(e) => (sink.focus(), fresh(), canvas.setPointerCapture(e.pointerId), sync(e), clicking(e), e.button === 2 && clip(), send({ t: "button", button: e.button, down: true, ...remote(e) }))}
-    onpointerup={(e) => send({ t: "button", button: e.button, down: false, ...remote(e) })}
+    onpointerdown={(e) => (sink.focus(), fresh(), canvas.setPointerCapture(e.pointerId), sync(e), button(e, true))}
+    onpointerup={(e) => button(e, false)}
     onpointermove={(e) => {
+      // A second button pressed or let go while one is held comes as a move, not as down or up.
+      // e.buttons has the bits in another order than e.button's numbers.
+      if (e.button >= 0) {
+        const down = !!(e.buttons & [1, 4, 2, 8, 16][e.button]);
+        if (down) fresh();
+        button(e, down);
+      }
       if (!move) requestAnimationFrame(() => move && (send({ t: "move", ...remote(move) }), (move = null)));
       move = e;
       if (ringTab && size) pointing(remote(e).x, remote(e).y);
