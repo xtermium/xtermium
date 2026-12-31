@@ -1280,6 +1280,11 @@
   listen<{ title: string; text: string }>("containers-details", ({ payload: p }) => showText(p.title, p.text));
   listen<Session>("containers-place", (e) => openPlace(e.payload));
   listen<{ session: Session; workspace: string }>("containers-pin", ({ payload: p }) => pinContainer(p.session, p.workspace));
+  // R on an ended remote desktop in a window of its own.
+  listen<number>("detached-reconnect", (e) => {
+    const t = tabs.find((t) => t.id === e.payload);
+    if (t) reconnect(t.key);
+  });
   // Ended there, or closed from its menu.
   listen<number>("detached-close", (e) => {
     const t = tabs.find((t) => t.id === e.payload);
@@ -1718,6 +1723,12 @@
     if (t.unsaved) return askDiscard(t);
     // Transfers in a File transfer tab end with its connection.
     if (!force && t.working) return askStop(t, true);
+    // In a window of its own there is no view here to drop the old connection: this does, the
+    // window goes with it, and the tab comes back into a pane.
+    if (t.detached) {
+      invoke("close_tab", { id: t.id });
+      reattach(key);
+    }
     const k = nextKey++;
     const old = t.id || renumbered.get(key);
     if (old) renumbered.set(k, old);

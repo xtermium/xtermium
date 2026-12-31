@@ -29,6 +29,7 @@
     onfocus,
     onexit,
     onfiles,
+    onreconnect,
     attach = 0,
     agent,
     remote: peer = 0,
@@ -54,6 +55,9 @@
     onexit: () => void;
     /** Files dropped or pasted on a VNC desktop: the protocol carries none, so the tab's file panel uploads them. */
     onfiles?: (paths: string[]) => void;
+    /** In a window of its own, connecting again is the main window's to do: closing the old
+     *  connection closes that window (main.rs `close_tab`). */
+    onreconnect?: () => void;
   } = $props();
 
   let box: HTMLDivElement;
@@ -520,6 +524,7 @@
   });
 
   function reconnect() {
+    if (onreconnect) return onreconnect();
     // Kept until a connection works: a try that fails leaves no tab to share.
     reshare ||= sharesAgain(app.coop.ring, app.coop.shared, id);
     if (!peer) invoke("close_tab", { id });

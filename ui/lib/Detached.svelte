@@ -142,7 +142,7 @@
     {:else if transfer}
       <FilesTab bind:this={view} session={tab.session} attach={tab.id} active onid={() => {}} onfocus={() => {}} />
     {:else if desktop}
-      <Rdp bind:this={view} session={tab.session} attach={tab.id} {shared} active onid={() => {}} onmeta={() => {}} onconnected={() => {}} onfocus={() => {}} onexit={close} />
+      <Rdp bind:this={view} session={tab.session} attach={tab.id} {shared} active onid={() => {}} onmeta={() => {}} onconnected={() => {}} onfocus={() => {}} onexit={close} onreconnect={() => emitTo("main", "detached-reconnect", tab.id)} />
     {:else}
       <Terminal
         bind:this={view}
