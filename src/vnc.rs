@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use vnc::{PixelFormat, Rect, VncConnector, VncEncoding, VncEvent, X11Event};
+use vnc::{PixelFormat, Rect, ResizeError, VncConnector, VncEncoding, VncEvent, X11Event};
 
 // The same messages as an RDP tab (rdp.rs).
 const MSG_SIZE: u8 = 2;
@@ -821,16 +821,25 @@ type Wanted = ((u16, u16), Option<(u16, u16)>);
 /// and always for the latest size, as the answer can take seconds. Runs beside the session, whose
 /// events must keep flowing meanwhile.
 async fn follow(vnc: vnc::VncClient, mut wanted: tokio::sync::watch::Receiver<Wanted>, monitor: Arc<AtomicBool>) {
-    let size = || vnc.desktop_layout().map(|l| (l.width, l.height));
+    // The size there was at the last answer.
+    let mut seen = None;
     while wanted.changed().await.is_ok() {
         let ((width, height), own) = *wanted.borrow_and_update();
-        let before = size();
-        let _ = vnc.resize_desktop(width, height).await;
         // TigerVNC's x0vncserver says no, and yet switches the real monitor to its nearest mode,
         // 640 × 480 for a small pane: whoever sits there gets their own size back, and it's left
-        // alone from then on. So what counts is the size there is, not the answer, and only if
-        // this ask changed it: one not sent or not answered in time says nothing about the server.
-        let Some(got) = size().filter(|got| before != Some(*got)) else { continue };
+        // alone from then on. So what counts is the size there is, not the answer. The switch can
+        // come after the answer: the next one finds it.
+        match vnc.resize_desktop(width, height).await {
+            Ok(_) | Err(ResizeError::Denied(_) | ResizeError::Uncertain) => {}
+            // The library asks nothing more on this connection, and a size that comes late is
+            // the one asked for.
+            Err(ResizeError::Timeout) => return,
+            // Not sent: it says nothing about the server.
+            Err(_) => continue,
+        }
+        let got = vnc.desktop_layout().map(|l| (l.width, l.height));
+        let Some(got) = got.filter(|got| seen.or(own) != Some(*got)) else { continue };
+        seen = Some(got);
         if let Some((w, h)) = own.filter(|o| *o != got && !fits(got, (width, height))) {
             monitor.store(true, Relaxed);
             // The switch may still be settling: this one is tried until it's taken.
@@ -845,10 +854,11 @@ async fn follow(vnc: vnc::VncClient, mut wanted: tokio::sync::watch::Receiver<Wa
     }
 }
 
-/// Whether text copied on the desktop goes on this computer's clipboard: new, and only ASCII,
-/// all that plain RFB carries for sure (others come damaged, and would replace what's there).
+/// Whether text copied on the desktop goes on this computer's clipboard: new, and undamaged.
+/// Plain RFB says Latin-1, which comes with U+FFFD for its accents and would replace what's
+/// there; servers that send UTF-8 come whole.
 fn takes_text(text: &str, last: &str) -> bool {
-    !text.is_empty() && text != last && text.is_ascii()
+    !text.is_empty() && text != last && !text.contains('\u{fffd}')
 }
 
 /// The desktop took the size it was asked for, give or take the rounding some servers do. A real monitor
@@ -1137,8 +1147,8 @@ mod tests {
     }
 
     #[test]
-    fn only_new_plain_text_reaches_the_clipboard() {
-        assert!(takes_text("hello", ""));
+    fn only_new_undamaged_text_reaches_the_clipboard() {
+        assert!(takes_text("hello", "") && takes_text("Ωραία “café”", ""));
         // Latin-1 "café" as the library decodes it, a copy too large to take, and the same again.
         assert!(!takes_text("caf\u{fffd}", "") && !takes_text("", "old") && !takes_text("old", "old"));
     }
@@ -1209,45 +1219,48 @@ mod tests {
         drop(serving.await.unwrap());
     }
 
+    /// An ExtendedDesktopSize update: one screen of this size. `reason` 1: our own ask's answer,
+    /// refused if `status` isn't 0.
+    fn layout(reason: u16, status: u16, w: u16, h: u16) -> Vec<u8> {
+        let mut m = vec![0, 0, 0, 1];
+        for n in [reason, status, w, h] {
+            m.extend(n.to_be_bytes());
+        }
+        m.extend((-308i32).to_be_bytes());
+        m.extend([1, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0]);
+        m.extend(w.to_be_bytes());
+        m.extend(h.to_be_bytes());
+        m.extend([0; 4]);
+        m
+    }
+    /// The size in the client's next SetDesktopSize, past whatever else it sends.
+    async fn asked(conn: &mut tokio::net::TcpStream) -> (u16, u16) {
+        use tokio::io::AsyncReadExt;
+        loop {
+            let rest = match conn.read_u8().await.unwrap() {
+                0 => 19,
+                2 => {
+                    conn.read_u8().await.unwrap();
+                    conn.read_u16().await.unwrap() as usize * 4
+                }
+                3 => 9,
+                251 => {
+                    conn.read_u8().await.unwrap();
+                    let size = (conn.read_u16().await.unwrap(), conn.read_u16().await.unwrap());
+                    conn.read_exact(&mut [0; 18]).await.unwrap();
+                    return size;
+                }
+                t => panic!("message {t}"),
+            };
+            conn.read_exact(&mut vec![0; rest]).await.unwrap();
+        }
+    }
+
     /// A second pane size asked while the first is still unanswered is asked for afterwards,
     /// and the server isn't taken for a real monitor.
     #[tokio::test]
     async fn a_resize_waits_for_the_one_before() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        /// An ExtendedDesktopSize update: one screen of this size. `reason` 1: our own ask's answer.
-        fn layout(reason: u16, w: u16, h: u16) -> Vec<u8> {
-            let mut m = vec![0, 0, 0, 1];
-            for n in [reason, 0, w, h] {
-                m.extend(n.to_be_bytes());
-            }
-            m.extend((-308i32).to_be_bytes());
-            m.extend([1, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0]);
-            m.extend(w.to_be_bytes());
-            m.extend(h.to_be_bytes());
-            m.extend([0; 4]);
-            m
-        }
-        /// The size in the client's next SetDesktopSize, past whatever else it sends.
-        async fn asked(conn: &mut tokio::net::TcpStream) -> (u16, u16) {
-            loop {
-                let rest = match conn.read_u8().await.unwrap() {
-                    0 => 19,
-                    2 => {
-                        conn.read_u8().await.unwrap();
-                        conn.read_u16().await.unwrap() as usize * 4
-                    }
-                    3 => 9,
-                    251 => {
-                        conn.read_u8().await.unwrap();
-                        let size = (conn.read_u16().await.unwrap(), conn.read_u16().await.unwrap());
-                        conn.read_exact(&mut [0; 18]).await.unwrap();
-                        return size;
-                    }
-                    t => panic!("message {t}"),
-                };
-                conn.read_exact(&mut vec![0; rest]).await.unwrap();
-            }
-        }
+        use tokio::io::AsyncWriteExt;
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = server.local_addr().unwrap().port();
         let (tx, mut rx) = unbounded_channel();
@@ -1268,24 +1281,60 @@ mod tests {
         let soon = Duration::from_secs(3);
         tokio::time::timeout(soon * 3, async {
             let mut conn = server_init(server, 800, 600).await;
-            conn.write_all(&layout(0, 800, 600)).await.unwrap();
+            conn.write_all(&layout(0, 0, 800, 600)).await.unwrap();
             sized.recv().await.unwrap();
             // The layout is read right after the size the window hears of.
             tokio::time::sleep(Duration::from_millis(200)).await;
             resize(1000, 700);
             assert_eq!(asked(&mut conn).await, (1000, 700));
-            conn.write_all(&layout(1, 1000, 700)).await.unwrap();
+            conn.write_all(&layout(1, 0, 1000, 700)).await.unwrap();
             sized.recv().await.unwrap();
             resize(1100, 750);
             assert_eq!(asked(&mut conn).await, (1100, 750));
             resize(1200, 800);
             tokio::time::sleep(Duration::from_millis(200)).await;
-            conn.write_all(&layout(1, 1100, 750)).await.unwrap();
+            conn.write_all(&layout(1, 0, 1100, 750)).await.unwrap();
             assert_eq!(asked(&mut conn).await, (1200, 800));
             tx.send(Ctl::Close).unwrap();
         })
         .await
         .expect("the desktop stopped following");
+        session.await.unwrap().unwrap();
+    }
+
+    /// x0vncserver says no and switches the monitor only after that answer: the next answer finds
+    /// it, and the monitor gets its own size back.
+    #[tokio::test]
+    async fn a_monitor_switched_late_gets_its_size_back() {
+        use tokio::io::AsyncWriteExt;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (tx, mut rx) = unbounded_channel();
+        let session = tokio::spawn(async move {
+            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+        });
+        let resize = |width, height| tx.send(Ctl::Input(Input::Resize { width, height, scale: 0 })).unwrap();
+        let settle = || tokio::time::sleep(Duration::from_millis(200));
+        tokio::time::timeout(Duration::from_secs(9), async {
+            let mut conn = server_init(server, 800, 600).await;
+            conn.write_all(&layout(0, 0, 800, 600)).await.unwrap();
+            settle().await;
+            resize(500, 400);
+            assert_eq!(asked(&mut conn).await, (500, 400));
+            conn.write_all(&layout(1, 1, 800, 600)).await.unwrap();
+            settle().await;
+            conn.write_all(&layout(0, 0, 640, 480)).await.unwrap();
+            settle().await;
+            resize(520, 420);
+            assert_eq!(asked(&mut conn).await, (520, 420));
+            conn.write_all(&layout(1, 1, 640, 480)).await.unwrap();
+            assert_eq!(asked(&mut conn).await, (800, 600));
+            tx.send(Ctl::Close).unwrap();
+        })
+        .await
+        .expect("the monitor kept the switched size");
         session.await.unwrap().unwrap();
     }
 
