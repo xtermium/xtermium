@@ -208,6 +208,28 @@ struct Login {
     gateway: String,
 }
 
+/// The keys the user trusted in this run: a reconnection must find the same ones.
+#[derive(Default)]
+struct Trusted {
+    server: Option<Vec<u8>>,
+    /// The RD Gateway's, when its certificate is one this computer doesn't trust by itself.
+    gateway: Option<Vec<u8>>,
+}
+
+/// Asks the user `question` about a key, and waits for the answer.
+async fn trusts(question: FromHelper, rx: &mut mpsc::UnboundedReceiver<ToHelper>, kit: &clip::Kit) -> Result<bool> {
+    send(&question)?;
+    loop {
+        match rx.recv().await {
+            Some(ToHelper::Trust(yes)) => return Ok(yes),
+            None | Some(ToHelper::Close) => return Ok(false),
+            Some(ToHelper::ClipVirtual) => kit.look(),
+            Some(ToHelper::Drop { .. }) => send(&FromHelper::Dropped(false))?,
+            Some(m) => _ = take_offer(m, kit),
+        }
+    }
+}
+
 async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
     let Some(ToHelper::Connect { host, port, user, domain, password, width, height, quality, sound, scale, folder, microphone, kdc, gateway }) = rx.recv().await else {
         bail!("expected Connect");
@@ -215,8 +237,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
     let login = Login { host, port, user, domain, password, quality, sound, folder, microphone, kdc, gateway };
     // The desktop size and scaling the pane last asked for: a reconnection asks for them again.
     let mut size = (width, height, scale);
-    // The server's key once the user trusted it: a reconnection must find the same one.
-    let mut trusted = None;
+    let mut trusted = Trusted::default();
     // The shared clipboard: what this side offers outlives a connection.
     let mut kit = clip::Kit::new();
     let mut tries = 0;
@@ -231,7 +252,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<ToHelper>) -> Result<String> {
         }
         // Only a connection that worked and then broke on the network is tried again: a wrong
         // password or a changed certificate stays an error.
-        if trusted.is_none() || !lost(&err) || tries == RETRY.len() {
+        if trusted.server.is_none() || !lost(&err) || tries == RETRY.len() {
             return Err(err);
         }
         let until = Instant::now() + Duration::from_secs(RETRY[tries]);
@@ -291,7 +312,7 @@ async fn session(
     login: &Login,
     size: &mut (u16, u16, u16),
     rx: &mut mpsc::UnboundedReceiver<ToHelper>,
-    trusted: &mut Option<Vec<u8>>,
+    trusted: &mut Trusted,
     up: &mut bool,
     kit: &mut clip::Kit,
 ) -> Result<String> {
@@ -387,7 +408,7 @@ async fn connect(
     hop: Option<&Hop>,
     size: &mut (u16, u16, u16),
     rx: &mut mpsc::UnboundedReceiver<ToHelper>,
-    trusted: &mut Option<Vec<u8>>,
+    trusted: &mut Trusted,
     up: &mut bool,
     kit: &mut clip::Kit,
 ) -> Result<Next> {
@@ -406,10 +427,19 @@ async fn connect(
             send_channel_binding: true,
             server: host.clone(),
         };
-        let (tunnel, from) = within(reach::gateway(&target, *port))
-            .await?
-            .map_err(|e| anyhow::anyhow!("the RD Gateway {gateway}: {}", with_causes(&e)))?;
-        Some((tunnel, from))
+        loop {
+            let (made, doubt) = within(reach::gateway(&target, *port, trusted.gateway.as_deref())).await?;
+            let Some(reach::Doubt { key, why }) = doubt else {
+                break Some(made.map_err(|e| anyhow::anyhow!("the RD Gateway {gateway}: {}", with_causes(&e)))?);
+            };
+            if trusted.server.is_some() {
+                bail!("the RD Gateway's certificate changed while reconnecting");
+            }
+            if !trusts(FromHelper::Gateway { key: key.clone(), why }, rx, kit).await? {
+                return Ok(Next::Done("certificate rejected".into()));
+            }
+            trusted.gateway = Some(key);
+        }
     };
     let tcp = match &tunnel {
         Some(_) => None,
@@ -495,7 +525,7 @@ async fn connect(
 
     let (tls, cert) = within(reach::tls(framed.into_inner_no_leftover(), host)).await?.context("TLS")?;
     let server_key = ironrdp_tls::extract_tls_server_public_key(&cert).context("server public key")?.to_vec();
-    match trusted {
+    match &trusted.server {
         // Checked before the password goes (connect_finalize).
         _ if let Some(h) = hop => {
             use x509_cert::der::Encode;
@@ -506,17 +536,10 @@ async fn connect(
         Some(k) if *k == server_key => {}
         Some(_) => bail!("the server's certificate changed while reconnecting"),
         None => {
-            send(&FromHelper::Certificate(server_key.clone()))?;
-            loop {
-                match rx.recv().await {
-                    Some(ToHelper::Trust(true)) => break,
-                    Some(ToHelper::Trust(false)) | None | Some(ToHelper::Close) => return Ok(Next::Done("certificate rejected".into())),
-                    Some(ToHelper::ClipVirtual) => kit.look(),
-                    Some(ToHelper::Drop { .. }) => send(&FromHelper::Dropped(false))?,
-                    Some(m) => _ = take_offer(m, kit),
-                }
+            if !trusts(FromHelper::Certificate(server_key.clone()), rx, kit).await? {
+                return Ok(Next::Done("certificate rejected".into()));
             }
-            *trusted = Some(server_key.clone());
+            trusted.server = Some(server_key.clone());
         }
     }
 

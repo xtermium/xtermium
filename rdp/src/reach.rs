@@ -6,6 +6,7 @@ use ironrdp_connector::sspi::network_client::NetworkProtocol;
 use ironrdp_connector::{ConnectorResult, custom_err, general_err};
 use ironrdp_tls_gateway::CertificateValidation;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpStream, UdpSocket};
@@ -58,21 +59,48 @@ pub async fn tls<S: AsyncRead + AsyncWrite + Unpin>(
     ironrdp_tls::upgrade_with_certificate_validation_callback(stream, host, std::sync::Arc::new(|_, _, _| true)).await
 }
 
+/// A certificate this computer doesn't trust: the key in it, and why not.
+pub struct Doubt {
+    pub key: Vec<u8>,
+    pub why: String,
+}
+
 /// The tunnel of the RD Gateway `target` names, to its server's `port`. The password goes to the
-/// gateway, so its certificate must be one this computer trusts.
+/// gateway, so its certificate must be one this computer trusts, or hold `known`, the key the person
+/// trusted. The `Doubt` of any other: the connection ended there, before anything was sent on it.
 pub async fn gateway(
     target: &ironrdp_mstsgu::GwConnectTarget,
     port: u16,
-) -> Result<(ironrdp_mstsgu::GwClient, std::net::SocketAddr), impl std::error::Error + Send + Sync> {
+    known: Option<&[u8]>,
+) -> (
+    Result<(ironrdp_mstsgu::GwClient, std::net::SocketAddr), impl std::error::Error + Send + Sync + use<>>,
+    Option<Doubt>,
+) {
+    let doubt = Arc::new(Mutex::new(None));
+    let (said, known) = (doubt.clone(), known.map(<[u8]>::to_vec));
+    // Asked only about a certificate the system refuses. (The handshake's signature is checked all the
+    // same, so whoever shows the key has it.)
+    let judge = Arc::new(move |der: &[u8], _: &str, why: &str| {
+        use x509_cert::der::Decode;
+        let cert = x509_cert::Certificate::from_der(der).ok();
+        let Some(key) = cert.as_ref().and_then(ironrdp_tls::extract_tls_server_public_key) else { return false };
+        if known.as_deref() == Some(key) {
+            return true;
+        }
+        *said.lock().unwrap() = Some(Doubt { key: key.to_vec(), why: why.into() });
+        false
+    });
     // Not `connect_with_port`: that one takes any certificate.
-    ironrdp_mstsgu::GwClient::connect_with_port_and_certificate_validation(
+    let made = ironrdp_mstsgu::GwClient::connect_with_port_and_certificate_validation(
         target,
         "xtermium",
         port,
         CertificateValidation::Strict,
-        None,
+        Some(judge),
     )
-    .await
+    .await;
+    let doubt = doubt.lock().unwrap().take();
+    (made, doubt)
 }
 
 /// A domain controller's address as Kerberos is told it: `host` or `host:port` (88 without one).
@@ -190,11 +218,14 @@ mod tests {
         }
     }
 
-    /// A gateway the system doesn't trust is told nothing, not even what it asks for.
-    #[tokio::test]
-    async fn an_untrusted_gateway_gets_no_password() {
-        let cert = self_signed();
-        let acceptor = server(&cert, &cert.signing_key, &version::TLS13);
+    /// Goes through a gateway that shows `cert`, signs with `key` and asks for a password: what it was
+    /// sent, and the doubt about it.
+    async fn through(
+        cert: &rcgen::CertifiedKey<rcgen::KeyPair>,
+        key: &rcgen::KeyPair,
+        known: Option<&[u8]>,
+    ) -> (String, Option<super::Doubt>) {
+        let acceptor = server(cert, key, &version::TLS13);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let gw_endpoint = listener.local_addr().unwrap().to_string();
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -227,11 +258,34 @@ mod tests {
             send_channel_binding: true,
             server: "box".into(),
         };
-        let result = tokio::time::timeout(std::time::Duration::from_secs(20), super::gateway(&target, 3389)).await;
-        assert!(!matches!(result, Ok(Ok(_))));
+        let gone = tokio::time::timeout(std::time::Duration::from_secs(20), super::gateway(&target, 3389, known));
+        let (made, doubt) = gone.await.expect("an answer in time");
+        assert!(made.is_err());
         assert!(reached.load(std::sync::atomic::Ordering::Relaxed), "a proxy took the connection: nothing was tested");
         let got = String::from_utf8_lossy(&got.lock().unwrap()).into_owned();
-        assert!(got.is_empty(), "the gateway was sent:\n{got}");
+        (got, doubt)
+    }
+
+    /// A gateway the system doesn't trust is told nothing, not even what it asks for, until the person
+    /// trusted its key; then it has to be that key, and in its holder's hands.
+    #[tokio::test]
+    async fn an_untrusted_gateway_gets_no_password() {
+        let (cert, other) = (self_signed(), self_signed());
+        let (sent, doubt) = through(&cert, &cert.signing_key, None).await;
+        let doubt = doubt.expect("the person is asked");
+        assert!(sent.is_empty() && !doubt.why.is_empty(), "the gateway was sent:\n{sent}");
+
+        let (sent, again) = through(&cert, &cert.signing_key, Some(&doubt.key)).await;
+        assert!(
+            again.is_none() && sent.to_lowercase().contains("authorization:"),
+            "trusted, it is signed in to:\n{sent}"
+        );
+
+        let (sent, changed) = through(&other, &other.signing_key, Some(&doubt.key)).await;
+        assert!(sent.is_empty() && changed.is_some_and(|d| d.key != doubt.key), "another key:\n{sent}");
+
+        let (sent, _) = through(&cert, &other.signing_key, Some(&doubt.key)).await;
+        assert!(sent.is_empty(), "the trusted certificate without its key:\n{sent}");
     }
 
     #[test]

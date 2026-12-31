@@ -433,7 +433,7 @@ impl RdpTab {
                 folder,
                 microphone,
                 kdc,
-                gateway: rd_gateway,
+                gateway: rd_gateway.clone(),
             });
             status("connecting…", false);
 
@@ -441,8 +441,12 @@ impl RdpTab {
             let mut helper_out = BufReader::new(helper_out);
             while let Ok(msg) = FromHelper::read(&mut helper_out) {
                 match msg {
-                    FromHelper::Certificate(key) => {
-                        let ok = trust_certificate(&host, port, &key, &prompt);
+                    msg @ (FromHelper::Certificate(_) | FromHelper::Gateway { .. }) => {
+                        let ok = match msg {
+                            FromHelper::Gateway { key, why } => trust_gateway(&rd_gateway, &key, &why, &prompt),
+                            FromHelper::Certificate(key) => trust_certificate(&host, port, &key, &prompt),
+                            _ => false,
+                        };
                         if !ok {
                             last = "certificate not trusted".into();
                             status(&last, true);
@@ -1139,15 +1143,45 @@ fn helper_path() -> std::path::PathBuf {
 /// Trust on first use, like SSH host keys. Keyed by the server's public key, which survives
 /// the yearly self-signed certificate renewal Windows does.
 fn trust_certificate(host: &str, port: u16, key: &[u8], prompt: &Prompter) -> bool {
+    let unknown = ("Unknown RDP server", "Trust this server and remember its key?");
+    trust(format!("{host}:{port}"), key, unknown, "RDP certificate CHANGED", prompt)
+}
+
+/// The same for an RD Gateway whose certificate this computer doesn't trust (`why`).
+fn trust_gateway(gateway: &str, key: &[u8], why: &str, prompt: &Prompter) -> bool {
+    // rustls's words for what goes wrong most often, in plainer ones; any other as it is.
+    let why = why.trim_start_matches("invalid peer certificate: ");
+    let why = match why {
+        w if w.starts_with("UnknownIssuer") => "no authority this computer knows has signed it.",
+        w if w.starts_with("certificate not valid for name") => "it was made for another name.",
+        w if w.starts_with("certificate expired") => "it has expired.",
+        w => w,
+    };
+    let ask = format!(
+        "This computer doesn't trust its certificate: {why}\n\nYour user name and password are sent to this gateway. Trust it and remember its key?"
+    );
+    trust(gateway_id(gateway), key, ("Unknown RD Gateway", &ask), "RD Gateway certificate CHANGED", prompt)
+}
+
+/// A gateway as its trusted key is kept: with its port, 443 when it names none.
+fn gateway_id(gateway: &str) -> String {
+    let gateway = gateway.trim().to_lowercase();
+    let has_port = gateway
+        .rsplit_once(':')
+        .is_some_and(|(host, port)| port.parse::<u16>().is_ok() && (!host.contains(':') || host.ends_with(']')));
+    if has_port { gateway } else { format!("{gateway}:443") }
+}
+
+/// Whether `key` is the one kept for `id`, or the person trusts it now.
+fn trust(id: String, key: &[u8], (unknown, ask): (&str, &str), changed: &str, prompt: &Prompter) -> bool {
     let fp: String = Sha256::digest(key).iter().map(|b| format!("{b:02x}")).collect();
-    let id = format!("{host}:{port}");
     let Ok(known) = config::Known::with(|k| k.rdp.get(&id).cloned()) else { return false };
     match known {
         Some(k) if k == fp => true,
         // Asked about, as a changed SSH host key is (ssh.rs): no refuses.
         Some(old) => {
             let ok = tauri::async_runtime::block_on(prompt.confirm(
-                "RDP certificate CHANGED",
+                changed,
                 format!(
                     "The key of {id} differs from the one you trusted before.\nThis may be an attack (a man-in-the-middle), or the server was reinstalled.\n\n\
                      Trusted before, server key SHA256:\n{old}\nPresented now, server key SHA256:\n{fp}\n\nTrust the new key and forget the old one?"
@@ -1157,8 +1191,8 @@ fn trust_certificate(host: &str, port: u16, key: &[u8], prompt: &Prompter) -> bo
         }
         None => {
             let ok = tauri::async_runtime::block_on(prompt.confirm(
-                "Unknown RDP server",
-                format!("{id}\nserver key SHA256:\n{fp}\n\nTrust this server and remember its key?"),
+                unknown,
+                format!("{id}\nserver key SHA256:\n{fp}\n\n{ask}"),
             ));
             ok && config::Known::with(|k| k.rdp.insert(id, fp)).is_ok()
         }
@@ -1278,6 +1312,40 @@ fn code_of(sc: u16) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{gateway_id, trust_gateway};
+
+    /// A gateway is asked about once, by its own words, and again when its key changes; a no keeps
+    /// what was trusted.
+    #[test]
+    fn a_gateways_key_is_asked_about_once() {
+        crate::ssh::tests::test_home();
+        let (prompt, asked) = crate::prompt::Prompter::new();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let said = seen.clone();
+        std::thread::spawn(move || {
+            for (n, req) in asked.into_iter().enumerate() {
+                said.lock().unwrap().push(format!("{}\n{}", req.title, req.text));
+                let _ = req.reply.send((n != 1).then(Default::default));
+            }
+        });
+        let (gw, why) = ("Rdgw-Test.example.com", "invalid peer certificate: UnknownIssuer");
+        assert!(trust_gateway(gw, b"one", why, &prompt));
+        assert!(trust_gateway("rdgw-test.example.com:443", b"one", why, &prompt), "kept, not asked again");
+        assert!(!trust_gateway(gw, b"two", why, &prompt), "changed, and the person said no");
+        assert!(trust_gateway(gw, b"one", why, &prompt), "the old one stays");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert!(
+            seen[0].starts_with("Unknown RD Gateway")
+                && seen[0].contains("no authority")
+                && seen[0].contains("password")
+        );
+        assert!(seen[1].starts_with("RD Gateway certificate CHANGED") && seen[1].contains("rdgw-test.example.com:443"));
+        assert_eq!(gateway_id("[fd00::1]"), "[fd00::1]:443");
+        assert_eq!(gateway_id("fd00::1"), "fd00::1:443");
+        assert_eq!(gateway_id("gw:8443"), "gw:8443");
+    }
+
     /// A tab closed while its SSH gateway still connects lets go of it, and no desktop comes up after.
     #[test]
     fn closing_stops_a_connection_on_its_way() {
