@@ -8,7 +8,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { optionSign } from "./actions";
   import { bytes, COOP_MSG_JPEG, type Meta, type Session } from "./api";
-  import { throttle } from "./coop";
+  import { sharesAgain, throttle } from "./coop";
   import AgentHand from "./AgentHand.svelte";
   import type { AgentWork } from "./agents.svelte";
   import CoopCursors from "./CoopCursors.svelte";
@@ -260,6 +260,8 @@
     if (!gone && memory === token) invoke("rdp_shared", { id, token }).catch(() => {});
   }
 
+  /** Connecting again closed a shared tab: the new one is shared once it has its number. */
+  let reshare = false;
   /** Attached (or opened) once already. */
   let attached = false;
   async function connect() {
@@ -289,7 +291,11 @@
     }
     // Closed while starting: end it now (onDestroy found no id yet).
     if (gone) return void (!peer && invoke("close_tab", { id }));
-    if (!peer) onid(id);
+    if (!peer) {
+      onid(id);
+      if (reshare) invoke("coop_share", { tab: id, on: true }).catch(failed);
+      reshare = false;
+    }
     // The keyboard was taken before the tab had its number: now the hook knows where keys go.
     if (focused) keys();
   }
@@ -514,6 +520,8 @@
   });
 
   function reconnect() {
+    // Kept until a connection works: a try that fails leaves no tab to share.
+    reshare ||= sharesAgain(app.coop.ring, app.coop.shared, id);
     if (!peer) invoke("close_tab", { id });
     id = 0;
     connect();

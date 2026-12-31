@@ -1802,6 +1802,7 @@
   "Open a folder on the other side first.": "Abre primero una carpeta del otro lado.",
   "opening…": "abriendo…",
   "Unencrypted": "Sin cifrar",
+  "Containers lists can't be shared.": "Las listas de contenedores no se pueden compartir.",
   "File transfer tabs can't be shared yet.": "Las pestañas de transferencia de archivos aún no se pueden compartir.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Solo las pestañas de terminal, RDP, transferencia de archivos y contenedores pueden pasar a una ventana propia.",
   "Copy the picked files to the server (F5)": "Copiar los archivos elegidos al servidor (F5)",

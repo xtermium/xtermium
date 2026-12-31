@@ -153,6 +153,18 @@ let heard = false;
  *  being in a ring: the Co-op dialog and the tabs' menus go on as if there were none. */
 export const standingBy = () => !!app.coop.ring?.reach && app.coop.ring.owner;
 
+// The owner's ring ends when they have been away (coop.rs `idle_watch`). Windows and macOS say when
+// the computer last had input; elsewhere every window of xtermium's tells the backend of its own, at
+// most once a minute. (A detached tab's window doesn't know its system and says so on all of them.)
+let activeAt = 0;
+function active() {
+  if (!app.coop.ring?.owner || app.os === "windows" || app.os === "macos" || Date.now() - activeAt < 60_000) return;
+  activeAt = Date.now();
+  invoke("coop_active");
+}
+addEventListener("pointermove", active, true);
+addEventListener("keydown", active, true);
+
 /** What changed about the people, said once: a computer of yours opening this one's tabs or
  *  leaving, and the owner switching you between watching and typing. */
 function sayPeople(was: CoopRing | null) {

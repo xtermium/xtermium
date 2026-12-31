@@ -1802,6 +1802,7 @@
   "Open a folder on the other side first.": "Ανοίξτε πρώτα έναν φάκελο στην άλλη πλευρά.",
   "opening…": "άνοιγμα…",
   "Unencrypted": "Χωρίς κρυπτογράφηση",
+  "Containers lists can't be shared.": "Οι λίστες κοντέινερ δεν μπορούν να κοινοποιηθούν.",
   "File transfer tabs can't be shared yet.": "Οι καρτέλες μεταφοράς αρχείων δεν μπορούν ακόμη να κοινοποιηθούν.",
   "Only terminal, RDP, File transfer and Containers tabs can move to a window of their own.": "Μόνο οι καρτέλες τερματικού, RDP, μεταφοράς αρχείων και containers μπορούν να μεταφερθούν σε δικό τους παράθυρο.",
   "Copy the picked files to the server (F5)": "Αντιγραφή των επιλεγμένων αρχείων στον διακομιστή (F5)",
