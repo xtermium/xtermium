@@ -2993,7 +2993,7 @@ pub(crate) fn files_browser(app: &App, handle: AppHandle, id: u32) -> Res<Option
         // Over SMB the panel signs in first (`smb_connect`), as an RDP tab's does.
         Some(Tab::Term(t)) if t.is_ssh() && how(app, id, &t.session) == "smb" => t.files.as_ref(),
         Some(Tab::Term(t)) if t.is_ssh() => {
-            if t.files.is_none() || !t.alive() {
+            if t.files.as_ref().is_none_or(|b| b.failed()) || !t.alive() {
                 t.files = Some(files::Browser::sftp(t.tx(), handle, id));
             }
             t.files.as_ref()

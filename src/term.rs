@@ -158,7 +158,8 @@ struct Search {
     /// One logical line: its text, and where each cell starts in it (offset, row, column, width).
     text: String,
     cells: Vec<(usize, StableRowIndex, usize, usize)>,
-    hits: Vec<(Cell, Cell)>,
+    /// The newest `MAX_HITS`: what somebody looks for in a log is most often near its end.
+    hits: std::collections::VecDeque<(Cell, Cell)>,
 }
 
 impl Search {
@@ -167,7 +168,7 @@ impl Search {
 
     fn new(query: &str, case: bool) -> Self {
         let query = if case { query.to_string() } else { query.to_lowercase() };
-        Self { query, case, text: String::new(), cells: vec![], hits: vec![] }
+        Self { query, case, text: String::new(), cells: vec![], hits: Default::default() }
     }
 
     /// The next rows, the first of them `row`.
@@ -197,9 +198,10 @@ impl Search {
         let at = |offset: usize| self.cells[self.cells.partition_point(|c| c.0 <= offset).saturating_sub(1)];
         for (start, m) in self.text.match_indices(&self.query) {
             let (a, b) = (at(start), at(start + m.len() - 1));
-            if self.hits.len() < MAX_HITS {
-                self.hits.push(((a.1, a.2), (b.1, b.2 + b.3.max(1) - 1)));
+            if self.hits.len() == MAX_HITS {
+                self.hits.pop_front();
             }
+            self.hits.push_back(((a.1, a.2), (b.1, b.2 + b.3.max(1) - 1)));
         }
         self.text.clear();
         self.cells.clear();
@@ -1146,7 +1148,7 @@ impl Finder {
         if i.finding != turn {
             return None;
         }
-        let r = i.show_hits(search.hits, of, step);
+        let r = i.show_hits(search.hits.into(), of, step);
         self.notify.notify_one();
         Some(r)
     }
@@ -2179,7 +2181,8 @@ impl Inner {
         let sel_bg = rgb32(pal.selection_bg);
         let screen = self.term.screen();
         // Find-bar matches on these rows, and whether each is the current one.
-        let (first, last) = (screen.phys_to_stable_row_index(start), screen.phys_to_stable_row_index(total.max(1) - 1));
+        let end = (start + rows).min(total);
+        let (first, last) = (screen.phys_to_stable_row_index(start), screen.phys_to_stable_row_index(end.max(1) - 1));
         if self.share.is_some() {
             let shown = &mut self.shown_from[self.term.is_alt_screen_active() as usize];
             *shown = Some(shown.map_or(first, |f| f.min(first)));
@@ -2200,8 +2203,9 @@ impl Inner {
         let mut placed: Vec<Placed> = vec![];
 
         // Not `with_phys_lines`: it mis-indexes once the scrollback ring wraps (more lines than
-        // the scrollback holds) and panics. This copies the visible rows, which is cheap.
-        let phys = screen.lines_in_phys_range(start..total);
+        // the scrollback holds) and panics. This copies the visible rows alone, which is cheap; those below
+        // a screen scrolled back may be hundreds of thousands.
+        let phys = screen.lines_in_phys_range(start..end);
         let default_fg = rgb32(pal.foreground);
         let rules = self.look.highlights.clone();
         let mut cached = std::mem::take(&mut self.highlighted);
@@ -4675,7 +4679,7 @@ mod tests {
         let (s, mut all) = (term.screen(), Search::new(query, case));
         all.add(s.phys_to_stable_row_index(0), &s.lines_in_phys_range(0..s.scrollback_rows()));
         all.flush();
-        all.hits
+        all.hits.into()
     }
 
     /// The find bar's search of a full scrollback, a slice at a time, gives what one in a single go
@@ -4876,6 +4880,33 @@ mod tests {
             .screen()
             .for_each_phys_line(|_, l| shown += l.visible_cells().filter(|c| c.attrs().images().is_some()).count());
         assert!(shown >= 8, "{shown}");
+    }
+
+    /// Scrolled up in a long history a frame takes no longer than at its end, with find open over all of
+    /// it too, and find knows the newest of more matches than it keeps.
+    #[test]
+    fn a_frame_far_up_costs_no_more() {
+        let mut i = inner(80, 24, None);
+        for n in 0..12_000 {
+            i.term.advance_bytes(format!("line {n:06} common\r\n"));
+        }
+        let hits = search(&i.term, "common", false);
+        assert_eq!(hits.len(), MAX_HITS);
+        let newest = i.term.screen().stable_row_to_phys(hits.last().unwrap().0.0).unwrap();
+        assert!(i.term.screen().lines_in_phys_range(newest..newest + 1)[0].as_str().contains("011999"));
+        i.show_hits(hits, ("common".into(), false, 0), 0);
+        let mut took = |scroll: usize| {
+            i.scroll = scroll;
+            let at = std::time::Instant::now();
+            for _ in 0..5 {
+                i.meta = None;
+                i.frame(true);
+            }
+            at.elapsed().as_micros().max(200)
+        };
+        took(0);
+        let (near, far) = (took(0), took(usize::MAX));
+        assert!(far < near * 20, "{near} µs at the end, {far} µs far up");
     }
 
     /// Resized again and again while a program prints, a terminal keeps every line whole and in order,

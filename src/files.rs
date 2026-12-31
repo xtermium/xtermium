@@ -988,7 +988,11 @@ impl Fs {
             Fs::Sftp(s, _) => {
                 let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
                 let dst = s.open_with_flags_and_attributes(remote, flags, permissions(mode)).await.map_err(|e| e.to_string())?;
-                copy(src, dst, m).await.map_err(|e| e.to_string())
+                copy(src, dst, m).await.map_err(|e| match e.to_string() {
+                    // All SFTP has to say about a full disk or a quota.
+                    e if e == "Failure" => format!("{remote}: the server couldn't write it (its disk may be full)"),
+                    e => e,
+                })
             }
             Fs::Smb(smb) => {
                 let (share, p) = in_share(remote)?;
@@ -1144,7 +1148,10 @@ impl Fs {
     /// Makes a new empty file beside `remote`, its name ending in `ext`; None where it can't.
     async fn fresh(&self, remote: &str, ext: &str, mode: u32) -> Option<String> {
         let Fs::Sftp(s, _) = self else { return None };
-        // Never one that's there: what a lost connection left may be all there is of a file.
+        // (Names have 255 bytes at most.) Never one that's there: what a lost connection left may be all there
+        // is of a file.
+        let (folder, name) = remote.rsplit_once('/').unwrap_or(("", remote));
+        let remote = &format!("{folder}/{}", &name[..name.floor_char_boundary(230)]);
         for i in 0..10 {
             let new = if i == 0 { format!("{remote}.{ext}") } else { format!("{remote}.{ext}{i}") };
             match s.symlink_metadata(&new).await {
@@ -1224,9 +1231,10 @@ impl Fs {
         if old.as_ref().is_some_and(|o| o.permissions().readonly()) {
             return Err(format!("{} is read-only", local.display()));
         }
-        let mut part = local.clone().into_os_string();
-        part.push(".part");
-        let (part, _claim) = unique(part.into(), false);
+        // A name may have 255 bytes on most disks: room is left for `.part` and a number.
+        let name = local.file_name().unwrap_or_default().to_string_lossy();
+        let part = local.with_file_name(format!("{}.part", &name[..name.floor_char_boundary(240)]));
+        let (part, _claim) = unique(part, false);
         let r = async {
             let n = self.download(remote, &part, m).await?;
             let mode = match mode {
@@ -2564,7 +2572,16 @@ impl Browser {
                 st.hidden = hidden;
                 st.cwd = path;
             }
-            Err(e) => self.state.lock().unwrap().error = format!("{path}: {e}"),
+            Err(e) => {
+                let mut st = self.state.lock().unwrap();
+                // Its SSH connection is gone, and with it this way to the files: the panel offers to try again.
+                if matches!(fs, Fs::Sftp(..)) && gone(&e) {
+                    st.fs = None;
+                    st.error = "The connection was lost.".into();
+                } else {
+                    st.error = format!("{path}: {e}");
+                }
+            }
         }
     }
 
@@ -2734,6 +2751,11 @@ impl Job {
             Job::Paste { fs: from, to, cut, clash } => paste(from, fs, path, to, *cut, *clash, m).await,
         }
     }
+}
+
+/// Whether an SFTP error says that the connection under it has ended (russh-sftp's words).
+fn gone(e: &str) -> bool {
+    e.contains("session closed") || e.contains("sender dropped")
 }
 
 /// Copy with a live byte counter: how many bytes it was. Transfers are binary,
