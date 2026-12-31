@@ -120,7 +120,11 @@ pub fn walk(paths: &[PathBuf]) -> Result<Picked, String> {
         });
     }
     if out.entries.is_empty() {
-        return Err("There is nothing to send: links and special files are left out.".into());
+        // (Why each was left out: a link, a file that went or can't be read.)
+        return Err(match out.skipped.first() {
+            Some(why) => format!("There is nothing to send. Left out: {why}"),
+            None => "There is nothing to send.".into(),
+        });
     }
     Ok(out)
 }
@@ -742,6 +746,13 @@ mod tests {
         let mut v: Vec<String> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+
+    /// Nothing left to send says why: a file that isn't there is no "link".
+    #[test]
+    fn nothing_to_send_says_why() {
+        let why = walk(&[std::env::temp_dir().join("xtm-not-there.txt")]).err().unwrap();
+        assert!(why.starts_with("There is nothing to send. Left out: xtm-not-there.txt: "), "{why}");
     }
 
     #[test]
