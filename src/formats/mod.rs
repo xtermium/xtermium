@@ -50,7 +50,10 @@ impl Format {
             Format::Mobaxterm
         } else if text.contains("http://mremoteng.org") {
             Format::Mremoteng
-        } else if text.lines().any(|l| l.trim_start().to_lowercase().starts_with("host ") || l.trim_start().starts_with("Include ")) {
+        } else if text
+            .lines()
+            .any(|l| l.trim_start().to_lowercase().starts_with("host ") || l.trim_start().starts_with("Include "))
+        {
             Format::Openssh
         } else {
             return None;
@@ -105,7 +108,8 @@ pub fn decode(data: &[u8]) -> String {
 /// The text of a file that isn't Unicode, read in the computer's own code page, as Windows
 /// programs such as MobaXterm save it; None for Unicode, which `decode` reads.
 fn code_page(data: &[u8]) -> Option<String> {
-    if matches!(data, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] | [0xEF, 0xBB, 0xBF, ..]) || std::str::from_utf8(data).is_ok() {
+    if matches!(data, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] | [0xEF, 0xBB, 0xBF, ..]) || std::str::from_utf8(data).is_ok()
+    {
         return None;
     }
     #[cfg(windows)]
@@ -230,6 +234,9 @@ pub(crate) mod tests {
     #[test]
     fn code_page_text_loses_no_letters() {
         assert_eq!(code_page("Βάσεις".as_bytes()), None);
+        let file = b"[Bookmarks]\r\nSubRep=Prod\\\xC2\xDC\xF3\r\nImgNum=41\r\nweb=#109#0%10.0.0.1%22%root%\r\n";
+        let got = Format::Mobaxterm.import(file, None).unwrap().sessions;
+        assert!(got.len() == 1 && !got[0].folder.contains('\u{fffd}'), "{:?}", got.first().map(|s| &s.folder));
         let text = code_page(b"Prod\\\xC2\xDC\xF3").unwrap();
         assert!(text.starts_with("Prod\\") && text.chars().count() == 8 && !text.contains('\u{FFFD}'), "{text}");
     }

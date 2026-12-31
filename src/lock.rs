@@ -109,15 +109,28 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// data); returns what to tell them.
 pub fn start() -> Option<String> {
     let read = crate::config::read("lock").and_then(|t| Ok(toml::from_str::<Config>(&t)?));
-    let (config, notice) = match read {
+    let (mut config, notice) = match read {
         Ok(c) => (c, None),
-        Err(e) => (Config::default(), Some(match crate::config::set_aside("lock") {
-            Ok(kept) => format!("The lock settings couldn't be read ({e:#}), so there is no lock now: set it again in Settings › Security. The old file is kept as {kept}."),
-            Err(_) => format!("The lock settings couldn't be read ({e:#}), so xtermium isn't locked. Restart it to try again."),
-        })),
+        Err(e) => (
+            Config::default(),
+            Some(match crate::config::set_aside("lock") {
+                Ok(kept) => format!(
+                    "The lock settings couldn't be read ({e:#}), so there is no lock now: set it again in Settings › Security. The old file is kept as {kept}."
+                ),
+                Err(_) => format!(
+                    "The lock settings couldn't be read ({e:#}), so xtermium isn't locked. Restart it to try again."
+                ),
+            }),
+        ),
     };
+    // The clock was set back since: the wait begins now, once, not again at every start.
+    if config.tried > unix() {
+        config.tried = unix();
+        let _ = toml::to_string(&config).map(|t| crate::config::write("lock", &t));
+    }
     let wait = wait_left(config.fails, config.tried, unix()).map(|d| Instant::now() + d);
-    *STATE.lock().unwrap() = Some(State { locked: config.any(), config, wait, active: Some(Instant::now()), ..Default::default() });
+    *STATE.lock().unwrap() =
+        Some(State { locked: config.any(), config, wait, active: Some(Instant::now()), ..Default::default() });
     notice
 }
 
@@ -435,10 +448,15 @@ mod tests {
         assert_eq!(wait_left(4, 100, 100), None);
         assert_eq!(wait_left(5, 100, 110), Some(Duration::from_secs(20)));
         assert_eq!(wait_left(5, 100, 130), None, "waited out while xtermium was closed");
-        assert_eq!(wait_left(5, 1000, 10), Some(Duration::from_secs(30)), "the clock set back: no longer than the wait");
+        assert_eq!(
+            wait_left(5, 1000, 10),
+            Some(Duration::from_secs(30)),
+            "the clock set back: no longer than the wait"
+        );
         assert_eq!(wait_left(u32::MAX, 0, 0), Some(Duration::from_secs(960)));
 
         let _one = TESTING.lock().unwrap();
+        crate::ssh::tests::test_home();
         let file = crate::config::dir().join("lock.xtm");
         let _ = std::fs::remove_file(&file);
         assert_eq!(start(), None, "none set");
@@ -450,6 +468,11 @@ mod tests {
         }
         start();
         assert!(wrong().starts_with("Too many"), "still waiting after a restart");
+        let kept = || toml::from_str::<Config>(&crate::config::read("lock").unwrap()).unwrap().tried;
+        let later = Config { tried: unix() + 9000, ..with(|s| s.config.clone()) };
+        crate::config::write("lock", &toml::to_string(&later).unwrap()).unwrap();
+        start();
+        assert!(kept() <= unix(), "a clock set back starts the wait once");
 
         crate::config::write_plain(&file, b"random bytes").unwrap();
         assert!(start().is_some_and(|n| n.contains("lock.xtm.unreadable")));

@@ -2828,7 +2828,9 @@ fn winrm_argv(host: &str, port: u16, user: &str, https: bool, insecure: bool) ->
 /// arguments are split on spaces as they are, quotes and all.
 pub(crate) fn command_words(line: &str) -> Vec<String> {
     let line = line.trim();
-    if line.contains(char::is_whitespace) && Some(crate::paths::expand(line)).is_some_and(|p| p.is_absolute() && p.is_file()) {
+    if line.contains(char::is_whitespace)
+        && Some(crate::paths::expand(line)).is_some_and(|p| p.is_absolute() && p.is_file())
+    {
         return vec![line.into()];
     }
     let quoted = line.strip_prefix('"').and_then(|l| l.split_once('"'));
@@ -2953,7 +2955,9 @@ fn plain(e: anyhow::Error, program: &str, folder: &str) -> anyhow::Error {
     match said.rsplit_once(" failed: ").filter(|_| said.starts_with("CreateProcessW")) {
         // The folder is there (checked above), but Windows starts nothing in one this long.
         Some((_, why)) if why.ends_with("(os error 267)") => {
-            anyhow::anyhow!("{program} couldn't be started in {folder}: Windows can't use that folder, or a path that long. {why}")
+            anyhow::anyhow!(
+                "{program} couldn't be started in {folder}: Windows can't use that folder, or a path that long. {why}"
+            )
         }
         Some((_, why)) => anyhow::anyhow!("{program} couldn't be started: {why}"),
         None => e,
@@ -4075,9 +4079,14 @@ mod tests {
         let dir = std::env::temp_dir().join("xtermium-long-test").join("a".repeat(150)).join("b".repeat(150));
         std::fs::create_dir_all(&dir).unwrap();
         let (_tx, rx) = unbounded_channel();
-        let e = run_pty("cmd /c exit", &dir.to_string_lossy(), "xterm-256color", (80, 24), rx, |_| {}).unwrap_err().to_string();
+        let e = run_pty("cmd /c exit", &dir.to_string_lossy(), "xterm-256color", (80, 24), rx, |_| {})
+            .unwrap_err()
+            .to_string();
         // (`cmd` as found on the PATH, by its full path)
-        assert!(e.to_ascii_lowercase().contains("cmd.exe couldn't be started in ") && e.ends_with("(os error 267)"), "{e}");
+        assert!(
+            e.to_ascii_lowercase().contains("cmd.exe couldn't be started in ") && e.ends_with("(os error 267)"),
+            "{e}"
+        );
         assert!(!e.contains("CreateProcessW") && !e.contains("\\0"), "{e}");
     }
 

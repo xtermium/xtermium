@@ -66,7 +66,10 @@ fn words(v: &str) -> Vec<String> {
 
 fn matches(under: &Under, name: &str) -> bool {
     let is = |p: &str| glob(p.as_bytes(), name.as_bytes());
-    under.iter().all(|patterns| !patterns.iter().any(|p| p.strip_prefix('!').is_some_and(is)) && patterns.iter().any(|p| !p.starts_with('!') && is(p)))
+    under.iter().all(|patterns| {
+        !patterns.iter().any(|p| p.strip_prefix('!').is_some_and(is))
+            && patterns.iter().any(|p| !p.starts_with('!') && is(p))
+    })
 }
 
 /// `%h` and `%%`, the tokens filled in here; others stay as written.
@@ -101,7 +104,9 @@ fn found(path: &Path) -> Vec<PathBuf> {
                     .into_iter()
                     .flatten()
                     .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                    .filter(|n| (!n.starts_with('.') || pattern.starts_with('.')) && glob(pattern.as_bytes(), n.as_bytes()))
+                    .filter(|n| {
+                        (!n.starts_with('.') || pattern.starts_with('.')) && glob(pattern.as_bytes(), n.as_bytes())
+                    })
                     .collect();
                 names.sort();
                 names.into_iter().map(|n| dir.join(n))
@@ -138,8 +143,15 @@ impl Config {
                     let patterns = words(rest);
                     let alias = patterns.iter().find(|p| !p.contains(['*', '?', '!'])).cloned();
                     under = [outer.clone(), vec![patterns]].concat();
-                    if let Some(alias) = alias.filter(|a| matches(&under, a) && !self.named.iter().any(|n| n.alias == *a)) {
-                        self.named.push(Named { alias, under: under.clone(), folder: std::mem::take(&mut marked), tunnel });
+                    if let Some(alias) =
+                        alias.filter(|a| matches(&under, a) && !self.named.iter().any(|n| n.alias == *a))
+                    {
+                        self.named.push(Named {
+                            alias,
+                            under: under.clone(),
+                            folder: std::mem::take(&mut marked),
+                            tunnel,
+                        });
                     }
                     tunnel = false;
                 }
@@ -169,7 +181,9 @@ impl Config {
             // No variables, tokens or other people's homes.
             _ if name.contains(['%', '$']) => None,
             (_, None) => None,
-            (Some(rest), _) if rest.is_empty() || rest.starts_with(['/', '\\']) => home.map(|h| h.join(rest.trim_start_matches(['/', '\\']))),
+            (Some(rest), _) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+                home.map(|h| h.join(rest.trim_start_matches(['/', '\\'])))
+            }
             (Some(_), _) => None,
             (None, Some(folder)) => Some(folder.join(name)),
         };
@@ -198,8 +212,15 @@ impl Config {
     fn options(&self, name: &str) -> (BTreeMap<&str, Vec<&str>>, bool) {
         let (mut out, mut shared) = (BTreeMap::<&str, Vec<&str>>::new(), false);
         for (under, key, value) in self.lines.iter().filter(|l| matches(&l.0, name)) {
-            if key.ends_with("forward") && key != "forwardagent" && !under.last().is_some_and(|p| p.iter().any(|p| p == name)) {
+            if key.ends_with("forward")
+                && key != "forwardagent"
+                && !under.last().is_some_and(|p| p.iter().any(|p| p == name))
+            {
                 shared = true;
+                continue;
+            }
+            // Of these two ssh takes the one it reads first, `ProxyCommand none` included.
+            if key.starts_with("proxy") && (out.contains_key("proxyjump") || out.contains_key("proxycommand")) {
                 continue;
             }
             out.entry(key).or_default().push(value);
@@ -215,7 +236,10 @@ impl Config {
         // A certificate is found beside its key, so one given alone names the key too.
         // ponytail: a `CertificateFile` kept elsewhere is left out; it would take a field of its
         // own on every login.
-        let key = get("identityfile").or_else(|| get("certificatefile")?.strip_suffix("-cert.pub")).map(|k| expand(k, &host)).unwrap_or_default();
+        let key = get("identityfile")
+            .or_else(|| get("certificatefile")?.strip_suffix("-cert.pub"))
+            .map(|k| expand(k, &host))
+            .unwrap_or_default();
         Endpoint {
             port: get("port").and_then(|p| p.parse().ok()).unwrap_or(22),
             user: get("user").unwrap_or("").into(),
@@ -237,6 +261,9 @@ pub fn parse(text: &str, folder: Option<&Path>) -> Import {
             unread.insert("port forwards set for several hosts at once");
         }
         let get = |k: &str| opts.get(k).and_then(|v| v.first()).copied();
+        if get("proxycommand").is_some_and(|c| c != "none") {
+            unread.insert("ProxyCommand lines");
+        }
         let ep = config.target(&n.alias);
         // ponytail: one jump host; for `ProxyJump a,b` only `a` is used.
         let jump = get("proxyjump")
@@ -345,8 +372,11 @@ pub fn export(store: &Store) -> Export {
     // Host aliases are single words and must be unique.
     let mut alias = |name: &str| {
         // `*`, `?` and `!` make a Host a pattern: ssh wouldn't take it as this host, and neither
-        // would an import.
-        let base: String = name.split_whitespace().collect::<Vec<_>>().join("-").replace(['*', '?', '!'], "_");
+        // would an import. Quotes and a `#` before it would be taken for something else too.
+        let mut base = name.split_whitespace().collect::<Vec<_>>().join("-").replace(['*', '?', '!', '"'], "_");
+        if base.starts_with('#') {
+            base.replace_range(..1, "_");
+        }
         let a = (1..)
             .map(|i| if i == 1 { base.clone() } else { format!("{base}-{i}") })
             .find(|a| !used.contains(a))
@@ -509,15 +539,36 @@ Host *
              Host !web *\n  User ops\n  LocalForward 80 a:80\n\
              Host *\n  User root\n  IdentityFile ~/.ssh/all\n  ProxyJump web\n",
         );
-        let all: Vec<_> = r.sessions.iter().map(|s| {
-            let Kind::Ssh(o) = &s.kind else { panic!() };
-            let jump = o.jump.as_ref().map(|j| format!("{}@{}:{}", j.user, j.host, j.port));
-            (s.name.as_str(), o.target.host.as_str(), o.target.port, o.target.user.as_str(), o.target.key.here().to_string(), jump)
-        }).collect();
-        assert_eq!(all, [
-            ("web", "10.0.0.1", 22, "root", "~/.ssh/10.0.0.1#1".to_string(), None),
-            ("cluster-a", "cluster-a.internal.example.com", 2222, "ops", "~/.ssh/all".to_string(), Some("root@10.0.0.1:22".to_string())),
-        ]);
+        let all: Vec<_> = r
+            .sessions
+            .iter()
+            .map(|s| {
+                let Kind::Ssh(o) = &s.kind else { panic!() };
+                let jump = o.jump.as_ref().map(|j| format!("{}@{}:{}", j.user, j.host, j.port));
+                (
+                    s.name.as_str(),
+                    o.target.host.as_str(),
+                    o.target.port,
+                    o.target.user.as_str(),
+                    o.target.key.here().to_string(),
+                    jump,
+                )
+            })
+            .collect();
+        assert_eq!(
+            all,
+            [
+                ("web", "10.0.0.1", 22, "root", "~/.ssh/10.0.0.1#1".to_string(), None),
+                (
+                    "cluster-a",
+                    "cluster-a.internal.example.com",
+                    2222,
+                    "ops",
+                    "~/.ssh/all".to_string(),
+                    Some("root@10.0.0.1:22".to_string())
+                ),
+            ]
+        );
         assert!(r.tunnels.is_empty());
         assert_eq!(r.unread, ["Match blocks", "port forwards set for several hosts at once"]);
     }
@@ -534,15 +585,23 @@ Host *
         std::fs::write(dir.join("loop"), "Include loop\n").unwrap();
         let text = "Include config.d/* missing\nHost web\n  Include only-web\n  Port 2\nHost other\n";
         let r = super::parse(text, Some(&dir));
-        let got: Vec<_> = r.sessions.iter().map(|s| {
-            let Kind::Ssh(o) = &s.kind else { panic!() };
-            (s.name.as_str(), o.target.user.as_str(), o.target.port)
-        }).collect();
+        let got: Vec<_> = r
+            .sessions
+            .iter()
+            .map(|s| {
+                let Kind::Ssh(o) = &s.kind else { panic!() };
+                (s.name.as_str(), o.target.user.as_str(), o.target.port)
+            })
+            .collect();
         assert_eq!(got, [("first", "", 22), ("second", "", 22), ("web", "webuser", 2), ("other", "", 22)]);
         assert!(r.unread.is_empty(), "{:?}", r.unread);
         assert_eq!(super::parse("Include loop\n", Some(&dir)).unread, ["some Include lines"], "too deep");
         let picked = parse(text);
-        assert_eq!((picked.sessions.len(), picked.unread), (2, vec!["some Include lines"]), "no path, nothing included");
+        assert_eq!(
+            (picked.sessions.len(), picked.unread),
+            (2, vec!["some Include lines"]),
+            "no path, nothing included"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -578,5 +637,25 @@ Host *
             (t.name.as_str(), t.listen_port, t.dest_host.as_str(), t.ssh.host.as_str()),
             ("pg", 15432, "192.0.2.15", "bastion")
         );
+    }
+
+    /// A host kept out of a jump that `Host *` sets, and names ssh would take for something else.
+    #[test]
+    fn proxies_and_odd_names() {
+        let i = parse(
+            "Host direct\n  ProxyCommand none\nHost own\n  ProxyCommand nc %h 22\nHost far\nHost *\n  ProxyJump bastion\n",
+        );
+        let jump = |n: &str| match &i.sessions.iter().find(|s| s.name == n).unwrap().kind {
+            Kind::Ssh(s) => s.jump.is_some(),
+            _ => unreachable!(),
+        };
+        assert_eq!((jump("direct"), jump("own"), jump("far")), (false, false, true));
+        assert!(i.unread.contains(&"ProxyCommand lines"), "{:?}", i.unread);
+        let named = |n: &str| {
+            ssh(n, "", Endpoint { host: "10.0.0.1".into(), port: 22, ..Default::default() }, None, String::new())
+        };
+        let store = Store { sessions: vec![named("#1 server"), named("a \"b\"")], ..Default::default() };
+        let back = parse(&String::from_utf8_lossy(&export(&store).files[0].1)).sessions;
+        assert_eq!(back.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["_1-server", "a-_b_"]);
     }
 }

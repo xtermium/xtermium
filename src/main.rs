@@ -375,7 +375,9 @@ impl App {
                     Ok(kept) => {
                         // As a computer that never synced, so an empty list isn't pushed over the cloud copy.
                         let _ = sync::State::default().save();
-                        format!("Your trusted server keys couldn't be read ({e:#}), so servers are asked about again. The file is kept as {kept}.")
+                        format!(
+                            "Your trusted server keys couldn't be read ({e:#}), so servers are asked about again. The file is kept as {kept}."
+                        )
                     }
                     Err(_) => format!("could not load trusted server keys: {e:#}"),
                 };
@@ -998,7 +1000,13 @@ fn serial_ports() -> Vec<String> {
 }
 
 /// Adds what an import brought that isn't there yet.
-fn merge(app: &App, window: &tauri::Window, mut incoming: Store, skipped: usize, unread: &[&str]) -> Res<(Page<Store>, String)> {
+fn merge(
+    app: &App,
+    window: &tauri::Window,
+    mut incoming: Store,
+    skipped: usize,
+    unread: &[&str],
+) -> Res<(Page<Store>, String)> {
     let _switching = SWITCHING.lock().unwrap();
     incoming.sanitize();
     incoming.workspaces.clear();

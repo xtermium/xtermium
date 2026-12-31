@@ -1429,7 +1429,10 @@ pub fn set_aside(name: &str) -> Result<String> {
 /// Renames `file` in `dir` to `<file>.unreadable` (`-2`, `-3`…: none put there before is written over).
 fn aside(dir: &Path, file: &str) -> Result<String> {
     let free = |n: &String| !dir.join(n).exists();
-    let to = std::iter::once(format!("{file}.unreadable")).chain((2..).map(|i| format!("{file}.unreadable-{i}"))).find(free).unwrap_or_default();
+    let to = std::iter::once(format!("{file}.unreadable"))
+        .chain((2..).map(|i| format!("{file}.unreadable-{i}")))
+        .find(free)
+        .unwrap_or_default();
     std::fs::rename(dir.join(file), dir.join(&to))?;
     Ok(to)
 }
@@ -2181,7 +2184,11 @@ mod tests {
             put_all_aside(&d).unwrap();
             assert!(!d.join(RECOVERY).exists() && !d.join("sessions.xtm").exists());
         }
-        for (file, text) in [("recovery.key.unreadable", "one"), ("recovery.key.unreadable-2", "two"), ("sessions.xtm.unreadable-2", "two")] {
+        for (file, text) in [
+            ("recovery.key.unreadable", "one"),
+            ("recovery.key.unreadable-2", "two"),
+            ("sessions.xtm.unreadable-2", "two"),
+        ] {
             assert_eq!(std::fs::read_to_string(d.join(file)).unwrap(), text, "{file}");
         }
         let _ = std::fs::remove_dir_all(d);

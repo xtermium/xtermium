@@ -17,9 +17,11 @@
   ${EndIf}
 !macroend
 
-; An update uninstalls too, and keeps the entry.
+; An update uninstalls too, and keeps the entry. So does a setup run by hand over an install: it starts the
+; uninstaller where it is, while one started by the person copies itself elsewhere first.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
     !insertmacro XTERMIUM_FORGET_MENU "Directory\Background\shell\xtermium"
     !insertmacro XTERMIUM_FORGET_MENU "Directory\shell\xtermium"
     !insertmacro XTERMIUM_FORGET_MENU "Drive\shell\xtermium"
