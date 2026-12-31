@@ -190,7 +190,6 @@
   "For SSH sessions that don't have their own, and for tunnels.": "For SSH-økter som ikke har sin egen, og for tunneler.",
   "For every terminal. To make one tab's text bigger or smaller, use the font shortcuts in it:": "For alle terminaler. For å gjøre teksten i én fane større eller mindre, bruk skriftsnarveiene i den:",
   "Forget": "Glem",
-  "Forget the password for {who}": "Glem passordet for {who}",
   "Forward": "Videresend",
   "Forward my SSH agent (for git or hopping on from this server; trusted servers only)": "Videresend SSH-agenten min (for git eller videre hopp fra denne serveren; bare klarerte servere)",
   "Forward ports over SSH": "Videresend porter over SSH",

@@ -28,6 +28,7 @@
   import SoundPicker from "./SoundPicker.svelte";
   import TerminalPreview from "./TerminalPreview.svelte";
   import Icon from "./Icon.svelte";
+  import Secret from "./Secret.svelte";
   import Keys from "./Keys.svelte";
   import { appIcon } from "./images";
   import Logo from "./Logo.svelte";
@@ -39,7 +40,8 @@
   import QualityBar from "./QualityBar.svelte";
   import Quota from "./Quota.svelte";
   import { _, LOCALES, N_, nativeName, pick } from "./i18n.svelte";
-  import { ACCOUNT, boot, confirmIt, copyText, loadLock, lock, shortcut, signOut, syncNow, toast, workspaceOp } from "./state.svelte";
+  import { ACCOUNT, boot, confirmIt, copySecret, copyText, loadLock, lock, shortcut, signOut, syncNow, toast, workspaceOp } from "./state.svelte";
+  import { TOKEN } from "./store";
   import { passkeyMake, passkeysWork } from "./passkey";
   import { settle } from "./motion";
   import Pager from "./Pager.svelte";
@@ -316,7 +318,6 @@
   const languages = LOCALES.map((code) => [code, nativeName(code)]).sort((a, b) => a[1].localeCompare(b[1]));
 
   // ---- automation: MCP server and command line, off unless turned on ----
-  let showToken = $state(false);
   /** "Open in xtermium" on File Explorer's folder menus: on or off, null where there's none (not Windows). */
   let explorerMenu = $state<boolean | null>(null);
   invoke<boolean | null>("explorer_menu").then((v) => (explorerMenu = v));
@@ -340,7 +341,7 @@
   let rotating = $state(false);
   function newToken() {
     rotating = false;
-    s.automation_token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+    invoke("automation_new_token").catch(failed);
   }
   // The token is made once, when xtermium first starts, and kept; only "New token" replaces it.
   function setAutomation(on: boolean) {
@@ -413,7 +414,6 @@
   };
   /** The Codex (or, on the network, VS Code) command was copied: say what else to know. */
   let codexHint = $state("");
-  const copy = copyText;
 
   // ---- import and export: sessions (Import/Export.svelte), and everything at once ----
   let showImport = $state(false);
@@ -633,7 +633,6 @@
   invoke<string[]>("fonts").then((f) => (fonts = f));
   /** Windows only: null while checking, then the usable WSL distributions. */
 
-  let showPassword = $state(false);
 
   /** What every setting is until someone changes it, as the backend says: null while asking. */
   // Another page settles in where the last one was.
@@ -868,13 +867,12 @@
   }
 
   // ---- saved logins: passwords remembered when asked for, every workspace's ----
-  type Row = Login & { edit: string; show: boolean };
-  let logins = $state<Row[] | null>(null);
-  const loadLogins = () => invoke<Login[]>("saved_logins").then((l) => (logins = l.map((x) => ({ ...x, edit: x.password, show: false }))));
+  let logins = $state<Login[] | null>(null);
+  const loadLogins = () => invoke<Login[]>("saved_logins").then((l) => (logins = l));
   $effect(() => {
     if (page === "logins") loadLogins();
   });
-  async function setLogin(r: Row, password: string | null) {
+  async function setLogin(r: Login, password: string | null) {
     await invoke("set_login", { id: r.id, password }).catch(failed);
     loadLogins();
   }
@@ -1167,9 +1165,8 @@
         <input type="number" min="1024" max="65535" {@attach number("automation_port")} />
         <span>{_("Token")}</span>
         <div class="row">
-          <input class="grow" style:min-width="0" type={showToken ? "text" : "password"} readonly value={s.automation_token} />
-          <button class="flat" onclick={() => (showToken = !showToken)}>{showToken ? _("Hide") : _("Show")}</button>
-          <button onclick={() => copy(s.automation_token)}>{_("Copy")}</button>
+          <span class="weak grow">{_("Kept encrypted. Copy puts it on the clipboard.")}</span>
+          <button onclick={() => copySecret(TOKEN)}>{_("Copy")}</button>
           <button onclick={() => (rotating = true)} title={_("The old token stops working")}>{_("New token")}</button>
         </div>
         {#if rotating}
@@ -1206,11 +1203,11 @@
         <p class="weak">{_("Add xtermium to an assistant by running its command in a terminal:")}</p>
       {/if}
       <div class="commands">
-        {#each mcpCommands(showToken ? s.automation_token : "•••") as [who, command], i (who)}
+        {#each mcpCommands("•••") as [who, command], i (who)}
           <span>{who}</span>
           <code class="snippet one" title={command}>{command}</code>
-          <button onclick={() => (copy(mcpCommands(s.automation_token)[i][1]), (codexHint = who))}>{_("Copy")}</button>
-          <button title={_("Run it in a local shell now")} onclick={() => (onrun(mcpCommands(s.automation_token)[i][1]), onclose())}>{_("Run")}</button>
+          <button onclick={() => (copySecret(mcpCommands(TOKEN)[i][1]), (codexHint = who))}>{_("Copy")}</button>
+          <button title={_("Run it in a local shell now")} onclick={() => (onrun(mcpCommands(TOKEN)[i][1]), onclose())}>{_("Run")}</button>
         {/each}
       </div>
       {#if s.automation_network && (codexHint === "Codex" || codexHint === "VS Code")}
@@ -1238,8 +1235,8 @@
         </p>
       {/if}
       <p class="weak">{_("Other assistants that take MCP servers over HTTP mostly read a configuration like this one:")}</p>
-      <pre class="snippet">{mcpConfig(showToken ? s.automation_token : "•••")}</pre>
-      <div><button onclick={() => copy(mcpConfig(s.automation_token))}>{_("Copy configuration")}</button></div>
+      <pre class="snippet">{mcpConfig("•••")}</pre>
+      <div><button onclick={() => copySecret(mcpConfig(TOKEN))}>{_("Copy configuration")}</button></div>
       <p class="weak">
         {_("Terminals: sessions, tabs, open (a saved session, a local shell or an address), run (wait for the output with a pattern), read, wait_for, type, key, click, scroll, close. Remote desktops (RDP, VNC): screenshot, click, move, drag, scroll, type, key. Tunnels: tunnels, tunnel_start, tunnel_stop.")}
         {_("Websites: open (a url), web_read (the page and its elements), web_click, web_fill, web_go, web_eval (run a script in the page), screenshot (Windows), close.")}
@@ -1702,10 +1699,7 @@ xtermium close 3`}</pre>
           <div class="row key">
             <Icon name={icon} {color} />
             <span class="grow" title={r.id}><span class="weak">{kind}</span> {target}</span>
-            <input type={r.show ? "text" : "password"} bind:value={r.edit} autocomplete="off" aria-label={_("Password for {who}", { who: target })} onkeydown={(e) => e.key === "Enter" && r.edit && setLogin(r, r.edit)} />
-            <button class="flat icon-only" title={r.show ? _("Hide") : _("Show")} aria-label={r.show ? _("Hide") : _("Show")} onclick={() => (r.show = !r.show)}><Icon name={r.show ? "hide" : "show"} /></button>
-            {#if r.edit !== r.password}<button disabled={!r.edit} onclick={() => setLogin(r, r.edit)}>{_("Save")}</button>{/if}
-            <button class="flat icon-only" title={_("Forget")} aria-label={_("Forget the password for {who}", { who: target })} onclick={() => setLogin(r, null)}><Icon name="trash" /></button>
+            <Secret late value={r.password} label={_("Password for {who}", { who: target })} onset={(p) => setLogin(r, p || null)} />
           </div>
         {/each}
       </div>
@@ -1828,8 +1822,7 @@ xtermium close 3`}</pre>
       <PathInput bind:value={s.ssh_key} single start="~/.ssh/" placeholder={_("path, e.g. ~/.ssh/id_ed25519")} />
       <span>{_("Password")}</span>
       <div class="row" title={_("The password is tried after keys and before asking, and is stored encrypted with your other settings.")}>
-        <input class="grow" type={showPassword ? "text" : "password"} bind:value={s.ssh_password} placeholder={_("ask each time")} autocomplete="off" />
-        <button class="flat" onclick={() => (showPassword = !showPassword)}>{showPassword ? _("Hide") : _("Show")}</button>
+        <Secret late bind:value={s.ssh_password} label={_("Password")} placeholder={_("ask each time")} />
       </div>
       <span>{_("Saved logins")}</span>
       <div class="row" title={_("Passwords you chose to remember for one host are in")}><button class="link" onclick={() => (page = "logins")}>{_("Settings › Saved logins")}</button></div>

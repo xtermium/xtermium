@@ -984,7 +984,6 @@
   "Passwords you told xtermium to remember when it asked for them, for every workspace. They stay on this device, encrypted with the rest of your data. A password that stops working is forgotten automatically.": "Lösenord som du bad xtermium komma ihåg när det frågade, för alla arbetsytor. De stannar på den här enheten, krypterade tillsammans med resten av dina data. Ett lösenord som slutar fungera glöms av sig självt.",
   "Password for {who}": "Lösenord för {who}",
   "Forget": "Glöm",
-  "Forget the password for {who}": "Glöm lösenordet för {who}",
   "One password for many sessions goes in a shared login:": "Ett lösenord för många sessioner läggs i en delad inloggning:",
   "Key pairs in {dir}, where SSH sessions look for keys. Add a public key to a server's ~/.ssh/authorized_keys to log in there with its private key.": "Nyckelpar i {dir}, där SSH-sessioner letar efter nycklar. Lägg en publik nyckel i ~/.ssh/authorized_keys på en server för att logga in där med den privata nyckeln.",
   "Search keys by name, comment or fingerprint": "Sök nycklar efter namn, kommentar eller fingeravtryck",

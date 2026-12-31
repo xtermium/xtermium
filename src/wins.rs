@@ -113,7 +113,7 @@ pub fn raise(h: &AppHandle, label: &str) {
 }
 
 /// Tells the other windows with tabs: what `from` changed is theirs too ("" for all of them).
-pub fn tell_others(h: &AppHandle, from: &str, event: &str, payload: impl Serialize + Clone) {
+pub fn tell_others(h: &AppHandle, from: &str, event: &str, payload: impl crate::shown::ForPage + Serialize + Clone) {
     for w in all(h).iter().filter(|w| w.label() != from) {
         let _ = h.emit_to(w.label(), event, payload.clone());
     }

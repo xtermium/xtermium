@@ -42,6 +42,7 @@
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
   import { shareBlock, sharesAgain } from "./lib/coop";
   import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, sendOver, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
+  import { TOKEN } from "./lib/store";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
@@ -396,7 +397,16 @@
     if (now === taken) return;
     saveTimer = setTimeout(() => {
       taken = now;
-      invoke("save_settings", { settings }).catch(failed);
+      invoke<NonNullable<typeof app.settings>>("save_settings", { settings }).then((stored) => {
+        // A password typed here goes once it's stored: its mark comes back (src/shown.rs).
+        const s = app.settings;
+        for (const k of ["ssh_password", "sync_token", "automation_token"] as const) {
+          if (!s || s[k] !== settings[k] || s[k] === stored[k]) continue;
+          s[k] = stored[k];
+          const was = JSON.parse(taken);
+          if (was[k] === settings[k]) taken = JSON.stringify({ ...was, [k]: stored[k] });
+        }
+      }, failed);
     }, 150);
   });
   // Open tabs are remembered (Settings > General > Reopen tabs).
@@ -847,7 +857,7 @@
     if (command) {
       typeWhenUp.delete(key);
       // The shell reads it once it's up; the pty keeps it until then.
-      setTimeout(() => invoke("term_text", { id, text: `${command}\n` }), 500);
+      setTimeout(() => invoke("term_text", { id, text: `${command}\n`, token: command.includes(TOKEN) }), 500);
     }
     const req = automationOpens.get(key);
     if (req !== undefined) {

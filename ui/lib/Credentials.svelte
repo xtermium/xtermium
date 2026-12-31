@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import PathInput from "./PathInput.svelte";
+  import Secret from "./Secret.svelte";
   import SshPick from "./SshPick.svelte";
   import { putBack } from "./pick";
   import { app, saveStore } from "./state.svelte";
@@ -15,7 +16,6 @@
   let { onclose }: { onclose: () => void } = $props();
 
   let editing = $state<{ index: number | null; c: Credential } | null>(null);
-  let showPassword = $state(false);
   /** The list is searched and read 10 to a page. */
   const PER_PAGE = 10;
   let query = $state("");
@@ -82,10 +82,7 @@
       <span>{_("User")}</span>
       <input bind:value={editing.c.user} placeholder={_("root, or DOMAIN\\user for RDP")} />
       <span>{_("Password")}</span>
-      <div class="row">
-        <input class="grow" type={showPassword ? "text" : "password"} bind:value={editing.c.password} autocomplete="off" />
-        <button class="flat" onclick={() => (showPassword = !showPassword)}>{showPassword ? _("Hide") : _("Show")}</button>
-      </div>
+      <Secret bind:value={editing.c.password} label={_("Password")} />
       <span>{_("Private key")}</span>
       <PathInput bind:value={editing.c.key} start="~/.ssh/" placeholder={_("SSH only. Leave empty to use your SSH agent, keys in ~/.ssh or a password")} />
       <span>{_("SSH gateway")}</span>
@@ -110,10 +107,7 @@
         <span>{_("Gateway user")}</span>
         <input bind:value={gw.user} />
         <span>{_("Gateway password")}</span>
-        <div class="row">
-          <input class="grow" type={showPassword ? "text" : "password"} bind:value={gw.password} autocomplete="off" placeholder={_("empty: use a key, or ask")} />
-          <button class="flat" onclick={() => (showPassword = !showPassword)}>{showPassword ? _("Hide") : _("Show")}</button>
-        </div>
+        <Secret bind:value={gw.password} label={_("Gateway password")} placeholder={_("empty: use a key, or ask")} />
         <span>{_("Gateway private key")}</span>
         <PathInput bind:value={gw.key} start="~/.ssh/" placeholder={_("empty: your SSH agent, keys in ~/.ssh or a password")} />
         <span></span>
@@ -142,7 +136,7 @@
             <strong>{c.name}</strong>
             <span class="weak">{c.user || _("no user")}{c.password ? ` · ${_("password")}` : ""}{here(c.key) ? ` · ${_("key")}` : ""}{c.gateway ? ` · ${_("via {host}", { host: c.gateway.host })}` : ""} · {_("used by {n} sessions", { n })}</span>
           </div>
-          <button class="flat icon-only" title={_("Edit")} aria-label={_("Edit {name}", { name: c.name })} onclick={() => ((showPassword = false), (editing = { index: i, c: $state.snapshot(c) }))}><Icon name="edit" /></button>
+          <button class="flat icon-only" title={_("Edit")} aria-label={_("Edit {name}", { name: c.name })} onclick={() => (editing = { index: i, c: $state.snapshot(c) })}><Icon name="edit" /></button>
           <button class="flat icon-only" title={n ? _("Delete (sessions using it go back to their own username and password)") : _("Delete")} aria-label={_("Delete {name}", { name: c.name })} onclick={() => remove(i)}><Icon name="trash" /></button>
         </div>
       {:else}
@@ -156,7 +150,7 @@
         <button class="flat" disabled={page >= pages - 1} onclick={() => page++}>{_("Next")}</button>
       </div>
     {/if}
-    <div><button class="primary" onclick={() => ((showPassword = false), (editing = { index: null, c: fresh() }))}><Icon name="plus" />{_("New login")}</button></div>
+    <div><button class="primary" onclick={() => (editing = { index: null, c: fresh() })}><Icon name="plus" />{_("New login")}</button></div>
     <p class="weak">
       {_("Passwords remembered for one host when you connect are in")}
       <button class="link" onclick={() => (onclose(), openSettings("logins"))}>{_("Settings › Saved logins")}</button>

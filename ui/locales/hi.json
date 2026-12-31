@@ -983,7 +983,6 @@
   "Passwords you told xtermium to remember when it asked for them, for every workspace. They stay on this device, encrypted with the rest of your data. A password that stops working is forgotten automatically.": "वे पासवर्ड जिन्हें याद रखने के लिए आपने xtermium से कहा था, हर वर्कस्पेस के लिए। वे इसी डिवाइस पर रहते हैं, बाकी डेटा के साथ एन्क्रिप्टेड। जो पासवर्ड काम करना बंद कर दे वह अपने-आप भुला दिया जाता है।",
   "Password for {who}": "{who} का पासवर्ड",
   "Forget": "भूल जाएँ",
-  "Forget the password for {who}": "{who} का पासवर्ड भूल जाएँ",
   "One password for many sessions goes in a shared login:": "कई सत्रों के लिए एक पासवर्ड साझा लॉगिन में जाता है:",
   "Key pairs in {dir}, where SSH sessions look for keys. Add a public key to a server's ~/.ssh/authorized_keys to log in there with its private key.": "{dir} में कुंजी जोड़ियाँ, जहाँ SSH सत्र कुंजियाँ खोजते हैं। किसी सर्वर की ~/.ssh/authorized_keys में सार्वजनिक कुंजी जोड़ें ताकि उसकी निजी कुंजी से वहाँ लॉग इन हो सके।",
   "Search keys by name, comment or fingerprint": "नाम, टिप्पणी या फ़िंगरप्रिंट से कुंजियाँ खोजें",

@@ -123,6 +123,12 @@ pub fn info() -> Info {
     })
 }
 
+/// Whether the person unlocked a moment ago, or there is no lock: they may change it, and take a saved
+/// password out.
+pub fn confirmed() -> bool {
+    with(|s| !s.locked && (!s.config.any() || s.confirmed.is_some_and(|t| t.elapsed() < CHANGES)))
+}
+
 pub fn is_locked() -> bool {
     with(|s| s.locked)
 }

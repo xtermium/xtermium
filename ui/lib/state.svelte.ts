@@ -659,6 +659,14 @@ export async function copyText(text: string) {
   }
 }
 
+/** Has the backend copy a saved password (its mark), or a text with the token's place in it: the page
+ *  never has either. Asks to unlock first where there is a lock. */
+export async function copySecret(text: string) {
+  await loadLock();
+  if (!lock.info?.confirmed && !(await confirmIt())) return;
+  await invoke("secret_copy", { text }).then(() => toast(_("Copied to clipboard")), failed);
+}
+
 /** What a command's refusal says goes in the status bar: `.catch(failed)`. */
 export const failed = (e: unknown) => void (app.status = String(e));
 

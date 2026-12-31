@@ -984,7 +984,6 @@
   "Passwords you told xtermium to remember when it asked for them, for every workspace. They stay on this device, encrypted with the rest of your data. A password that stops working is forgotten automatically.": "Κωδικοί που ζητήσατε από το xtermium να απομνημονεύσει όταν τους ρώτησε, για κάθε χώρο εργασίας. Μένουν σε αυτή τη συσκευή, κρυπτογραφημένοι μαζί με τα υπόλοιπα δεδομένα σας. Ένας κωδικός που σταματά να λειτουργεί ξεχνιέται μόνος του.",
   "Password for {who}": "Κωδικός για {who}",
   "Forget": "Λήθη",
-  "Forget the password for {who}": "Λήθη του κωδικού για {who}",
   "One password for many sessions goes in a shared login:": "Ένας κωδικός για πολλές συνεδρίες μπαίνει σε κοινόχρηστο στοιχείο σύνδεσης:",
   "Key pairs in {dir}, where SSH sessions look for keys. Add a public key to a server's ~/.ssh/authorized_keys to log in there with its private key.": "Ζεύγη κλειδιών στο {dir}, όπου οι συνεδρίες SSH ψάχνουν για κλειδιά. Προσθέστε ένα δημόσιο κλειδί στο ~/.ssh/authorized_keys ενός διακομιστή για να συνδέεστε εκεί με το ιδιωτικό του κλειδί.",
   "Search keys by name, comment or fingerprint": "Αναζήτηση κλειδιών με όνομα, σχόλιο ή δακτυλικό αποτύπωμα",
