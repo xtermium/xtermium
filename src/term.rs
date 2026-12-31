@@ -4616,6 +4616,150 @@ mod tests {
         assert!(got.starts_with(b"\x1b[") && got.ends_with(b"R"), "{got:?}");
     }
 
+    /// patches/README.md: text printed by the run gives the very screen that text printed cell by cell
+    /// does. A table of cell widths, even an empty one, sends the engine the long way.
+    #[test]
+    fn runs_print_as_characters_do() {
+        #[derive(Debug)]
+        struct Way(bool);
+        impl TerminalConfiguration for Way {
+            fn color_palette(&self) -> ColorPalette {
+                ColorPalette::default()
+            }
+            fn unicode_version(&self) -> wezterm_term::UnicodeVersion {
+                let mut v = wezterm_term::UnicodeVersion::new(9);
+                v.cell_widths = self.0.then(Default::default);
+                v
+            }
+        }
+        let new = |cols: usize, long: bool| {
+            let size = TerminalSize { rows: 8, cols, pixel_width: cols * 8, pixel_height: 128, dpi: 0 };
+            Terminal::new(size, Arc::new(Way(long)), "xtermium", "1", Box::new(std::io::sink()))
+        };
+        let screen = |t: &Terminal| {
+            let s = t.screen();
+            let mut out = vec![];
+            s.for_each_phys_line(|_, l| {
+                let cells: Vec<_> = l
+                    .visible_cells()
+                    .map(|c| (c.cell_index(), c.str().to_string(), c.width(), c.attrs().clone()))
+                    .collect();
+                out.push((cells, l.last_cell_was_wrapped(), l.len()));
+            });
+            let c = t.cursor_pos();
+            (out, c.x, c.y)
+        };
+        // Every character of the alphabets the shortcut may take, each followed by one it can't.
+        let all: String = (' '..='\u{52f}').filter(|c| !c.is_control()).collect();
+        let (mut a, mut b) = (new(4000, false), new(4000, true));
+        for t in [&mut a, &mut b] {
+            t.advance_bytes(&all);
+            all.chars().for_each(|c| t.advance_bytes(format!("\r\n{c}\u{301}x{c}{c}")));
+        }
+        assert!(screen(&a) == screen(&b), "a character isn't as simple as it is taken for");
+
+        let pieces: &[&str] = &[
+            "plain words, and more of them ",
+            "a",
+            " ",
+            "      ",
+            "\r\n",
+            "\n",
+            "\r",
+            "\t",
+            "\x08",
+            "Γραμμή με τόνους ",
+            "Кириллица ",
+            "naïve façade ",
+            "e\u{301}",
+            "\u{301}",
+            "\u{200d}",
+            "\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "👩‍💻",
+            "世界",
+            "\u{ad}",
+            "\u{a0}",
+            "«°»",
+            "\u{85}",
+            "\u{9b}31m",
+            "\u{202e}",
+            "\x1b[31m",
+            "\x1b[1;44m",
+            "\x1b[0m",
+            "\x1b[38;2;1;2;3m",
+            "\x1b[7G",
+            "\x1b[2;3H",
+            "\x1b[K",
+            "\x1b[1K",
+            "\x1b[2J",
+            "\x1b[3P",
+            "\x1b[2@",
+            "\x1b[4X",
+            "\x1b[4h",
+            "\x1b[4l",
+            "\x1b[?7l",
+            "\x1b[?7h",
+            "\x1b(0",
+            "qqxx~",
+            "\x1b(A",
+            "#",
+            "\x1b(B",
+            "\x0e",
+            "\x0f",
+            "\x1b[?69h\x1b[3;9s",
+            "\x1b[?69l",
+            "\x1b[2;6r",
+            "\x1b[r",
+            "\x1b]8;;https://xtermium.com\x1b\\",
+            "\x1b]8;;\x1b\\",
+            "\x1b]2;title\x07",
+            "\x1bktmux\x1b\\",
+            "\x1b[?1049h",
+            "\x1b[?1049l",
+            "\x1b[A",
+            "\x1b[3S",
+            "\x1b[2L",
+            "\x7f",
+            "\x1b#6",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut roll = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for round in 0..400 {
+            let cols = [1, 2, 10, 33, 80][roll(5)];
+            let (mut a, mut b) = (new(cols, false), new(cols, true));
+            let mut said = vec![];
+            for _ in 0..40 {
+                let mut bytes: Vec<u8> = (0..roll(6) + 1).flat_map(|_| pieces[roll(pieces.len())].bytes()).collect();
+                // Now and then broken: cut in the middle of a character or a sequence.
+                if roll(8) == 0 {
+                    bytes.truncate(roll(bytes.len()) + 1);
+                }
+                said.extend_from_slice(&bytes);
+                a.advance_bytes(&bytes);
+                b.advance_bytes(&bytes);
+                assert!(
+                    screen(&a) == screen(&b),
+                    "round {round}, {cols} columns: {:?}",
+                    String::from_utf8_lossy(&said)
+                );
+            }
+            // The parser itself, a byte at a time: nothing is handed over whole then. Only where no
+            // character joins the one before it, as those are put together within one piece.
+            let alone = |t: &str| !["\u{301}", "\u{200d}", "\u{fe0f}"].iter().any(|j| t.contains(j));
+            let text: String = (0..60).map(|_| pieces[roll(pieces.len())]).filter(|t| alone(t)).collect();
+            let (mut a, mut b) = (new(cols, false), new(cols, false));
+            a.advance_bytes(&text);
+            text.bytes().for_each(|x| b.advance_bytes([x]));
+            assert!(screen(&a) == screen(&b), "round {round}, {cols} columns, byte by byte: {text:?}");
+        }
+    }
+
     #[test]
     fn reading_ahead_keeps_order_and_waits() {
         struct Pieces(u32, Arc<std::sync::atomic::AtomicU32>);
