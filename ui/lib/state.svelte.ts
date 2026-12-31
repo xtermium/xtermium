@@ -61,6 +61,7 @@ export const app = $state({
   /** Some(recoverable) while stored data waits for the recovery passphrase. */
   locked: null as boolean | null,
   recovery: false,
+  unkept: false,
   /** Cloud sync: running now; when it last worked; why it didn't; waiting for the recovery passphrase. */
   sync: {
     busy: false,
@@ -564,6 +565,7 @@ export async function boot() {
     status: "",
     locked: b.locked,
     recovery: b.recovery,
+    unkept: b.unkept,
   });
   // What went wrong at the start (sessions that couldn't be read) waits to be read, whole.
   if (b.notice) toast(b.notice, { label: _("OK"), run: () => {} }, true);

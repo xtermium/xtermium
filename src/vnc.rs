@@ -211,7 +211,17 @@ impl VncTab {
                 tell(&out, m);
             };
             status("connecting…", false);
-            let mut with = With { user, password, saved: false, view_only, tls, jpeg, up: false, share: ring.clone(), monitor: Default::default() };
+            let mut with = With {
+                user,
+                password,
+                saved: false,
+                view_only,
+                tls,
+                jpeg,
+                up: false,
+                share: ring.clone(),
+                monitor: Default::default(),
+            };
             let mut tries = 0;
             let end = loop {
                 with.up = false;
@@ -1079,7 +1089,17 @@ mod tests {
         let port = server.local_addr().unwrap().port();
         let (tx, mut rx) = unbounded_channel();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let mut with = With {
+                user: String::new(),
+                password: Some("p".into()),
+                saved: false,
+                view_only: false,
+                tls: false,
+                jpeg: false,
+                up: false,
+                share: Default::default(),
+                monitor: Default::default(),
+            };
             let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
             run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
         });
@@ -1102,7 +1122,17 @@ mod tests {
         let port = server.local_addr().unwrap().port();
         let (prompter, asked) = Prompter::new();
         let session = tokio::spawn(async move {
-            let mut with = With { user: "ann".into(), password: None, saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let mut with = With {
+                user: "ann".into(),
+                password: None,
+                saved: false,
+                view_only: false,
+                tls: false,
+                jpeg: false,
+                up: false,
+                share: Default::default(),
+                monitor: Default::default(),
+            };
             begin("127.0.0.1", port, None, &mut with, &prompter, &|_| {}).await.map(|_| ()).map_err(|e| e.to_string())
         });
         let (mut conn, _) = server.accept().await.unwrap();
@@ -1205,7 +1235,17 @@ mod tests {
             let id = format!("vnc:127.0.0.1:{port}");
             crate::config::remember(&id, "secret").unwrap();
             let serving = tokio::spawn(server_init(server, w, h));
-            let mut with = With { user: String::new(), password: None, saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let mut with = With {
+                user: String::new(),
+                password: None,
+                saved: false,
+                view_only: false,
+                tls: false,
+                jpeg: false,
+                up: false,
+                share: Default::default(),
+                monitor: Default::default(),
+            };
             let got = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await;
             assert_eq!(got.is_ok(), ok, "{w} × {h}: {:?}", got.err());
             assert_eq!(crate::config::login(&id).as_deref(), Some("secret"), "{w} × {h}");
@@ -1229,7 +1269,17 @@ mod tests {
             }
             conn
         });
-        let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+        let mut with = With {
+            user: String::new(),
+            password: Some("p".into()),
+            saved: false,
+            view_only: false,
+            tls: false,
+            jpeg: false,
+            up: false,
+            share: Default::default(),
+            monitor: Default::default(),
+        };
         let (vnc, _fwd) = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await.unwrap();
         let mut texts = vec![];
         while texts.len() < 2 {
@@ -1290,7 +1340,17 @@ mod tests {
         let (tx, mut rx) = unbounded_channel();
         let (frames, mut sized) = unbounded_channel();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let mut with = With {
+                user: String::new(),
+                password: Some("p".into()),
+                saved: false,
+                view_only: false,
+                tls: false,
+                jpeg: false,
+                up: false,
+                share: Default::default(),
+                monitor: Default::default(),
+            };
             let out: Out = Arc::new(Mutex::new(Channel::new(move |body| {
                 if let InvokeResponseBody::Raw(m) = body
                     && m[0] == MSG_SIZE
@@ -1299,7 +1359,9 @@ mod tests {
                 }
                 Ok(())
             })));
-            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {})
+                .await
+                .map_err(|e| e.to_string())
         });
         let resize = |width, height| tx.send(Ctl::Input(Input::Resize { width, height, scale: 0 })).unwrap();
         let soon = Duration::from_secs(3);
@@ -1335,9 +1397,21 @@ mod tests {
         let port = server.local_addr().unwrap().port();
         let (tx, mut rx) = unbounded_channel();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password: Some("p".into()), saved: false, view_only: false, tls: false, jpeg: false, up: false, share: Default::default(), monitor: Default::default() };
+            let mut with = With {
+                user: String::new(),
+                password: Some("p".into()),
+                saved: false,
+                view_only: false,
+                tls: false,
+                jpeg: false,
+                up: false,
+                share: Default::default(),
+                monitor: Default::default(),
+            };
             let out: Out = Arc::new(Mutex::new(Channel::new(|_| Ok(()))));
-            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
+            run("127.0.0.1", port, None, &mut with, &Prompter::new().0, &out, &mut rx, &|_| {})
+                .await
+                .map_err(|e| e.to_string())
         });
         let resize = |width, height| tx.send(Ctl::Input(Input::Resize { width, height, scale: 0 })).unwrap();
         let settle = || tokio::time::sleep(Duration::from_millis(200));
@@ -1367,7 +1441,10 @@ mod tests {
     async fn an_ended_tab_stays_shared_and_says_so() {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = server.local_addr().unwrap().port();
-        let session: Session = serde_json::from_value(serde_json::json!({ "name": "v", "kind": { "type": "vnc", "host": "127.0.0.1", "port": port } })).unwrap();
+        let session: Session = serde_json::from_value(
+            serde_json::json!({ "name": "v", "kind": { "type": "vnc", "host": "127.0.0.1", "port": port } }),
+        )
+        .unwrap();
         let tab = VncTab::open(session, Prompter::new().0, Channel::new(|_| Ok(())), Some("p".into()), None);
         let (conn, _) = server.accept().await.unwrap();
         let (sink, mut guest) = unbounded_channel();
@@ -1470,7 +1547,17 @@ mod tests {
         let (host, started) = (host.to_string(), Instant::now());
         let port = port.parse().unwrap();
         let session = tokio::spawn(async move {
-            let mut with = With { user: String::new(), password, saved: false, view_only: false, tls: std::env::var("XT_VNC_TLS").is_ok(), jpeg: std::env::var("XT_VNC_JPEG").is_ok(), up: false, share: Default::default(), monitor: Default::default() };
+            let mut with = With {
+                user: String::new(),
+                password,
+                saved: false,
+                view_only: false,
+                tls: std::env::var("XT_VNC_TLS").is_ok(),
+                jpeg: std::env::var("XT_VNC_JPEG").is_ok(),
+                up: false,
+                share: Default::default(),
+                monitor: Default::default(),
+            };
             run(&host, port, None, &mut with, &prompt, &out, &mut rx, &|_| {}).await.map_err(|e| e.to_string())
         });
         let frames = |from: Instant| seen.lock().unwrap().iter().filter(|m| m.0 >= from && (m.1 == MSG_FRAME || m.1 == 8)).cloned().collect::<Vec<_>>();

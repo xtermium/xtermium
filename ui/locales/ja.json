@@ -2160,5 +2160,8 @@
   "Not everything reached {name}.": "{name} にすべては届きませんでした。",
   "Not everything from {name} arrived.": "{name} からのファイルがすべては届きませんでした。",
   "Left out and not sent: {n}": "除外して送らなかった項目: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "この送信を中止しますか？完全に届いたファイルは {name} に残り、途中までのファイルは相手に確認します。"
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "この送信を中止しますか？完全に届いたファイルは {name} に残り、途中までのファイルは相手に確認します。",
+  "Your sessions won't open next time": "次回、セッションを開けなくなります",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium は保存内容を暗号化しますが、このコンピューターには鍵の保管場所がありません（キーチェーンが利用できません）。今すぐ回復用パスフレーズを設定してください。設定しないと、xtermium を閉じた後は保存した内容を読み取れなくなります。",
+  "Set a passphrase": "パスフレーズを設定"
 }

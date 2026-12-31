@@ -1569,7 +1569,9 @@ async fn copy_tree(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, target: &str, repla
                 None if n.e.dir && matches!(**to, Fs::S3(_)) && kids.contains(&i) => Ok((dst, false, n.e.size)),
                 None if n.e.dir => to.mkdir(&dst, n.e.mode).await.map(|()| (dst, false, n.e.size)),
                 // Opened for writing, the source itself would be emptied before it was read.
-                Some(o) if same_file(from, to, &n.path, &n.e, &asked, o).await => Err("the same file is there already".into()),
+                Some(o) if same_file(from, to, &n.path, &n.e, &asked, o).await => {
+                    Err("the same file is there already".into())
+                }
                 _ => match copy_file(from, to, n, &dst, m, old.is_some()).await {
                     Ok(size) => Ok((dst, false, size)),
                     Err(e) => {
@@ -1876,7 +1878,9 @@ async fn place_top(fs: &Arc<Fs>, to: &str, name: &str, clash: Clash) -> Result<(
     if old.is_some() && clash == Clash::Replace {
         return Ok((target, true, mine.flatten()));
     }
-    if old.is_none() && let Some(mine) = mine {
+    if old.is_none()
+        && let Some(mine) = mine
+    {
         return Ok((target, false, mine));
     }
     let dir = old.is_some_and(|o| o.dir);
@@ -2393,7 +2397,10 @@ impl Browser {
         };
         let tick = || self.publish_progress();
         let sha = Mutex::new(Sha256::new());
-        let r = fs.fetch(remote, &local, None, &Meter::new(&done, &total, &tick).hashing(&sha).until(&stop, &over)).await.map(drop);
+        let r = fs
+            .fetch(remote, &local, None, &Meter::new(&done, &total, &tick).hashing(&sha).until(&stop, &over))
+            .await
+            .map(drop);
         let r = if r.is_err() && stop.load(Relaxed) { Err(STOPPED.into()) } else { r };
         t.lock().unwrap().result = Some(r.clone().map(|()| format!("saved to {}", local.display())));
         self.publish();
@@ -2652,7 +2659,15 @@ impl Browser {
 
 /// A tool's upload under its row `t`: Stop on the row, or closing the tab, ends it. `fresh`: nothing was
 /// at `remote`, so half a file left there is nothing to keep.
-async fn send(fs: &Fs, local: &str, remote: &str, fresh: bool, t: &Mutex<Transfer>, tick: &(dyn Fn() + Send + Sync), sha: &Mutex<Sha256>) -> Result<(), String> {
+async fn send(
+    fs: &Fs,
+    local: &str,
+    remote: &str,
+    fresh: bool,
+    t: &Mutex<Transfer>,
+    tick: &(dyn Fn() + Send + Sync),
+    sha: &Mutex<Sha256>,
+) -> Result<(), String> {
     let (stop, over, done, total) = {
         let t = t.lock().unwrap();
         (t.stop.clone(), t.over.clone(), t.done.clone(), t.total.clone())
@@ -2898,13 +2913,16 @@ fn local_name(name: &str) -> String {
 fn cleaned(name: &str, windows: bool) -> String {
     // What only Windows refuses stays as it is elsewhere: `10:30.log` is a file's name on Linux.
     let last = if windows { name.rsplit(['/', '\\']).next() } else { name.rsplit('/').next() }.unwrap_or_default();
-    let clean: String = last.chars().map(|c| if c.is_control() || (windows && r#"<>:"|?*"#.contains(c)) { '_' } else { c }).collect();
+    let clean: String =
+        last.chars().map(|c| if c.is_control() || (windows && r#"<>:"|?*"#.contains(c)) { '_' } else { c }).collect();
     // Windows drops trailing dots and spaces, which would make ".." the folder above.
     let clean = if windows { clean.trim_end_matches(['.', ' ']) } else { &clean };
     let stem = clean.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     let device = windows
         && (["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
-            || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit()));
+            || (stem.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.as_bytes()[3].is_ascii_digit()));
     match clean {
         "" | "." | ".." => "download".into(),
         _ if device => format!("_{clean}"),
@@ -3054,7 +3072,9 @@ mod tests {
         for (f, data) in [("/src/a.txt", "a"), ("/src/sub/b", "bb"), ("/src/sub/deep/c", "ccc"), ("/else/keep", "keep"), ("/to/src/a.txt", "old!"), ("/to/src/mine", "m"), ("/lie", "lie")] {
             m.files.insert(f.into(), data.into());
         }
-        for (l, to) in [("/src/out", "/else"), ("/src/loop", "/src"), ("/src/file", "/else/keep"), ("/dangling", "/gone")] {
+        for (l, to) in
+            [("/src/out", "/else"), ("/src/loop", "/src"), ("/src/file", "/else/keep"), ("/dangling", "/gone")]
+        {
             m.links.insert(l.into(), to.into());
         }
         Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()))
@@ -3583,7 +3603,8 @@ mod tests {
         let (x, y) = tokio::join!(job.run(&a, "/app.log", &m), job.run(&b, "/app.log", &m));
         x.unwrap();
         y.unwrap();
-        let mut got: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+        let mut got: Vec<String> =
+            std::fs::read_dir(&dir).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect();
         got.sort();
         assert_eq!(got, ["one", "two"]);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -3594,13 +3615,26 @@ mod tests {
         let fs = tree().await;
         let dir = scratch("tool-stop-test");
         std::fs::write(dir.join("big"), "big").unwrap();
-        let t = Mutex::new(Transfer { id: 1, stop: Default::default(), over: Default::default(), what: What::Upload, label: "big".into(), started: true, done: Default::default(), total: Default::default(), result: None });
+        let t = Mutex::new(Transfer {
+            id: 1,
+            stop: Default::default(),
+            over: Default::default(),
+            what: What::Upload,
+            label: "big".into(),
+            started: true,
+            done: Default::default(),
+            total: Default::default(),
+            result: None,
+        });
         t.lock().unwrap().stop.store(true, Relaxed);
-        let r = send(&fs, &dir.join("big").to_string_lossy(), "/to/big", true, &t, &|| {}, &Mutex::new(Sha256::new())).await;
+        let r = send(&fs, &dir.join("big").to_string_lossy(), "/to/big", true, &t, &|| {}, &Mutex::new(Sha256::new()))
+            .await;
         assert_eq!(r.unwrap_err(), STOPPED);
         assert!(fs.stat("/to/big", false).await.unwrap().is_none());
         // A link that was there, leading nowhere, is not half a file.
-        let r = send(&fs, &dir.join("big").to_string_lossy(), "/dangling", true, &t, &|| {}, &Mutex::new(Sha256::new())).await;
+        let r =
+            send(&fs, &dir.join("big").to_string_lossy(), "/dangling", true, &t, &|| {}, &Mutex::new(Sha256::new()))
+                .await;
         assert_eq!(r.unwrap_err(), STOPPED);
         assert!(fs.stat("/dangling", false).await.unwrap().unwrap().link);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -3934,7 +3968,7 @@ mod tests {
     #[ignore]
     async fn smb_live() {
         let host = std::env::var("XT_SMB_HOST").expect("set XT_SMB_HOST");
-        assert!(matches!(crate::config::init_key().0, crate::config::KeyState::Ready), "data is locked");
+        assert!(matches!(crate::config::init_key(), crate::config::KeyState::Ready), "data is locked");
         let store = crate::config::Store::load().unwrap();
         // The session for this host, by name or address; saved passwords are keyed by address.
         let (user, addr, port) = store
@@ -4017,7 +4051,9 @@ mod s3_tests {
         put(&store, &[("b/big", "x")]);
         let (store, handler) = mem();
         let (url, seen) = serve(handler).await;
-        let to = Arc::new(Fs::S3(Box::new(S3::new(&url, "", "b", true, "AKIAFAKEFAKEFAKE".into(), "fake-secret-key".into()).unwrap())));
+        let to = Arc::new(Fs::S3(Box::new(
+            S3::new(&url, "", "b", true, "AKIAFAKEFAKEFAKE".into(), "fake-secret-key".into()).unwrap(),
+        )));
         let mut e = from.stat("/big", false).await.unwrap().unwrap();
         e.size = 157 << 30;
         let n = Node { parent: 0, depth: 0, path: "/big".into(), e, id: None };
@@ -4040,7 +4076,9 @@ mod s3_tests {
             crate::s3::stub::Reply::ok("")
         })
         .await;
-        let to = Arc::new(Fs::S3(Box::new(S3::new(&url, "", "b", true, "AKIAFAKEFAKEFAKE".into(), "fake-secret-key".into()).unwrap())));
+        let to = Arc::new(Fs::S3(Box::new(
+            S3::new(&url, "", "b", true, "AKIAFAKEFAKEFAKE".into(), "fake-secret-key".into()).unwrap(),
+        )));
         let e = from.stat("/a", false).await.unwrap().unwrap();
         let n = Node { parent: 0, depth: 0, path: "/a".into(), e, id: None };
         let ((done, total), over) = (Default::default(), AtomicBool::new(false));
@@ -4681,7 +4719,12 @@ mod ftp_tests {
     #[tokio::test]
     async fn ftp_a_merge_uses_the_folder_name_that_is_there() {
         let lines = ["proj", "raw"].map(|n| format!("drwxr-xr-x 2 u g 4096 Jan  5 12:01 {n}")).to_vec();
-        let fs = on_stub(crate::ftp::tests::Opts { list_lines: lines, cwd_refuses: vec!["/up/proj/Raw".into()], ..Default::default() }).await;
+        let fs = on_stub(crate::ftp::tests::Opts {
+            list_lines: lines,
+            cwd_refuses: vec!["/up/proj/Raw".into()],
+            ..Default::default()
+        })
+        .await;
         let dir = crate::config::temp().unwrap().join("ftp-case-test");
         std::fs::create_dir_all(dir.join("Raw")).unwrap();
         std::fs::write(dir.join("Raw/a.jpg"), "").unwrap();
@@ -4696,7 +4739,8 @@ mod ftp_tests {
     #[tokio::test]
     async fn ftp_a_merge_leaves_a_file_of_another_case_alone() {
         use crate::ftp::tests::{answers, ftp, stub};
-        let lines = vec!["drwxr-xr-x 2 u g 4096 Jan  5 12:01 proj".into(), "-rw-r--r-- 1 u g 5 Jan  5 12:01 README".into()];
+        let lines =
+            vec!["drwxr-xr-x 2 u g 4096 Jan  5 12:01 proj".into(), "-rw-r--r-- 1 u g 5 Jan  5 12:01 README".into()];
         let s = stub(crate::ftp::tests::Opts { list_lines: lines, ..Default::default() }).await;
         let f = ftp(&s, FtpTls::None);
         f.start(&answers(vec![true]).0).await.unwrap();
@@ -4714,8 +4758,15 @@ mod ftp_tests {
 
     #[tokio::test]
     async fn ftp_a_name_that_differs_by_case_is_asked_about() {
-        let fs = on_stub(crate::ftp::tests::Opts { list_lines: vec!["-rw-r--r-- 1 u g 5 Jan  5 12:01 report.txt".into()], ..Default::default() }).await;
-        assert_eq!(clashing(&fs, "/", &["/here/Report.txt".into(), "/here/new".into()], false).await.unwrap(), ["Report.txt"]);
+        let fs = on_stub(crate::ftp::tests::Opts {
+            list_lines: vec!["-rw-r--r-- 1 u g 5 Jan  5 12:01 report.txt".into()],
+            ..Default::default()
+        })
+        .await;
+        assert_eq!(
+            clashing(&fs, "/", &["/here/Report.txt".into(), "/here/new".into()], false).await.unwrap(),
+            ["Report.txt"]
+        );
     }
 
     /// A file found under a name that differs only by case is a clash, never the same file unchanged.

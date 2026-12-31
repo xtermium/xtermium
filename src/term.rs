@@ -334,7 +334,8 @@ impl Key {
 
     /// Whether it pastes the clipboard (`Tab::key`).
     pub fn pastes(&self) -> bool {
-        (((self.ctrl && self.shift) || self.meta) && self.key.eq_ignore_ascii_case("v")) || (self.shift && self.key == "Insert")
+        (((self.ctrl && self.shift) || self.meta) && self.key.eq_ignore_ascii_case("v"))
+            || (self.shift && self.key == "Insert")
     }
 }
 
@@ -1833,9 +1834,8 @@ impl Inner {
             _ => MouseButton::Right,
         };
         // A drag that began as a selection ends as one, whatever keys are held by then.
-        let dragging = !remote
-            && i.drag.is_some()
-            && (m.kind == MouseKind::Move || (m.kind == MouseKind::Up && m.button == 0));
+        let dragging =
+            !remote && i.drag.is_some() && (m.kind == MouseKind::Move || (m.kind == MouseKind::Up && m.button == 0));
         // Shift (and Alt, for a rectangle) selects even when the program captures the mouse; a
         // stopped session's program no longer does.
         let grabbed = i.alive && !dragging && i.term.is_mouse_grabbed() && !m.shift && !m.alt;
@@ -4164,7 +4164,8 @@ mod tests {
         let mut i = inner(20, 3, None);
         i.look.copy_on_select = false;
         i.term.advance_bytes("\x1b[?1002h\x1b[?1006hsome text");
-        let at = |kind, x, shift| Mouse { kind, button: 0, x, y: 1.0, lines: 0, ctrl: false, alt: false, shift, clicks: 1 };
+        let at =
+            |kind, x, shift| Mouse { kind, button: 0, x, y: 1.0, lines: 0, ctrl: false, alt: false, shift, clicks: 1 };
         i.pointer(&at(MouseKind::Down, 1.0, true), None);
         i.pointer(&at(MouseKind::Move, 30.0, false), None);
         i.pointer(&at(MouseKind::Up, 30.0, false), None);
@@ -4187,7 +4188,17 @@ mod tests {
         let text = rows_text(i.term.screen(), 0, 100);
         assert!(text.contains("line 0\n") && text.contains("line 29\n"), "{text}");
         assert!(text.contains("\nSession stopped\n"), "{text}");
-        let wheel = Mouse { kind: MouseKind::Wheel, button: 0, x: 0.0, y: 0.0, lines: 3, ctrl: false, alt: false, shift: false, clicks: 0 };
+        let wheel = Mouse {
+            kind: MouseKind::Wheel,
+            button: 0,
+            x: 0.0,
+            y: 0.0,
+            lines: 3,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            clicks: 0,
+        };
         i.pointer(&wheel, None);
         assert_eq!(i.scroll, 3);
     }
@@ -4198,7 +4209,11 @@ mod tests {
     fn a_tools_click_leaves_the_persons_selection_and_clipboard_alone() {
         let handle = crate::tests::app();
         let app = tauri::Manager::state::<crate::App>(&handle);
-        let session = Session::new("xtm-click", "", Kind::Shell { program: "xtm-no-such-program".into(), dir: Default::default() });
+        let session = Session::new(
+            "xtm-click",
+            "",
+            Kind::Shell { program: "xtm-no-such-program".into(), dir: Default::default() },
+        );
         let tab = Tab::open(session.clone(), app.look(&session), app.prompter.clone(), Channel::new(|_| Ok(())));
         // The program that isn't there ends at once, and a click only reaches a live tab: wait, then say it lives.
         for _ in 0..200 {
@@ -4640,8 +4655,17 @@ mod tests {
         // A line that names a private key and holds more: the rest is looked at as any line, and a
         // key written on that one line is left out.
         for (row, want) in [
-            (r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=abc123def"}"#.to_string(), r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=[left out]"}"#.to_string()),
-            (format!(r#"KEY="-----BEGIN PRIVATE KEY-----\n{0}\n{0}==\n-----END PRIVATE KEY-----" {jwt}"#, "MIIEvQIBADANBgkq"), r#"KEY="-----BEGIN PRIVATE KEY-----[left out]-----END PRIVATE KEY-----" [left out]"#.to_string()),
+            (
+                r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=abc123def"}"#.to_string(),
+                r#"{"head":"-----BEGIN PRIVATE KEY-----","env":"API_TOKEN=[left out]"}"#.to_string(),
+            ),
+            (
+                format!(
+                    r#"KEY="-----BEGIN PRIVATE KEY-----\n{0}\n{0}==\n-----END PRIVATE KEY-----" {jwt}"#,
+                    "MIIEvQIBADANBgkq"
+                ),
+                r#"KEY="-----BEGIN PRIVATE KEY-----[left out]-----END PRIVATE KEY-----" [left out]"#.to_string(),
+            ),
         ] {
             let mut r = row;
             redact(&mut r, &mut false, &[]);

@@ -3422,6 +3422,16 @@
       {/each}
     </div>
   {/if}
+  {#if app.unkept && app.locked === null && !lock.locked}
+    <!-- Not a note, which the next ones push away: nobody would miss it until everything was gone. -->
+    <Modal title={_("Your sessions won't open next time")} width={377} onclose={() => (app.unkept = false)}>
+      <p>{_("xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.")}</p>
+      <div class="row">
+        <button class="primary" {@attach (el) => el.focus()} onclick={() => ((app.unkept = false), openSettings("security"))}>{_("Set a passphrase")}</button>
+        <button onclick={() => (app.unkept = false)}>{_("Not now")}</button>
+      </div>
+    </Modal>
+  {/if}
   {#if editor}<SessionEditor session={editor.session} index={editor.index} onclose={() => (editor = null)} onconnect={open} onadded={added} />{/if}
   {#if portsAt && app.locked === null && !lock.locked}
     {@const t = tabs.find((t) => t.key === portsAt!.key)}

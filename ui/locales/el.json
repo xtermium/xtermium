@@ -2159,5 +2159,8 @@
   "Not everything reached {name}.": "Δεν έφτασαν όλα στον χρήστη {name}.",
   "Not everything from {name} arrived.": "Δεν έφτασαν όλα από τον χρήστη {name}.",
   "Left out and not sent: {n}": "Παραλείφθηκαν και δεν στάλθηκαν: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Ακύρωση της αποστολής; Ο χρήστης {name} κρατά τα αρχεία που έφτασαν ολόκληρα και ερωτάται για τα μισά."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Ακύρωση της αποστολής; Ο χρήστης {name} κρατά τα αρχεία που έφτασαν ολόκληρα και ερωτάται για τα μισά.",
+  "Your sessions won't open next time": "Οι συνεδρίες σας δεν θα ανοίξουν την επόμενη φορά",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "Το xtermium κρυπτογραφεί ό,τι αποθηκεύετε και αυτός ο υπολογιστής δεν έχει πού να κρατήσει το κλειδί: η κλειδοθήκη του δεν είναι διαθέσιμη. Ορίστε τώρα μια φράση ανάκτησης. Χωρίς αυτήν, ό,τι αποθηκεύσετε δεν θα μπορεί να διαβαστεί ξανά αφού κλείσει το xtermium.",
+  "Set a passphrase": "Ορισμός φράσης"
 }

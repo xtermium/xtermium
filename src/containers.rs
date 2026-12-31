@@ -999,7 +999,16 @@ fn statuses(s: &str) -> Vec<Cs<'_>> {
         .map(|e| {
             let mut f = e.split('=');
             let mut next = || f.next().unwrap_or("");
-            Cs { name: next(), ready: next() == "true", restarts: next().parse().unwrap_or(0), running: !next().is_empty(), waiting: next(), terminated: next(), last: next(), started: next() == "true" }
+            Cs {
+                name: next(),
+                ready: next() == "true",
+                restarts: next().parse().unwrap_or(0),
+                running: !next().is_empty(),
+                waiting: next(),
+                terminated: next(),
+                last: next(),
+                started: next() == "true",
+            }
         })
         .collect()
 }
@@ -1082,7 +1091,18 @@ fn pod(line: &str) -> Option<Option<Item>> {
     let shell: Vec<String> = if deleting {
         vec![]
     } else {
-        specs.iter().map(|(n, _)| *n).chain(sidecars.iter().copied()).chain(ephemerals.iter().map(String::as_str)).filter(|n| known(n, &cs, &|c| c.running) || known(n, &ics, &|c| c.running && sidecars.contains(&c.name)) || known(n, &ecs, &|c| c.running)).map(text).collect()
+        specs
+            .iter()
+            .map(|(n, _)| *n)
+            .chain(sidecars.iter().copied())
+            .chain(ephemerals.iter().map(String::as_str))
+            .filter(|n| {
+                known(n, &cs, &|c| c.running)
+                    || known(n, &ics, &|c| c.running && sidecars.contains(&c.name))
+                    || known(n, &ecs, &|c| c.running)
+            })
+            .map(text)
+            .collect()
     };
     let init: Vec<String> = inits.iter().copied().filter(|n| known(n, &ics, &|c| c.ran())).map(text).collect();
     let logged: Vec<String> = inits

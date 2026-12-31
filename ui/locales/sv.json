@@ -2159,5 +2159,8 @@
   "Not everything reached {name}.": "Allt kom inte fram till {name}.",
   "Not everything from {name} arrived.": "Allt från {name} kom inte fram.",
   "Left out and not sent: {n}": "Utelämnade och inte skickade: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Avbryta sändningen? {name} behåller filerna som kommit fram hela och tillfrågas om de halva."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Avbryta sändningen? {name} behåller filerna som kommit fram hela och tillfrågas om de halva.",
+  "Your sessions won't open next time": "Dina sessioner öppnas inte nästa gång",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium krypterar det du sparar och den här datorn har ingenstans att förvara nyckeln: dess nyckelring är inte tillgänglig. Ange en återställningslösenfras nu. Utan den kan det du sparar inte läsas igen när xtermium har stängts.",
+  "Set a passphrase": "Ange en lösenfras"
 }

@@ -340,10 +340,20 @@ Host *.example
     #[test]
     fn pattern_characters_stay_out_of_aliases() {
         use crate::config::{Session, Ssh};
-        let ssh = |name: &str| Session::new(name, "", Kind::Ssh(Ssh { target: Endpoint { host: "h".into(), ..Default::default() }, ..Default::default() }));
+        let ssh = |name: &str| {
+            Session::new(
+                name,
+                "",
+                Kind::Ssh(Ssh { target: Endpoint { host: "h".into(), ..Default::default() }, ..Default::default() }),
+            )
+        };
         let store = Store { sessions: vec![ssh("web?"), ssh("db (prod!)"), ssh("*")], ..Default::default() };
         let text = String::from_utf8(export(&store).files.remove(0).1).unwrap();
-        assert_eq!(parse(&text).sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["web_", "db-(prod_)", "_"], "{text}");
+        assert_eq!(
+            parse(&text).sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["web_", "db-(prod_)", "_"],
+            "{text}"
+        );
     }
 
     #[test]

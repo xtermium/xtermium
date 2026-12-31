@@ -467,7 +467,14 @@ impl World<'_> {
                 let (from, to) = (crate::clean::folder(text("folder")), crate::clean::folder(text("to")));
                 let moves = !from.is_empty() && !to.is_empty() && from != to;
                 let inside = |s: &&Session| moves && (s.folder == from || s.folder.starts_with(&format!("{from}/")));
-                self.store.sessions.iter().filter(agent).filter(inside).map(|s| self.session(Some(s), s)).chain([self.itself()]).collect()
+                self.store
+                    .sessions
+                    .iter()
+                    .filter(agent)
+                    .filter(inside)
+                    .map(|s| self.session(Some(s), s))
+                    .chain([self.itself()])
+                    .collect()
             }
             "move_to_workspace" => {
                 let list = |k: &str| args.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);

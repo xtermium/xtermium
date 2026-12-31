@@ -105,7 +105,7 @@ pub struct App {
     rest: Mutex<Store>,
     /// The stored sessions couldn't be read, nor put aside: nothing may be saved over them, or synced.
     unread: std::sync::atomic::AtomicBool,
-    /// One-line message for the user (load errors, keychain trouble).
+    /// One-line message for the user (load errors).
     notice: Mutex<String>,
     /// Some(recoverable) while the data key is missing and the stored files can't be read yet.
     locked: Mutex<Option<bool>>,
@@ -400,6 +400,8 @@ struct Boot {
     /// The lock (lock.rs) is on: the lock screen comes first.
     lock: bool,
     recovery: bool,
+    /// What is saved now can't be read again at the next start (`config::unkept`).
+    unkept: bool,
     settings: Settings,
     /// Tabs to reopen (Settings > General), empty unless that's on, and the names they were given.
     tabs: Vec<Session>,
@@ -441,6 +443,7 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
         locked: *app.locked.lock().unwrap(),
         lock: lock::is_locked(),
         recovery: config::has_recovery(),
+        unkept: config::unkept(),
         tabs: tabs.tabs,
         labels: tabs.labels,
         tab_workspaces: tabs.workspaces,
@@ -3100,13 +3103,12 @@ fn main() {
     tauri::async_runtime::set(rt.handle().clone());
 
     let (prompter, prompts) = Prompter::new();
-    let (key, notice) = config::init_key();
-    let notice = if note.is_empty() { notice } else { note };
+    let key = config::init_key();
     let app = App {
         store: Mutex::new(Store::default()),
         rest: Mutex::new(Store::default()),
         unread: Default::default(),
-        notice: Mutex::new(notice),
+        notice: Mutex::new(note),
         locked: Mutex::new(match key {
             config::KeyState::Ready => None,
             config::KeyState::Locked { recoverable } => Some(recoverable),

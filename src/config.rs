@@ -830,8 +830,12 @@ impl Kind {
     /// The ids of the shared logins it points at ("" for none).
     pub fn logins_mut(&mut self) -> Vec<&mut String> {
         match self {
-            Kind::Ssh(ssh) => std::iter::once(&mut ssh.target).chain(&mut ssh.jump).map(|e| &mut e.credential).collect(),
-            Kind::Files { target, jump, .. } => std::iter::once(target).chain(jump).map(|e| &mut e.credential).collect(),
+            Kind::Ssh(ssh) => {
+                std::iter::once(&mut ssh.target).chain(&mut ssh.jump).map(|e| &mut e.credential).collect()
+            }
+            Kind::Files { target, jump, .. } => {
+                std::iter::once(target).chain(jump).map(|e| &mut e.credential).collect()
+            }
             Kind::Rdp { credential, .. }
             | Kind::Vnc { credential, .. }
             | Kind::Browser { credential, .. }
@@ -1300,28 +1304,31 @@ pub fn key() -> Result<Key> {
     KEY.lock().unwrap().ok_or_else(|| anyhow::anyhow!("sessions are locked"))
 }
 
-/// Loads the key from the keychain, or makes one on first run. Returns a note for the user when
-/// the keychain can't hold it.
-pub fn init_key() -> (KeyState, String) {
+/// Set when this run's key is new and no keychain took it.
+static UNKEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether what is saved now can't be read again at the next start: no keychain holds the key (a Linux desktop
+/// without one, or a new account's first sign-in) and there is no recovery passphrase to bring it back.
+pub fn unkept() -> bool {
+    UNKEPT.load(std::sync::atomic::Ordering::Relaxed) && !has_recovery()
+}
+
+/// Loads the key from the keychain, or makes one on first run.
+pub fn init_key() -> KeyState {
     let dir = dir();
     let by_id = || folder_id(&dir).and_then(|id| kept(keychain_by_id(&id)));
     if let Some(k) = choose(kept(keychain()), by_id, |k| opens(&dir, k)) {
         set_key(k);
         keep_key(&k);
-        return (KeyState::Ready, String::new());
+        return KeyState::Ready;
     }
     if files().iter().any(|f| path(f).exists()) {
-        return (KeyState::Locked { recoverable: has_recovery() }, String::new());
+        return KeyState::Locked { recoverable: has_recovery() };
     }
     let k = vault::random::<32>();
     set_key(k);
-    if keep_key(&k) {
-        return (KeyState::Ready, String::new());
-    }
-    (
-        KeyState::Ready,
-        "The OS keychain isn't available. Set a recovery passphrase in Settings › Security: you'll need it to open your sessions next time.".into(),
-    )
+    UNKEPT.store(!keep_key(&k), std::sync::atomic::Ordering::Relaxed);
+    KeyState::Ready
 }
 
 pub fn has_recovery() -> bool {
@@ -1854,9 +1861,11 @@ impl Store {
             return self.clone();
         }
         let inside = |p: &str| folders.iter().any(|f| p == f || p.starts_with(&format!("{f}/")));
-        let mut sessions: Vec<Session> = self.sessions.iter().filter(|s| ids.contains(&s.id) || inside(&s.folder)).cloned().collect();
+        let mut sessions: Vec<Session> =
+            self.sessions.iter().filter(|s| ids.contains(&s.id) || inside(&s.folder)).cloned().collect();
         // The shared logins they use go along, or an import would unlink them.
-        let used: std::collections::HashSet<String> = sessions.iter_mut().flat_map(|s| s.kind.logins_mut()).map(|id| id.clone()).collect();
+        let used: std::collections::HashSet<String> =
+            sessions.iter_mut().flat_map(|s| s.kind.logins_mut()).map(|id| id.clone()).collect();
         Store {
             sessions,
             folders: self.folders.iter().filter(|f| inside(&f.path)).cloned().collect(),
@@ -2792,7 +2801,8 @@ mod tests {
         assert_eq!(dst.folders, src.folders);
 
         // The shared logins the picked sessions use travel too, and no others.
-        src.credentials = ["c1", "c2"].map(|id| Credential { id: id.into(), name: id.into(), ..Default::default() }).into();
+        src.credentials =
+            ["c1", "c2"].map(|id| Credential { id: id.into(), name: id.into(), ..Default::default() }).into();
         let Kind::Ssh(ssh) = &mut src.sessions[0].kind else { unreachable!() };
         ssh.target.credential = "c1".into();
         let mut part = src.pick(&[], &["Prod".into()]);

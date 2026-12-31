@@ -654,7 +654,7 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
 }
 
 fn settings() -> Result<crate::Settings, String> {
-    match crate::config::init_key().0 {
+    match crate::config::init_key() {
         crate::config::KeyState::Ready => Ok(crate::Settings::load()),
         crate::config::KeyState::Locked { .. } => Err("xtermium's data is locked: unlock it in the app first.".into()),
     }

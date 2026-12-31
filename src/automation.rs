@@ -1560,7 +1560,14 @@ impl Wait {
     /// Waits for `until` in the output of what was typed at row `from` (of `command`, if it was one), else until the
     /// output is quiet, at most the wait: the output, whether it settled, why it returned and the row. Quiet counts
     /// only once something arrived after `sent`, when the keys went: a slow host's echo may take longer than the quiet.
-    async fn after(&self, app: &App, id: u32, from: wezterm_term::StableRowIndex, command: Option<&str>, sent: Instant) -> Result<Value, String> {
+    async fn after(
+        &self,
+        app: &App,
+        id: u32,
+        from: wezterm_term::StableRowIndex,
+        command: Option<&str>,
+        sent: Instant,
+    ) -> Result<Value, String> {
         let start = Instant::now();
         // Everything since the typed row, so the echo is there however long the output gets; `lines` is cut after.
         // ponytail: read again every 20 ms, bounded by the scrollback; remember the echo's end row if that ever shows.
@@ -1579,7 +1586,11 @@ impl Wait {
             let done = match &self.until {
                 Some(re) => re.is_match(&tested),
                 // Quiet for a moment (after the command had a chance to start).
-                None => start.elapsed() > Duration::from_millis(300) && quiet > Duration::from_millis(300) && quiet < sent.elapsed(),
+                None => {
+                    start.elapsed() > Duration::from_millis(300)
+                        && quiet > Duration::from_millis(300)
+                        && quiet < sent.elapsed()
+                }
             };
             if done || start.elapsed() > self.wait {
                 let by = match (done, self.until.is_some()) {
@@ -2050,7 +2061,16 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 desktop(id, evs)?;
                 return Ok(json!({ "pressed": chords.len() }));
             }
-            let keys: Vec<crate::term::Key> = chords.iter().map(|c| crate::term::Key { key: c.key.clone(), ctrl: c.ctrl, alt: c.alt, shift: c.shift, meta: c.meta }).collect();
+            let keys: Vec<crate::term::Key> = chords
+                .iter()
+                .map(|c| crate::term::Key {
+                    key: c.key.clone(),
+                    ctrl: c.ctrl,
+                    alt: c.alt,
+                    shift: c.shift,
+                    meta: c.meta,
+                })
+                .collect();
             // As a tool's click: the person's clipboard is theirs, neither read into the terminal nor written.
             if keys.iter().any(|k| k.copies() || k.pastes()) {
                 return Err("copy and paste keys would use the person's clipboard: use type for text and read for what's on screen".into());
@@ -2211,7 +2231,9 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             if !moving {
                 handle.emit("automation-tab", payload).map_err(|e| e.to_string())?;
             } else if asked(&app, handle, None, "automation-tab", payload).await? == 0 {
-                return Err(format!("tab {id} didn't move: an unsaved editor reading a file over it keeps it here until the person saves. A name or colour given was set."));
+                return Err(format!(
+                    "tab {id} didn't move: an unsaved editor reading a file over it keeps it here until the person saves. A name or colour given was set."
+                ));
             }
             Ok(json!({ "changed": true }))
         }
@@ -3876,8 +3898,17 @@ mod tests {
         let _one = crate::lock::TESTING.lock().unwrap();
         let handle = crate::tests::app();
         let app = handle.state::<App>();
-        let session = Session::new("xtm-move-tab", "", Kind::Shell { program: if cfg!(windows) { "cmd".into() } else { "sh".into() }, dir: Default::default() });
-        let tab = crate::term::Tab::open(session.clone(), app.look(&session), app.prompter.clone(), tauri::ipc::Channel::new(|_| Ok(())));
+        let session = Session::new(
+            "xtm-move-tab",
+            "",
+            Kind::Shell { program: if cfg!(windows) { "cmd".into() } else { "sh".into() }, dir: Default::default() },
+        );
+        let tab = crate::term::Tab::open(
+            session.clone(),
+            app.look(&session),
+            app.prompter.clone(),
+            tauri::ipc::Channel::new(|_| Ok(())),
+        );
         let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         app.tabs.lock().unwrap().insert(id, Tab::Term(Box::new(tab)));
         // The window's page: it moves the tab the second time only.
@@ -4224,15 +4255,28 @@ mod tests {
         let handle = crate::tests::app();
         let app = handle.state::<App>();
         // a program that isn't there: the tab says so and stays, with nothing more to come
-        let session = Session::new("xtm-quiet-tab", "", Kind::Shell { program: "xtm-no-such-program".into(), dir: Default::default() });
-        let tab = crate::term::Tab::open(session.clone(), app.look(&session), app.prompter.clone(), tauri::ipc::Channel::new(|_| Ok(())));
+        let session = Session::new(
+            "xtm-quiet-tab",
+            "",
+            Kind::Shell { program: "xtm-no-such-program".into(), dir: Default::default() },
+        );
+        let tab = crate::term::Tab::open(
+            session.clone(),
+            app.look(&session),
+            app.prompter.clone(),
+            tauri::ipc::Channel::new(|_| Ok(())),
+        );
         let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         app.tabs.lock().unwrap().insert(id, Tab::Term(Box::new(tab)));
         for keys in ["ctrl+shift+v", "shift+Insert", "meta+v", "a ctrl+shift+c"] {
             let said = one(&handle, "key", &json!({ "tab": id, "keys": keys })).await.unwrap_err();
             assert!(said.contains("clipboard"), "{keys}: {said}");
         }
-        crate::tests::until("the program ended", || matches!(app.tabs.lock().unwrap().get(&id), Some(Tab::Term(t)) if !t.alive())).await;
+        crate::tests::until(
+            "the program ended",
+            || matches!(app.tabs.lock().unwrap().get(&id), Some(Tab::Term(t)) if !t.alive()),
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(400)).await;
         let wait = Wait { until: None, wait: Duration::from_millis(800), lines: 50, grep: None };
         let said = wait.after(&app, id, 0, None, Instant::now()).await.unwrap();
@@ -4250,7 +4294,10 @@ mod tests {
         let (_, tunnel) = tunnel_patched(&Default::default(), &json!({ "tunnel": { "name": "xtm-live", "kind": "Local", "ssh": { "host": "jump.example" }, "listen_port": 1, "dest_host": "db1", "dest_port": 5432 } })).unwrap();
         app.store.lock().unwrap().tunnels.push(tunnel);
         let task = tauri::async_runtime::spawn(std::future::pending());
-        app.tunnels.lock().unwrap().insert("xtm-live".into(), crate::flow::Running::new(task, Default::default(), Default::default(), Default::default()));
+        app.tunnels.lock().unwrap().insert(
+            "xtm-live".into(),
+            crate::flow::Running::new(task, Default::default(), Default::default(), Default::default()),
+        );
         let said = one(&handle, "tunnel_save", &json!({ "tunnel": { "name": "xtm-live", "dest_host": "db2" } })).await;
         let dest = app.store.lock().unwrap().tunnels.iter().find(|t| t.name == "xtm-live").map(|t| t.dest_host.clone());
         crate::tunnel_stop(handle.state(), "xtm-live".into());

@@ -415,10 +415,24 @@ impl S3 {
         // (The app installs its provider at start; a test, or an early caller, may be first.)
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = || reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(std::time::Duration::from_secs(15));
+        let client = || {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(std::time::Duration::from_secs(15))
+        };
         let http = client().read_timeout(std::time::Duration::from_secs(60)).build().map_err(|e| net(&e, &secret))?;
         let sender = client().build().map_err(|e| net(&e, &secret))?;
-        Ok(S3 { http, sender, base, region: region.into(), bucket: bucket.into(), path_style, key_id, secret, refused: Default::default() })
+        Ok(S3 {
+            http,
+            sender,
+            base,
+            region: region.into(),
+            bucket: bucket.into(),
+            path_style,
+            key_id,
+            secret,
+            refused: Default::default(),
+        })
     }
 
     /// The bucket and the key a path of a column names: with a bucket in the session the path is
@@ -730,7 +744,14 @@ impl S3 {
 
     /// Sends a file's bytes (an object, or one part of it). `step` is asked all the while, and a
     /// stop drops the request.
-    async fn carry(&self, bucket: &str, key: &str, query: &[(&str, &str)], body: Vec<u8>, step: &(dyn Fn(u64) -> Result<(), String> + Sync)) -> Result<Response, String> {
+    async fn carry(
+        &self,
+        bucket: &str,
+        key: &str,
+        query: &[(&str, &str)],
+        body: Vec<u8>,
+        step: &(dyn Fn(u64) -> Result<(), String> + Sync),
+    ) -> Result<Response, String> {
         let send = self.send("PUT", bucket, key, query, &[], body);
         tokio::pin!(send);
         loop {
@@ -1212,7 +1233,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_slow_upload_is_not_cut_off() {
         let (url, _) = serve(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(900));
+            tokio::task::block_in_place(|| std::thread::sleep(std::time::Duration::from_millis(900)));
             Reply::ok("")
         })
         .await;
@@ -1227,7 +1248,7 @@ mod tests {
         let flag = stop.clone();
         let (url, _) = serve(move |_| {
             flag.store(true, Relaxed);
-            std::thread::sleep(std::time::Duration::from_secs(3));
+            tokio::task::block_in_place(|| std::thread::sleep(std::time::Duration::from_secs(3)));
             Reply::ok("")
         })
         .await;

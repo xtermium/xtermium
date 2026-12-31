@@ -2159,5 +2159,8 @@
   "Not everything reached {name}.": "No todo le llegó a {name}.",
   "Not everything from {name} arrived.": "No llegó todo lo que enviaba {name}.",
   "Left out and not sent: {n}": "Omitidos y no enviados: {n}",
-  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "¿Cancelar este envío? {name} conserva los archivos que llegaron enteros y se le pregunta por los recibidos a medias."
+  "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "¿Cancelar este envío? {name} conserva los archivos que llegaron enteros y se le pregunta por los recibidos a medias.",
+  "Your sessions won't open next time": "Tus sesiones no se abrirán la próxima vez",
+  "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium cifra lo que guardas y este equipo no tiene dónde guardar la clave: su llavero no está disponible. Define ahora una frase de recuperación. Sin ella, lo que guardes no podrá volver a leerse cuando se cierre xtermium.",
+  "Set a passphrase": "Definir una frase"
 }

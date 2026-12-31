@@ -1546,7 +1546,8 @@ mod tests {
         let receiver = bind().bind().await.unwrap();
         let port = sender.bound_sockets().into_iter().find(|s| s.is_ipv4()).unwrap().port();
         let to = iroh::EndpointAddr::new(sender.id()).with_ip_addr(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
-        let entries: Vec<Entry> = ["a", "b"].map(|p| Entry { path: p.into(), dir: false, size: 1, mtime: 0, exec: false }).into();
+        let entries: Vec<Entry> =
+            ["a", "b"].map(|p| Entry { path: p.into(), dir: false, size: 1, mtime: 0, exec: false }).into();
         let theirs = tokio::spawn({
             let (sender, entries) = (sender.clone(), entries.clone());
             async move {

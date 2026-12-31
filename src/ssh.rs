@@ -251,7 +251,15 @@ pub async fn connect(
 }
 
 async fn connect_auth(ep: &Endpoint, cfg: Arc<client::Config>, prompt: &Prompter) -> Result<Handle<Client>> {
-    let client = Client { host: ep.host.clone(), port: ep.port, prompt: prompt.clone(), forward_to: None, agent: false, link: None, windows: Default::default() };
+    let client = Client {
+        host: ep.host.clone(),
+        port: ep.port,
+        prompt: prompt.clone(),
+        forward_to: None,
+        agent: false,
+        link: None,
+        windows: Default::default(),
+    };
     let mut h = client::connect_stream(cfg, dial(&ep.host, ep.port).await?, client).await?;
     authenticate(&mut h, ep, prompt).await?;
     Ok(h)
@@ -485,7 +493,9 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
                             opened = Some(k);
                             break;
                         }
-                        Err(e) if n == 3 => login.notes.push(format!("The passphrase didn't open the key {}: {e}.", path.display())),
+                        Err(e) if n == 3 => {
+                            login.notes.push(format!("The passphrase didn't open the key {}: {e}.", path.display()))
+                        }
                         Err(_) => again = "That passphrase didn't open the key.\n",
                     }
                 }
@@ -1693,7 +1703,9 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_command_goes_to_the_shell_the_server_has() {
         let (conn, _) = exec_conn().await;
-        let ran = async || String::from_utf8(run_shell(&conn, "echo it's %OS%", Duration::from_secs(10)).await.unwrap().0).unwrap();
+        let ran = async || {
+            String::from_utf8(run_shell(&conn, "echo it's %OS%", Duration::from_secs(10)).await.unwrap().0).unwrap()
+        };
         assert_eq!(ran().await, r#"ran: exec 'sh' '-c' 'echo it'\''s %OS%'"#);
         conn.windows.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(ran().await, "ran: echo it's %OS%");
@@ -1963,7 +1975,15 @@ pub(crate) mod tests {
         for at in var("XTERMIUM_TEST_AGENTS").split(',') {
             let agent = AgentClient::connect(TcpStream::connect(at).await.unwrap());
             let (prompter, asked) = questions();
-            let client = Client { host: host.into(), port: target.port, prompt: prompter.clone(), forward_to: None, agent: false, link: None, windows: Default::default() };
+            let client = Client {
+                host: host.into(),
+                port: target.port,
+                prompt: prompter.clone(),
+                forward_to: None,
+                agent: false,
+                link: None,
+                windows: Default::default(),
+            };
             let cfg = Arc::new(client_config(&Options::of(None), &target));
             let mut h = client::connect_stream(cfg, dial(host, target.port).await.unwrap(), client).await.unwrap();
             let mut login = Login::default();
@@ -2036,7 +2056,10 @@ pub(crate) mod tests {
         let e = reject().await;
         assert!(refused(&e), "unknown: {e:#}");
         let old = certs::tests::key().public_key().to_openssh().unwrap();
-        config::Known::with(|k| k.ssh.insert(format!("127.0.0.1:{port}"), old.split(' ').take(2).collect::<Vec<_>>().join(" "))).unwrap();
+        config::Known::with(|k| {
+            k.ssh.insert(format!("127.0.0.1:{port}"), old.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        })
+        .unwrap();
         let e = reject().await;
         assert!(refused(&e), "changed: {e:#}");
     }
@@ -2065,7 +2088,13 @@ pub(crate) mod tests {
                 let _ = req.reply.send(answer.map(|a| (a, false)));
             }
         });
-        let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), key: path.to_string_lossy().as_ref().into(), ..Default::default() };
+        let target = Endpoint {
+            host: "127.0.0.1".into(),
+            port,
+            user: "tester".into(),
+            key: path.to_string_lossy().as_ref().into(),
+            ..Default::default()
+        };
         connect(&target, None, &Options::of(None), &prompter, None).await.expect("the password logs in");
         let asked = asked.lock().unwrap();
         assert_eq!(asked.len(), 4, "{asked:?}");

@@ -478,6 +478,8 @@ export type Boot = {
   /** The lock (src/lock.rs) is on: the lock screen comes first. */
   lock: boolean;
   recovery: boolean;
+  /** Nothing keeps the data key and there is no recovery passphrase: what is saved now is lost at the next start. */
+  unkept: boolean;
   settings: Settings;
   /** Tabs to reopen (Settings > General). */
   tabs: Session[];
