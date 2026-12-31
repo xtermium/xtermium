@@ -322,6 +322,14 @@ export function glRenderer(canvas: HTMLCanvasElement, restored: () => void): Ren
     reset,
     sleep() {
       if (asleep) return;
+      // By hand: WebKitGTK only marks a context lost, and keeps its memory until the garbage
+      // collector comes by, for a closed tab too. (`Terminal.fit` gives the canvas its size back.)
+      if (!lost) {
+        gl.deleteTexture(atlas);
+        images.forEach((t) => gl.deleteTexture(t));
+        images.clear();
+      }
+      canvas.width = canvas.height = 1;
       if (!lost) lose?.loseContext();
       contexts.give();
       asleep = true;

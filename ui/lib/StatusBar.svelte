@@ -70,9 +70,9 @@
   const points = (history: number[]) => history.map((v, i) => `${40 - history.length + i},${100 - v}`).join(" ");
 
   async function poll() {
-    now = Date.now();
     const t = tab;
     if (!visible) return;
+    now = Date.now();
     if (!t?.id) return void (info = null);
     if (isDesktop(t.session.kind)) {
       if (!t.connected) opened.delete(t.id);
