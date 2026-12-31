@@ -1,4 +1,4 @@
-# wezterm e2a98e1b, with text printed by the run (../README.md).
+# wezterm 5bd1a6af, with text printed by the run (../README.md).
 [package]
 name = "wezterm-surface"
 version = "0.1.0"
@@ -20,14 +20,14 @@ ordered-float = { version = "4.1", default-features = false }
 serde = { version = "1.0", default-features = false, optional = true, features = ["derive"] }
 siphasher = { version = "1.0.1" }
 unicode-segmentation = { version = "1.12" }
-wezterm-bidi = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", default-features = false }
-wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", optional = true }
-wezterm-cell = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb" }
-wezterm-char-props = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", default-features = false }
-wezterm-color-types = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", default-features = false }
-wezterm-dynamic = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", default-features = false }
-wezterm-escape-parser = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb" }
-wezterm-input-types = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", default-features = false }
+wezterm-bidi = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", default-features = false }
+wezterm-blob-leases = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", optional = true }
+wezterm-cell = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050" }
+wezterm-char-props = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", default-features = false }
+wezterm-color-types = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", default-features = false }
+wezterm-dynamic = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", default-features = false }
+wezterm-escape-parser = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050" }
+wezterm-input-types = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", default-features = false }
 
 [features]
 default = []

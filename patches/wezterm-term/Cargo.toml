@@ -1,4 +1,4 @@
-# wezterm e2a98e1b, with text printed by the run (../README.md).
+# wezterm 5bd1a6af, with text printed by the run (../README.md).
 [package]
 name = "wezterm-term"
 version = "0.1.0"
@@ -30,12 +30,12 @@ serde = { version = "1.0", default-features = false, features = ["derive", "rc"]
 terminfo = { version = "0.9" }
 unicode-normalization = { version = "0.1.24" }
 url = { version = "2" }
-wezterm-bidi = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", default-features = false }
-wezterm-dynamic = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", default-features = false, features = ["std"] }
-wezterm-cell = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["std", "use_image"] }
-wezterm-escape-parser = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["std", "use_image"] }
-wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["std", "appdata", "use_image"] }
-termwiz = { git = "https://github.com/wezterm/wezterm", rev = "e2a98e1b8af156988ad0ac778658ac27b60a55fb", features = ["use_image"] }
+wezterm-bidi = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", default-features = false }
+wezterm-dynamic = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", default-features = false, features = ["std"] }
+wezterm-cell = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", features = ["std", "use_image"] }
+wezterm-escape-parser = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", features = ["std", "use_image"] }
+wezterm-surface = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", features = ["std", "appdata", "use_image"] }
+termwiz = { git = "https://github.com/wezterm/wezterm", rev = "5bd1a6af071cb65279e1bd0bd2aa2b455adb0050", features = ["use_image"] }
 
 [features]
 use_serde = ["termwiz/use_serde", "wezterm-cell/use_serde", "wezterm-escape-parser/use_serde", "wezterm-surface/use_serde"]
