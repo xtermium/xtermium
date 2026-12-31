@@ -520,6 +520,10 @@ struct Inner {
     log: Option<Log>,
     /// Terminal Co-op (coop.rs): a second place the frames go, while the tab is shared.
     share: Option<UnboundedSender<Vec<u8>>>,
+    /// The oldest row shown since the tab was shared, on the main and the alternate screen (their
+    /// rows are numbered apart): a viewer copies nothing above it (`pick`).
+    // ponytail: one low mark per screen, so after a jump far up, the rows passed over count too.
+    shown_from: [Option<StableRowIndex>; 2],
 }
 
 /// `%41` → `A`: a `file://` path's segments as the shell wrote them.
@@ -1228,6 +1232,7 @@ impl Inner {
             highlighted: HashMap::new(),
             last_output: std::time::Instant::now(),
             share: None,
+            shown_from: [None; 2],
         }
     }
 }
@@ -1750,10 +1755,7 @@ impl Tab {
         if (cols, rows) == i.size {
             return;
         }
-        i.size = (cols, rows);
-        let size = terminal_size(&i);
-        i.term.resize(size);
-        i.highlighted.clear(); // rows rewrap
+        i.reshape(cols, rows);
         drop(i);
         let _ = self.tx.send(Ctl::Resize(cols as u16, rows as u16));
         self.notify.notify_one();
@@ -1773,7 +1775,7 @@ impl Tab {
 
     /// A Co-op viewer's selection from `a` to `b` (stable row, column; `block`: the rectangle
     /// between them), widened to whole words (`unit` 1) or lines (2) as a double or triple click
-    /// widens one: its ends and its text. This tab's own selection is left alone.
+    /// widens one, and kept to what was shown since the tab was shared: its ends and its text. This tab's own selection is left alone.
     pub fn pick(&self, a: Cell, b: Cell, block: bool, unit: u8) -> ((Cell, Cell), Option<String>) {
         self.inner.lock().unwrap().pick(a, b, block, unit)
     }
@@ -1814,6 +1816,16 @@ impl Inner {
                 1 => (a, b) = (word_at(&i.term, a).0, word_at(&i.term, b).1),
                 2 => (a, b) = (line_at(&i.term, a.0).0, line_at(&i.term, b.0).1),
                 _ => {}
+            }
+        }
+        // Only what was shown since the tab was shared, however far the range was widened.
+        let Some(from) = i.shown_from[i.term.is_alt_screen_active() as usize] else { return ((a, b), None) };
+        if a.0.max(b.0) < from {
+            return ((a, b), None);
+        }
+        for end in [&mut a, &mut b] {
+            if end.0 < from {
+                *end = (from, if block { end.1 } else { 0 });
             }
         }
         ((a, b), sel_range(Some((a, b)), block).and_then(|r| range_text(&i.term, r)))
@@ -2083,6 +2095,18 @@ impl Inner {
         msgs
     }
 
+    /// A new grid size. A new width rewraps the history into other rows, so what was shown is
+    /// marked again from the next frame.
+    fn reshape(&mut self, cols: usize, rows: usize) {
+        if cols != self.size.0 {
+            self.shown_from = [None; 2];
+        }
+        self.size = (cols, rows);
+        let size = terminal_size(self);
+        self.term.resize(size);
+        self.highlighted.clear(); // rows rewrap
+    }
+
     fn swap_sent(&mut self, t: &mut Sent) {
         std::mem::swap(&mut self.sent, &mut t.rows);
         std::mem::swap(&mut self.meta, &mut t.meta);
@@ -2099,6 +2123,10 @@ impl Inner {
 
     /// A new sink, or a viewer joining: the viewers get everything again (the window doesn't).
     fn set_share(&mut self, sink: Option<UnboundedSender<Vec<u8>>>) {
+        // A viewer joining sets the same sink again: what was shown stays.
+        if sink.is_none() || self.share.is_none() {
+            self.shown_from = [None; 2];
+        }
         self.theirs = sink.is_some().then(Sent::default);
         self.told = None;
         self.share = sink;
@@ -2144,6 +2172,10 @@ impl Inner {
         let screen = self.term.screen();
         // Find-bar matches on these rows, and whether each is the current one.
         let (first, last) = (screen.phys_to_stable_row_index(start), screen.phys_to_stable_row_index(total.max(1) - 1));
+        if self.share.is_some() {
+            let shown = &mut self.shown_from[self.term.is_alt_screen_active() as usize];
+            *shown = Some(shown.map_or(first, |f| f.min(first)));
+        }
         let hits: Vec<((Cell, Cell), bool)> = self.find.as_ref().map_or(vec![], |f| {
             f.hits
                 .iter()
@@ -4375,6 +4407,9 @@ mod tests {
     fn a_viewers_selection_is_their_own() {
         let mut i = inner(20, 3, None);
         i.term.advance_bytes(b"ls /var/log\r\nsecond line");
+        let (tx, _rx) = unbounded_channel();
+        i.set_share(Some(tx));
+        i.next_frames();
         let r0 = i.term.screen().phys_to_stable_row_index(0);
         let owners = Some(((r0, 0), (r0, 1)));
         i.sel = owners;
@@ -4398,6 +4433,44 @@ mod tests {
         assert!(a.0 >= r0 - 10_000 && b.0 <= r0 + 3 && b.1 == 19);
         assert_eq!(text.as_deref().map(str::trim_end), Some("ls /var/log\nsecond line"));
         assert_eq!(i.sel, owners);
+    }
+
+    /// A Co-op viewer copies only what was shown since the tab was shared: not the history from
+    /// before, not through the other screen, not through a rewrap; scrolling up shows more.
+    #[test]
+    fn a_viewer_copies_only_what_was_shown() {
+        let all = |i: &Inner| i.pick((isize::MIN, 0), (isize::MAX, usize::MAX), false, 0).1.unwrap_or_default();
+        let (tx, _rx) = unbounded_channel();
+        let mut i = inner(20, 3, None);
+        i.term.advance_bytes(b"secret\r\n1\r\n2\r\n3\r\nshown");
+        assert_eq!(all(&i), "", "not shared");
+        i.set_share(Some(tx.clone()));
+        assert_eq!(all(&i), "", "nothing sent yet");
+        i.next_frames();
+        assert!(all(&i).contains("shown") && !all(&i).contains("secret"));
+        assert!(!i.pick((isize::MIN, 0), (isize::MIN, 9), false, 2).1.unwrap_or_default().contains("secret"));
+        // What scrolls off afterwards was shown, and a viewer joining changes nothing.
+        i.term.advance_bytes(b"\r\nmore\r\nlines\r\nhere");
+        i.set_share(Some(tx.clone()));
+        i.next_frames();
+        assert!(all(&i).contains("shown") && !all(&i).contains("secret"));
+        // The owner scrolls up: now it is on screen.
+        i.scroll = 100;
+        i.next_frames();
+        assert!(all(&i).contains("secret"));
+        // Shared anew: from the start again, also when a full-screen program is up at that moment.
+        i.scroll = 0;
+        i.set_share(None);
+        i.term.advance_bytes(b"\x1b[?1049h");
+        i.set_share(Some(tx.clone()));
+        i.next_frames();
+        i.term.advance_bytes(b"\x1b[?1049l");
+        i.next_frames();
+        assert!(all(&i).contains("here") && !all(&i).contains("secret"));
+        // A narrower window rewraps the history into other rows.
+        i.reshape(4, 3);
+        i.next_frames();
+        assert!(!all(&i).contains("secr"), "{:?}", all(&i));
     }
 
     /// The log holds the text as the screen showed it: no colours, redrawn progress bars once in
