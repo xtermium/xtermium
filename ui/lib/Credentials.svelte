@@ -3,7 +3,7 @@
   // it has the new one. Stored encrypted with the sessions, and synced with them.
   import { _ } from "./i18n.svelte";
   import { score } from "./actions";
-  import { here, type Credential } from "./api";
+  import { here, portOk, type Credential } from "./api";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import PathInput from "./PathInput.svelte";
@@ -53,6 +53,7 @@
     if (!name) return _("Give the login a name.");
     if (app.store.credential.some((c) => c.name === name && c.id !== editing!.c.id)) return _("Another login has that name.");
     if (editing.c.gateway && !editing.c.gateway.host.trim()) return _("Enter the SSH gateway's host.");
+    if (editing.c.gateway && !portOk(editing.c.gateway.port)) return _("Use a port from 1 to 65535.");
     return "";
   });
 

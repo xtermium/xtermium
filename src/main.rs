@@ -305,7 +305,7 @@ impl App {
     fn snapshot(&self, reason: &str) -> Res<()> {
         let known = config::Known::with(|k| k.clone()).map_err(fail)?;
         let text = backup(&self.all(), &self.settings.lock().unwrap(), &known).map_err(fail)?;
-        let text = format!("{text}\n{}", config::logins_text().map_err(fail)?);
+        let text = with_logins(&text, &config::logins_text().map_err(fail)?).map_err(fail)?;
         snapshot::take(&text, reason).map_err(fail)
     }
 
@@ -462,8 +462,9 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
 /// encrypting and writing 2000 sessions take 8 ms (47 ms in a debug build), on every edit. The UI
 /// sends one save at a time, so they land in order.
 #[tauri::command]
-async fn save_store(handle: AppHandle, window: tauri::Window, mut store: Store, workspace: String) -> Res<Store> {
+async fn save_store(handle: AppHandle, window: tauri::Window, store: serde_json::Value, workspace: String) -> Res<Store> {
     tauri::async_runtime::spawn_blocking(move || {
+        let mut store = sent_store(store)?;
         let app = handle.state::<App>();
         // First thing, so a switch, import or restore asked for after this save comes after it.
         let switching = SWITCHING.lock().unwrap();
@@ -491,6 +492,17 @@ async fn save_store(handle: AppHandle, window: tauri::Window, mut store: Store, 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The store the UI asks to save. Reading a file skips a session it can't read; a save mustn't,
+/// or the session just edited would be gone without a word.
+fn sent_store(sent: serde_json::Value) -> Res<Store> {
+    let sessions = sent["session"].as_array().cloned().unwrap_or_default();
+    for s in sessions {
+        let name = s["name"].as_str().unwrap_or_default().to_string();
+        serde_json::from_value::<config::Session>(s).map_err(|e| format!("The session \"{name}\" has a value that can't be saved ({e})."))?;
+    }
+    serde_json::from_value(sent).map_err(|e| e.to_string())
 }
 
 /// Held while the data in memory changes as a whole (a workspace switch or move, an import, a
@@ -1019,6 +1031,14 @@ fn backup(store: &Store, settings: &Settings, known: &config::Known) -> anyhow::
     keep_device(&mut settings, &Settings::default());
     t.insert("settings".into(), toml::Value::try_from(settings)?);
     t.insert("known".into(), toml::Value::try_from(known)?);
+    Ok(toml::to_string_pretty(&t)?)
+}
+
+/// A restore point's text: a backup with the saved logins (`logins_text`) in it. Put in as a
+/// table: appended as text, an empty list would belong to the backup's last table.
+fn with_logins(backup: &str, logins: &str) -> anyhow::Result<String> {
+    let mut t: toml::Table = toml::from_str(backup)?;
+    t.extend(toml::from_str::<toml::Table>(logins)?);
     Ok(toml::to_string_pretty(&t)?)
 }
 
@@ -3487,6 +3507,26 @@ pub(crate) mod tests {
         let sessions_only: Store = toml::from_str(&text).unwrap();
         assert_eq!(sessions_only.sessions.len(), 1);
         assert!(unbackup(&toml::to_string(&store).unwrap()).unwrap().1.is_none());
+
+        // A restore point taken with no saved logins says so, where a restore reads it.
+        for logins in ["login = []\n", "[[login]]\nhost = \"db1\"\n"] {
+            let point = with_logins(&text, logins).unwrap();
+            assert!(toml::from_str::<toml::Table>(&point).unwrap().contains_key("login"), "{point}");
+            assert!(unbackup(&point).is_ok());
+        }
+    }
+
+    /// A save with a session that can't be read is refused, not stored without it.
+    #[test]
+    fn a_save_never_drops_a_session() {
+        use super::*;
+        let mut store = Store::default();
+        let jump = Some(config::Endpoint::default());
+        store.sessions.push(Session::new("db", "", Kind::Ssh(config::Ssh { jump, ..Default::default() })));
+        let mut sent = serde_json::to_value(&store).unwrap();
+        assert_eq!(sent_store(sent.clone()).unwrap().sessions.len(), 1);
+        sent["session"][0]["kind"]["jump"]["port"] = serde_json::Value::Null;
+        assert!(sent_store(sent).is_err_and(|e| e.contains("\"db\"")));
     }
 
     /// A clone's name says what it's of, counts up when taken, and fits 24 characters.

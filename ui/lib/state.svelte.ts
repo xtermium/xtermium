@@ -595,8 +595,8 @@ export async function loadLock() {
 listen<boolean>("lock", ({ payload }) => ((lock.locked = payload), loadLock()));
 /** Unlocks while unlocked, before the lock's settings change: true once it's you. */
 export const confirmIt = () => new Promise<boolean>((done) => (lock.confirm = (ok) => ((lock.confirm = null), done(ok))));
-// Input here starts the lock's idle time over, said once a minute at most (Windows tells the
-// backend itself; this is for the others).
+// Input here starts the lock's idle time over, said once a minute at most (on Windows and macOS
+// the backend asks the system; this is for Linux).
 let saidActive = 0;
 for (const kind of ["keydown", "pointerdown", "wheel"])
   addEventListener(

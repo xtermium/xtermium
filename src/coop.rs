@@ -2905,7 +2905,7 @@ fn idle() -> Duration {
 
 /// How long this Mac has had no mouse or keyboard input, in any program.
 #[cfg(target_os = "macos")]
-fn idle() -> Duration {
+pub(crate) fn idle() -> Duration {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;

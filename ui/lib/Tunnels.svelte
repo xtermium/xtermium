@@ -3,7 +3,7 @@
   import { _, N_ } from "./i18n.svelte";
   import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { human, newEndpoint, type Tunnel, type TunnelKind, type TunnelStats } from "./api";
+  import { human, newEndpoint, portOk, type Tunnel, type TunnelKind, type TunnelStats } from "./api";
   import Endpoint from "./Endpoint.svelte";
   import Flow from "./Flow.svelte";
   import Icon from "./Icon.svelte";
@@ -70,10 +70,11 @@
     if (editing !== null && stats[editing]?.live) return _("The tunnel is running: stop it to save the changes.");
     if (!name) return _("Give the tunnel a name.");
     if (app.store.tunnel.some((t) => t.name === name && t.name !== editing)) return _("Another tunnel has that name.");
-    if (!(draft.listen_port >= 1 && draft.listen_port <= 65535)) return _("Choose a listen port (1–65535).");
-    if (draft.kind !== "Dynamic" && (!draft.dest_host.trim() || !(draft.dest_port >= 1 && draft.dest_port <= 65535)))
+    if (!portOk(draft.listen_port)) return _("Choose a listen port (1–65535).");
+    if (draft.kind !== "Dynamic" && (!draft.dest_host.trim() || !portOk(draft.dest_port)))
       return _("Enter the destination host and port.");
     if (!draft.ssh.host.trim()) return _("Enter the SSH server to tunnel through.");
+    if (!portOk(draft.ssh.port)) return _("Use a port from 1 to 65535.");
     return "";
   });
 

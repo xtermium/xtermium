@@ -345,26 +345,7 @@ impl Store {
             }
         };
         for s in &mut self.sessions {
-            match &mut s.kind {
-                Kind::Ssh(ssh) => {
-                    keep(&mut ssh.target.credential);
-                    if let Some(j) = &mut ssh.jump {
-                        keep(&mut j.credential);
-                    }
-                }
-                Kind::Files { target, jump, .. } => {
-                    keep(&mut target.credential);
-                    if let Some(j) = jump {
-                        keep(&mut j.credential);
-                    }
-                }
-                Kind::Rdp { credential, .. }
-                | Kind::Vnc { credential, .. }
-                | Kind::Browser { credential, .. }
-                | Kind::Kvm { credential, .. }
-                | Kind::Winrm { credential, .. } => keep(credential),
-                _ => {}
-            }
+            s.kind.logins_mut().into_iter().for_each(keep);
         }
         for t in &mut self.tunnels {
             keep(&mut t.ssh.credential);

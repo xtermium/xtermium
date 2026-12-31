@@ -81,6 +81,7 @@ Still to see:
 
 The macOS build is signed and notarized (since v0.10.0), but nobody has run these on a Mac yet.
 
+- Lock after idle minutes while typing and clicking only inside a website or BMC console tab (it now goes by the input of the whole computer, as on Windows).
 - The fix for the SSH key picker hanging ([issue #40](https://github.com/xtermium/xtermium/issues/40)): native dialogs now open with the calling window as their parent (PR #39). Not confirmed on a Mac.
 - The app's own title bar: the overlay style with its three buttons, dragging.
 - The per-system shortcuts (⌘ in place of Ctrl), as the wiki's shortcut table lists them.
@@ -115,6 +116,7 @@ a command and the login shell's environment read from the host. Not seen yet:
 
 ## Linux
 
+- Lock after idle minutes and Co-op's away time while typing and clicking only inside a website or BMC console tab, also one moved to another window (web.rs `heard`; not compiled on Windows).
 - The app's own title bar (no system decorations): dragging, maximising, resizing from the edges (seen under
   Xvfb with xfwm4 on 2026-12-26, not on GNOME, KDE or Wayland), and the polish pass's sizes; the window menu (Minimize, Maximize, Close) a
   right-click on the bar's free space opens.
