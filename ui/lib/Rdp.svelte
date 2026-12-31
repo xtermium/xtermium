@@ -6,7 +6,7 @@
   import { onDestroy, onMount } from "svelte";
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { optionSign } from "./actions";
+  import { dropPoint, optionSign } from "./actions";
   import { bytes, COOP_MSG_JPEG, type Meta, type Session } from "./api";
   import { throttle } from "./coop";
   import AgentHand from "./AgentHand.svelte";
@@ -498,7 +498,7 @@
   const unlistenDrop = getCurrentWebview().onDragDropEvent((e) => {
     const p = e.payload;
     const r = box.getBoundingClientRect();
-    const [x, y] = "position" in p ? [p.position.x / devicePixelRatio, p.position.y / devicePixelRatio] : [-1, -1];
+    const [x, y] = "position" in p ? dropPoint(p.position, app.settings?.ui_scale) : [-1, -1];
     const over = x >= r.left && x < r.right && y >= r.top && y < r.bottom && !!size && !closed && !peer && (session.kind.type === "rdp" || takesFiles) && !dialogTakesKeys();
     const may = takesFiles || ((app.settings?.rdp_clipboard ?? 3) & 1) !== 0;
     dragging = over && (p.type === "enter" || p.type === "over") ? (may ? "on" : "off") : "";

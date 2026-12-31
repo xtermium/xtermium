@@ -53,7 +53,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { OS, shown } from "./actions";
+  import { dropPoint, OS, shown } from "./actions";
   import { human } from "./api";
   import { dragged, follow as drag } from "./drag";
   import Icon from "./Icon.svelte";
@@ -158,7 +158,7 @@
     getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;
       // Every panel hears it: the one under the pointer takes it, and this computer's never does.
-      const at = "position" in p ? folderAt(p.position.x / devicePixelRatio, p.position.y / devicePixelRatio) : null;
+      const at = "position" in p ? folderAt(...dropPoint(p.position, app.settings?.ui_scale)) : null;
       const mine = at?.tab === tab && !local ? at : null;
       if (p.type === "drop") {
         if (over?.tab === tab) over = null;
