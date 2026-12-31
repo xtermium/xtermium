@@ -151,7 +151,8 @@ fn apply_automation(app: &App, handle: &AppHandle) {
     if running.as_ref().map(|(p, t, n, _)| (*p, t.clone(), *n)) == want {
         return;
     }
-    if let Some((.., task)) = running.take() {
+    let old = running.take().map(|(.., task)| task);
+    if let Some(task) = &old {
         task.abort();
     }
     app.automation_error.lock().unwrap().clear();
@@ -159,6 +160,10 @@ fn apply_automation(app: &App, handle: &AppHandle) {
         let (h, error) = (handle.clone(), app.automation_error.clone());
         let t = token.clone();
         let task = tauri::async_runtime::spawn(async move {
+            // The old one lets go of the port first, which is most often the same one.
+            if let Some(old) = old {
+                let _ = old.await;
+            }
             if let Err(e) = automation::serve(h, port, t, network).await {
                 *error.lock().unwrap() = format!("port {port}: {e}");
             }
