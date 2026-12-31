@@ -2161,5 +2161,8 @@
   "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "यह भेजना रद्द करें? पूरी पहुँची फ़ाइलें {name} के पास रहेंगी, और आधी फ़ाइलों के बारे में उनसे पूछा जाएगा।",
   "Your sessions won't open next time": "अगली बार आपके सत्र नहीं खुलेंगे",
   "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium आपकी सहेजी चीज़ों को एन्क्रिप्ट करता है और इस कंप्यूटर में कुंजी रखने की जगह नहीं है: इसका कीचेन उपलब्ध नहीं है। अभी एक रिकवरी पासफ़्रेज़ सेट करें। इसके बिना, xtermium बंद होने के बाद आपकी सहेजी चीज़ें दोबारा नहीं पढ़ी जा सकेंगी।",
-  "Set a passphrase": "पासफ़्रेज़ सेट करें"
+  "Set a passphrase": "पासफ़्रेज़ सेट करें",
+  "Kept encrypted. Copy puts it on the clipboard.": "एन्क्रिप्ट करके रखा गया है। कॉपी इसे क्लिपबोर्ड पर डालता है।",
+  "Copy the password": "पासवर्ड कॉपी करें",
+  "Broadcast types into {name} again.": "ब्रॉडकास्ट फिर से {name} में टाइप करता है।"
 }

@@ -740,6 +740,12 @@ fn set_login(id: String, password: Option<String>) -> Res<()> {
     }
 }
 
+/// Says why the system refused a setting. That one alone goes back to what it was: the page sends all of
+/// them together, and one that can't be had mustn't keep the others from being saved.
+fn refused(window: &tauri::Window, why: String) {
+    let _ = window.emit_to(window.label(), "settings-trouble", why);
+}
+
 /// Stores and applies the settings; returns them as stored (an empty object resets to defaults).
 #[tauri::command]
 fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings) -> Res<Page<Settings>> {
@@ -760,10 +766,17 @@ fn save_settings(app: State<App>, window: tauri::Window, mut settings: Settings)
     // neither a window's older copy nor a restored backup changes it.
     settings.agent_grants = have.agent_grants.clone();
     if settings.start_at_login != have.start_at_login && profiles::id() == profiles::DEFAULT {
-        support::autostart(window.app_handle(), settings.start_at_login).map_err(|e| format!("Start at login: {e}"))?;
+        if let Err(e) = support::autostart(window.app_handle(), settings.start_at_login) {
+            refused(&window, format!("Start at login: {e}"));
+            settings.start_at_login = have.start_at_login;
+        }
     }
-    if settings.high_priority && !have.high_priority {
-        support::priority()?;
+    if settings.high_priority
+        && !have.high_priority
+        && let Err(e) = support::priority()
+    {
+        refused(&window, e);
+        settings.high_priority = false;
     }
     let theirs = std::mem::take(&mut settings.workspace_backgrounds);
     settings.workspace_backgrounds = have.workspace_backgrounds.clone();

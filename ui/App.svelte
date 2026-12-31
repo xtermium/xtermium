@@ -381,6 +381,7 @@
   let loaded = false;
   /** The settings as last stored, by this window or another: they are to be shown, not stored again. */
   let taken = "";
+  mine<string>("settings-trouble", ({ payload }) => failed(payload));
   mine<NonNullable<typeof app.settings>>("settings-changed", ({ payload }) => {
     // What was changed here in the last moment, not stored yet, is kept over the other window's.
     const [mine, was] = [$state.snapshot(app.settings) as Record<string, unknown>, taken ? JSON.parse(taken) : null];
@@ -398,13 +399,16 @@
     saveTimer = setTimeout(() => {
       taken = now;
       invoke<NonNullable<typeof app.settings>>("save_settings", { settings }).then((stored) => {
-        // A password typed here goes once it's stored: its mark comes back (src/shown.rs).
-        const s = app.settings;
-        for (const k of ["ssh_password", "sync_token", "automation_token"] as const) {
-          if (!s || s[k] !== settings[k] || s[k] === stored[k]) continue;
-          s[k] = stored[k];
+        // What the backend made something else of comes back: a number out of its range, a switch the
+        // system refused, and a password typed here, of which only its mark stays (src/shown.rs). Not other
+        // text: it may still be being typed.
+        const [s, sent, now] = [app.settings, settings, stored].map((x) => x as unknown as Record<string, unknown>);
+        for (const k of Object.keys(now)) {
+          const secret = ["ssh_password", "sync_token", "automation_token"].includes(k);
+          if (!s || !(secret || typeof now[k] === "number" || typeof now[k] === "boolean") || s[k] !== sent[k] || s[k] === now[k]) continue;
+          s[k] = now[k];
           const was = JSON.parse(taken);
-          if (was[k] === settings[k]) taken = JSON.stringify({ ...was, [k]: stored[k] });
+          if (was[k] === sent[k]) taken = JSON.stringify({ ...was, [k]: now[k] });
         }
       }, failed);
     }, 150);
@@ -928,7 +932,8 @@
     else if (!tiling && pinned(focus)) besidePin(key);
     else if (!tiling) panes[focus] = key;
     else if (t && joinsBroadcast(t.session.kind)) {
-      // Broadcast's tiles are the ticked tabs: showing one ticks it.
+      // Broadcast's tiles are the ticked tabs: showing one ticks it, said aloud as it may have been left out on purpose.
+      if (!t.broadcast) toast(_("Broadcast types into {name} again.", { name: titleOf(t) }));
       t.broadcast = true;
       return void tick().then(() => ((focus = Math.max(0, panes.indexOf(key))), refocus()));
     } else app.status = _("Broadcast shows only the tabs it types into. Turn it off, or pick another layout, to see this tab.");
@@ -3342,7 +3347,7 @@
   {#if layoutsMenu}
     <div class="menu tasks-list under" {@attach menu(() => ((layoutsMenu = null), (menuQuery = "")), layoutsMenu.x, layoutsMenu.y)}>
       {#if app.store.layout.length > MENU_SEARCH}
-        <input type="search" placeholder={_("Search layouts")} aria-label={_("Search layouts")} bind:value={menuQuery} {@attach (el) => el.focus()} />
+        <input type="search" placeholder={_("Search layouts")} aria-label={_("Search layouts")} bind:value={menuQuery} onclick={(e) => e.stopPropagation()} {@attach (el) => el.focus()} />
       {/if}
       {#each app.store.layout.filter((l) => menuHas(l.name)) as l (l.name)}
         <div class="row task">
@@ -3390,15 +3395,16 @@
     </Modal>
   {/if}
   {#if allTabs && strip.length}
-    <!-- The keyboard starts on the tab in use, so the arrows step from where you are. -->
+    <!-- The keyboard starts in the search field when there are many, else on the tab in use, so the arrows step
+         from where you are. -->
     <div
       class="menu tasks-list all-tabs"
       aria-label={_("All tabs")}
       {@attach menu(() => ((allTabs = null), (menuQuery = "")), allTabs.x, allTabs.y)}
-      {@attach (el) => el.querySelector<HTMLElement>(".current")?.focus()}
+      {@attach (el) => (el.querySelector(".current")?.scrollIntoView({ block: "nearest" }), el.querySelector<HTMLElement>("input, .current")?.focus({ preventScroll: true }))}
     >
       {#if strip.length > MENU_SEARCH}
-        <input type="search" placeholder={_("Search tabs")} aria-label={_("Search tabs")} bind:value={menuQuery} />
+        <input type="search" placeholder={_("Search tabs")} aria-label={_("Search tabs")} bind:value={menuQuery} onclick={(e) => e.stopPropagation()} />
       {/if}
       {#each strip.filter((t) => menuHas(titleOf(t))) as t (t.key)}
         {@const look = lookOf(t.session)}

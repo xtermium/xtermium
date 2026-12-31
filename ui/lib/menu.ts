@@ -80,6 +80,10 @@ export function menu(close: () => void, x?: number, y?: number): Attachment<HTML
       if (to !== undefined) {
         e.preventDefault();
         all[to % all.length]?.focus();
+      } else if (e.key === "Enter" && (e.target as Element).matches?.("input[type=search]")) {
+        // What was searched for: the first one found.
+        e.preventDefault();
+        all[0]?.click();
       } else if (e.key === "Escape" || e.key === "Tab") {
         e.stopPropagation();
         if (e.key === "Escape") e.preventDefault();
@@ -87,7 +91,8 @@ export function menu(close: () => void, x?: number, y?: number): Attachment<HTML
       }
     };
     // The item picked acts from where the keyboard was, so a dialog it opens gives it back there.
-    const pick = () => back instanceof HTMLElement && back.isConnected && back.focus({ preventScroll: true });
+    // (A click in its search field picks nothing.)
+    const pick = (e: Event) => !(e.target as Element).closest?.("input") && back instanceof HTMLElement && back.isConnected && back.focus({ preventScroll: true });
     el.addEventListener("keydown", key);
     el.addEventListener("click", pick, true);
     return () => {

@@ -908,7 +908,7 @@
   "Back to the default.": "Retour à la valeur par défaut.",
   "Copied the sessions of {from} to {to}.": "Sessions de {from} copiées vers {to}.",
   "Made the key {name}.": "Clé {name} créée.",
-  "Search settings": "Rechercher dans les paramètres",
+  "Search settings": "Rechercher",
   "AI agents in this workspace": "Agents IA dans cet espace de travail",
   "A system prompt for every AI agent session of this workspace, such as the team's rules or the servers' names": "Un prompt système pour chaque session d'agent IA de cet espace de travail, comme les règles de l'équipe ou les noms des serveurs",
   "Added to the tool's own prompt when a session of this workspace opens (Claude Code and omp as an appended system prompt, Codex as developer instructions); a custom command doesn't get it. Each workspace has its own; the tools' settings don't change.": "Ajouté au prompt propre de l'outil à l'ouverture d'une session de cet espace de travail (Claude Code et omp comme prompt système ajouté, Codex comme instructions de développeur) ; une commande personnalisée ne le reçoit pas. Chaque espace de travail a le sien ; les paramètres des outils ne changent pas.",
@@ -2161,5 +2161,8 @@
   "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Annuler cet envoi ? {name} garde les fichiers arrivés en entier, et le sort des fichiers incomplets lui sera demandé.",
   "Your sessions won't open next time": "Vos sessions ne s'ouvriront pas la prochaine fois",
   "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium chiffre ce que vous enregistrez et cet ordinateur n'a nulle part où garder la clé : son trousseau n'est pas disponible. Définissez maintenant une phrase de récupération. Sans elle, ce que vous enregistrez ne pourra plus être lu après la fermeture de xtermium.",
-  "Set a passphrase": "Définir une phrase"
+  "Set a passphrase": "Définir une phrase",
+  "Kept encrypted. Copy puts it on the clipboard.": "Conservé chiffré. Copier le met dans le presse-papiers.",
+  "Copy the password": "Copier le mot de passe",
+  "Broadcast types into {name} again.": "La diffusion écrit de nouveau dans {name}."
 }

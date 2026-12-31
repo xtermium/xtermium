@@ -2162,5 +2162,8 @@
   "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "إلغاء هذا الإرسال؟ يحتفظ {name} بالملفات التي وصلت كاملة، ويُسأل عن الملفات التي وصل نصفها.",
   "Your sessions won't open next time": "لن تُفتح جلساتك في المرة القادمة",
   "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "يشفّر xtermium ما تحفظه، ولا يوجد على هذا الحاسوب مكان لحفظ المفتاح: سلسلة المفاتيح غير متاحة. عيّن عبارة المرور الاستردادية الآن. من دونها لا يمكن قراءة ما تحفظه مجددًا بعد إغلاق xtermium.",
-  "Set a passphrase": "تعيين عبارة مرور"
+  "Set a passphrase": "تعيين عبارة مرور",
+  "Kept encrypted. Copy puts it on the clipboard.": "محفوظ مشفّرًا. النسخ يضعه في الحافظة.",
+  "Copy the password": "نسخ كلمة المرور",
+  "Broadcast types into {name} again.": "البث يكتب في {name} من جديد."
 }

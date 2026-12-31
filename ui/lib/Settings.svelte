@@ -651,7 +651,8 @@
    *  nothing else), and the field shows it again once left. */
   type NumberKey = "close_grace" | "server_stats_secs" | "automation_port" | "scrollback" | "pane_step" | "ssh_keepalive" | "rdp_threads";
   const number = (key: NumberKey) => (el: HTMLInputElement) => {
-    if (el.value === "" || +el.value !== s[key]) el.value = String(s[key]);
+    // (Not under who is typing: it is shown once the field is left.)
+    if (document.activeElement !== el && (el.value === "" || +el.value !== s[key])) el.value = String(s[key]);
     el.oninput = () => el.value !== "" && (s[key] = Math.max(0, Math.round(+el.value)));
     el.onblur = () => (el.value = String(s[key]));
   };
@@ -1482,10 +1483,10 @@ xtermium close 3`}</pre>
       <span>{_("Size")}</span>
       <div class="row" title={_("For every terminal. To make one tab's text bigger or smaller, use the font shortcuts in it:") + " " + _("Settings › Shortcuts")}><input type="range" min="8" max="32" step="0.5" bind:value={s.font_size} {@attach filled(s.font_size)} aria-label={_("Size")} /><span class="num">{s.font_size}</span>{@render back(["font_size"], (d) => String(d.font_size))}</div>
       <span>{_("Cursor")}</span>
-      <div class="row">
-        <div class="seg" role="group" aria-label={_("Cursor")}>
+      <div class="row" style:flex-wrap="wrap">
+        <div class="seg whole" role="group" aria-label={_("Cursor")}>
           {#each [N_("Block"), N_("Bar"), N_("Underline")] as CursorShape[] as c (c)}
-            <button class:selected={s.cursor === c} onclick={() => (s.cursor = c)}>{_(c)}</button>
+            <button class:selected={s.cursor === c} aria-pressed={s.cursor === c} onclick={() => (s.cursor = c)}>{_(c)}</button>
           {/each}
         </div>
         <label class="check"><input type="checkbox" bind:checked={s.cursor_blink} />{_("Blink")}</label>

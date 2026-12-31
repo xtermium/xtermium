@@ -2161,5 +2161,8 @@
   "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Anulować wysyłanie? {name} zachowa pliki, które dotarły w całości, a o niepełne zostanie zapytana ta osoba.",
   "Your sessions won't open next time": "Następnym razem Twoje sesje się nie otworzą",
   "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium szyfruje to, co zapisujesz, a ten komputer nie ma gdzie przechować klucza: jego pęk kluczy jest niedostępny. Ustaw teraz frazę odzyskiwania. Bez niej zapisanych danych nie da się odczytać po zamknięciu xtermium.",
-  "Set a passphrase": "Ustaw frazę"
+  "Set a passphrase": "Ustaw frazę",
+  "Kept encrypted. Copy puts it on the clipboard.": "Przechowywany w postaci zaszyfrowanej. Kopiuj umieszcza go w schowku.",
+  "Copy the password": "Kopiuj hasło",
+  "Broadcast types into {name} again.": "Nadawanie znów pisze w {name}."
 }

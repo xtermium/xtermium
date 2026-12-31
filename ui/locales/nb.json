@@ -2161,5 +2161,8 @@
   "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Avbryte sendingen? {name} beholder filene som kom hele fram, og blir spurt om de halve.",
   "Your sessions won't open next time": "Øktene dine åpnes ikke neste gang",
   "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium krypterer det du lagrer, og denne datamaskinen har ikke noe sted å oppbevare nøkkelen: nøkkelringen er ikke tilgjengelig. Angi en gjenopprettingspassfrase nå. Uten den kan ikke det du lagrer, leses igjen etter at xtermium er lukket.",
-  "Set a passphrase": "Angi en passfrase"
+  "Set a passphrase": "Angi en passfrase",
+  "Kept encrypted. Copy puts it on the clipboard.": "Lagres kryptert. Kopier legger det på utklippstavlen.",
+  "Copy the password": "Kopier passordet",
+  "Broadcast types into {name} again.": "Kringkasting skriver i {name} igjen."
 }

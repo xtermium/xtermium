@@ -2161,5 +2161,8 @@
   "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "Perutaanko lähetys? Kokonaan saapuneet tiedostot jäävät käyttäjälle {name}, ja puolikkaista häneltä kysytään.",
   "Your sessions won't open next time": "Istuntosi eivät avaudu ensi kerralla",
   "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium salaa tallentamasi tiedot, eikä tässä tietokoneessa ole paikkaa avaimelle: sen avainnippu ei ole käytettävissä. Aseta palautustunnuslause nyt. Ilman sitä tallentamiasi tietoja ei voi enää lukea, kun xtermium on suljettu.",
-  "Set a passphrase": "Aseta tunnuslause"
+  "Set a passphrase": "Aseta tunnuslause",
+  "Kept encrypted. Copy puts it on the clipboard.": "Tallessa salattuna. Kopioi vie sen leikepöydälle.",
+  "Copy the password": "Kopioi salasana",
+  "Broadcast types into {name} again.": "Yleislähetys kirjoittaa taas kohteeseen {name}."
 }

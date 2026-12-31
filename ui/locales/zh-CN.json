@@ -2162,5 +2162,8 @@
   "Cancel this send? {name} keeps the files that arrived whole, and is asked about half-received ones.": "要取消这次发送吗？完整送达的文件会保留在 {name} 处，未传完的会询问对方。",
   "Your sessions won't open next time": "下次将无法打开您的会话",
   "xtermium encrypts what you save, and this computer has nowhere to keep the key: its keychain isn't available. Set a recovery passphrase now. Without one, what you save can't be read again after xtermium closes.": "xtermium 会加密您保存的内容，但这台计算机没有存放密钥的地方：其钥匙串不可用。请立即设置恢复口令。否则，xtermium 关闭后，您保存的内容将无法再读取。",
-  "Set a passphrase": "设置口令"
+  "Set a passphrase": "设置口令",
+  "Kept encrypted. Copy puts it on the clipboard.": "已加密保存。“复制”会将其放到剪贴板。",
+  "Copy the password": "复制密码",
+  "Broadcast types into {name} again.": "广播再次输入到 {name}。"
 }
