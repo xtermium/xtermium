@@ -1181,9 +1181,9 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
     app.writable()?;
     let pick = sync::Pick::of(&s);
     let reply = |join, conflict, quota, trouble| SyncReply { join, conflict, pulled: false, pushed: false, quota, trouble, settings: None, data: app.in_use() };
-    for _ in 0..5 {
-        // Every workspace syncs; the UI gets back the one in use.
-        let before = sync::Device {
+    // This device as it is now. Every workspace syncs; the UI gets back the one in use.
+    let here = |s: &Settings| -> Res<sync::Device> {
+        Ok(sync::Device {
             key: config::key().map_err(fail)?,
             store: app.all(),
             known: config::Known::with(|k| k.clone()).map_err(fail)?,
@@ -1191,8 +1191,11 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
             state: sync::State::load(),
             changed: config::modified(),
             pick,
-            extras: sync::Extras::local(&s, pick),
-        };
+            extras: sync::Extras::local(s, pick),
+        })
+    };
+    for _ in 0..5 {
+        let before = here(&s)?;
         let mut dev = before.clone();
         let r = match &passphrase {
             Some(p) => sync::join(&mut dev, &api, p, choice).await,
@@ -1220,10 +1223,19 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         }
         let settings = apply_pulled(&app, &handle, window.label(), &before.extras, &dev.extras)?;
         dev.state.save().map_err(fail)?;
+        let mut pushed = out.pushed;
+        if out.pulled && pick.ssh_keys {
+            let now = app.settings.lock().unwrap().clone();
+            let mut again = here(&now)?;
+            if sync::push_keys(&mut again, &api, &dev.extras.ssh_keys).await {
+                again.state.save().map_err(fail)?;
+                pushed = true;
+            }
+        }
         if out.pulled {
             wins::tell_others(&handle, window.label(), "workspaces", &app.in_use());
         }
-        return Ok(SyncReply { join: false, conflict: None, pulled: out.pulled, pushed: out.pushed, quota: out.quota, trouble: None, settings, data: app.in_use() });
+        return Ok(SyncReply { join: false, conflict: None, pulled: out.pulled, pushed, quota: out.quota, trouble: None, settings, data: app.in_use() });
     }
     Err("Your sessions kept changing during the sync; try again.".into())
 }

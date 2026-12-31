@@ -721,7 +721,15 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
                     dev.synced_at(remote.revision);
                     return Ok(out);
                 }
-                let moved = remote.revision != dev.state.revision;
+                // A newer copy that differs from the last sync only in the SSH keys is not a second
+                // edit: keys are never taken off a computer, so the one that added them sends them
+                // again after its next pull (`push_keys`).
+                let only_keys = || {
+                    let mut e = theirs.extras.picked(dev.pick);
+                    e.ssh_keys = dev.wanted().ssh_keys;
+                    digest(&theirs.store, &theirs.known, Some(&remote.recovery), &e) == dev.state.synced
+                };
+                let moved = remote.revision != dev.state.revision && !(changed && only_keys());
                 if moved && (!changed || choice == Some(Choice::Remote)) {
                     dev.store = theirs.store;
                     dev.known = theirs.known;
@@ -746,6 +754,15 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
         }
     }
     bail!("The sync server kept changing during the sync; try again.")
+}
+
+/// After a pull. Synced SSH keys are only ever added on disk, so the folder can hold more than the
+/// account's copy, which would count as a change made here and turn the next edit elsewhere into a
+/// false conflict. `dev` is this device as it is now, `pulled` the keys the sync took: when they
+/// differ, its own go up at once. It never pulls (`dev` is changed, so a moved server is only a
+/// conflict, left for the next sync). True when it went up; a failure is left for the next sync too.
+pub async fn push_keys(dev: &mut Device, api: &Api, pulled: &Option<String>) -> bool {
+    dev.pick.ssh_keys && dev.extras.ssh_keys != *pulled && sync(dev, api, None).await.is_ok_and(|o| o.pushed)
 }
 
 /// Joins the account's vault from a device with its own key: the recovery passphrase unseals the
@@ -1108,6 +1125,40 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert_eq!(a.extras.logins, texts().logins);
         assert!(sync(&mut a, &api, None).await.unwrap().pushed);
         assert!(vault.lock().unwrap().as_ref().unwrap().1["logins"].is_string());
+    }
+
+    /// B has a key A lacks: after B pulls, its folder holds both.
+    #[tokio::test]
+    async fn keys_of_its_own_after_a_pull_are_no_conflict_later() {
+        #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let (url, _vault) = server().await;
+        let api = Api::new(&url, "t").unwrap();
+        let mut a = device(&["a1"]);
+        a.recovery = Some(toml::to_string(&vault::wrap("correct horse battery", &a.key).unwrap()).unwrap());
+        (a.pick, a.extras) = (ALL, texts());
+        sync(&mut a, &api, None).await.unwrap();
+        let mut b = Device { pick: ALL, ..device(&[]) };
+        join(&mut b, &api, "correct horse battery", None).await.unwrap();
+        let pulled = b.extras.ssh_keys.clone();
+        assert!(!push_keys(&mut b.clone(), &api, &pulled).await, "nothing of its own: nothing to send");
+        let own = pulled.as_ref().map(|k| format!("{k}\n# B's own key\n"));
+        b.extras.ssh_keys = own.clone();
+        assert!(push_keys(&mut b, &api, &pulled).await);
+
+        // A edits without having seen that: no question either.
+        add(&mut a, "a2");
+        let o = sync(&mut a, &api, None).await.unwrap();
+        assert!(o.pushed && o.conflict.is_none(), "only B's keys moved");
+        // B changed nothing: it takes A's edit, then sends its keys again.
+        let o = sync(&mut b, &api, None).await.unwrap();
+        assert!(o.pulled && o.conflict.is_none());
+        let pulled = b.extras.ssh_keys.clone();
+        b.extras.ssh_keys = own.clone();
+        assert!(push_keys(&mut b, &api, &pulled).await);
+        let o = sync(&mut a, &api, None).await.unwrap();
+        assert!(o.pulled && o.conflict.is_none());
+        assert_eq!(a.extras.ssh_keys, own);
     }
 
     /// The server deletes an account's cloud copy once its Pro has ended (the sync server's
