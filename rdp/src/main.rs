@@ -406,7 +406,7 @@ async fn connect(
             send_channel_binding: true,
             server: host.clone(),
         };
-        let (tunnel, from) = within(ironrdp_mstsgu::GwClient::connect_with_port(&target, "xtermium", *port))
+        let (tunnel, from) = within(reach::gateway(&target, *port))
             .await?
             .map_err(|e| anyhow::anyhow!("the RD Gateway {gateway}: {}", with_causes(&e)))?;
         Some((tunnel, from))
@@ -493,7 +493,7 @@ async fn connect(
     }
     let should_upgrade = within(begin(&mut framed, &mut connector)).await??;
 
-    let (tls, cert) = within(ironrdp_tls::upgrade(framed.into_inner_no_leftover(), host)).await?.context("TLS")?;
+    let (tls, cert) = within(reach::tls(framed.into_inner_no_leftover(), host)).await?.context("TLS")?;
     let server_key = ironrdp_tls::extract_tls_server_public_key(&cert).context("server public key")?.to_vec();
     match trusted {
         // Checked before the password goes (connect_finalize).

@@ -4,6 +4,7 @@
 use ironrdp_connector::sspi::generator::NetworkRequest;
 use ironrdp_connector::sspi::network_client::NetworkProtocol;
 use ironrdp_connector::{ConnectorResult, custom_err, general_err};
+use ironrdp_tls_gateway::CertificateValidation;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -44,6 +45,21 @@ impl AsyncWrite for Wire {
             Wire::Gateway(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
         }
     }
+}
+
+/// TLS with the desktop. Its certificate is usually self-signed, so any is taken here and the person
+/// decides by its key (`connect`); the handshake's signature is still checked, or the certificate
+/// would say nothing about who has the other end.
+pub async fn tls<S: AsyncRead + AsyncWrite + Unpin>(stream: S, host: &str) -> std::io::Result<(ironrdp_tls::TlsStream<S>, x509_cert::Certificate)> {
+    // Not `upgrade`: that one checks neither the certificate nor the signature.
+    ironrdp_tls::upgrade_with_certificate_validation_callback(stream, host, std::sync::Arc::new(|_, _, _| true)).await
+}
+
+/// The tunnel of the RD Gateway `target` names, to its server's `port`. The password goes to the
+/// gateway, so its certificate must be one this computer trusts.
+pub async fn gateway(target: &ironrdp_mstsgu::GwConnectTarget, port: u16) -> Result<(ironrdp_mstsgu::GwClient, std::net::SocketAddr), impl std::error::Error + Send + Sync> {
+    // Not `connect_with_port`: that one takes any certificate.
+    ironrdp_mstsgu::GwClient::connect_with_port_and_certificate_validation(target, "xtermium", port, CertificateValidation::Strict, None).await
 }
 
 /// A domain controller's address as Kerberos is told it: `host` or `host:port` (88 without one).
@@ -99,6 +115,104 @@ impl ironrdp_tokio::NetworkClient for Kdc {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_rustls::rustls::{self, crypto::ring, server, sign::CertifiedKey, version};
+    // The provider the helper itself uses.
+    #[allow(deprecated)]
+    fn provider() -> rustls::crypto::CryptoProvider {
+        ring::default_provider()
+    }
+
+    /// A certificate that is always shown, whatever key signs.
+    #[derive(Debug)]
+    struct Shows(Arc<CertifiedKey>);
+
+    impl server::ResolvesServerCert for Shows {
+        fn resolve(&self, _: server::ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// A TLS server that shows `cert`'s certificate and signs with `key`.
+    fn server(cert: &rcgen::CertifiedKey<rcgen::KeyPair>, key: &rcgen::KeyPair, version: &'static rustls::SupportedProtocolVersion) -> tokio_rustls::TlsAcceptor {
+        let der = rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap();
+        let shown = CertifiedKey::new(vec![cert.cert.der().clone()], ring::sign::any_supported_type(&der).unwrap());
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(Shows(Arc::new(shown))));
+        Arc::new(config).into()
+    }
+
+    fn self_signed() -> rcgen::CertifiedKey<rcgen::KeyPair> {
+        rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap()
+    }
+
+    async fn upgrade(acceptor: tokio_rustls::TlsAcceptor) -> std::io::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let to = listener.local_addr()?;
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await?;
+            let mut tls = acceptor.accept(tcp).await?;
+            tls.read_u8().await
+        });
+        super::tls(TcpStream::connect(to).await?, "127.0.0.1").await.map(|_| ())
+    }
+
+    /// A self-signed certificate is taken, but only from the holder of its key.
+    #[tokio::test]
+    async fn the_desktop_proves_it_holds_its_certificates_key() {
+        let (cert, other) = (self_signed(), self_signed());
+        for version in [&version::TLS12, &version::TLS13] {
+            upgrade(server(&cert, &cert.signing_key, version)).await.expect("its own key");
+            let refused = upgrade(server(&cert, &other.signing_key, version)).await;
+            assert!(refused.is_err(), "{:?}: a certificate with another's key was taken", version.version);
+        }
+    }
+
+    /// A gateway the system doesn't trust is told nothing, not even what it asks for.
+    #[tokio::test]
+    async fn an_untrusted_gateway_gets_no_password() {
+        let cert = self_signed();
+        let acceptor = server(&cert, &cert.signing_key, &version::TLS13);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gw_endpoint = listener.local_addr().unwrap().to_string();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let heard = got.clone();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let (acceptor, heard) = (acceptor.clone(), heard.clone());
+                tokio::spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(tcp).await else { return };
+                    let mut buf = [0; 4096];
+                    while let Ok(n @ 1..) = tls.read(&mut buf).await {
+                        heard.lock().unwrap().extend_from_slice(&buf[..n]);
+                        let ask = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"gw\"\r\nContent-Length: 0\r\n\r\n";
+                        if tls.write_all(ask).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let target = ironrdp_mstsgu::GwConnectTarget {
+            gw_endpoint,
+            gw_user: "me".into(),
+            gw_pass: "secret".into(),
+            smart_card: None,
+            sspi_backend: ironrdp_mstsgu::GwSspiBackend::Sspi,
+            send_channel_binding: true,
+            server: "box".into(),
+        };
+        let result = tokio::time::timeout(std::time::Duration::from_secs(20), super::gateway(&target, 3389)).await;
+        assert!(!matches!(result, Ok(Ok(_))));
+        let got = String::from_utf8_lossy(&got.lock().unwrap()).into_owned();
+        assert!(got.is_empty(), "the gateway was sent:\n{got}");
+    }
+
     #[test]
     fn a_domain_controller_gets_port_88() {
         assert_eq!(super::kdc_url("dc.corp.example"), "tcp://dc.corp.example:88");

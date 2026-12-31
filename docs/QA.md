@@ -231,6 +231,9 @@ a command and the login shell's environment read from the host. Not seen yet:
   Users), through the gateway, and shared folders. Still to see: a clock out of step, a gateway whose
   certificate this computer doesn't trust, a gateway account other than the desktop's (not offered
   yet), a connection kept for hours, and macOS.
+- RDP's certificate checks (the desktop's TLS handshake, the RD Gateway's certificate): tested
+  against local TLS servers only (`rdp/src/reach.rs`). Still to see: xrdp, GNOME, KRdp and Windows
+  signing in with the handshake checked, and a real gateway with a trusted certificate.
 - RDP on the IronRDP of 2026-12-20 (connector 0.14, pdu 0.12, graphics 0.12). Seen from Windows
   against xrdp 0.9 (sign-in, picture, keys) and GNOME 50 on Fedora 44 with H.264 (picture, keys,
   the pointer). Still to see: a Windows host, RemoteFX progressive tiles through IronRDP's own
