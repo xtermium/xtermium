@@ -4813,6 +4813,54 @@ mod tests {
         assert!(shown >= 8, "{shown}");
     }
 
+    /// Resized again and again while a program prints, a terminal keeps every line whole and in order,
+    /// with Windows' console before it and without.
+    #[test]
+    fn resizing_under_output_keeps_every_line() {
+        for quirks in [false, true] {
+            let mut seed = 7u64;
+            let mut random = move |n: usize| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (seed >> 33) as usize % n
+            };
+            let mut i = inner(165, 40, None);
+            if quirks {
+                i.term.enable_conpty_quirks();
+            }
+            let line = |n: usize| format!("n{n:05} {}", "x".repeat(20 + n * 7 % 60));
+            let mut steps = vec![];
+            for n in 0..3000 {
+                let text = format!("{}\r\n", line(n));
+                // (Not between the CR and the LF: at the start of a wrapped row, the cursor goes with its text.)
+                let cut = random(text.len() - 1);
+                let (was, at) = (i.size, cut);
+                i.term.advance_bytes(&text[..cut]);
+                if random(4) == 0 {
+                    i.reshape([30, 47, 61, 80, 165][random(5)], [6, 20, 40][random(3)]);
+                }
+                i.term.advance_bytes(&text[cut..]);
+                if random(4) == 0 {
+                    i.reshape([30, 47, 61, 80, 165][random(5)], [6, 20, 40][random(3)]);
+                }
+                steps.push(format!("{n}: {was:?} cut {at} of {} then {:?}", text.len(), i.size));
+            }
+            i.reshape(400, 40);
+            let mut got = String::new();
+            i.term.screen().for_each_phys_line(|_, l| {
+                got.push_str(l.as_str().trim_end());
+                got.push('\n');
+            });
+            let got: Vec<&str> = got.lines().filter(|l| !l.is_empty()).collect();
+            let bad: Vec<_> = got.iter().enumerate().filter(|(n, l)| **l != line(*n)).take(4).collect();
+            assert!(
+                bad.is_empty() && got.len() == 3000,
+                "quirks {quirks}: {} lines, {bad:#?} {:#?}",
+                got.len(),
+                bad.first().map(|(n, _)| &steps[n.saturating_sub(2)..n + 2])
+            );
+        }
+    }
+
     /// A reconnect keeps what the screen showed, undoes the old session's modes, and points the
     /// terminal's answers at the new connection.
     #[test]

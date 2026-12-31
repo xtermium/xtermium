@@ -975,7 +975,7 @@ impl TerminalState {
     /// the cursor positions of both accordingly.
     pub fn resize(&mut self, size: TerminalSize) {
         self.increment_seqno();
-        let (cursor_main, cursor_alt) = if self.screen.alt_screen_is_active {
+        let (mut cursor_main, cursor_alt) = if self.screen.alt_screen_is_active {
             (
                 self.screen
                     .screen
@@ -997,7 +997,18 @@ impl TerminalState {
             )
         };
 
-        let (adjusted_cursor_main, adjusted_cursor_alt) = self.screen.resize(
+        // A row filled to its end keeps the cursor on its last cell until the next character comes, which
+        // goes to the next row. Told as the place after that cell, so it finds its place in the new width.
+        let main_wraps = if self.screen.alt_screen_is_active {
+            self.screen.screen.saved_cursor.as_ref().is_some_and(|s| s.wrap_next)
+        } else {
+            self.wrap_next
+        };
+        if main_wraps {
+            cursor_main.x += 1;
+        }
+
+        let (mut adjusted_cursor_main, adjusted_cursor_alt) = self.screen.resize(
             size,
             cursor_main,
             cursor_alt,
@@ -1010,6 +1021,8 @@ impl TerminalState {
         self.pixel_width = size.pixel_width;
         self.dpi = size.dpi;
         self.tabs.resize(size.cols);
+        let main_wraps = self.dec_auto_wrap && adjusted_cursor_main.x >= size.cols;
+        adjusted_cursor_main.x = adjusted_cursor_main.x.min(size.cols.saturating_sub(1));
 
         if self.screen.alt_screen_is_active {
             self.set_cursor_pos(
@@ -1021,13 +1034,14 @@ impl TerminalState {
                 saved.position.x = adjusted_cursor_main.x;
                 saved.position.y = adjusted_cursor_main.y;
                 saved.position.seqno = self.seqno;
-                saved.wrap_next = false;
+                saved.wrap_next = main_wraps;
             }
         } else {
             self.set_cursor_pos(
                 &Position::Absolute(adjusted_cursor_main.x as i64),
                 &Position::Absolute(adjusted_cursor_main.y),
             );
+            self.wrap_next = main_wraps;
             if let Some(saved) = self.screen.alt_screen.saved_cursor.as_mut() {
                 saved.position.x = adjusted_cursor_alt.x;
                 saved.position.y = adjusted_cursor_alt.y;
