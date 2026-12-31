@@ -487,6 +487,9 @@ impl Login {
     }
 }
 
+/// What a login says that the server ended.
+const HUNG_UP: &str = "the server closed the connection";
+
 /// Logs in. Once a security key was asked for its touch, a connection that breaks counts as a
 /// refused login: trying again by itself (`reconnect`, a tab's) would ask for touch after touch.
 async fn authenticate(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter) -> Result<()> {
@@ -495,7 +498,7 @@ async fn authenticate(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter) 
         Err(e) if login.touched && !refused(&e) => Err(e.context("authentication failed")),
         // It hung up on us after its own number of tries, as sshd does.
         Err(e) if login.refused > 0 && h.is_closed() && !refused(&e) => {
-            let what = format!("authentication failed: the server closed the connection after {} tries", login.refused);
+            let what = format!("authentication failed: {HUNG_UP} after {} tries", login.refused);
             Err(login.error(&what))
         }
         r => r,
@@ -1447,7 +1450,8 @@ async fn reconnect(
         status("connecting again…".into());
         match connect(ssh, jump, &Options::carrier(), prompt, fwd.clone()).await {
             Ok(c) => return Ok(c),
-            Err(e) if refused(&e) => return Err(e),
+            // (It logged in before: a connection that ended during the login may be the network's doing.)
+            Err(e) if refused(&e) && !format!("{e:#}").contains(HUNG_UP) => return Err(e),
             Err(_) => wait = (wait * 2).min(30),
         }
     }

@@ -1126,8 +1126,14 @@ fn old_sym(c: char) -> Option<u32> {
         (0x6e0, "ЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ"),
         (0x7a1, "\u{386}\u{388}\u{389}\u{38a}\u{3aa} \u{38c}\u{38e}\u{3ab} \u{38f}"),
         (0x7b1, "\u{3ac}\u{3ad}\u{3ae}\u{3af}\u{3ca}\u{390}\u{3cc}\u{3cd}\u{3cb}\u{3b0}\u{3ce}"),
-        (0x7c1, "\u{391}\u{392}\u{393}\u{394}\u{395}\u{396}\u{397}\u{398}\u{399}\u{39a}\u{39b}\u{39c}\u{39d}\u{39e}\u{39f}\u{3a0}\u{3a1}\u{3a3} \u{3a4}\u{3a5}\u{3a6}\u{3a7}\u{3a8}\u{3a9}"),
-        (0x7e1, "\u{3b1}\u{3b2}\u{3b3}\u{3b4}\u{3b5}\u{3b6}\u{3b7}\u{3b8}\u{3b9}\u{3ba}\u{3bb}\u{3bc}\u{3bd}\u{3be}\u{3bf}\u{3c0}\u{3c1}\u{3c3}\u{3c2}\u{3c4}\u{3c5}\u{3c6}\u{3c7}\u{3c8}\u{3c9}"),
+        (
+            0x7c1,
+            "\u{391}\u{392}\u{393}\u{394}\u{395}\u{396}\u{397}\u{398}\u{399}\u{39a}\u{39b}\u{39c}\u{39d}\u{39e}\u{39f}\u{3a0}\u{3a1}\u{3a3} \u{3a4}\u{3a5}\u{3a6}\u{3a7}\u{3a8}\u{3a9}",
+        ),
+        (
+            0x7e1,
+            "\u{3b1}\u{3b2}\u{3b3}\u{3b4}\u{3b5}\u{3b6}\u{3b7}\u{3b8}\u{3b9}\u{3ba}\u{3bb}\u{3bc}\u{3bd}\u{3be}\u{3bf}\u{3c0}\u{3c1}\u{3c3}\u{3c2}\u{3c4}\u{3c5}\u{3c6}\u{3c7}\u{3c8}\u{3c9}",
+        ),
     ];
     RUNS.iter().find_map(|(first, run)| run.chars().position(|r| r == c).map(|i| first + i as u32))
 }
@@ -1310,7 +1316,10 @@ mod tests {
         );
         assert_eq!([char_sym('a'), char_sym('é'), char_sym('€'), char_sym('\n')], [0x61, 0xe9, 0x0100_20ac, 0xff0d]);
         // Greek, Cyrillic and Latin 2 to 4 go as X's own keysyms (keysymdef.h).
-        assert_eq!("\u{3b1}\u{391}\u{3c3}\u{3c2}\u{3a3}\u{3ce}".chars().map(char_sym).collect::<Vec<_>>(), [0x7e1, 0x7c1, 0x7f2, 0x7f3, 0x7d2, 0x7bb]);
+        assert_eq!(
+            "\u{3b1}\u{391}\u{3c3}\u{3c2}\u{3a3}\u{3ce}".chars().map(char_sym).collect::<Vec<_>>(),
+            [0x7e1, 0x7c1, 0x7f2, 0x7f3, 0x7d2, 0x7bb]
+        );
         assert_eq!("пПёą".chars().map(char_sym).collect::<Vec<_>>(), [0x6d0, 0x6f0, 0x6a3, 0x1b1]);
         assert_eq!("şğā".chars().map(char_sym).collect::<Vec<_>>(), [0x1ba, 0x2bb, 0x3e0]);
     }
@@ -1411,7 +1420,9 @@ mod tests {
     #[test]
     fn only_new_undamaged_text_reaches_the_clipboard() {
         assert!(takes_text("hello", "") && takes_text("\u{3a9}\u{3c1}\u{3b1}\u{3af}\u{3b1} “café”", ""));
-        assert!(crosses("plain") && !crosses("\u{3a9}\u{3c1}\u{3b1}\u{3af}\u{3b1}") && !crosses(&"a".repeat(CLIP_MAX + 1)));
+        assert!(
+            crosses("plain") && !crosses("\u{3a9}\u{3c1}\u{3b1}\u{3af}\u{3b1}") && !crosses(&"a".repeat(CLIP_MAX + 1))
+        );
         // Latin-1 "café" as the library decodes it, a copy too large to take, and the same again.
         assert!(!takes_text("caf\u{fffd}", "") && !takes_text("", "old") && !takes_text("old", "old"));
     }

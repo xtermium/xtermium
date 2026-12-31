@@ -1595,6 +1595,8 @@ impl Tab {
         let mut i = self.inner.lock().unwrap();
         i.highlighted.clear();
         i.term.set_config(Arc::new(TermConfig(look.palette.clone(), look.scrollback)));
+        // The rows may be fewer now: what find knows of them is looked for again.
+        i.term.increment_seqno();
         i.look = look;
         i.resend();
         drop(i);
@@ -4909,6 +4911,20 @@ mod tests {
         assert!(far < near * 20, "{near} µs at the end, {far} µs far up");
     }
 
+    /// A wide character that fills a row is still there after a resize, with what comes next after it.
+    #[test]
+    fn a_resize_after_a_wide_character_keeps_it() {
+        for (cols, rows) in [(100, 24), (80, 30), (60, 24)] {
+            let mut i = inner(80, 24, None);
+            i.term.advance_bytes(format!("{}\u{65e5}", "x".repeat(78)));
+            i.reshape(cols, rows);
+            i.term.advance_bytes("y");
+            let mut got = String::new();
+            i.term.screen().for_each_phys_line(|_, l| got.push_str(l.as_str().trim_end()));
+            assert_eq!(got, format!("{}\u{65e5}y", "x".repeat(78)), "{cols}x{rows}");
+        }
+    }
+
     /// With the scrollback full, a resize that wraps every line keeps the row the cursor is on: the next line
     /// comes after the last one, not over its end.
     #[test]
@@ -5076,7 +5092,7 @@ mod tests {
             "\r",
             "\t",
             "\x08",
-            "Γραμμή με τόνους ",
+            "\u{393}\u{3c1}\u{3b1}\u{3bc}\u{3bc}\u{3ae} \u{3bc}\u{3b5} \u{3c4}\u{3cc}\u{3bd}\u{3bf}\u{3c5}\u{3c2} ",
             "Кириллица ",
             "naïve façade ",
             "e\u{301}",
@@ -5244,7 +5260,7 @@ mod tests {
     fn logs_leave_out_an_echoed_password_and_unseal_whole() {
         // Tokens are put together here so the file holds none (scripts/private.test.mjs).
         let (gh, aws, jwt) = (format!("gh{}{}", "p_", "a".repeat(36)), format!("AK{}{}", "IA", "A".repeat(16)), format!("ey{0}.ey{0}.sig12345", "Jabcdefgh"));
-        let own = [regex::Regex::new(r"(?i)κωδικός: (\S+)").unwrap(), regex::Regex::new("ACME-[0-9]{4}").unwrap(), regex::Regex::new("Z*").unwrap()];
+        let own = [regex::Regex::new(r"(?i)\u{3ba}\u{3c9}\u{3b4}\u{3b9}\u{3ba}\u{3cc}\u{3c2}: (\S+)").unwrap(), regex::Regex::new("ACME-[0-9]{4}").unwrap(), regex::Regex::new("Z*").unwrap()];
         for (row, want) in [
             ("Password: hunter2\n".to_string(), "Password: [left out]\n".to_string()),
             ("[sudo] password for sotiris: \n".into(), "[sudo] password for sotiris: \n".into()),
@@ -5259,7 +5275,7 @@ mod tests {
             // What looks alike and is none: a commit, a checksum, a host named like a key.
             ("commit 3a4b98e0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 on sk-bratislava-web-01\n".into(), "commit 3a4b98e0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 on sk-bratislava-web-01\n".into()),
             // The person's own patterns: a group, a whole match, and one that matches nothing.
-            ("Κωδικός: μυστικό ACME-1234\n".into(), "Κωδικός: [left out] [left out]\n".into()),
+            ("\u{39a}\u{3c9}\u{3b4}\u{3b9}\u{3ba}\u{3cc}\u{3c2}: \u{3bc}\u{3c5}\u{3c3}\u{3c4}\u{3b9}\u{3ba}\u{3cc} ACME-1234\n".into(), "\u{39a}\u{3c9}\u{3b4}\u{3b9}\u{3ba}\u{3cc}\u{3c2}: [left out] [left out]\n".into()),
         ] {
             let mut r = row;
             redact(&mut r, &mut false, &own);

@@ -4913,6 +4913,8 @@
     max-width: min(377px, calc(100vw - 2 * 13px));
     max-height: calc(100vh - var(--titlebar) - var(--bar) - 3 * 13px);
     overflow-y: auto;
+    /* a row the arrows reach isn't left under the search field */
+    scroll-padding-top: calc(var(--control) + 5px);
   }
   /* the search field stays in sight, however far down the tab in use is */
   .all-tabs input[type="search"] {

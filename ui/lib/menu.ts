@@ -80,10 +80,12 @@ export function menu(close: () => void, x?: number, y?: number): Attachment<HTML
       if (to !== undefined) {
         e.preventDefault();
         all[to % all.length]?.focus();
-      } else if (e.key === "Enter" && (e.target as Element).matches?.("input[type=search]")) {
-        // What was searched for: the first one found.
+      } else if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && (e.target as Element).matches?.("input[type=search]")) {
+        // What was searched for: the first one found, right after the field. (Not at the Enter that ends an
+        // input method's word, and not an item that is there whatever is searched for.)
         e.preventDefault();
-        all[0]?.click();
+        const next = (e.target as Element).nextElementSibling;
+        (next?.matches("button") ? (next as HTMLElement) : next?.querySelector<HTMLElement>("button"))?.click();
       } else if (e.key === "Escape" || e.key === "Tab") {
         e.stopPropagation();
         if (e.key === "Escape") e.preventDefault();

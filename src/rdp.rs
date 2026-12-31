@@ -1539,7 +1539,7 @@ mod tests {
     #[test]
     fn what_typing_sends() {
         use crate::rdp_proto::ToHelper::{Typed, Unicode};
-        assert_eq!(super::keyed("α", Some("KeyA")), [Typed { scancode: 0x1E, c: 'α' }]);
+        assert_eq!(super::keyed("\u{3b1}", Some("KeyA")), [Typed { scancode: 0x1E, c: '\u{3b1}' }]);
         assert_eq!(super::keyed("", Some("Semicolon")), [Typed { scancode: 0x27, c: '\0' }], "a dead key");
         assert_eq!(super::keyed("é", None), [Unicode('é')], "an input method's");
         assert_eq!(super::keyed("é", Some("")), [Unicode('é')], "a key with no code");

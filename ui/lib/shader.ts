@@ -154,10 +154,10 @@ let fine = 0;
 let wait = 10;
 /** Without a graphics card the processor puts the whole window together again for each frame, whatever is drawn
  *  in it, with all it has. It shows in the page being called back late after a drawn frame (`held`, in ms, over the last ones)
- *  on a screen that calls it back sooner otherwise (`brisk`, how often it was): then a few frames a second have to do. */
+ *  on a screen that calls it back sooner when nothing was drawn (`idle`): then a few frames a second have to do. */
 let slow = false;
 const SLOW_FPS = 8;
-let [held, brisk, called, drew] = [0, 0, 0, false];
+let [held, idle, called, drew] = [0, 0, 0, false];
 const start = performance.now();
 /** The seconds after which a shader's time starts over. Its numbers have seven digits or so: after a
  *  day too few of them are left for what's between two pixels, and smooth shapes tear into stripes.
@@ -224,11 +224,12 @@ function tick(now: number) {
   raf = requestAnimationFrame(tick);
   const gap = now - called;
   called = now;
-  if (gap < 20) brisk++;
-  if (drew && gap < 250) held += (gap - held) / 10;
+  // (One long stop of a busy page counts for no more than 100 ms.)
+  if (gap < 250) drew ? (held += (Math.min(gap, 100) - held) / 10) : (idle += (gap - idle) / 10);
   drew = false;
-  if (brisk > 10 && held > 28 && (fps === FPS || quality <= 0.4)) slow = true;
-  else if (held < 20) slow = false;
+  // A 30 Hz screen is late either way: its own pace, not the drawing's.
+  if (held < 20 || idle > 25) slow = false;
+  else if (held > 28 && (fps === FPS || quality <= 0.4)) slow = true;
   // 4 ms of slack: a 60 Hz screen's frames come a little early or late, and 144 Hz skips every other.
   if (now - last < 1000 / (slow ? SLOW_FPS : fps) - 4) return;
   const dt = (now - last) / 1000;

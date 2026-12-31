@@ -1007,7 +1007,12 @@ impl TerminalState {
             self.wrap_next
         };
         if main_wraps {
-            cursor_main.x += 1;
+            // (A wide character takes two.)
+            cursor_main.x += self
+                .screen
+                .screen
+                .get_cell(cursor_main.x, cursor_main.y)
+                .map_or(1, |c| c.width().max(1));
         }
 
         let (mut adjusted_cursor_main, adjusted_cursor_alt) = self.screen.resize(

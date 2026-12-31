@@ -233,7 +233,7 @@ pub(crate) mod tests {
     /// Bytes that aren't Unicode keep a letter each, and Unicode is left to `decode`.
     #[test]
     fn code_page_text_loses_no_letters() {
-        assert_eq!(code_page("Βάσεις".as_bytes()), None);
+        assert_eq!(code_page("\u{392}\u{3ac}\u{3c3}\u{3b5}\u{3b9}\u{3c2}".as_bytes()), None);
         let file = b"[Bookmarks]\r\nSubRep=Prod\\\xC2\xDC\xF3\r\nImgNum=41\r\nweb=#109#0%10.0.0.1%22%root%\r\n";
         let got = Format::Mobaxterm.import(file, None).unwrap().sessions;
         assert!(got.len() == 1 && !got[0].folder.contains('\u{fffd}'), "{:?}", got.first().map(|s| &s.folder));

@@ -426,7 +426,7 @@ mod tests {
             ToHelper::Trust(true),
             ToHelper::Key { scancode: 0xE048, pressed: true },
             ToHelper::Unicode('é'),
-            ToHelper::Typed { scancode: 0x1E, c: 'α' },
+            ToHelper::Typed { scancode: 0x1E, c: '\u{3b1}' },
             ToHelper::MouseMove { x: 5, y: 6 },
             ToHelper::MouseButton { button: 2, pressed: false },
             ToHelper::Wheel { vertical: true, units: -120 },

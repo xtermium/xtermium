@@ -312,9 +312,19 @@ impl App {
     /// Keeps a restore point of everything as it is now (snapshot.rs): a full backup's contents
     /// and the saved logins.
     fn snapshot(&self, reason: &str) -> Res<()> {
+        self.snapshot_with(reason, None)
+    }
+
+    /// With the window's `background` in it too, where that is about to be replaced (`replace_all`).
+    fn snapshot_with(&self, reason: &str, background: Option<&String>) -> Res<()> {
         let known = config::Known::with(|k| k.clone()).map_err(fail)?;
         let text = backup(&self.all(), &self.settings.lock().unwrap(), &known).map_err(fail)?;
-        let text = with_logins(&text, &config::logins_text().map_err(fail)?).map_err(fail)?;
+        let mut text = with_logins(&text, &config::logins_text().map_err(fail)?).map_err(fail)?;
+        if let Some(data) = background {
+            let mut t: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
+            t.insert(BACKGROUND_DATA.into(), data.clone().into());
+            text = toml::to_string_pretty(&t).map_err(|e| e.to_string())?;
+        }
         snapshot::take(&text, reason).map_err(fail)
     }
 
@@ -1140,6 +1150,22 @@ fn backup(store: &Store, settings: &Settings, known: &config::Known) -> anyhow::
     Ok(toml::to_string_pretty(&t)?)
 }
 
+/// Where a restore point keeps the background's file.
+const BACKGROUND_DATA: &str = "background_data";
+
+/// The background of a file that came from the cloud or a restore point. The picture's own name and kind aren't
+/// kept (`Settings::for_cloud`): a picture is a `data:` URL, anything else a shader.
+fn background_of(data: &str, had: settings::Background) -> settings::Background {
+    let kind = if data.is_empty() {
+        ""
+    } else if data.starts_with("data:") {
+        "image"
+    } else {
+        "shader"
+    };
+    settings::Background { kind: kind.into(), name: String::new(), stamp: stamp(), ..had }
+}
+
 /// A restore point's text: a backup with the saved logins (`logins_text`) in it. Put in as a
 /// table: appended as text, an empty list would belong to the backup's last table.
 fn with_logins(backup: &str, logins: &str) -> anyhow::Result<String> {
@@ -1213,6 +1239,13 @@ fn replace_all(app: State<App>, window: tauri::Window, text: &str) -> Res<()> {
         config::Known::with(|cur| *cur = k).map_err(fail)?;
     }
     config::restore_logins(text).map_err(fail)?;
+    if let Some(data) =
+        toml::from_str::<toml::Table>(text).ok().as_ref().and_then(|t| t.get(BACKGROUND_DATA)).and_then(|d| d.as_str())
+    {
+        config::write("background", data).map_err(fail)?;
+        let mut mine = app.settings.lock().unwrap(); // `save_settings` keeps the background there is
+        mine.background = background_of(data, mine.background.clone());
+    }
     wins::tell_others(window.app_handle(), window.label(), "workspaces", &app.in_use());
     save_settings(app, window, settings).map(|_| ())
 }
@@ -1343,9 +1376,14 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         // Something was edited, or a server trusted, while the cloud's copy came: taking that copy would
         // undo it, and keeping ours as synced would undo the other device's. So the sync starts again with
         // both sides changed, and asks.
-        // (Asked for by a tick as well: the account's copy of a file goes over this device's.)
-        let asked = choice.is_some() || passphrase.is_some() || out.took;
-        if !land(&app, &before, &mut dev, out.pulled, asked)? {
+        // Data of this device's own that goes is kept first: when the person picked the account's copy, or
+        // ticked a file the account has (its settings, logins or background).
+        if out.took || (out.pulled && (choice.is_some() || passphrase.is_some()) && before.has_data()) {
+            let background = before.extras.background.as_ref().filter(|b| dev.extras.background.as_ref() != Some(b));
+            app.snapshot_with("before-cloud", background)?;
+        }
+        // (What was sent as well is this device's own: only the optional files came.)
+        if !land(&app, &before, &mut dev, out.pulled && !out.pushed)? {
             continue;
         }
         let settings = apply_pulled(&app, &handle, window.label(), &before.extras, &dev.extras)?;
@@ -1378,17 +1416,13 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
 
 /// Puts what a sync brought in place: its key, its recovery key and, when it pulled, its sessions and
 /// trusted servers. False, with nothing done, when those here are no longer what the sync started
-/// from. No save or workspace switch lands in between (`SWITCHING`). A pull the person `asked` for over data
-/// of this device's own (a conflict, joining an account) keeps a restore point of that first.
-fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool, asked: bool) -> Res<bool> {
+/// from. No save or workspace switch lands in between (`SWITCHING`).
+fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool) -> Res<bool> {
     let _switching = SWITCHING.lock().unwrap();
     let text = |s: &Store, k: &config::Known| (toml::to_string(s).ok(), toml::to_string(k).ok());
     let known = config::Known::with(|k| k.clone()).map_err(fail)?;
     if pulled && text(&app.all(), &known) != text(&before.store, &before.known) {
         return Ok(false);
-    }
-    if pulled && asked && before.has_data() {
-        app.snapshot("before-cloud")?;
     }
     if dev.key != before.key {
         config::rekey(dev.key.clone()).map_err(fail)?;
@@ -1429,10 +1463,7 @@ fn apply_pulled(
     let mut settings = have.clone();
     if let Some(data) = new(&now.background, &sent.background) {
         config::write("background", &data).map_err(fail)?;
-        // The picture's own name and kind aren't synced (`Settings::for_cloud`): a picture is
-        // a `data:` URL, anything else a shader.
-        let kind = if data.is_empty() { "" } else if data.starts_with("data:") { "image" } else { "shader" };
-        settings.background = settings::Background { kind: kind.into(), name: String::new(), stamp: stamp(), ..settings.background.clone() };
+        settings.background = background_of(&data, settings.background.clone());
     }
     if let Some(theirs) = new(&now.settings, &sent.settings).and_then(|t| toml::from_str::<Settings>(&t).ok()) {
         settings = theirs.applied_over(&settings);

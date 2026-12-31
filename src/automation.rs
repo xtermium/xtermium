@@ -3117,7 +3117,8 @@ mod tests {
     /// be read as cmd's own, and Codex still reads the prompt as it was written.
     #[test]
     fn codex_prompt_holds_nothing_cmd_reads() {
-        let prompt = "Run the tests & format | a -> b < c ^ %PATH% (x) !y! \"q\" C:\\dir\\\nτέλος";
+        let prompt =
+            "Run the tests & format | a -> b < c ^ %PATH% (x) !y! \"q\" C:\\dir\\\n\u{3c4}\u{3ad}\u{3bb}\u{3bf}\u{3c2}";
         let mut argv = vec!["codex".to_string()];
         with_prompt("codex", prompt, &mut argv);
         let inner = argv[2].strip_prefix("developer_instructions=\"").and_then(|a| a.strip_suffix('"')).unwrap();

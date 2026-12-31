@@ -1057,7 +1057,7 @@ impl Fs {
         let n = match self.take(&new, from, path, 0o600, m).await {
             Ok(n) => n,
             Err(e) => {
-                let _ = self.delete(&new, false, false).await;
+                self.tidy(&new).await;
                 return Err(e);
             }
         };
@@ -1145,13 +1145,18 @@ impl Fs {
         self.fresh(remote, "xtermium-new", 0o600).await
     }
 
+    /// Deletes what a stopped or failed copy left. Over a link that says nothing it isn't waited for: the
+    /// server gets it when the link comes back.
+    async fn tidy(&self, path: &str) {
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.delete(path, false, false)).await;
+    }
+
     /// Makes a new empty file beside `remote`, its name ending in `ext`; None where it can't.
     async fn fresh(&self, remote: &str, ext: &str, mode: u32) -> Option<String> {
         let Fs::Sftp(s, _) = self else { return None };
         // (Names have 255 bytes at most.) Never one that's there: what a lost connection left may be all there
         // is of a file.
-        let (folder, name) = remote.rsplit_once('/').unwrap_or(("", remote));
-        let remote = &format!("{folder}/{}", &name[..name.floor_char_boundary(230)]);
+        let remote = room(remote);
         for i in 0..10 {
             let new = if i == 0 { format!("{remote}.{ext}") } else { format!("{remote}.{ext}{i}") };
             match s.symlink_metadata(&new).await {
@@ -1586,7 +1591,7 @@ async fn copy_tree(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, target: &str, repla
                         // Half a file is nothing to keep, but what was there before isn't ours.
                         // (On this computer `fetch` leaves nothing of one that failed.)
                         if old.is_none() && !matches!(**to, Fs::Local) {
-                            let _ = to.delete(&dst, false, false).await;
+                            to.tidy(&dst).await;
                         }
                         Err(e)
                     }
@@ -2698,7 +2703,7 @@ async fn send(
         match fs {
             Fs::Local => drop(tokio::fs::remove_file(remote).await),
             Fs::S3(_) => {}
-            _ => drop(fs.delete(remote, false, false).await),
+            _ => fs.tidy(remote).await,
         }
     }
     if r.is_err() && stop.load(Relaxed) { Err(STOPPED.into()) } else { r }
@@ -2751,6 +2756,13 @@ impl Job {
             Job::Paste { fs: from, to, cut, clash } => paste(from, fs, path, to, *cut, *clash, m).await,
         }
     }
+}
+
+/// `remote` with its last part cut to what leaves room for an ending. A path without a folder stays one of the
+/// home folder.
+fn room(remote: &str) -> &str {
+    let name = remote.rfind('/').map_or(0, |i| i + 1);
+    &remote[..name + remote[name..].floor_char_boundary(230)]
 }
 
 /// Whether an SFTP error says that the connection under it has ended (russh-sftp's words).
@@ -3033,6 +3045,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_name_leaves_room_for_an_ending() {
+        assert_eq!([room("notes.txt"), room("dir/x"), room("/x")], ["notes.txt", "dir/x", "/x"]);
+        assert_eq!(room(&format!("/a/{}", "x".repeat(255))).len(), 233);
+        assert_eq!(room(&"\u{e9}".repeat(127)).len(), 230);
+    }
+
+    #[test]
     fn a_login_names_its_desktop_folder() {
         assert_eq!(desktop_in("# comment\nXDG_DESKTOP_DIR=\"$HOME/Schreibtisch\"\nXDG_MUSIC_DIR=\"$HOME/Musik\"\n", "/home/me").as_deref(), Some("/home/me/Schreibtisch"));
         assert_eq!(desktop_in("XDG_DESKTOP_DIR=\"/data/desk\"", "/home/me").as_deref(), Some("/data/desk"));
@@ -3041,7 +3060,23 @@ mod tests {
 
     #[test]
     fn names_sort_as_a_person_counts() {
-        let sorted = [".bashrc", "1.txt", "2.txt", "10.txt", "a", "a1", "A2", "a10", "a10b", "ab", "log-9", "log-010", "log-99999999999999999999999", "log-100000000000000000000000", "ζ1"];
+        let sorted = [
+            ".bashrc",
+            "1.txt",
+            "2.txt",
+            "10.txt",
+            "a",
+            "a1",
+            "A2",
+            "a10",
+            "a10b",
+            "ab",
+            "log-9",
+            "log-010",
+            "log-99999999999999999999999",
+            "log-100000000000000000000000",
+            "\u{3b6}1",
+        ];
         let mut names = sorted;
         names.reverse();
         names.sort_by_cached_key(|n| counted(n));

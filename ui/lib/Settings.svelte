@@ -651,9 +651,13 @@
    *  nothing else), and the field shows it again once left. */
   type NumberKey = "close_grace" | "server_stats_secs" | "automation_port" | "scrollback" | "pane_step" | "ssh_keepalive" | "rdp_threads";
   const number = (key: NumberKey) => (el: HTMLInputElement) => {
+    const now = s[key]; // (read each time, or the field would no longer follow it)
     // (Not under who is typing: it is shown once the field is left.)
-    if (document.activeElement !== el && (el.value === "" || +el.value !== s[key])) el.value = String(s[key]);
-    el.oninput = () => el.value !== "" && (s[key] = Math.max(0, Math.round(+el.value)));
+    if (document.activeElement !== el && (el.value === "" || +el.value !== now)) el.value = String(now);
+    const take = () => el.value !== "" && (s[key] = Math.max(0, Math.round(+el.value)));
+    // A smaller scrollback drops lines of the open tabs at once: not at half a number.
+    if (key === "scrollback") el.onchange = take;
+    else el.oninput = take;
     el.onblur = () => (el.value = String(s[key]));
   };
 
@@ -663,8 +667,10 @@
   function resetTo(e: MouseEvent, keys: (keyof Settings)[]) {
     const pick = (from: Settings) => Object.fromEntries(keys.map((k) => [k, from[k]]));
     const before = pick(s);
+    const first = (e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>("input, button");
     Object.assign(s, pick(defaults!));
-    (e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>("input, button")?.focus();
+    // (Once the field shows the default: it takes no value while it has the keyboard.)
+    void tick().then(() => first?.focus());
     toast(_("Back to the default."), { label: _("Undo"), run: () => Object.assign(app.settings!, before) });
   }
 

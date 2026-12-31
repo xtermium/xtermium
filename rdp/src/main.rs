@@ -134,7 +134,7 @@ fn signed_out(reason: &GracefulDisconnectReason) -> bool {
 }
 
 /// Why the server ended the session, as the tab says it: plain words for the usual ends (the UI
-/// translates these sentences, `ENDS` in Rdp.svelte), the server's own text for the rest.
+/// translates these sentences, `SAID` in Rdp.svelte), the server's own text for the rest.
 fn ended(reason: &GracefulDisconnectReason) -> String {
     use ironrdp_pdu::rdp::server_error_info::{
         ErrorInfo, ProtocolIndependentCode as Code, ProtocolIndependentLicensingCode as Licence,
@@ -1682,18 +1682,28 @@ mod tests {
     fn a_server_of_keys_alone() {
         use super::{Database, Keys, Takes, ToHelper, announced, events, us_key};
         use ironrdp_pdu::input::fast_path::{FastPathInputEvent as E, KeyboardFlags as F};
-        assert_eq!([us_key('a'), us_key('A'), us_key('?'), us_key('1'), us_key(' '), us_key('α')], [Some((0x1E, false)), Some((0x1E, true)), Some((0x35, true)), Some((0x02, false)), Some((0x39, false)), None]);
+        assert_eq!(
+            [us_key('a'), us_key('A'), us_key('?'), us_key('1'), us_key(' '), us_key('\u{3b1}')],
+            [
+                Some((0x1E, false)),
+                Some((0x1E, true)),
+                Some((0x35, true)),
+                Some((0x02, false)),
+                Some((0x39, false)),
+                None
+            ]
+        );
         assert!((' '..='~').all(|c| us_key(c).is_some()), "all of ASCII");
         for handle in [0x0409_0409, 0x0408_0408, 0x0407_0407] {
             let (mut db, mut keys) = (Database::new(), Keys { takes: Takes::Keys, layout: announced(handle), dead: false });
-            for c in ['a', 'α', '1', '@'] {
+            for c in ['a', '\u{3b1}', '1', '@'] {
                 let ev = events(&mut db, &mut keys, ToHelper::Typed { scancode: 0x1E, c });
                 assert!(matches!(ev[..], [E::KeyboardEvent(_, 0x1E)]), "{c} on {handle:x}: {ev:?}");
                 events(&mut db, &mut keys, ToHelper::Key { scancode: 0x1E, pressed: false });
             }
             let ev = events(&mut db, &mut keys, ToHelper::Unicode('A'));
             assert!(matches!(ev[..], [E::KeyboardEvent(_, 0x2A), E::KeyboardEvent(_, 0x1E), E::KeyboardEvent(F::RELEASE, 0x1E), E::KeyboardEvent(F::RELEASE, 0x2A)]), "{ev:?}");
-            assert!(events(&mut db, &mut keys, ToHelper::Unicode('α')).is_empty(), "no key for it");
+            assert!(events(&mut db, &mut keys, ToHelper::Unicode('\u{3b1}')).is_empty(), "no key for it");
         }
     }
 
@@ -1724,7 +1734,7 @@ mod tests {
             ('7', false, true, false, false, false),
             ('é', false, false, false, false, false),
             ('€', false, false, false, false, false),
-            ('α', true, true, true, false, true),
+            ('\u{3b1}', true, true, true, false, true),
             ('ж', true, true, true, false, true),
         ] {
             assert!(!to(false, 0x0409_0409).as_key(c), "{c}: Windows and GNOME take characters");
@@ -1735,7 +1745,7 @@ mod tests {
 
         let typed = |c| ToHelper::Typed { scancode: 0x12, c };
         let unicode = |ev: &[E]| matches!(ev, [.., E::UnicodeKeyboardEvent(..), E::UnicodeKeyboardEvent(..)]);
-        let ev = events(&mut Database::new(), &mut to(false, 0x0409_0409), typed('ε'));
+        let ev = events(&mut Database::new(), &mut to(false, 0x0409_0409), typed('\u{3b5}'));
         assert!(unicode(&ev) && ev.len() == 2, "{ev:?}");
         assert!(events(&mut Database::new(), &mut to(false, 0x0409_0409), typed('\0')).is_empty(), "a dead key");
         // To xrdp a dead key goes as its key, and so does what it composes, and no more.
