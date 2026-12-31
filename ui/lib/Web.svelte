@@ -7,6 +7,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl, type Session } from "./api";
+  import { above } from "./shell";
   import AgentHand from "./AgentHand.svelte";
   import type { AgentWork } from "./agents.svelte";
   import Icon from "./Icon.svelte";
@@ -100,13 +101,15 @@
     const edges = o
       ? [Math.max(r.left, o.left + by), Math.max(r.top, o.top + by), Math.min(r.right, o.right - by), Math.min(r.bottom, o.bottom - by)]
       : [r.left, r.top, r.right, r.bottom];
+    // A toast over the page would be painted under it: the page stops above it.
+    edges[3] = Math.min(edges[3], above(r, [...document.querySelectorAll(".toast")].map((el) => el.getBoundingClientRect())));
     // Physical pixels: devicePixelRatio holds both the display scale and the interface zoom.
     const [x, y, right, bottom] = edges.map((v) => Math.round(v * devicePixelRatio));
     // Dialogs, the palette, right-click menus and pane drop zones would draw under the page: it steps aside while
     // one is over it.
     const over = (o: DOMRect) => o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top;
     const blocked = [...document.querySelectorAll(".backdrop, .menu, .drops")].some((el) => over(el.getBoundingClientRect()));
-    const covered = !visible || r.width < 2 || r.height < 2 || blocked;
+    const covered = !visible || r.width < 2 || r.height < 2 || bottom - y < 2 || blocked;
     const rect = covered ? null : { x, y, w: right - x, h: bottom - y };
     const key = JSON.stringify(rect);
     if (key === placed) return void unmoved++;
