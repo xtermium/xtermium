@@ -523,9 +523,8 @@
     queue = queue
       .then(async () => {
         if (what === "paste") {
-          text ??= await navigator.clipboard.readText().catch(() => "");
-          if (text) await invoke("coop_remote_paste", { ringTab, text });
-          return;
+          // Without a text the backend reads this computer's clipboard.
+          return void (await invoke("coop_remote_paste", { ringTab, text }));
         }
         const picked = await invoke<{ cut: boolean }>("coop_remote_select", { ringTab, a: [0, 0], b: [0, 0], block: false, unit: what === "cut" ? 1 : 0, copy: true });
         if (picked.cut) app.status = _("Copied the first 512 KB of the selection.");

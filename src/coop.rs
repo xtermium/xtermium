@@ -3478,7 +3478,10 @@ pub async fn coop_remote_select(ring_tab: u32, a: At, b: At, block: bool, unit: 
 /// (bracketed when the program asked for that), never through their clipboard or broadcast. Into a
 /// website you have control of, it goes where the caret is.
 #[tauri::command]
-pub async fn coop_remote_paste(ring_tab: u32, text: String) -> Res<()> {
+pub async fn coop_remote_paste(ring_tab: u32, text: Option<String>) -> Res<()> {
+    // Read here, not by the page: WebKitGTK (Linux) refuses a page the clipboard.
+    let read = || term::clipboard(|c| c.get_text()).filter(|t| !t.is_empty());
+    let text = text.filter(|t| !t.is_empty()).or_else(read).ok_or("The clipboard holds no text.")?;
     paste_ok(&text)?;
     hands(ring_tab, Hands::Paste(text))
 }

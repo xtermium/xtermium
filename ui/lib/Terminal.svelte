@@ -547,13 +547,8 @@
   const toOwner = (command: string, args: Record<string, unknown>, loud = false) =>
     void (queue = queue.then(() => invoke(command, { ringTab: remote, ...args })).catch((e) => void (loud && (app.status = String(e)))));
 
-  /** A viewer's paste: this computer's clipboard, read here, pasted into the owner's terminal. */
-  function pasteToOwner() {
-    navigator.clipboard
-      .readText()
-      .then((text) => text && toOwner("coop_remote_paste", { text }, true))
-      .catch(() => {});
-  }
+  /** A viewer's paste: this computer's clipboard, which the backend reads, pasted into the owner's terminal. */
+  const pasteToOwner = () => toOwner("coop_remote_paste", {}, true);
 
   /** Copy and paste belong to this computer's clipboard; the owner's is never read or written. A
    *  viewer's copy asks the owner's app for the text of their own selection, which comes back to this
