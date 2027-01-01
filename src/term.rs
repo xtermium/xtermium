@@ -5,6 +5,7 @@
 use crate::config::{Kind, Session, Style};
 use crate::prompt::Prompter;
 use crate::settings::{Cursor, Scheme, rgb};
+use crate::shield::Secret;
 use crate::ssh::{self, Ctl};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -1437,7 +1438,7 @@ impl Tab {
                         Ok(p) => p,
                         Err(e) => return done(Err(e)),
                     };
-                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), pass)], "", &style_term, size, rx, feed);
+                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), pass.open().to_string())], "", &style_term, size, rx, feed);
                     // A saved password the host refuses is forgotten: the next try asks again.
                     if saved && r.as_ref().err().and_then(|e| e.downcast_ref::<Exited>()).is_some_and(|e| e.0 == WINRM_REFUSED) {
                         crate::config::forget(&id);
@@ -2791,7 +2792,7 @@ const WINRM_REFUSED: u32 = 2;
 /// The password a WinRM session with a user signs in with: its shared login's, else a saved one,
 /// else asked for (and saved when you tick Remember). Also whether it's a saved one, so one the
 /// host refuses can be forgotten.
-fn winrm_password(id: &str, user: &str, host: &str, shared: Option<String>, prompt: &Prompter) -> anyhow::Result<(String, bool)> {
+fn winrm_password(id: &str, user: &str, host: &str, shared: Option<Secret>, prompt: &Prompter) -> anyhow::Result<(Secret, bool)> {
     if let Some(p) = shared {
         return Ok((p, false));
     }
@@ -2800,8 +2801,9 @@ fn winrm_password(id: &str, user: &str, host: &str, shared: Option<String>, prom
     }
     let asked = tauri::async_runtime::block_on(prompt.ask("Password", format!("Password for {user}@{host}:"), true));
     let (p, remember) = asked.ok_or_else(|| anyhow::anyhow!("cancelled"))?;
+    let p = Secret::from(p);
     if remember {
-        let _ = crate::config::remember(id, &p);
+        let _ = crate::config::remember(id, p.clone());
     }
     Ok((p, remember))
 }

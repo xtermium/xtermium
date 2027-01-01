@@ -2,7 +2,7 @@
 //! characters, no stray spaces, numbers inside their ranges, names that work as names and as
 //! file names.
 
-use crate::config::{Endpoint, Kind, Store};
+use crate::config::{Credential, Endpoint, Kind, Store};
 use crate::settings::Settings;
 
 /// One line of text: trimmed, without control characters.
@@ -352,13 +352,16 @@ impl Store {
         }
         // Layouts: their panes' sessions are cleaned like saved ones (logins that are gone too).
         let mut seen = std::collections::HashSet::new();
+        // All a pane needs of a login is that it's there: not its password, cleaned again for each layout.
+        let named = |c: &Credential| Credential { id: c.id.clone(), name: c.name.clone(), ..Default::default() };
+        let logins: Vec<_> = self.credentials.iter().map(named).collect();
         for l in &mut self.layouts {
             l.name = text(&l.name).chars().take(60).collect();
             if !LAYOUTS.contains(&l.arrangement.as_str()) {
                 l.arrangement = "tiles".into();
             }
             l.panes.truncate(64);
-            let mut panes = Store { sessions: std::mem::take(&mut l.panes), credentials: self.credentials.clone(), ..Default::default() };
+            let mut panes = Store { sessions: std::mem::take(&mut l.panes), credentials: logins.clone(), ..Default::default() };
             panes.sanitize();
             l.panes = panes.sessions;
             // Pane places and tab names go with the sessions, one each; out of step (an older
@@ -491,7 +494,7 @@ impl Settings {
         if self.agent_rule == crate::config::AgentRule::Default {
             self.agent_rule = crate::config::AgentRule::Read;
         }
-        self.sync_token = host(&self.sync_token);
+        self.sync_token.retain(|c| !c.is_control() && !c.is_whitespace());
         self.sync_email = host(&self.sync_email);
         self.sidebar_width = self.sidebar_width.clamp(180, 640);
         self.sidebar_font_size = self.sidebar_font_size.clamp(10, 20);

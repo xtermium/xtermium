@@ -83,10 +83,8 @@ impl Shielded {
 /// one, or asking whether there is one, opens nothing. In the files it is the plain text a String
 /// would be (they are encrypted as a whole); the page gets marks instead (shown.rs).
 #[derive(Clone, Default)]
-#[allow(dead_code)] // In use from the next change on.
 pub struct Secret(Option<Shielded>);
 
-#[allow(dead_code)]
 impl Secret {
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
@@ -112,11 +110,6 @@ impl Secret {
             text.retain(keep);
             *self = text.as_str().into();
         }
-    }
-
-    /// `text`, which is to be shown, with "…" wherever it has this in it.
-    pub fn hide_in(&self, text: String) -> String {
-        if self.is_empty() { text } else { text.replace(self.open().as_str(), "…") }
     }
 }
 
@@ -189,11 +182,9 @@ mod tests {
         assert_eq!(a.open().as_str(), "hunter2 \u{e9}");
         assert!(a == b && a == a.clone() && a != "hunter3 \u{e9}".into() && a != "hunter".into() && a != Secret::default());
         assert_eq!(format!("{a:?} {:?}", Secret::default()), "Secret Secret");
-        assert_eq!(a.hide_in("no hunter2 \u{e9} here".into()), "no … here");
 
         let none = Secret::from("");
         assert!(none.0.is_none() && none.is_empty() && none == Secret::default() && none.open().is_empty());
-        assert_eq!(none.hide_in("as it was".into()), "as it was");
 
         let mut c = Secret::from("a\u{7}b");
         c.retain(|c| !c.is_control());
@@ -222,5 +213,26 @@ mod tests {
         bad.0.as_mut().unwrap().0[30] ^= 1;
         assert!(bad.open().is_empty() && bad != Secret::from("hunter2") && bad == bad.clone());
         assert!(serde_json::to_string(&bad).is_err());
+    }
+
+    /// What a Store holds of a password, after it was read from its file, copied and resolved for a
+    /// session. The user's name is found the same way: the walk looks where it should.
+    #[test]
+    fn a_password_in_a_store_is_nowhere_as_it_is() {
+        use crate::config::{Endpoint, Store};
+        let text = "[[credential]]\nid = \"c1\"\nname = \"n\"\nuser = \"some-admin\"\npassword = \"correct horse battery\"";
+        let store: Store = toml::from_str(text).unwrap();
+        let copy = store.clone();
+        let mut ep = Endpoint { credential: "c1".into(), ..Default::default() };
+        copy.resolve_endpoint(&mut ep);
+        let sealed = |s: &Secret| s.0.as_ref().unwrap().0.clone();
+        let (a, b, c) = (&store.credentials[0], &copy.credentials[0], ep.password.as_ref().unwrap());
+        let held = [a.user.as_bytes(), &sealed(&a.password), &sealed(&b.password), &sealed(c)].concat();
+        let found = |what: &[u8]| held.windows(what.len()).any(|w| w == what);
+        assert!(found(b"some-admin"));
+        assert!(!b"correct horse battery".windows(6).any(found));
+        // (A Secret is that buffer's place and length, and nothing else.)
+        assert_eq!(size_of::<Secret>(), size_of::<Vec<u8>>());
+        assert_eq!(c.open().as_str(), "correct horse battery");
     }
 }

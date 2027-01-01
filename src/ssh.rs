@@ -1,5 +1,6 @@
 use crate::config::{self, Endpoint, Tunnel, TunnelKind};
 use crate::prompt::Prompter;
+use crate::shield::Secret;
 use crate::{certs, fido};
 use anyhow::{Context, Result, anyhow, bail};
 use russh::client::{self, AuthResult, Handle};
@@ -479,7 +480,7 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
 pub struct Defaults {
     pub user: String,
     pub key: String,
-    pub password: String,
+    pub password: Secret,
     pub ciphers: Vec<String>,
     pub keepalive: u32,
     pub compression: bool,
@@ -579,6 +580,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
                 for n in 1..=3 {
                     let text = format!("{again}Passphrase for {}:", path.display());
                     let Some((pass, _)) = prompt.ask("Key passphrase", text, true).await else { break };
+                    let pass = zeroize::Zeroizing::new(pass);
                     match keys::load_secret_key(&path, Some(&pass)) {
                         Ok(k) => {
                             opened = Some(k);
@@ -638,7 +640,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
             (None, None) => {
                 let notes: String = login.notes.iter().map(|n| format!("{n}\n")).collect();
                 match prompt.ask("Password", format!("{notes}Password for {user}@{}:", ep.host), true).await {
-                    Some((p, r)) => (p, r, false),
+                    Some((p, r)) => (p.into(), r, false),
                     None => return Err(login.error("cancelled")),
                 }
             }
@@ -646,7 +648,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
         let took = password_auth(h, &user, ep, &pass, prompt).await?;
         if took == Took::In {
             if remember {
-                let _ = crate::config::remember(&id, &pass);
+                let _ = crate::config::remember(&id, pass);
             }
             return Ok(());
         }
@@ -739,12 +741,13 @@ enum Took {
 }
 
 /// Tries `pass`: as a password, then for the server's own questions.
-async fn password_auth(h: &mut Handle<Client>, user: &str, ep: &Endpoint, pass: &str, prompt: &Prompter) -> Result<Took> {
-    let taken = match h.authenticate_password(user, pass).await? {
+async fn password_auth(h: &mut Handle<Client>, user: &str, ep: &Endpoint, pass: &Secret, prompt: &Prompter) -> Result<Took> {
+    // (As a String of its own, which russh takes: nothing here holds it while the server thinks.)
+    let taken = match h.authenticate_password(user, pass.open().to_string()).await? {
         AuthResult::Success => return Ok(Took::In),
         AuthResult::Failure { partial_success, .. } => partial_success,
     };
-    interactive(h, user, ep, Some(pass.to_string()), taken, prompt).await
+    interactive(h, user, ep, Some(pass.clone()), taken, prompt).await
 }
 
 /// Whether a server's question is for a one-time code, not the password.
@@ -758,15 +761,15 @@ fn wants_code(question: &str) -> bool {
 /// Keyboard-interactive: the server's own questions. The first hidden one that isn't for a code gets
 /// the password (asked for if there is none), unless the server has `taken` it already; the person
 /// answers every other, in the server's words, hidden unless the server says to show it.
-async fn interactive(h: &mut Handle<Client>, user: &str, ep: &Endpoint, mut pass: Option<String>, taken: bool, prompt: &Prompter) -> Result<Took> {
+async fn interactive(h: &mut Handle<Client>, user: &str, ep: &Endpoint, mut pass: Option<Secret>, taken: bool, prompt: &Prompter) -> Result<Took> {
     use client::KeyboardInteractiveAuthResponse as K;
-    let (mut given, mut unsure, mut keep) = (taken, taken, None::<String>);
+    let (mut given, mut unsure, mut keep) = (taken, taken, None::<Secret>);
     let mut resp = h.authenticate_keyboard_interactive_start(user, None).await?;
     for _ in 0..10 {
         let (name, instructions, prompts) = match resp {
             K::Success => {
                 if let Some(p) = keep {
-                    let _ = crate::config::remember(&format!("{user}@{}:{}", ep.host, ep.port), &p);
+                    let _ = crate::config::remember(&format!("{user}@{}:{}", ep.host, ep.port), p);
                 }
                 return Ok(Took::In);
             }
@@ -779,10 +782,11 @@ async fn interactive(h: &mut Handle<Client>, user: &str, ep: &Endpoint, mut pass
                 given = true;
                 if pass.is_none() {
                     let (p, remember) = prompt.ask("Password", format!("Password for {user}@{}:", ep.host), true).await.ok_or_else(|| anyhow!("cancelled"))?;
+                    let p = Secret::from(p);
                     keep = remember.then(|| p.clone());
                     pass = Some(p);
                 }
-                answers.extend(pass.clone());
+                answers.extend(pass.as_ref().map(|p| p.open().to_string()));
                 continue;
             }
             unsure = true;
@@ -2290,7 +2294,7 @@ pub(crate) mod tests {
         let e = connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err();
         assert!(refused(&e) && format!("{e:#}").contains("takes keys only"), "{e:#}");
         assert!(!asked.lock().unwrap().iter().any(|t| t == "Password"), "{:?}", asked.lock().unwrap());
-        assert_eq!(config::login(&id).as_deref(), Some("saved"));
+        assert_eq!(config::login(&id), Some("saved".into()));
     }
 
     /// A client asked the echo server for agent forwarding.
@@ -2456,7 +2460,7 @@ pub(crate) mod tests {
             assert!(asked[0].0.contains("Verification code:") && asked[0].1 == Some(hidden), "{user}: {asked:?}");
             let (ok, _) = go(user, "000000").await;
             assert!(!ok);
-            assert_eq!(config::login(&id).as_deref(), Some("pw"), "{user}: a wrong code keeps the saved password");
+            assert_eq!(config::login(&id), Some("pw".into()), "{user}: a wrong code keeps the saved password");
         }
         // A plainly wrong password is still forgotten.
         let id = format!("tester@127.0.0.1:{port}");

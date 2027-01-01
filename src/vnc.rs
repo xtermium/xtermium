@@ -5,6 +5,8 @@
 use crate::config::{self, Session};
 use crate::prompt::Prompter;
 use crate::rdp::Input;
+use crate::shield::Secret;
+use zeroize::Zeroizing;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -285,7 +287,7 @@ impl VncTab {
     /// `password`: a shared login's (Credentials), used instead of the keychain or asking (its
     /// user is the session's by now, `Store::resolve`); `gateway`: its SSH gateway, which the
     /// server is reached through.
-    pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
+    pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<Secret>, gateway: Option<config::Endpoint>) -> Self {
         let (tx, mut rx) = unbounded_channel();
         let config::Kind::Vnc { host, port, user, view_only, tls, jpeg, .. } = session.kind.clone() else { unreachable!("not VNC") };
         let (out, ring): (Out, Ring) = (Arc::new(Mutex::new(out)), Default::default());
@@ -531,11 +533,11 @@ async fn secure(
         X509_VNC => {
             let mut challenge = [0u8; 16];
             tls.read_exact(&mut challenge).await?;
-            let password = password.await.map_err(|e| Final(e.to_string()))?;
+            let password = Zeroizing::new(password.await.map_err(|e| Final(e.to_string()))?);
             tls.write_all(&vnc::vnc_auth_response(&challenge, &password)).await?;
         }
         X509_PLAIN => {
-            let password = password.await.map_err(|e| Final(e.to_string()))?;
+            let password = Zeroizing::new(password.await.map_err(|e| Final(e.to_string()))?);
             tls.write_u32(user.len() as u32).await?;
             tls.write_u32(password.len() as u32).await?;
             tls.write_all(user.as_bytes()).await?;
@@ -617,7 +619,7 @@ struct With {
     /// server that takes one over TLS; others don't ask.
     user: String,
     /// The shared login's password, then whichever worked.
-    password: Option<String>,
+    password: Option<Secret>,
     /// The password came from the saved ones: forgotten if it stops working.
     saved: bool,
     /// Nothing typed, clicked or copied goes to the desktop.
@@ -669,16 +671,16 @@ async fn begin(
         with.password = crate::config::login(&login_id);
         with.saved = with.password.is_some();
     }
-    let asked: Arc<Mutex<Option<(String, bool)>>> = Default::default();
+    let asked: Arc<Mutex<Option<(Secret, bool)>>> = Default::default();
     let auth = {
         let (prompt, asked, stored, who) = (prompt.clone(), asked.clone(), with.password.clone(), who);
         async move {
             if let Some(p) = stored {
-                return Ok(p);
+                return Ok(p.open().to_string());
             }
             let answer = prompt.ask("Password", format!("VNC password for {who}:"), true).await;
             let (p, remember) = answer.ok_or(vnc::VncError::General("cancelled".into()))?;
-            *asked.lock().unwrap() = Some((p.clone(), remember));
+            *asked.lock().unwrap() = Some((p.as_str().into(), remember));
             Ok(p)
         }
     };
@@ -693,7 +695,7 @@ async fn begin(
         // A Mac takes its own account (Apple Remote Desktop's sign-in) where the session has a
         // user, its password asked for if there is none yet; any other server is signed in to as before.
         if !with.user.is_empty() {
-            connector = connector.set_ard_credentials(with.user.clone(), with.password.clone().unwrap_or_default());
+            connector = connector.set_ard_credentials(with.user.clone(), with.password.as_ref().map(|p| p.open().to_string()).unwrap_or_default());
         }
         encodings(connector, with.jpeg).build()?.try_start().await.and_then(|s| s.finish())
     };
@@ -716,7 +718,7 @@ async fn begin(
     };
     if let Some((p, remember)) = asked.lock().unwrap().take() {
         if remember {
-            let _ = crate::config::remember(&login_id, &p);
+            let _ = crate::config::remember(&login_id, p.clone());
         }
         (with.password, with.saved) = (Some(p), remember);
     }
@@ -1502,7 +1504,7 @@ mod tests {
             };
             let got = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await;
             assert_eq!(got.is_ok(), ok, "{w} × {h}: {:?}", got.err());
-            assert_eq!(crate::config::login(&id).as_deref(), Some("secret"), "{w} × {h}");
+            assert_eq!(crate::config::login(&id), Some("secret".into()), "{w} × {h}");
             crate::config::forget(&id);
             drop(serving.await.unwrap());
         }
@@ -1753,7 +1755,7 @@ mod tests {
         use std::time::Instant;
         let at = std::env::var("XT_VNC").expect("XT_VNC=host:port");
         let (host, port) = at.rsplit_once(':').expect("host:port");
-        let password = std::env::var("XT_VNC_PASSWORD").ok();
+        let password = std::env::var("XT_VNC_PASSWORD").ok().map(Secret::from);
         // Every message the window would get: when, what, its bytes on the way, the pixels it paints.
         type Seen = Vec<(Instant, u8, usize, usize)>;
         let seen: Arc<Mutex<Seen>> = Default::default();

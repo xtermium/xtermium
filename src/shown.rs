@@ -9,6 +9,7 @@
 
 use crate::config::{Credential, Login, Store};
 use crate::settings::Settings;
+use crate::shield::Secret;
 use serde::Serialize;
 use std::sync::Mutex;
 
@@ -18,7 +19,7 @@ const MARK: char = '\u{1}';
 const TOKEN: &str = "{{xtermium-token}}";
 
 /// The sync token of a sign-in just approved, until the page saves it with the account's name.
-static ARRIVED: Mutex<Option<String>> = Mutex::new(None);
+static ARRIVED: Mutex<Option<Secret>> = Mutex::new(None);
 
 /// Something as a window may have it.
 #[derive(Serialize, Clone)]
@@ -37,9 +38,9 @@ pub trait ForPage {}
 impl<T> ForPage for Page<T> {}
 impl<T: ForPage> ForPage for &T {}
 
-fn mark(secret: &mut String, name: &str) {
+fn mark(secret: &mut Secret, name: &str) {
     if !secret.is_empty() {
-        *secret = format!("{MARK}{name}");
+        *secret = format!("{MARK}{name}").into();
     }
 }
 
@@ -82,7 +83,7 @@ pub fn is_mark(text: &str) -> bool {
 
 /// A sync token that came from the server, kept here; the page gets its mark.
 pub fn arrived(token: String) -> String {
-    *ARRIVED.lock().unwrap() = Some(token);
+    *ARRIVED.lock().unwrap() = Some(token.into());
     format!("{MARK}new")
 }
 
@@ -95,10 +96,15 @@ pub struct Marks<'a> {
 impl Marks<'_> {
     /// `text` itself unless it is a mark; then what it stands for, "" when that is gone (a login
     /// deleted in another window).
-    pub fn real(&self, text: &str) -> String {
-        let Some(name) = text.strip_prefix(MARK) else { return text.into() };
+    pub fn real(&self, text: &str) -> Secret {
+        self.stands_for(text).unwrap_or_else(|| text.into())
+    }
+
+    /// None when `text` is no mark.
+    fn stands_for(&self, text: &str) -> Option<Secret> {
+        let name = text.strip_prefix(MARK)?;
         let login = |id| self.credentials.iter().find(|c| c.id == id);
-        match name.split_once(':') {
+        let real = match name.split_once(':') {
             Some(("c", id)) => login(id).map(|c| c.password.clone()),
             Some(("g", id)) => login(id).and_then(|c| c.gateway.as_ref()).map(|g| g.password.clone()),
             Some(("l", id)) => crate::config::login(id),
@@ -109,16 +115,23 @@ impl Marks<'_> {
                 "new" => Some(ARRIVED.lock().unwrap().clone().unwrap_or_else(|| self.settings.sync_token.clone())),
                 _ => None,
             },
+        };
+        Some(real.unwrap_or_default())
+    }
+
+    /// What was typed stays as it is, sealed already.
+    fn put_back(&self, sent: &mut Secret) {
+        if let Some(real) = self.stands_for(&sent.open()) {
+            *sent = real;
         }
-        .unwrap_or_default()
     }
 
     /// Before anything else looks at a store the page sent: cleaning it would take a mark apart.
     pub fn store(&self, sent: &mut Store) {
         for c in &mut sent.credentials {
-            c.password = self.real(&c.password);
+            self.put_back(&mut c.password);
             if let Some(g) = &mut c.gateway {
-                g.password = self.real(&g.password);
+                self.put_back(&mut g.password);
             }
         }
     }
@@ -126,13 +139,13 @@ impl Marks<'_> {
     /// The same for its settings.
     pub fn settings(&self, sent: &mut Settings) {
         for s in [&mut sent.ssh_password, &mut sent.sync_token, &mut sent.automation_token] {
-            *s = self.real(s);
+            self.put_back(s);
         }
     }
 
     /// A text of the page's with the automation token in its place.
     pub fn with_token(&self, text: &str) -> String {
-        text.replace(TOKEN, &self.settings.automation_token)
+        text.replace(TOKEN, &self.settings.automation_token.open())
     }
 }
 
@@ -179,8 +192,8 @@ mod tests {
         marks.settings(&mut back);
         back.sanitize();
         assert_eq!(
-            (back.ssh_password.as_str(), back.sync_token.as_str(), back.automation_token.as_str()),
-            ("secret-ssh", "secret-sync", "5ec2e7")
+            (back.ssh_password, back.sync_token, back.automation_token),
+            ("secret-ssh".into(), "secret-sync".into(), "5ec2e7".into())
         );
 
         // Changed, taken away, copied into another login's gateway, and of a login that is gone.
@@ -188,26 +201,69 @@ mod tests {
         let a = sent.credentials[0].password.clone();
         sent.credentials[1].password = "typed".into();
         sent.credentials[1].gateway.as_mut().unwrap().password = a;
-        sent.credentials[0].password.clear();
+        sent.credentials[0].password = "".into();
         let mut gone = login("c", "\u{1}c:c", "\u{1}g:c");
         gone.name = "gone".into();
         sent.credentials.push(gone);
         marks.store(&mut sent);
         let of = |i: usize| {
-            (sent.credentials[i].password.as_str(), sent.credentials[i].gateway.as_ref().unwrap().password.as_str())
+            let c = &sent.credentials[i];
+            [c.password.open().to_string(), c.gateway.as_ref().unwrap().password.open().to_string()]
         };
-        assert_eq!((of(0), of(1), of(2)), (("", "secret-ga"), ("typed", "secret-a"), ("", "")));
+        assert_eq!([of(0), of(1), of(2)], [["", "secret-ga"], ["typed", "secret-a"], ["", ""]]);
         assert_eq!(marks.with_token("Bearer {{xtermium-token}}"), "Bearer 5ec2e7");
     }
 
-    /// No command gives a window a Store, Settings or saved logins but as `Page`.
+    /// A `Secret` is written as plain text, which is for the files: every one that is written belongs to
+    /// what `Page` puts marks in, above. A new one is added there first, then here.
+    #[test]
+    fn every_secret_that_is_written_has_a_mark() {
+        let mut found = vec![];
+        let mut paths = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(path) = paths.pop() {
+            if path.is_dir() {
+                paths.extend(std::fs::read_dir(path).unwrap().map(|f| f.unwrap().path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let text = text.split("#[cfg(test)]\nmod tests").next().unwrap_or_default();
+            let (mut item, mut serialized, mut skipped) = ("", false, false);
+            for line in text.lines().map(str::trim) {
+                if line.starts_with("#[derive(") {
+                    serialized = line.contains("Serialize");
+                } else if let Some((_, name)) = line.split_once("struct ").or_else(|| line.split_once("enum ")).filter(|_| line.ends_with('{')) {
+                    item = name.trim_end_matches(" {");
+                } else if line == "#[serde(skip)]" {
+                    skipped = true;
+                } else if line.contains(':') && line.ends_with(',') && !line.starts_with("//") {
+                    let secret = line.split(|c: char| !c.is_alphanumeric()).any(|w| w == "Secret");
+                    if secret && serialized && !skipped && !line.contains('(') {
+                        found.push(format!("{item} {line}"));
+                    }
+                    skipped = false;
+                }
+            }
+        }
+        found.sort();
+        let marked = [
+            "Credential pub password: Secret,",
+            "Gateway pub password: Secret,",
+            "Login pub password: Secret,",
+            "Settings pub automation_token: Secret,",
+            "Settings pub ssh_password: Secret,",
+            "Settings pub sync_token: Secret,",
+        ];
+        assert_eq!(found, marked);
+    }
+
+    /// No command gives a window a Store, Settings, a login or a password but as `Page`.
     #[test]
     fn nothing_goes_to_the_page_bare() {
         for (file, text) in [("main.rs", include_str!("main.rs")), ("agent_guard.rs", include_str!("agent_guard.rs"))] {
             for command in text.split("#[tauri::command]").skip(1) {
                 let head = command.split('{').next().unwrap_or_default();
                 let gives = head.rsplit_once("->").map_or("", |(_, r)| r);
-                let bare = ["Store", "Settings", "Login"].iter().any(|t| {
+                let bare = ["Store", "Settings", "Login", "Credential", "Gateway", "Workspace", "Secret"].iter().any(|t| {
                     gives
                         .replace(&format!("Page<{t}>"), "")
                         .replace("Page<Vec<config::Login>>", "")

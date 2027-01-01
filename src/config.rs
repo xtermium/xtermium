@@ -1,7 +1,7 @@
 //! Sessions, folders and tunnels (`sessions.xtm`), trusted server keys (`known.xtm`), and the
 //! encrypted storage they and the settings live in.
 
-use crate::shield::Shielded;
+use crate::shield::{Secret, Shielded};
 use crate::vault::{self, Key};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -177,7 +177,7 @@ pub struct Credential {
     #[serde(default)]
     pub user: String,
     #[serde(default)]
-    pub password: String,
+    pub password: Secret,
     /// Private key path (SSH).
     #[serde(default)]
     pub key: Portable,
@@ -196,7 +196,7 @@ pub struct Gateway {
     #[serde(default)]
     pub user: String,
     #[serde(default)]
-    pub password: String,
+    pub password: Secret,
     /// Private key path. Empty = agent / default keys / password.
     #[serde(default)]
     pub key: Portable,
@@ -571,7 +571,7 @@ pub enum Kind {
         credential: String,
         /// The shared login's password, filled in to connect (Store::resolve); never stored.
         #[serde(skip)]
-        password: Option<String>,
+        password: Option<Secret>,
     },
     /// An AI coding agent's command line, run locally in `dir` (empty: the home folder):
     /// `tool` is one of `AGENTS` (run with the flags for `mode`, `effort` and `model`, then
@@ -612,6 +612,8 @@ pub enum Kind {
         skills_known: Option<Vec<String>>,
         /// Environment variables for the tool, one `NAME=value` a line (`Kind::agent_env`); they
         /// go over the ones xtermium sets, so a session can point a tool at another key or host.
+        /// Plain text in memory too, unlike a saved password (shield.rs `Secret`): it's free text that
+        /// the page shows and edits.
         #[serde(default)]
         env: String,
         /// A past conversation to go on with, by the tool's id for it (the session history panel,
@@ -1018,7 +1020,7 @@ pub struct Endpoint {
     pub credential: String,
     /// The shared login's password, filled in to connect (Store::resolve); never stored.
     #[serde(skip)]
-    pub password: Option<String>,
+    pub password: Option<Secret>,
 }
 
 impl Default for Endpoint {
@@ -1642,11 +1644,11 @@ pub fn read_if(name: &str) -> Option<String> {
 
 impl Store {
     pub fn load() -> Result<Self> {
-        Ok(toml::from_str(&read("sessions")?)?)
+        Ok(toml::from_str(&Zeroizing::new(read("sessions")?))?)
     }
 
     pub fn save(&self) -> Result<()> {
-        write("sessions", &toml::to_string_pretty(self)?)
+        write("sessions", &Zeroizing::new(toml::to_string_pretty(self)?))
     }
 
     /// Moves folder `from` to path `to`, its subfolders and sessions along, as the sidebar's
@@ -1765,7 +1767,7 @@ impl Store {
 
     /// A session as it connects: shared logins filled in. Returns the password an RDP or VNC
     /// session gets from one (SSH endpoints and WinRM sessions carry theirs).
-    pub fn resolve(&self, kind: &mut Kind) -> Option<String> {
+    pub fn resolve(&self, kind: &mut Kind) -> Option<Secret> {
         match kind {
             Kind::Ssh(s) => {
                 // The login's gateway is the jump host, unless the session names its own.
@@ -2226,7 +2228,7 @@ pub fn set_workspace(name: &str) {
 pub struct Login {
     /// What it opens: `user@host:port` (SSH), `rdp:user@host:port`, `vnc:host:port` or `vnc:user@host:port`.
     pub id: String,
-    pub password: String,
+    pub password: Secret,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -2266,26 +2268,27 @@ pub fn logins<R>(f: impl FnOnce(&mut Vec<Login>) -> R) -> Result<R> {
     let mut guard = LOGINS.lock().unwrap();
     let list = match guard.as_mut() {
         Some(l) => l,
-        None => guard.insert(toml::from_str::<Logins>(&read("logins")?)?.list),
+        None => guard.insert(toml::from_str::<Logins>(&Zeroizing::new(read("logins")?))?.list),
     };
     let before = list.clone();
     let r = f(list);
     if *list != before {
-        write("logins", &toml::to_string(&Logins { list: list.clone() })?)?;
+        write("logins", &Zeroizing::new(toml::to_string(&Logins { list: list.clone() })?))?;
     }
     Ok(r)
 }
 
 /// The password saved for `id`.
-pub fn login(id: &str) -> Option<String> {
+pub fn login(id: &str) -> Option<Secret> {
     logins(|l| l.iter().find(|x| x.id == id).map(|x| x.password.clone())).ok().flatten()
 }
 
 /// Saves a password, for every workspace.
-pub fn remember(id: &str, password: &str) -> Result<()> {
+pub fn remember(id: &str, password: impl Into<Secret>) -> Result<()> {
+    let password = password.into();
     logins(|l| match l.iter_mut().find(|x| x.id == id) {
-        Some(x) => x.password = password.into(),
-        None => l.push(Login { id: id.into(), password: password.into() }),
+        Some(x) => x.password = password,
+        None => l.push(Login { id: id.into(), password }),
     })
 }
 
@@ -2544,6 +2547,46 @@ mod tests {
         assert_eq!(s.sessions.len(), 1);
     }
 
+    /// The files as versions before 0.13 wrote them, when a password in memory was plain text: read, and
+    /// written back to the byte.
+    #[test]
+    fn passwords_are_stored_as_ever() {
+        let store = r#"session = []
+tunnel = []
+folder = []
+snippet = []
+
+[[credential]]
+id = "c1"
+name = "ops"
+user = "admin"
+password = 's3 "cr\et é'
+key = ""
+
+[credential.gateway]
+host = "bastion"
+port = 22
+user = ""
+password = "pw"
+key = ""
+
+[[credential]]
+id = "c2"
+name = "none"
+user = ""
+password = ""
+key = ""
+"#;
+        let read: Store = toml::from_str(store).unwrap();
+        assert_eq!(read.credentials[0].password, r#"s3 "cr\et é"#.into());
+        assert_eq!(read.credentials[0].gateway.as_ref().unwrap().password, "pw".into());
+        assert_eq!(toml::to_string_pretty(&read).unwrap(), store);
+
+        let logins = "[[login]]\nid = \"u@h:22\"\npassword = \"p'w\"\n";
+        assert_eq!(toml::to_string(&toml::from_str::<Logins>(logins).unwrap()).unwrap(), logins);
+        assert!(!format!("{:?} {:?}", read.credentials, toml::from_str::<Logins>(logins).unwrap().list).contains("pw"));
+    }
+
     #[test]
     fn shared_logins() {
         let mut store = Store::default();
@@ -2562,20 +2605,20 @@ mod tests {
         let mut kind = Kind::Ssh(ssh);
         assert_eq!(store.resolve(&mut kind), None, "SSH endpoints carry their password");
         let Kind::Ssh(s) = &kind else { panic!() };
-        assert_eq!((s.target.user.as_str(), s.target.password.as_deref()), ("admin", Some("s3cret")));
+        assert_eq!((s.target.user.as_str(), s.target.password.clone()), ("admin", Some("s3cret".into())));
         // What's stored names the login, never its password.
         let text = toml::to_string(&Session::new("db1", "", kind.clone())).unwrap();
         assert!(text.contains("credential = \"c1\"") && !text.contains("s3cret"), "{text}");
 
         let mut rdp =
             Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false, folder: String::new(), microphone: false, kdc: String::new(), rd_gateway: String::new() };
-        assert_eq!(store.resolve(&mut rdp).as_deref(), Some("s3cret"));
+        assert_eq!(store.resolve(&mut rdp), Some("s3cret".into()));
         assert!(matches!(&rdp, Kind::Rdp { user, .. } if user == "admin"));
         let mut own = Kind::Vnc { host: "v".into(), port: 5900, user: "old".into(), credential: "gone".into(), view_only: false, tls: false, jpeg: false };
         assert_eq!(store.resolve(&mut own), None, "an unknown login changes nothing");
         assert!(matches!(&own, Kind::Vnc { user, .. } if user == "old"));
         let mut vnc = Kind::Vnc { host: "v".into(), port: 5900, user: "old".into(), credential: "c1".into(), view_only: false, tls: false, jpeg: false };
-        assert_eq!(store.resolve(&mut vnc).as_deref(), Some("s3cret"));
+        assert_eq!(store.resolve(&mut vnc), Some("s3cret".into()));
         assert!(matches!(&vnc, Kind::Vnc { user, .. } if user == "admin"), "the login's user wins, as for RDP");
         assert!(store.gateway(&rdp).is_none());
 
@@ -2584,7 +2627,7 @@ mod tests {
         store.credentials[0].gateway = Some(gw);
         let web = Kind::Browser { url: "https://pve:8006".into(), credential: "c1".into(), profile: String::new() };
         let e = store.gateway(&web).unwrap();
-        assert_eq!((e.host.as_str(), e.port, e.user.as_str(), e.password.as_deref()), ("bastion", 2222, "gw", Some("pw")));
+        assert_eq!((e.host.as_str(), e.port, e.user.as_str(), e.password), ("bastion", 2222, "gw", Some("pw".into())));
         assert!(store.gateway(&rdp).is_some() && store.gateway(&own).is_none());
         let mut ssh = Ssh::default();
         ssh.target.credential = "c1".into();
@@ -2733,7 +2776,7 @@ mod tests {
             via
         };
         let v = via("ssh1").expect("the server is found");
-        assert_eq!((v.target.host.as_str(), v.target.user.as_str(), v.target.password.as_deref()), ("web.example", "ops", Some("pw")));
+        assert_eq!((v.target.host.as_str(), v.target.user.as_str(), v.target.password.clone()), ("web.example", "ops", Some("pw".into())));
         assert!(via("").is_none(), "this computer");
         assert!(via("gone").is_none(), "an id that isn't there");
         assert!(via("sh1").is_none(), "only an SSH session counts");

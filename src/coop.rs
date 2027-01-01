@@ -24,6 +24,7 @@
 //! a slow link makes the ring lag, a lagging viewer is resynced meanwhile, see `Queue`).
 
 use crate::coop_log::{self, Event, Row};
+use crate::shield::Secret;
 use crate::{App, Tab, rdp, sync, term, web};
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayProtocolVersion, RelayUrl, SecretKey, TransportAddr};
@@ -1186,8 +1187,8 @@ fn current() -> Option<Arc<Ring>> {
     CURRENT.lock().unwrap().clone()
 }
 
-fn token(handle: &AppHandle) -> Res<String> {
-    let t = handle.state::<App>().settings.lock().unwrap().sync_token.trim().to_string();
+fn token(handle: &AppHandle) -> Res<Secret> {
+    let t = handle.state::<App>().settings.lock().unwrap().sync_token.clone();
     if t.is_empty() { Err(SIGN_IN.into()) } else { Ok(t) }
 }
 
@@ -3691,7 +3692,7 @@ async fn reach_look(handle: &AppHandle) {
     let asked = {
         let app = handle.state::<App>();
         let s = app.settings.lock().unwrap();
-        s.reach && !s.sync_token.trim().is_empty()
+        s.reach && !s.sync_token.is_empty()
     };
     let wanted = asked && !crate::lock::is_locked() && crate::config::key().is_ok();
     let now = std::time::Instant::now();

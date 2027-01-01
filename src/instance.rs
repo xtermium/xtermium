@@ -13,12 +13,14 @@
 //! "automation" in place of "show" is answered with the automation server's port and token, for the
 //! command line (cli.rs) on a computer without a keychain: it can't read the settings itself there.
 
+use crate::shield::Secret;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
+use zeroize::Zeroizing;
 
 /// This run's claim on its data folder, held until it exits.
 pub struct Instance {
@@ -74,7 +76,7 @@ fn reach(port_file: &Path) -> std::io::Result<(TcpStream, String)> {
 
 /// The port and token of the automation server of the xtermium on `dir` ("" while it is off). None when none
 /// runs there, it is locked, or its key is in a keychain, where the command line finds them by itself.
-pub fn automation(dir: &Path) -> Option<(u16, String)> {
+pub fn automation(dir: &Path) -> Option<(u16, Secret)> {
     let (mut s, secret) = reach(&port_file(dir)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     s.write_all(format!("{secret}\nautomation").as_bytes()).ok()?;
@@ -118,7 +120,7 @@ pub fn listen(handle: AppHandle) {
         }
         let app = app.state::<crate::App>();
         let s = app.settings.lock().unwrap();
-        Some((s.automation_port, if s.automation { s.automation_token.clone() } else { String::new() }))
+        Some((s.automation_port, if s.automation { s.automation_token.clone() } else { Secret::default() }))
     };
     serve(&crate::config::dir(), automation, move |here| {
         // Settings › General: another start is another window, unless it brings a folder.
@@ -136,7 +138,7 @@ pub fn listen(handle: AppHandle) {
 
 fn serve(
     dir: &Path,
-    automation: impl Fn() -> Option<(u16, String)> + Send + 'static,
+    automation: impl Fn() -> Option<(u16, Secret)> + Send + 'static,
     show: impl Fn(Option<String>) + Send + 'static,
 ) {
     let Ok(listener) = TcpListener::bind("127.0.0.1:0") else { return };
@@ -157,7 +159,7 @@ fn serve(
             {
                 if rest == b"automation" {
                     if let Some((port, token)) = automation() {
-                        let _ = s.write_all(format!("{port}\n{token}").as_bytes());
+                        let _ = s.write_all(Zeroizing::new(format!("{port}\n{}", *token.open())).as_bytes());
                     }
                 } else if let Some(rest) = rest.strip_prefix(b"show") {
                     show(rest.strip_prefix(b"\n").map(|d| String::from_utf8_lossy(d).to_string()));
@@ -205,7 +207,7 @@ mod tests {
         }
         // The command line's question, where no keychain has the key.
         assert_eq!(automation(&dir), None, "locked, or a keychain has it");
-        *server.lock().unwrap() = Some((8721, "token".to_string()));
+        *server.lock().unwrap() = Some((8721, "token".into()));
         assert_eq!(automation(&dir), Some((8721, "token".into())));
         std::fs::write(dir.join("instance.port.kept"), std::fs::read(port_file(&dir)).unwrap()).unwrap();
         std::fs::write(port_file(&dir), format!("{port}\nnot-the-secret")).unwrap();

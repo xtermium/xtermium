@@ -244,7 +244,7 @@ pub async fn web_open(
             vendor.as_deref().unwrap_or_default(),
             &origin,
             &user,
-            &password,
+            &password.open(),
             &relay,
         ));
     }

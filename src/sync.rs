@@ -10,6 +10,7 @@
 
 use crate::config::{Known, Store};
 use crate::settings::Settings;
+use crate::shield::Secret;
 use crate::vault::{self, Key};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
@@ -283,7 +284,7 @@ struct Remote {
 
 pub struct Api {
     url: String,
-    token: String,
+    token: Secret,
     http: reqwest::Client,
 }
 
@@ -383,10 +384,10 @@ fn trouble(status: u16, after: u64, body: &[u8]) -> Option<Trouble> {
 }
 
 /// A JSON POST; `token` makes it a signed-in one.
-async fn post(url: String, token: Option<&str>, body: serde_json::Value) -> Result<(u16, Vec<u8>, u64)> {
+async fn post(url: String, token: Option<&Secret>, body: serde_json::Value) -> Result<(u16, Vec<u8>, u64)> {
     let mut req = client()?.post(url).header("Content-Type", "application/json").body(body.to_string());
     if let Some(t) = token {
-        req = req.bearer_auth(t);
+        req = req.bearer_auth(t.open().as_str());
     }
     fetch(req).await
 }
@@ -394,8 +395,8 @@ async fn post(url: String, token: Option<&str>, body: serde_json::Value) -> Resu
 /// A signed-in call to another of the server's routes, with its JSON answer (`Null` for none):
 /// Terminal Co-op's rendezvous goes through here (coop.rs; docs/api.md "Co-op rings"). A refusal
 /// comes back as the server's own sentence, and the server being away as `Trouble::Later`.
-pub async fn call(url: &str, token: &str, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
-    let mut req = client()?.request(method, format!("{}{path}", base(url)?)).bearer_auth(token);
+pub async fn call(url: &str, token: &Secret, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    let mut req = client()?.request(method, format!("{}{path}", base(url)?)).bearer_auth(token.open().as_str());
     if let Some(b) = body {
         req = req.header("Content-Type", "application/json").body(b.to_string());
     }
@@ -486,8 +487,9 @@ pub struct Account {
     pub pro: Pro,
 }
 
-pub async fn account(url: &str, token: &str) -> Result<Account> {
-    let (status, body, after) = fetch(client()?.get(format!("{}/v1/account", base(url)?)).bearer_auth(token)).await?;
+pub async fn account(url: &str, token: &Secret) -> Result<Account> {
+    let req = client()?.get(format!("{}/v1/account", base(url)?)).bearer_auth(token.open().as_str());
+    let (status, body, after) = fetch(req).await?;
     if let Some(t) = trouble(status, after, &body) {
         return Err(t.into());
     }
@@ -498,7 +500,7 @@ pub async fn account(url: &str, token: &str) -> Result<Account> {
 }
 
 /// The address of Creem's customer portal (cancel, change the card, invoices).
-pub async fn portal(url: &str, token: &str) -> Result<String> {
+pub async fn portal(url: &str, token: &Secret) -> Result<String> {
     let (status, body, after) = post(format!("{}/v1/account/portal", base(url)?), Some(token), json!({})).await?;
     if let Some(t) = trouble(status, after, &body) {
         return Err(t.into());
@@ -512,7 +514,7 @@ pub async fn portal(url: &str, token: &str) -> Result<String> {
 
 /// Ends the token's session on the server, or with `everywhere` every session of the account.
 /// This device forgets the token either way.
-pub async fn sign_out(url: &str, token: &str, everywhere: bool) -> Result<()> {
+pub async fn sign_out(url: &str, token: &Secret, everywhere: bool) -> Result<()> {
     let path = if everywhere { "/auth/revoke-sessions" } else { "/v1/account/logout" };
     post(format!("{}{path}", base(url)?), Some(token), json!({})).await?;
     Ok(())
@@ -520,16 +522,17 @@ pub async fn sign_out(url: &str, token: &str, everywhere: bool) -> Result<()> {
 
 impl Api {
     /// `url`: the server's address (empty: xtermium's); `token`: the signed-in account's.
-    pub fn new(url: &str, token: &str) -> Result<Self> {
+    pub fn new(url: &str, token: &Secret) -> Result<Self> {
         let base = base(url)?;
-        if token.trim().is_empty() {
+        if token.is_empty() {
             bail!("Sign in to sync.");
         }
-        Ok(Self { url: format!("{base}/v1/vault"), token: token.trim().into(), http: client()? })
+        Ok(Self { url: format!("{base}/v1/vault"), token: token.clone(), http: client()? })
     }
 
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<(u16, Vec<u8>)> {
-        let (status, body, after) = fetch(req.bearer_auth(&self.token)).await?;
+        let req = req.bearer_auth(self.token.open().as_str());
+        let (status, body, after) = fetch(req).await?;
         if let Some(t) = trouble(status, after, &body) {
             return Err(t.into());
         }
@@ -1114,7 +1117,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (url, vault) = server().await;
-        let api = Api::new(&url, "t").unwrap();
+        let api = Api::new(&url, &"t".into()).unwrap();
         let mut a = device(&["a1"]);
         a.recovery = Some("first passphrase's key".into());
         sync(&mut a, &api, None).await.unwrap();
@@ -1306,7 +1309,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         let mut other = Settings::default();
         (other.sync_token, other.workspace, other.automation_port, other.background.stamp) = ("other-tok".into(), "Home".into(), 9000, 3);
         let merged = theirs.clone().applied_over(&other);
-        assert!(merged.font_size == 17.0 && merged.sync_token == "other-tok" && merged.workspace == "Home");
+        assert!(merged.font_size == 17.0 && merged.sync_token == "other-tok".into() && merged.workspace == "Home");
         assert!(merged.automation_port == 9000 && merged.background.stamp == 3);
         assert!(merged.for_cloud() == theirs, "pulling must not look like a change, or devices would trade it back and forth");
     }
@@ -1329,7 +1332,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (url, vault) = server().await;
-        let api = Api::new(&url, "t").unwrap();
+        let api = Api::new(&url, &"t".into()).unwrap();
         let mut a = device(&["a1"]);
         a.recovery = Some(toml::to_string(&vault::wrap("correct horse battery", &a.key).unwrap()).unwrap());
         a.pick = ALL;
@@ -1394,7 +1397,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (url, vault) = server().await;
-        let api = Api::new(&url, "t").unwrap();
+        let api = Api::new(&url, &"t".into()).unwrap();
         let mut a = device(&["a1"]);
         a.recovery = Some(toml::to_string(&vault::wrap("correct horse battery", &a.key).unwrap()).unwrap());
         (a.pick, a.extras) = (ALL, texts());
@@ -1443,17 +1446,17 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         a.recovery = Some(toml::to_string(&vault::wrap("correct horse battery", &a.key).unwrap()).unwrap());
         for _ in 0..3 {
             add(&mut a, "more");
-            assert!(sync(&mut a, &Api::new(&url, "t").unwrap(), None).await.unwrap().pushed);
+            assert!(sync(&mut a, &Api::new(&url, &"t".into()).unwrap(), None).await.unwrap().pushed);
         }
         let (key, state) = (a.key.clone(), a.state.clone());
         *vault.lock().unwrap() = None; // Pro ended: the watchdog deleted every revision
-        let lapsed = Api::new(&url, "lapsed").unwrap();
+        let lapsed = Api::new(&url, &"lapsed".into()).unwrap();
         let e = sync(&mut a, &lapsed, None).await.unwrap_err().downcast::<Trouble>().unwrap();
         assert!(matches!(e, Trouble::NeedsPro { .. }));
         assert_eq!(names(&a), ["a1", "a2", "more", "more", "more"]);
         assert!(a.key == key && a.state == state && a.recovery.is_some(), "nothing here changed");
         // Pro again: the next sync finds no cloud copy and uploads this device's as the first revision.
-        let o = sync(&mut a, &Api::new(&url, "t").unwrap(), None).await.unwrap();
+        let o = sync(&mut a, &Api::new(&url, &"t".into()).unwrap(), None).await.unwrap();
         assert!(o.pushed && !o.pulled);
         assert_eq!(vault.lock().unwrap().as_ref().unwrap().0, 1);
         assert_eq!(a.state.revision, 1);
@@ -1464,7 +1467,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (url, vault) = server().await;
-        let api = Api::new(&url, "t").unwrap();
+        let api = Api::new(&url, &"t".into()).unwrap();
         // Signing in: a code to approve in the browser, polled until the token comes; the code
         // is then spent. The account says who, and whether uploading is allowed.
         let code = device_start(&url).await.unwrap();
@@ -1474,25 +1477,25 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert_eq!(device_poll(&url, &code.device_code).await.unwrap(), Poll::SlowDown);
         assert_eq!(device_poll(&url, &code.device_code).await.unwrap(), Poll::Token { token: "t".into() });
         assert!(device_poll(&url, &code.device_code).await.unwrap_err().to_string().contains("start again"));
-        let acc = account(&url, "t").await.unwrap();
+        let acc = account(&url, &"t".into()).await.unwrap();
         assert_eq!((acc.email.as_str(), acc.name.as_deref(), acc.pro.active, acc.pro.plan.as_deref()), ("a@example.com", Some("A"), true, Some("monthly")));
-        assert!(!account(&url, "lapsed").await.unwrap().pro.active);
-        assert_eq!(account(&url, "nope").await.unwrap_err().downcast::<Trouble>().unwrap(), Trouble::SignedOut);
-        assert!(portal(&url, "t").await.unwrap_err().to_string().contains("No subscription"));
-        sign_out(&url, "t", false).await.unwrap();
-        sign_out(&url, "t", true).await.unwrap();
-        assert!(base("").unwrap() == DEFAULT_URL && Api::new(&url, " ").is_err());
-        assert!(Api::new("http://sync.example.com", "t").is_err(), "plain HTTP to another host");
+        assert!(!account(&url, &"lapsed".into()).await.unwrap().pro.active);
+        assert_eq!(account(&url, &"nope".into()).await.unwrap_err().downcast::<Trouble>().unwrap(), Trouble::SignedOut);
+        assert!(portal(&url, &"t".into()).await.unwrap_err().to_string().contains("No subscription"));
+        sign_out(&url, &"t".into(), false).await.unwrap();
+        sign_out(&url, &"t".into(), true).await.unwrap();
+        assert!(base("").unwrap() == DEFAULT_URL && Api::new(&url, &"".into()).is_err());
+        assert!(Api::new("http://sync.example.com", &"t".into()).is_err(), "plain HTTP to another host");
         assert!(base("http://localhost:@evil.example").is_err(), "a user name that looks local");
         assert!(base("http://127.0.0.1.evil.example:80").is_err() && base("http://localhost:8080/").is_ok());
-        let wrong = Api::new(&url, "wrong").unwrap();
+        let wrong = Api::new(&url, &"wrong".into()).unwrap();
         let e = sync(&mut device(&[]), &wrong, None).await.unwrap_err().downcast::<Trouble>().unwrap();
         assert_eq!(e, Trouble::SignedOut);
         // A server that's away says when to try again; an unreachable one, 30 s.
-        let down = Api::new(&url, "down").unwrap();
+        let down = Api::new(&url, &"down".into()).unwrap();
         let e = sync(&mut device(&[]), &down, None).await.unwrap_err().downcast::<Trouble>().unwrap();
         assert_eq!(e, Trouble::Later { after: 7 });
-        let gone = Api::new("http://127.0.0.1:1", "t").unwrap();
+        let gone = Api::new("http://127.0.0.1:1", &"t".into()).unwrap();
         let e = sync(&mut device(&[]), &gone, None).await.unwrap_err().downcast::<Trouble>().unwrap();
         assert_eq!(e, Trouble::Later { after: 30 });
 
@@ -1506,7 +1509,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert!(!sync(&mut a, &api, None).await.unwrap().pushed, "nothing new");
 
         // Without Pro, downloading still works but uploading is refused with the server's words.
-        let lapsed = Api::new(&url, "lapsed").unwrap();
+        let lapsed = Api::new(&url, &"lapsed".into()).unwrap();
         let mut l = a.clone();
         assert!(!sync(&mut l, &lapsed, None).await.unwrap().pushed, "reading is still allowed");
         add(&mut l, "l1");

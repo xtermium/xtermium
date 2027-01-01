@@ -1,6 +1,7 @@
 //! User settings (settings.toml) and terminal colour schemes. The Settings window is in the UI.
 
 use crate::config::Portable;
+use crate::shield::Secret;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -170,7 +171,7 @@ pub struct Settings {
     /// on this computer, so it doesn't travel with synced settings.
     pub ssh_keys_dir: String,
     /// Tried after keys and before asking. Stored encrypted, like everything here.
-    pub ssh_password: String,
+    pub ssh_password: Secret,
     /// SSH ciphers to offer, best first (ssh.rs `CIPHERS`).
     pub ssh_ciphers: Vec<String>,
     /// Seconds between SSH keepalives; 0 for none.
@@ -203,7 +204,7 @@ pub struct Settings {
     /// on this computer (127.0.0.1).
     pub automation_network: bool,
     /// Every request must carry this (`Authorization: Bearer …`). Made by the UI when turned on.
-    pub automation_token: String,
+    pub automation_token: Secret,
     /// What assistants and scripts may do where a session doesn't say: sessions left on Default,
     /// local shells, typed addresses, and xtermium's own data (agent_guard.rs).
     pub agent_rule: crate::config::AgentRule,
@@ -215,7 +216,7 @@ pub struct Settings {
     /// Cloud sync (docs/sync.md) of sessions and trusted keys, with xtermium's server: on while
     /// signed in; the signed-in account's token and email.
     pub sync: bool,
-    pub sync_token: String,
+    pub sync_token: Secret,
     pub sync_email: String,
     /// Whether the account had Pro the last time the server answered, so what depends on Pro
     /// (the Co-op button staying in the sidebar) holds at start-up and offline.
@@ -606,7 +607,7 @@ impl Default for Settings {
             ssh_user: String::new(),
             ssh_key: String::new(),
             ssh_keys_dir: String::new(),
-            ssh_password: String::new(),
+            ssh_password: Secret::default(),
             ssh_ciphers: crate::ssh::default_ciphers(),
             ssh_keepalive: 30,
             ssh_compression: false,
@@ -620,12 +621,12 @@ impl Default for Settings {
             automation: false,
             automation_port: crate::profiles::port(),
             automation_network: false,
-            automation_token: String::new(),
+            automation_token: Secret::default(),
             agent_rule: crate::config::AgentRule::Ask,
             agent_grants: Vec::new(),
             agent_log: true,
             sync: false,
-            sync_token: String::new(),
+            sync_token: Secret::default(),
             sync_email: String::new(),
             sync_pro: false,
             sync_settings: false,
@@ -727,12 +728,12 @@ impl Settings {
         if !self.automation_token.is_empty() {
             return false;
         }
-        self.automation_token = crate::vault::random::<32>().iter().map(|b| format!("{b:02x}")).collect();
+        self.automation_token = crate::vault::hex(&crate::vault::random::<32>()).into();
         true
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        crate::config::write("settings", &toml::to_string_pretty(self)?)
+        crate::config::write("settings", &zeroize::Zeroizing::new(toml::to_string_pretty(self)?))
     }
 
     /// Whether open terminals need restyling after a change from `old`.
@@ -909,6 +910,21 @@ pub const SCHEMES: &[Scheme] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As versions before 0.13 wrote them, when they were plain text in memory.
+    #[test]
+    fn passwords_are_stored_as_ever() {
+        let none = toml::to_string_pretty(&Settings::default()).unwrap();
+        let text = [("ssh_password", "hunter2"), ("automation_token", "ab12"), ("sync_token", "tok")]
+            .iter()
+            .fold(none, |t, (name, value)| {
+                assert!(t.contains(&format!("\n{name} = \"\"\n")));
+                t.replace(&format!("\n{name} = \"\"\n"), &format!("\n{name} = \"{value}\"\n"))
+            });
+        let read: Settings = toml::from_str(&text).unwrap();
+        assert!(read.ssh_password == "hunter2".into() && read.automation_token == "ab12".into() && read.sync_token == "tok".into());
+        assert_eq!(toml::to_string_pretty(&read).unwrap(), text);
+    }
 
     /// Highlight colours read on a white terminal and stay as chosen on a dark one.
     /// Settings stored before the editor's options existed load with their defaults, and a tab

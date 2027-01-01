@@ -15,6 +15,7 @@ use crate::config::{Endpoint, FtpTls};
 use crate::ftp::{self, Ftp};
 use crate::prompt::Prompter;
 use crate::s3::{self, S3};
+use crate::shield::Secret;
 use crate::ssh::Ctl;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
@@ -335,7 +336,7 @@ impl AsyncWrite for Capped<'_> {
 impl Smb {
     /// `user` may be `DOMAIN\user`.
     /// `via`: the RDP session's SSH gateway (its login's), which port 445 is reached through.
-    pub async fn connect(host: &str, user: &str, password: &str, via: Option<(Endpoint, Prompter)>) -> Result<Self, String> {
+    pub async fn connect(host: &str, user: &str, password: &Secret, via: Option<(Endpoint, Prompter)>) -> Result<Self, String> {
         let gateway = match &via {
             Some((gw, prompt)) => Some(crate::ssh::forward(gw, Some((host.into(), 445)), prompt).await.map_err(|e| format!("{e:#}"))?),
             None => None,
@@ -345,7 +346,8 @@ impl Smb {
             addr: gateway.as_ref().map_or(format!("{host}:445"), |f| format!("127.0.0.1:{}", f.port)),
             timeout: Duration::from_secs(10),
             username,
-            password: password.into(),
+            // (The library keeps a copy of its own, to connect again.)
+            password: password.open().to_string(),
             domain,
             auto_reconnect: true,
             ..Default::default()
@@ -2058,16 +2060,16 @@ impl Browser {
                     (None, None) => {
                         let text = format!("{note}Secret key for {user} at {place}:");
                         match prompt.ask_remember("Secret key", text, true, "Remember the secret key").await {
-                            Some((p, r)) => (p, r, false),
+                            Some((p, r)) => (p.into(), r, false),
                             None => return Err("cancelled".to_string()),
                         }
                     }
                 };
-                let s3 = S3::new(&endpoint, &region, &bucket, path_style, user.clone(), secret.clone())?;
+                let s3 = S3::new(&endpoint, &region, &bucket, path_style, user.clone(), secret.open().to_string())?;
                 match s3.check().await {
                     Ok(()) => {
                         if remember {
-                            let _ = crate::config::remember(&id, &secret);
+                            let _ = crate::config::remember(&id, secret);
                         }
                         return Ok(Arc::new(Fs::S3(Box::new(s3))));
                     }
@@ -2115,15 +2117,15 @@ impl Browser {
                     (Some(p), _) => (p, false, false),
                     (None, Some(p)) => (p, false, true),
                     (None, None) => match prompt.ask_remember("FTP password", format!("{note}Password for {user} at {place}:"), true, "Remember the password").await {
-                        Some((p, r)) => (p, r, false),
+                        Some((p, r)) => (p.into(), r, false),
                         None => return Err("cancelled".to_string()),
                     },
                 };
-                let ftp = Ftp::new(&target.host, target.port, tls, &user, secret.clone())?;
+                let ftp = Ftp::new(&target.host, target.port, tls, &user, secret.open().to_string())?;
                 match ftp.start(&prompt).await {
                     Ok(()) => {
                         if remember {
-                            let _ = crate::config::remember(&id, &secret);
+                            let _ = crate::config::remember(&id, secret);
                         }
                         return Ok(Arc::new(Fs::Ftp(Box::new(ftp))));
                     }
@@ -4017,7 +4019,7 @@ mod tests {
             }
         });
         let gw = Endpoint { host: host.into(), port: port.parse().unwrap(), user: user.into(), ..Default::default() };
-        let fs = Arc::new(Fs::Smb(Box::new(Smb::connect("127.0.0.1", user, password, Some((gw, prompter))).await.unwrap())));
+        let fs = Arc::new(Fs::Smb(Box::new(Smb::connect("127.0.0.1", user, &password.into(), Some((gw, prompter))).await.unwrap())));
         let (done, total) = Default::default();
         let m = Meter::new(&done, &total, &|| {});
         let go = async |path: &str, to: &str, cut, clash| paste(&fs, &fs, path, to, cut, clash, &m).await;

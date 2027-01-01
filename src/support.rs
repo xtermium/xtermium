@@ -525,8 +525,13 @@ fn mask(s: &mut Settings) {
             *v = "(set)".into();
         }
     };
-    for secret in [&mut s.automation_token, &mut s.sync_token, &mut s.sync_email, &mut s.ssh_password, &mut s.ssh_user, &mut s.ssh_key, &mut s.workspace, &mut s.logo_link] {
-        set(secret);
+    for secret in [&mut s.automation_token, &mut s.sync_token, &mut s.ssh_password] {
+        if !secret.is_empty() {
+            *secret = "(set)".into();
+        }
+    }
+    for personal in [&mut s.sync_email, &mut s.ssh_user, &mut s.ssh_key, &mut s.workspace, &mut s.logo_link] {
+        set(personal);
     }
     for shell in [&mut s.shell, &mut s.start_shell] {
         if !crate::config::portable_unset(shell) {

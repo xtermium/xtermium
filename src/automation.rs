@@ -12,6 +12,7 @@
 use crate::agent_guard::Caller;
 use crate::config::{Kind, Session, Store};
 use crate::rdp::{Input, Picture};
+use crate::shield::Secret;
 use crate::{App, Tab};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -2473,7 +2474,7 @@ fn tunnel_up(status: &str) -> Option<Result<Value, String>> {
 }
 
 /// The running server's port and token, for agent tabs (`agent_launch`).
-pub static ENDPOINT: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new(None);
+pub static ENDPOINT: std::sync::Mutex<Option<(u16, Secret)>> = std::sync::Mutex::new(None);
 
 /// An agent tab's command line and environment: the agent's command line (`Kind::agent_argv`),
 /// the servers and skills the session turned off (`off`, `skills_off`: `agent_mcp::turn_off`) and, while automation runs
@@ -2571,7 +2572,7 @@ pub fn with_handoff(tool: &str, id: &str, server: bool, argv: &mut Vec<String>) 
 fn with_own_server(tool: &str, mut argv: Vec<String>) -> (Vec<String>, Vec<(String, String)>) {
     let Some((port, token)) = ENDPOINT.lock().unwrap().clone() else { return (argv, vec![]) };
     let url = format!("http://127.0.0.1:{port}/mcp");
-    let env = vec![("XTERMIUM_TOKEN".to_string(), token)];
+    let env = vec![("XTERMIUM_TOKEN".to_string(), token.open().to_string())];
     match tool {
         // Claude reads `${VAR}` in a configuration file.
         "claude" => {
@@ -2621,7 +2622,7 @@ fn kind_name(k: &crate::Kind) -> &'static str {
 /// Serves until the task is aborted (which also drops every open connection). `network`: on
 /// every interface, for assistants on other machines, over HTTPS; they name this computer as
 /// they please (no Host check; the token and the refusal of web pages still hold).
-pub async fn serve(handle: AppHandle, port: u16, token: String, network: bool) -> std::io::Result<()> {
+pub async fn serve(handle: AppHandle, port: u16, token: Secret, network: bool) -> std::io::Result<()> {
     let listener = TcpListener::bind((if network { "0.0.0.0" } else { "127.0.0.1" }, port)).await?;
     let tls = if network { Some(acceptor()?) } else { None };
     let mut conns = tokio::task::JoinSet::new();
@@ -2660,7 +2661,7 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(120);
 
 /// Requests and answers over one connection (plain or TLS), until it closes or goes quiet.
-async fn converse(stream: impl AsyncRead + AsyncWrite + Unpin, handle: &AppHandle, token: &str, port: u16, network: bool) {
+async fn converse(stream: impl AsyncRead + AsyncWrite + Unpin, handle: &AppHandle, token: &Secret, port: u16, network: bool) {
     let (r, mut w) = tokio::io::split(stream);
     let mut r = BufReader::new(r);
     while let Ok(Some(req)) = tokio::time::timeout(IDLE, read_request(&mut r)).await {
@@ -2844,7 +2845,7 @@ pub(crate) async fn read_request(r: &mut (impl AsyncBufReadExt + Unpin)) -> Opti
     Some(Request { method, path, headers, body, close })
 }
 
-async fn respond(handle: &AppHandle, req: &Request, hung_up: tokio::sync::watch::Receiver<bool>, token: &str, port: u16, network: bool) -> (&'static str, String) {
+async fn respond(handle: &AppHandle, req: &Request, hung_up: tokio::sync::watch::Receiver<bool>, token: &Secret, port: u16, network: bool) -> (&'static str, String) {
     let error = |status, msg: &str| (status, json!({ "error": msg }).to_string());
     if !network && !local_host(req.headers.get("host").map(String::as_str), port) {
         return error("403 Forbidden", "wrong Host");
@@ -2863,7 +2864,7 @@ async fn respond(handle: &AppHandle, req: &Request, hung_up: tokio::sync::watch:
         return error("405 Method Not Allowed", "POST JSON-RPC messages to /mcp");
     }
     let given = req.headers.get("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
-    if token.is_empty() || !same(given.as_bytes(), token.as_bytes()) {
+    if token.is_empty() || !same(given.as_bytes(), token.open().as_bytes()) {
         return error("401 Unauthorized", "missing or wrong token (Settings > MCP)");
     }
     let Ok(msg) = serde_json::from_slice::<Value>(&req.body) else {

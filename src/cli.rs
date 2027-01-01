@@ -2,6 +2,7 @@
 //! the automation tools (automation.rs) on the running app, so Settings > MCP must be on;
 //! the port and token come from the (encrypted) settings, so nothing extra is stored.
 
+use crate::shield::Secret;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -630,12 +631,12 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
         .map_err(|e| format!("xtermium isn't running (or not on port {port}): {e}"))?;
     // A tool may wait ten minutes for output, after up to two for the person's yes (agent_guard.rs).
     sock.set_read_timeout(Some(Duration::from_secs(780))).ok();
-    let req = format!(
+    let req = zeroize::Zeroizing::new(format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Session-Id: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        token,
+        *token.open(),
         crate::automation::session_id(crate::automation::COMMAND_LINE),
         body.len()
-    );
+    ));
     sock.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     sock.read_to_end(&mut raw).map_err(|e| e.to_string())?;
@@ -653,11 +654,11 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
 }
 
 /// The automation server's port, and its token ("" while automation is off).
-fn server() -> Result<(u16, String), String> {
+fn server() -> Result<(u16, Secret), String> {
     match crate::config::init_key() {
         crate::config::KeyState::Ready => {
             let s = crate::Settings::load();
-            Ok((s.automation_port, if s.automation { s.automation_token } else { String::new() }))
+            Ok((s.automation_port, if s.automation { s.automation_token } else { Secret::default() }))
         }
         // No keychain has the key: the running xtermium, once unlocked, says it.
         crate::config::KeyState::Locked { .. } => crate::instance::automation(&crate::config::dir())

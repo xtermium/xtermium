@@ -67,6 +67,7 @@ use prompt::Prompter;
 use serde::Serialize;
 use shown::Page;
 use settings::{Scheme, Settings};
+use shield::Secret;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -174,7 +175,7 @@ fn apply_automation(app: &App, handle: &AppHandle) {
 }
 
 /// The automation server running: its port, token, whether it's on the network, and its task.
-type Serving = (u16, String, bool, tauri::async_runtime::JoinHandle<()>);
+type Serving = (u16, Secret, bool, tauri::async_runtime::JoinHandle<()>);
 
 type Res<T> = Result<T, String>;
 
@@ -753,7 +754,7 @@ async fn secret_copy(app: State<'_, App>, text: String) -> Res<()> {
     if !lock::confirmed() {
         return Err("Confirm it's you first.".into());
     }
-    let real = zeroize::Zeroizing::new(app.marks(|m| m.with_token(&m.real(&text))));
+    let real = zeroize::Zeroizing::new(app.marks(|m| m.with_token(&m.real(&text).open())));
     if real.is_empty() {
         return Err("That password is gone.".into());
     }
@@ -767,7 +768,7 @@ fn set_login(id: String, password: Option<String>) -> Res<()> {
     match password {
         // Sent back as it was shown: nothing was typed.
         Some(p) if shown::is_mark(&p) => Ok(()),
-        Some(p) => config::remember(&id, &p).map_err(fail),
+        Some(p) => config::remember(&id, p).map_err(fail),
         None => {
             config::forget(&id);
             Ok(())
@@ -856,7 +857,7 @@ fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings
 #[tauri::command]
 fn automation_new_token(app: State<App>, window: tauri::Window) -> Res<()> {
     let mut settings = app.settings.lock().unwrap().clone();
-    settings.automation_token.clear();
+    settings.automation_token = Secret::default();
     settings.ensure_token();
     commit_settings(&app, window.app_handle(), window.label(), settings).map(drop)
 }
@@ -3107,7 +3108,7 @@ pub(crate) fn files_browser(app: &App, handle: AppHandle, id: u32) -> Res<Option
 /// Connects a tab's file panel to its host's shares over SMB: an RDP tab's as `user` or (None) as
 /// the RDP login; an SSH tab's as `user`.
 #[tauri::command]
-fn smb_connect(app: State<App>, handle: AppHandle, id: u32, user: Option<String>, password: String) -> Res<()> {
+fn smb_connect(app: State<App>, handle: AppHandle, id: u32, user: Option<String>, password: Secret) -> Res<()> {
     let mut tabs = app.tabs.lock().unwrap();
     if let Some(Tab::Term(t)) = tabs.get_mut(&id) {
         let Kind::Ssh(ssh) = &t.session.kind else { return Err("Files need an SSH, RDP or VNC tab.".into()) };
@@ -3749,7 +3750,7 @@ pub(crate) mod tests {
         let text = backup(&store, &settings, &known).unwrap();
         assert!(!text.contains("\"tok\"") && !text.contains("\"auto\""), "{text}");
         let (s, set, k) = unbackup(&text).unwrap();
-        assert_eq!((s.sessions[0].name.as_str(), s.credentials[0].password.as_str()), ("db1", "s3cret"));
+        assert_eq!((s.sessions[0].name.as_str(), s.credentials[0].password.clone()), ("db1", "s3cret".into()));
         let set = set.unwrap();
         assert_eq!((set.font_size, set.shortcuts["palette"].as_str()), (17.0, "F1"));
         assert_eq!(k.unwrap().ssh["db1:22"], "ssh-ed25519 AAAA");
