@@ -478,6 +478,21 @@ impl Fs {
         }
     }
 
+    /// `place`, asking a server too: on a Windows one (`/C:/…`) a `\` separates folders, so a name
+    /// from elsewhere that holds one could lead out of `dir`. On other servers it is a letter. A Windows
+    /// server that keeps its people inside one folder shows no drive, so a name that would lead out there
+    /// (`..\x`, `C:\x`) goes to no server at all.
+    async fn place_on(&self, dir: &str, name: &str) -> Result<String, String> {
+        let leads_out = || name.split('\\').any(|p| p.trim_end() == "..") || name.get(1..3) == Some(":\\");
+        if let Fs::Sftp(s, _) = self
+            && name.contains('\\')
+            && (leads_out() || s.canonicalize(dir).await.unwrap_or_else(|_| dir.into()).as_bytes().get(2) == Some(&b':'))
+        {
+            return Err("a Windows server can't hold a name with a \\ in it".into());
+        }
+        self.place(dir, name)
+    }
+
     async fn list(&self, path: &str) -> Result<Vec<Entry>, String> {
         let mut entries: Vec<Entry> = match self {
             Fs::Sftp(s, _) => s
@@ -1536,7 +1551,7 @@ async fn copy_tree(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, target: &str, repla
         }
         let (dst, look) = match at.get(n.parent) {
             None => (Ok(target.to_string()), replace),
-            Some(Some((dir, was))) => (to.place(dir, &n.e.name), *was),
+            Some(Some((dir, was))) => (to.place_on(dir, &n.e.name).await, *was),
             // Its folder failed, and that was said.
             Some(None) => {
                 at.push(None);
@@ -1883,7 +1898,7 @@ async fn paste(from: &Arc<Fs>, fs: &Arc<Fs>, path: &str, to: &str, cut: bool, mu
 /// Where `name` goes in the folder `to`, and whether it may replace what's there. On this computer the
 /// name is claimed too, for as long as what's returned with it is held.
 async fn place_top(fs: &Arc<Fs>, to: &str, name: &str, clash: Clash) -> Result<(String, bool, Option<Claim>), String> {
-    let target = fs.place(to, name)?;
+    let target = fs.place_on(to, name).await?;
     // None: another transfer is writing that name.
     let hold = |t: &str| if matches!(**fs, Fs::Local) { claim(Path::new(t)).map(Some) } else { Some(None) };
     let mine = hold(&target);
@@ -1899,8 +1914,8 @@ async fn place_top(fs: &Arc<Fs>, to: &str, name: &str, clash: Clash) -> Result<(
     let dir = old.is_some_and(|o| o.dir);
     let mut i = 1;
     loop {
-        // (`place`, not `join`: on this computer the name is cleaned first.)
-        let target = fs.place(to, &numbered(name, i, dir))?;
+        // (`place_on`, not `join`: on this computer the name is cleaned first.)
+        let target = fs.place_on(to, &numbered(name, i, dir)).await?;
         // (Free as a file and as a folder: on S3 a name that is either is taken.)
         if let Some(mine) = hold(&target)
             && fs.stat_dest(&target, false).await?.is_none()
@@ -3385,6 +3400,31 @@ mod tests {
         fs.over("/ours", &Fs::Local, &local.to_string_lossy(), 0, &quiet, true).await.unwrap_err();
         assert_eq!(s.read("/ours").await.unwrap(), b"old");
         assert_eq!(fs.list("/").await.unwrap().len(), 4);
+    }
+
+    /// A name with a `\` in it goes to a server where that is a letter, not to a Windows one.
+    #[tokio::test]
+    async fn a_backslash_name_stays_off_a_windows_server() {
+        let server = async |m| Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()));
+        let mut m = crate::ssh::tests::MemFs::default();
+        m.dirs.insert("/src".into());
+        m.files.insert(r"/src/a\b".into(), vec![1]);
+        let from = server(m).await;
+        let mut m = crate::ssh::tests::MemFs::default();
+        m.dirs.extend(["/C:".into(), "/C:/in".into(), "/in".into()]);
+        let to = server(m).await;
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        let r = copy_tree(&from, &to, "/src", "/C:/in/src", false, &quiet).await.unwrap();
+        assert!(r.from.failed.len() == 1 && r.from.failed[0].contains("Windows server"), "{:?}", r.from.failed);
+        assert!(to.list("/C:/in/src").await.unwrap().is_empty());
+        assert!(place_top(&to, "/C:/in", r"a\b", Clash::Keep).await.is_err());
+        // (Whatever the server says it is.)
+        for name in [r"..\x", r"a\.. \x", r"C:\x"] {
+            assert!(place_top(&to, "/in", name, Clash::Keep).await.is_err(), "{name}");
+        }
+        copy_tree(&from, &to, "/src", "/in/src", false, &quiet).await.unwrap().verdict(String::new()).unwrap();
+        assert_eq!(to.list("/in/src").await.unwrap().len(), 1);
     }
 
     /// A server that lists `..\..\x`, `C:\x` or `../x` still writes only inside the new folder,

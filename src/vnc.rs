@@ -248,8 +248,11 @@ impl Screen {
         if self.dirty.is_empty() {
             return None;
         }
-        // Many small areas: one covering them all is cheaper to send and to draw.
-        if self.dirty.len() > 64 {
+        // Many small areas: one covering them all is cheaper to send and to draw. So is one when
+        // together they hold more than the screen: the server decides how often they overlap, and
+        // copying each would take many times the screen's memory.
+        let area: usize = self.dirty.iter().map(|r| (r.width as usize).min(self.w) * (r.height as usize).min(self.h)).sum();
+        if self.dirty.len() > 64 || area > self.w * self.h {
             let (x0, y0) = self.dirty.iter().fold((u16::MAX, u16::MAX), |(x, y), r| (x.min(r.x), y.min(r.y)));
             // Wide enough not to overflow on areas reaching past 65535 (the server says where).
             let end = |at: u16, len: u16| u32::from(at) + u32::from(len);
@@ -429,7 +432,11 @@ where
 /// A Tight JPEG rectangle as RGBA; None if it isn't a picture of that size.
 fn jpeg(r: Rect, data: &[u8]) -> Option<Vec<u8>> {
     use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    // The JPEG names its own size: one past the rectangle's is refused before it takes memory.
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGBA)
+        .set_max_width(r.width.into())
+        .set_max_height(r.height.into());
     let px = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options).decode().ok()?;
     (px.len() == r.width as usize * r.height as usize * 4).then_some(px)
 }
@@ -1306,6 +1313,33 @@ mod tests {
         let m = s.whole();
         assert_eq!(m[..9], [MSG_FRAME, 0, 0, 0, 0, 2, 0, 1, 0]);
         assert_eq!(m[9..], s.px[..]);
+    }
+
+    /// However often the server says the same places changed, a frame is no more than the screen.
+    #[test]
+    fn overlapping_areas_go_as_one_screen() {
+        let mut s = Screen::new(100, 100);
+        for _ in 0..64 {
+            s.copy(Rect { x: 0, y: 0, width: 100, height: 100 }, Rect { x: 0, y: 0, width: 100, height: 100 });
+        }
+        assert_eq!(s.frame().unwrap().len(), 1 + 8 + 100 * 100 * 4);
+    }
+
+    /// A JPEG wider or higher than its rectangle is refused, whatever its pixel count.
+    #[test]
+    fn a_jpeg_larger_than_its_rectangle_is_refused() {
+        // A grey 4 × 4 baseline JPEG: one table of ones, one code in each Huffman table.
+        let mut data = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
+        data.extend([1; 64]);
+        data.extend([0xff, 0xc0, 0, 11, 8, 0, 4, 0, 4, 1, 1, 0x11, 0]);
+        for class in [0x00, 0x10] {
+            data.extend([0xff, 0xc4, 0, 20, class, 1]);
+            data.extend([0; 16]);
+        }
+        data.extend([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0x3f, 0xff, 0xd9]);
+        let decoded = |width, height| jpeg(Rect { x: 0, y: 0, width, height }, &data);
+        assert_eq!(decoded(4, 4).map(|px| px.len()), Some(64));
+        assert_eq!(decoded(2, 8), None);
     }
 
     #[test]
