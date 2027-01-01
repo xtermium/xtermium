@@ -745,7 +745,9 @@ fn seal_piece(file: &mut impl Write, key: &[u8; 32], held: &mut Vec<u8>, n: &mut
 /// before it (`config::keys`); a log added to after the key changed has pieces under each.
 pub fn unsealed(keys: &[crate::vault::Key], data: &[u8]) -> Result<Vec<u8>, String> {
     let open = |name: &str, sealed: &[u8]| {
-        keys.iter().find_map(|k| crate::vault::open(k, name, sealed).ok()).ok_or_else(|| "wrong key or damaged data".to_string())
+        keys.iter()
+            .find_map(|k| crate::vault::open(k, name, sealed).ok())
+            .ok_or_else(|| "wrong key or damaged data".to_string())
     };
     let Some(mut rest) = data.strip_prefix(SEALED_LOG) else {
         return open(SHOT, data);
@@ -1438,7 +1440,15 @@ impl Tab {
                         Ok(p) => p,
                         Err(e) => return done(Err(e)),
                     };
-                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), pass.open().to_string())], "", &style_term, size, rx, feed);
+                    let r = run_argv(
+                        argv,
+                        vec![(WINRM_PASSWORD.into(), pass.open().to_string())],
+                        "",
+                        &style_term,
+                        size,
+                        rx,
+                        feed,
+                    );
                     // A saved password the host refuses is forgotten: the next try asks again.
                     if saved && r.as_ref().err().and_then(|e| e.downcast_ref::<Exited>()).is_some_and(|e| e.0 == WINRM_REFUSED) {
                         crate::config::forget(&id);
@@ -2792,7 +2802,13 @@ const WINRM_REFUSED: u32 = 2;
 /// The password a WinRM session with a user signs in with: its shared login's, else a saved one,
 /// else asked for (and saved when you tick Remember). Also whether it's a saved one, so one the
 /// host refuses can be forgotten.
-fn winrm_password(id: &str, user: &str, host: &str, shared: Option<Secret>, prompt: &Prompter) -> anyhow::Result<(Secret, bool)> {
+fn winrm_password(
+    id: &str,
+    user: &str,
+    host: &str,
+    shared: Option<Secret>,
+    prompt: &Prompter,
+) -> anyhow::Result<(Secret, bool)> {
     if let Some(p) = shared {
         return Ok((p, false));
     }
@@ -3361,7 +3377,9 @@ mod tests {
         .unwrap();
         let path = logs_dir().join("header-test.log.txt");
         let leave_out = Arc::new(vec![regex::Regex::new("ACME-[0-9]{4}").unwrap()]);
-        drop(Log::open(&session, &LogTo { path: path.display().to_string(), leave_out, ..Default::default() }).unwrap());
+        drop(
+            Log::open(&session, &LogTo { path: path.display().to_string(), leave_out, ..Default::default() }).unwrap(),
+        );
         let mut said = String::new();
         for _ in 0..500 {
             said = std::fs::read_to_string(&path).unwrap_or_default();

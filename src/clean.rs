@@ -361,7 +361,8 @@ impl Store {
                 l.arrangement = "tiles".into();
             }
             l.panes.truncate(64);
-            let mut panes = Store { sessions: std::mem::take(&mut l.panes), credentials: logins.clone(), ..Default::default() };
+            let mut panes =
+                Store { sessions: std::mem::take(&mut l.panes), credentials: logins.clone(), ..Default::default() };
             panes.sanitize();
             l.panes = panes.sessions;
             // Pane places and tab names go with the sessions, one each; out of step (an older

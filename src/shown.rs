@@ -235,11 +235,15 @@ mod tests {
                     line.split_once("struct ").or_else(|| line.split_once("enum ")).filter(|_| line.ends_with('{'))
                 {
                     item = name.trim_end_matches(" {");
+                } else if line == "}" {
+                    serialized = false; // what follows may be a function's parameters
                 } else if line == "#[serde(skip)]" {
                     skipped = true;
                 } else if line.contains(':') && line.ends_with(',') && !line.starts_with("//") {
                     let secret = line.split(|c: char| !c.is_alphanumeric()).any(|w| w == "Secret");
-                    if secret && serialized && !skipped && !line.contains('(') {
+                    // (A parenthesis is code, but for a visibility and a tuple in a type.)
+                    let code = line.replace("pub(", "").replace("<(", "").contains('(');
+                    if secret && serialized && !skipped && !code {
                         found.push(format!("{item} {line}"));
                     }
                     skipped = false;

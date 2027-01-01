@@ -336,7 +336,12 @@ impl AsyncWrite for Capped<'_> {
 impl Smb {
     /// `user` may be `DOMAIN\user`.
     /// `via`: the RDP session's SSH gateway (its login's), which port 445 is reached through.
-    pub async fn connect(host: &str, user: &str, password: &Secret, via: Option<(Endpoint, Prompter)>) -> Result<Self, String> {
+    pub async fn connect(
+        host: &str,
+        user: &str,
+        password: &Secret,
+        via: Option<(Endpoint, Prompter)>,
+    ) -> Result<Self, String> {
         let gateway = match &via {
             Some((gw, prompt)) => Some(crate::ssh::forward(gw, Some((host.into(), 445)), prompt).await.map_err(|e| format!("{e:#}"))?),
             None => None,
@@ -488,7 +493,8 @@ impl Fs {
         let leads_out = || name.split('\\').any(|p| p.trim_end() == "..") || name.get(1..3) == Some(":\\");
         if let Fs::Sftp(s, _) = self
             && name.contains('\\')
-            && (leads_out() || s.canonicalize(dir).await.unwrap_or_else(|_| dir.into()).as_bytes().get(2) == Some(&b':'))
+            && (leads_out()
+                || s.canonicalize(dir).await.unwrap_or_else(|_| dir.into()).as_bytes().get(2) == Some(&b':'))
         {
             return Err("a Windows server can't hold a name with a \\ in it".into());
         }
@@ -4019,7 +4025,9 @@ mod tests {
             }
         });
         let gw = Endpoint { host: host.into(), port: port.parse().unwrap(), user: user.into(), ..Default::default() };
-        let fs = Arc::new(Fs::Smb(Box::new(Smb::connect("127.0.0.1", user, &password.into(), Some((gw, prompter))).await.unwrap())));
+        let fs = Arc::new(Fs::Smb(Box::new(
+            Smb::connect("127.0.0.1", user, &password.into(), Some((gw, prompter))).await.unwrap(),
+        )));
         let (done, total) = Default::default();
         let m = Meter::new(&done, &total, &|| {});
         let go = async |path: &str, to: &str, cut, clash| paste(&fs, &fs, path, to, cut, clash, &m).await;
@@ -4899,7 +4907,9 @@ mod ftp_tests {
     /// ignores case: read and written at once, it would be lost.
     #[tokio::test]
     async fn ftp_one_server_that_ignores_case_has_one_file_under_two_cases() {
-        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())));
+        let one = |user: &str| {
+            Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())))
+        };
         let (a, b) = (one("x"), one("y"));
         let e = Entry { name: "File.txt".into(), size: 5, ..Default::default() };
         let like = |name: &str| Entry { name: name.into(), size: 5, ..Default::default() };
@@ -4914,7 +4924,8 @@ mod ftp_tests {
         // Other folders or names stay other files.
         assert!(!same_file(&a, &a, "/a/File.txt", &e, "/b/file.txt", &like("File.txt")).await);
         // Another server: size and time decide (unknown time tells nothing).
-        let other = Arc::new(Fs::Ftp(Box::new(Ftp::new("Other.example", 21, FtpTls::Explicit, "x", "".into()).unwrap())));
+        let other =
+            Arc::new(Fs::Ftp(Box::new(Ftp::new("Other.example", 21, FtpTls::Explicit, "x", "".into()).unwrap())));
         assert!(!same_file(&a, &other, "/a/File.txt", &e, "/a/file.txt", &like("File.txt")).await);
     }
 
@@ -4933,7 +4944,9 @@ mod ftp_tests {
 
     #[test]
     fn two_columns_on_one_ftp_server_are_told_by_their_path() {
-        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())));
+        let one = |user: &str| {
+            Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())))
+        };
         let (a, b) = (one("x"), one("y"));
         let e = Entry { name: "f".into(), size: 5, ..Default::default() };
         let there = Entry { name: "f".into(), size: 5, ..Default::default() };

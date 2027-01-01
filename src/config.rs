@@ -1158,20 +1158,25 @@ pub fn private(dir: &Path) -> std::io::Result<()> {
 mod windows_private {
     use std::path::Path;
     use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
-    use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
-    use windows::Win32::Security::{GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{
+        GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
     use windows::Win32::Storage::FileSystem::{CreateDirectoryW, GetDriveTypeW};
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows::core::{HSTRING, PWSTR};
 
-    /// Makes `dir`, if it isn't there, with access for this user alone: anywhere outside `profile` it would
+    /// Makes `dir`, if it isn't there or is empty (a folder just picked for a profile; nothing in it can count on
+    /// the rules it had), with access for this user alone: anywhere outside `profile` it would
     /// otherwise take its parent's rules, which on most drives let every user of the computer read and change it.
     /// Not on a removable or network drive: a portable folder has to open on the next computer. Whatever fails
     /// here, `private` still makes the folder.
     pub(super) fn make(dir: &Path, profile: &Path) {
         let Ok(dir) = std::path::absolute(dir) else { return };
         let lower = |p: &Path| Path::new(&p.to_string_lossy().to_lowercase()).to_path_buf();
-        if dir.exists() || lower(&dir).starts_with(lower(profile)) {
+        if lower(&dir).starts_with(lower(profile)) {
             return;
         }
         let (Some(root), Some(parent)) = (dir.ancestors().last(), dir.parent()) else { return };
@@ -1180,11 +1185,17 @@ mod windows_private {
             return;
         }
         let Some(sid) = user_sid() else { return };
+        // (`remove_dir` takes an empty folder only.)
+        if dir.exists() && (dir.is_symlink() || std::fs::remove_dir(&dir).is_err()) {
+            return;
+        }
         // A protected DACL (nothing inherited) with one rule: this user, everything, and so what is made inside.
         let rules = HSTRING::from(format!("D:P(A;OICI;FA;;;{sid})"));
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         unsafe {
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(&rules, SDDL_REVISION_1, &mut descriptor, None).is_err() {
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(&rules, SDDL_REVISION_1, &mut descriptor, None)
+                .is_err()
+            {
                 return;
             }
             let attributes = SECURITY_ATTRIBUTES {
@@ -1205,7 +1216,13 @@ mod windows_private {
             // u64s, so the TOKEN_USER the system writes there is aligned.
             let mut buf = [0u64; 32];
             let mut len = 0;
-            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), size_of_val(&buf) as u32, &mut len);
+            let got = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast()),
+                size_of_val(&buf) as u32,
+                &mut len,
+            );
             let _ = CloseHandle(token);
             got.ok()?;
             let user = &*buf.as_ptr().cast::<TOKEN_USER>();
@@ -1496,7 +1513,12 @@ pub fn rekey(new: Key) -> Result<()> {
     // no more after a restart.
     keep_key(&new);
     crate::snapshot::rekey(&old, &new);
-    keep_old_key(&dir, &old, &new)
+    // Only what opens earlier logs and screenshots: that it can't be written must not stop the caller, who
+    // has the recovery key for the new data key still to write.
+    if let Err(e) = keep_old_key(&dir, &old, &new) {
+        eprintln!("the earlier data key wasn't kept: {e:#}");
+    }
+    Ok(())
 }
 
 /// Seals the files of `dir` under `new`; `switch` runs once all are read, to make it the key in use.
@@ -1504,7 +1526,10 @@ fn rekey_in(dir: &Path, old: &Key, new: &Key, switch: impl FnOnce()) -> Result<(
     let file = |f: &str| dir.join(format!("{f}.xtm"));
     let mut plain = vec![];
     for f in files_in(dir).into_iter().filter(|f| file(f).exists()) {
-        let text = std::fs::read(file(&f)).map_err(Into::into).and_then(|b| vault::open(old, &f, &b)).map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
+        let text = std::fs::read(file(&f))
+            .map_err(Into::into)
+            .and_then(|b| vault::open(old, &f, &b))
+            .map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
         plain.push((f, text));
     }
     switch();
@@ -1580,7 +1605,9 @@ fn aside(dir: &Path, file: &str) -> Result<String> {
 /// passphrase can still open them. `recovery.key` must lose its name, so that the new key is never
 /// paired with the old passphrase.
 fn put_all_aside(dir: &Path) -> Result<()> {
-    for f in files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.to_string(), format!("{OLD_KEYS}.xtm")]) {
+    for f in
+        files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.to_string(), format!("{OLD_KEYS}.xtm")])
+    {
         if dir.join(&f).exists() {
             aside(dir, &f)?;
         }
@@ -2368,16 +2395,22 @@ mod tests {
             assert!(done.status.success(), "{done:?}");
             // UTF-16: the name, then the rules in SDDL.
             let bytes = std::fs::read(&out).unwrap();
-            String::from_utf16_lossy(&bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
+            String::from_utf16_lossy(
+                &bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>(),
+            )
         };
         std::fs::create_dir_all(d.join("there")).unwrap();
+        std::fs::write(d.join("there").join("in use"), "").unwrap();
         // The temporary folder is in the profile, so another is given as the profile.
         let elsewhere = d.join("profile");
         windows_private::make(&d.join("there"), &elsewhere);
-        assert!(!rules(&d.join("there")).contains("D:P"), "a folder that was there");
+        assert!(!rules(&d.join("there")).contains("D:P"), "a folder in use");
         windows_private::make(&elsewhere.join("inside"), &elsewhere);
         assert!(!elsewhere.join("inside").exists(), "the profile's rules do there");
+        std::fs::create_dir_all(d.join("new").join("data")).unwrap(); // picked in the dialog: there, and empty
         windows_private::make(&d.join("new").join("data"), &elsewhere);
+        windows_private::make(&d.join("new").join("other"), &elsewhere);
+        assert!(rules(&d.join("new").join("other")).contains("D:P"));
         let made = rules(&d.join("new").join("data"));
         let acl = made.split_once("D:P").expect("nothing inherited").1.trim();
         assert!(acl.ends_with(&format!("(A;OICI;FA;;;{})", windows_private::user_sid().unwrap())), "{made}");
@@ -2776,7 +2809,10 @@ key = ""
             via
         };
         let v = via("ssh1").expect("the server is found");
-        assert_eq!((v.target.host.as_str(), v.target.user.as_str(), v.target.password.clone()), ("web.example", "ops", Some("pw".into())));
+        assert_eq!(
+            (v.target.host.as_str(), v.target.user.as_str(), v.target.password.clone()),
+            ("web.example", "ops", Some("pw".into()))
+        );
         assert!(via("").is_none(), "this computer");
         assert!(via("gone").is_none(), "an id that isn't there");
         assert!(via("sh1").is_none(), "only an SSH session counts");

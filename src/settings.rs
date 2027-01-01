@@ -915,14 +915,19 @@ mod tests {
     #[test]
     fn passwords_are_stored_as_ever() {
         let none = toml::to_string_pretty(&Settings::default()).unwrap();
-        let text = [("ssh_password", "hunter2"), ("automation_token", "ab12"), ("sync_token", "tok")]
-            .iter()
-            .fold(none, |t, (name, value)| {
+        let text = [("ssh_password", "hunter2"), ("automation_token", "ab12"), ("sync_token", "tok")].iter().fold(
+            none,
+            |t, (name, value)| {
                 assert!(t.contains(&format!("\n{name} = \"\"\n")));
                 t.replace(&format!("\n{name} = \"\"\n"), &format!("\n{name} = \"{value}\"\n"))
-            });
+            },
+        );
         let read: Settings = toml::from_str(&text).unwrap();
-        assert!(read.ssh_password == "hunter2".into() && read.automation_token == "ab12".into() && read.sync_token == "tok".into());
+        assert!(
+            read.ssh_password == "hunter2".into()
+                && read.automation_token == "ab12".into()
+                && read.sync_token == "tok".into()
+        );
         assert_eq!(toml::to_string_pretty(&read).unwrap(), text);
     }
 

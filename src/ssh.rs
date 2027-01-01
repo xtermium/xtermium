@@ -741,7 +741,13 @@ enum Took {
 }
 
 /// Tries `pass`: as a password, then for the server's own questions.
-async fn password_auth(h: &mut Handle<Client>, user: &str, ep: &Endpoint, pass: &Secret, prompt: &Prompter) -> Result<Took> {
+async fn password_auth(
+    h: &mut Handle<Client>,
+    user: &str,
+    ep: &Endpoint,
+    pass: &Secret,
+    prompt: &Prompter,
+) -> Result<Took> {
     // (As a String of its own, which russh takes: nothing here holds it while the server thinks.)
     let taken = match h.authenticate_password(user, pass.open().to_string()).await? {
         AuthResult::Success => return Ok(Took::In),
@@ -761,7 +767,14 @@ fn wants_code(question: &str) -> bool {
 /// Keyboard-interactive: the server's own questions. The first hidden one that isn't for a code gets
 /// the password (asked for if there is none), unless the server has `taken` it already; the person
 /// answers every other, in the server's words, hidden unless the server says to show it.
-async fn interactive(h: &mut Handle<Client>, user: &str, ep: &Endpoint, mut pass: Option<Secret>, taken: bool, prompt: &Prompter) -> Result<Took> {
+async fn interactive(
+    h: &mut Handle<Client>,
+    user: &str,
+    ep: &Endpoint,
+    mut pass: Option<Secret>,
+    taken: bool,
+    prompt: &Prompter,
+) -> Result<Took> {
     use client::KeyboardInteractiveAuthResponse as K;
     let (mut given, mut unsure, mut keep) = (taken, taken, None::<Secret>);
     let mut resp = h.authenticate_keyboard_interactive_start(user, None).await?;

@@ -86,6 +86,14 @@ impl Shielded {
 pub struct Secret(Option<Shielded>);
 
 impl Secret {
+    /// One whose bytes changed since it was made.
+    #[cfg(test)]
+    pub fn damaged() -> Self {
+        let mut s: Self = "secret".into();
+        s.0.as_mut().unwrap().0[30] ^= 1;
+        s
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
     }

@@ -2248,7 +2248,13 @@ fn window_menu(window: tauri::Window, new_window: Option<String>, lock: String) 
             let _ = InsertMenuW(menu, SC_CLOSE, MF_BYCOMMAND | MF_STRING, NEW_WINDOW as usize, &windows::core::HSTRING::from(name));
         }
         if !lock::is_locked() {
-            let _ = InsertMenuW(menu, SC_CLOSE, MF_BYCOMMAND | MF_STRING, LOCK as usize, &windows::core::HSTRING::from(lock.as_str()));
+            let _ = InsertMenuW(
+                menu,
+                SC_CLOSE,
+                MF_BYCOMMAND | MF_STRING,
+                LOCK as usize,
+                &windows::core::HSTRING::from(lock.as_str()),
+            );
         }
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
@@ -2741,7 +2747,22 @@ fn menu_bar(h: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     Menu::with_items(
         h,
         &[
-            &Submenu::with_items(h, name, true, &[&about, &line()?, &Item::services(h, None)?, &line()?, &Item::hide(h, None)?, &Item::hide_others(h, None)?, &line()?, &lock, &quit])?,
+            &Submenu::with_items(
+                h,
+                name,
+                true,
+                &[
+                    &about,
+                    &line()?,
+                    &Item::services(h, None)?,
+                    &line()?,
+                    &Item::hide(h, None)?,
+                    &Item::hide_others(h, None)?,
+                    &line()?,
+                    &lock,
+                    &quit,
+                ],
+            )?,
             &Submenu::with_items(
                 h,
                 "Edit",

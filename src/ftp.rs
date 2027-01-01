@@ -521,7 +521,9 @@ impl Ftp {
         if port == 0 {
             return Err("an FTP session needs a port (21, or 990 for TLS from the first byte)".into());
         }
-        line_ok(user).and_then(|()| line_ok(&secret.open())).map_err(|_| "a user name or a password with a line break in it can't go to an FTP server".to_string())?;
+        line_ok(user)
+            .and_then(|()| line_ok(&secret.open()))
+            .map_err(|_| "a user name or a password with a line break in it can't go to an FTP server".to_string())?;
         let pin = Known::with(|k| k.ftp.get(&format!("{}:{port}", host.to_lowercase())).cloned()).ok().flatten();
         Ok(Ftp { host: host.into(), port, tls, user: user.into(), secret, pin: Mutex::new(pin), refused: AtomicBool::new(false), home: Default::default(), conn: Default::default() })
     }

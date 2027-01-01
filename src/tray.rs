@@ -44,7 +44,15 @@ pub struct Labels {
 impl Default for Labels {
     fn default() -> Self {
         let s = |t: &str| t.to_string();
-        Self { open: s("Open"), window: s("New window"), tasks: s("Tasks"), none: s("No tasks"), background: s("background"), lock: s("Lock"), exit: s("Exit") }
+        Self {
+            open: s("Open"),
+            window: s("New window"),
+            tasks: s("Tasks"),
+            none: s("No tasks"),
+            background: s("background"),
+            lock: s("Lock"),
+            exit: s("Exit"),
+        }
     }
 }
 

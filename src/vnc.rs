@@ -6,13 +6,13 @@ use crate::config::{self, Session};
 use crate::prompt::Prompter;
 use crate::rdp::Input;
 use crate::shield::Secret;
-use zeroize::Zeroizing;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use vnc::{PixelFormat, Rect, ResizeError, VncConnector, VncEncoding, VncEvent, X11Event};
+use zeroize::Zeroizing;
 
 // The same messages as an RDP tab (rdp.rs).
 const MSG_SIZE: u8 = 2;
@@ -253,7 +253,8 @@ impl Screen {
         // Many small areas: one covering them all is cheaper to send and to draw. So is one when
         // together they hold more than the screen: the server decides how often they overlap, and
         // copying each would take many times the screen's memory.
-        let area: usize = self.dirty.iter().map(|r| (r.width as usize).min(self.w) * (r.height as usize).min(self.h)).sum();
+        let area: usize =
+            self.dirty.iter().map(|r| (r.width as usize).min(self.w) * (r.height as usize).min(self.h)).sum();
         if self.dirty.len() > 64 || area > self.w * self.h {
             let (x0, y0) = self.dirty.iter().fold((u16::MAX, u16::MAX), |(x, y), r| (x.min(r.x), y.min(r.y)));
             // Wide enough not to overflow on areas reaching past 65535 (the server says where).
@@ -287,7 +288,13 @@ impl VncTab {
     /// `password`: a shared login's (Credentials), used instead of the keychain or asking (its
     /// user is the session's by now, `Store::resolve`); `gateway`: its SSH gateway, which the
     /// server is reached through.
-    pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<Secret>, gateway: Option<config::Endpoint>) -> Self {
+    pub fn open(
+        session: Session,
+        prompt: Prompter,
+        out: Channel,
+        password: Option<Secret>,
+        gateway: Option<config::Endpoint>,
+    ) -> Self {
         let (tx, mut rx) = unbounded_channel();
         let config::Kind::Vnc { host, port, user, view_only, tls, jpeg, .. } = session.kind.clone() else { unreachable!("not VNC") };
         let (out, ring): (Out, Ring) = (Arc::new(Mutex::new(out)), Default::default());
@@ -695,7 +702,10 @@ async fn begin(
         // A Mac takes its own account (Apple Remote Desktop's sign-in) where the session has a
         // user, its password asked for if there is none yet; any other server is signed in to as before.
         if !with.user.is_empty() {
-            connector = connector.set_ard_credentials(with.user.clone(), with.password.as_ref().map(|p| p.open().to_string()).unwrap_or_default());
+            connector = connector.set_ard_credentials(
+                with.user.clone(),
+                with.password.as_ref().map(|p| p.open().to_string()).unwrap_or_default(),
+            );
         }
         encodings(connector, with.jpeg).build()?.try_start().await.and_then(|s| s.finish())
     };

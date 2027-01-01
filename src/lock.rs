@@ -296,12 +296,16 @@ fn awake() -> Duration {
 /// Whether the computer's session is locked; None where the system doesn't say.
 #[cfg(windows)]
 fn screen_locked() -> Option<bool> {
-    use windows::Win32::System::RemoteDesktop::{WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx};
+    use windows::Win32::System::RemoteDesktop::{
+        WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW,
+        WTSSessionInfoEx,
+    };
     let mut info = windows::core::PWSTR::null();
     let mut len = 0;
     unsafe {
         WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut info, &mut len).ok()?;
-        let flags = (len as usize >= size_of::<WTSINFOEXW>()).then(|| (*info.0.cast::<WTSINFOEXW>()).Data.WTSInfoExLevel1.SessionFlags);
+        let flags = (len as usize >= size_of::<WTSINFOEXW>())
+            .then(|| (*info.0.cast::<WTSINFOEXW>()).Data.WTSInfoExLevel1.SessionFlags);
         WTSFreeMemory(info.0.cast());
         flags.map(|f| f as u32 == WTS_SESSIONSTATE_LOCK)
     }
@@ -341,23 +345,38 @@ fn screen_locked() -> Option<bool> {
     use gtk::{gio, glib::Variant, prelude::*};
     let ask = |bus: gio::BusType, name: &str, path: &str, face: &str, method: &str, args: Option<&Variant>| {
         let bus = gio::bus_get_sync(bus, gio::Cancellable::NONE).ok()?;
-        let reply = bus.call_sync(Some(name), path, face, method, args, None, gio::DBusCallFlags::NO_AUTO_START, 500, gio::Cancellable::NONE);
+        let reply = bus.call_sync(
+            Some(name),
+            path,
+            face,
+            method,
+            args,
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            500,
+            gio::Cancellable::NONE,
+        );
         Some(reply.ok()?.child_value(0))
     };
     let hint = ("org.freedesktop.login1.Session", "LockedHint").to_variant();
-    let logind = ask(gio::BusType::System, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.DBus.Properties", "Get", Some(&hint))
-        .and_then(|v| v.as_variant()?.get::<bool>());
+    let logind = ask(
+        gio::BusType::System,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&hint),
+    )
+    .and_then(|v| v.as_variant()?.get::<bool>());
     // A false hint is no answer: logind has one even where no lock program ever sets it.
     if logind == Some(true) {
         return logind;
     }
-    ["freedesktop", "gnome", "cinnamon", "mate", "xfce"]
-        .iter()
-        .find_map(|desktop| {
-            let name = format!("org.{desktop}.ScreenSaver");
-            let path = format!("/org/{desktop}/ScreenSaver");
-            ask(gio::BusType::Session, &name, &path, &name, "GetActive", None)?.get::<bool>()
-        })
+    ["freedesktop", "gnome", "cinnamon", "mate", "xfce"].iter().find_map(|desktop| {
+        let name = format!("org.{desktop}.ScreenSaver");
+        let path = format!("/org/{desktop}/ScreenSaver");
+        ask(gio::BusType::Session, &name, &path, &name, "GetActive", None)?.get::<bool>()
+    })
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
@@ -453,7 +472,9 @@ pub enum Change {
     Passkey { passkey: Option<NewPasskey> },
     Biometrics { on: bool },
     /// When it locks by itself (`Config::after`).
-    After { after: String },
+    After {
+        after: String,
+    },
 }
 
 pub fn set(change: Change, hwnd: isize) -> Result<()> {
@@ -659,12 +680,22 @@ mod tests {
         assert_eq!(read("pin = \"x\"\nidle = 10\n").after(), "10", "a number off the list stays");
 
         let (hour, long, none) = (Duration::from_secs(3600), Some(Duration::from_secs(3600)), Duration::ZERO);
-        for (choice, start, idle, system) in [("5", true, true, false), ("240", true, false, false), ("system", true, false, true), ("restart", true, false, false), ("never", false, false, false)] {
+        for (choice, start, idle, system) in [
+            ("5", true, true, false),
+            ("240", true, false, false),
+            ("system", true, false, true),
+            ("restart", true, false, false),
+            ("never", false, false, false),
+        ] {
             let mut c = Config { pin: "x".into(), ..Default::default() };
             c.set_after(choice).unwrap();
             let c = read(&toml::to_string(&c).unwrap());
             assert_eq!(c.after(), choice);
-            assert_eq!((c.at_start(), c.due(long, none, false), c.due(None, none, true)), (start, idle, system), "{choice}");
+            assert_eq!(
+                (c.at_start(), c.due(long, none, false), c.due(None, none, true)),
+                (start, idle, system),
+                "{choice}"
+            );
             assert_eq!(c.due(Some(hour * 4), none, false), c.idle > 0, "{choice}");
             // Ten minutes asleep, and the key that woke it: a shorter time has passed, a longer one hasn't.
             assert_eq!(c.due(Some(none), hour / 6, false), choice == "5" || system, "{choice}");
@@ -675,7 +706,8 @@ mod tests {
 
     #[test]
     fn sleep_shows_as_the_wall_clock_running_ahead() {
-        let at = |wall: u64, awake: u64| (std::time::UNIX_EPOCH + Duration::from_secs(wall), Duration::from_secs(awake));
+        let at =
+            |wall: u64, awake: u64| (std::time::UNIX_EPOCH + Duration::from_secs(wall), Duration::from_secs(awake));
         assert!(slept(at(100, 50), at(110, 60)).is_zero(), "an ordinary turn");
         assert!(slept(at(100, 50), at(400, 350)).is_zero(), "a loop held up");
         assert_eq!(slept(at(100, 50), at(700, 61)), Duration::from_secs(589), "ten minutes asleep");

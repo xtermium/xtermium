@@ -395,7 +395,14 @@ impl S3 {
     /// `endpoint` empty: Amazon S3 in `region` (`us-east-1` when empty). `bucket` empty: every
     /// bucket the key sees, and the first part of a path names one. `path_style`: the bucket goes
     /// in the path, not in front of the host (MinIO, Garage).
-    pub fn new(endpoint: &str, region: &str, bucket: &str, path_style: bool, key_id: String, secret: Secret) -> Result<S3, String> {
+    pub fn new(
+        endpoint: &str,
+        region: &str,
+        bucket: &str,
+        path_style: bool,
+        key_id: String,
+        secret: Secret,
+    ) -> Result<S3, String> {
         let region = if region.trim().is_empty() { "us-east-1" } else { region.trim() };
         if !region.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
             return Err("the region is a name like us-east-1 or eu-west-1".into());
@@ -496,7 +503,8 @@ impl S3 {
         let now = Utc::now();
         let mut headers: Vec<(String, String)> = vec![("host".into(), host), ("x-amz-content-sha256".into(), payload.clone()), ("x-amz-date".into(), now.format("%Y%m%dT%H%M%SZ").to_string())];
         headers.extend(extra.iter().map(|(n, v)| (n.to_lowercase(), v.clone())));
-        let auth = sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret.open(), &self.region, now);
+        let auth =
+            sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret.open(), &self.region, now);
         let upload = method == "PUT" && !body.is_empty();
         let client = if upload { &self.sender } else { &self.http };
         let mut req = client.request(Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?, url);

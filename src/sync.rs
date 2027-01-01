@@ -396,7 +396,13 @@ async fn post(url: String, token: Option<&Secret>, body: serde_json::Value) -> R
 /// A signed-in call to another of the server's routes, with its JSON answer (`Null` for none):
 /// Terminal Co-op's rendezvous goes through here (coop.rs; docs/api.md "Co-op rings"). A refusal
 /// comes back as the server's own sentence, and the server being away as `Trouble::Later`.
-pub async fn call(url: &str, token: &Secret, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+pub async fn call(
+    url: &str,
+    token: &Secret,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value> {
     let mut req = client()?.request(method, format!("{}{path}", base(url)?)).bearer_auth(token.open().as_str());
     if let Some(b) = body {
         req = req.header("Content-Type", "application/json").body(b.to_string());
@@ -557,7 +563,8 @@ impl Api {
 
     /// Ok(new revision and the storage left), or Err(current revision) when `base` is out of date.
     async fn put(&self, base: u64, dev: &Device) -> Result<Result<(u64, Option<Quota>), u64>> {
-        let body = json!({ "base": base, "files": seal(dev, base + 1), "recovery": dev.recovery.as_deref().unwrap_or("") });
+        let body =
+            json!({ "base": base, "files": seal(dev, base + 1)?, "recovery": dev.recovery.as_deref().unwrap_or("") });
         let (status, body) = self
             .send(self.http.put(&self.url).header("Content-Type", "application/json").body(body.to_string()))
             .await?;
@@ -665,12 +672,21 @@ impl Device {
 
     fn synced_at(&mut self, revision: u64) {
         let recovery = Some(sha(self.recovery.as_deref().unwrap_or("")));
-        self.state = State { revision, synced: self.digest(), picked: Some(std::array::from_fn(|i| self.pick.has(i))), recovery };
+        self.state = State {
+            revision,
+            synced: self.digest(),
+            picked: Some(std::array::from_fn(|i| self.pick.has(i))),
+            recovery,
+        };
     }
 
     /// Whether the account's recovery key `theirs` is the one that stands: the side that changed it since the
     /// last sync keeps it, whichever side's data wins. When both did, or that isn't known, it goes with the data.
+    /// A device without one (its file was lost) has none to keep.
     fn takes_recovery(&self, theirs: &str, with_the_data: bool) -> bool {
+        if self.recovery.as_deref().unwrap_or("").is_empty() {
+            return true;
+        }
         match &self.state.recovery {
             Some(then) if *then == sha(self.recovery.as_deref().unwrap_or("")) => true,
             Some(then) if *then == sha(theirs) => false,
@@ -731,13 +747,15 @@ impl Device {
     }
 }
 
-fn seal(dev: &Device, revision: u64) -> Files {
+/// The device's data as it goes up. An error when the sessions can't be written (a password damaged in memory):
+/// nothing at all would be sent in their place, and the other computers would take that.
+fn seal(dev: &Device, revision: u64) -> Result<Files> {
     let file = |name, text: String| B64.encode(vault::seal(&dev.key, name, Zeroizing::new(text).as_bytes()));
     let (device, os) = this_device();
     let x = dev.wanted();
     let mut files = Files {
-        sessions: file("sessions", toml::to_string_pretty(&dev.store).unwrap_or_default()),
-        known: file("known", toml::to_string(&dev.known).unwrap_or_default()),
+        sessions: file("sessions", toml::to_string_pretty(&dev.store)?),
+        known: file("known", toml::to_string(&dev.known)?),
         meta: String::new(),
         settings: x.settings.map(|t| file("settings", t)),
         logins: x.logins.map(|t| file("logins", t)),
@@ -752,8 +770,8 @@ fn seal(dev: &Device, revision: u64) -> Files {
         recovery: Some(sha(dev.recovery.as_deref().unwrap_or(""))),
         files: Some(files_digest(&files)),
     };
-    files.meta = file("meta", toml::to_string(&meta).unwrap_or_default());
-    files
+    files.meta = file("meta", toml::to_string(&meta)?);
+    Ok(files)
 }
 
 /// The account's copy, decrypted.
@@ -805,7 +823,8 @@ fn doubt(meta: Option<&Meta>, r: &Remote, dev: &Device) -> Option<&'static str> 
     }
     let stale = r.revision < dev.state.revision
         || meta.is_some_and(|m| {
-            m.revision.is_some_and(|n| n != r.revision) || m.files.as_ref().is_some_and(|d| *d != files_digest(&r.files))
+            m.revision.is_some_and(|n| n != r.revision)
+                || m.files.as_ref().is_some_and(|d| *d != files_digest(&r.files))
         });
     stale.then_some("stale")
 }
@@ -1110,7 +1129,22 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
     }
 
     fn sealed(d: &Device) -> serde_json::Value {
-        serde_json::to_value(seal(d, 1)).unwrap()
+        serde_json::to_value(seal(d, 1).unwrap()).unwrap()
+    }
+
+    /// Sessions that can't be written are not sent as none: the other computer would lose its own.
+    #[tokio::test]
+    async fn a_damaged_password_sends_nothing() {
+        let (api, vault, mut a, _) = pair().await;
+        let before = held(&vault);
+        a.store.credentials.push(crate::config::Credential {
+            id: "c".into(),
+            password: crate::shield::Secret::damaged(),
+            ..Default::default()
+        });
+        add(&mut a, "a2");
+        assert!(sync(&mut a, &api, None).await.is_err());
+        assert_eq!(held(&vault), before);
     }
 
     /// Two devices of one account, in sync on `server`.
@@ -1212,6 +1246,22 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert_eq!((names(&a), a.recovery.as_deref()), (vec!["a1", "b1", "b2"], Some("third")));
         assert!(push_keys(&mut a, &api, &o.cloud_keys, o.kept_recovery).await);
         assert_eq!(held(&vault).2, "third");
+        // Lost here: that is no change, whichever side is picked.
+        for choice in [Choice::Remote, Choice::Local] {
+            let (api, vault, mut a, mut b) = pair().await;
+            let key = held(&vault).2;
+            add(&mut a, "a2");
+            sync(&mut a, &api, None).await.unwrap();
+            b.recovery = None;
+            add(&mut b, "b1");
+            let o = sync(&mut b, &api, Some(choice)).await.unwrap();
+            assert!(!o.kept_recovery, "{choice:?}");
+            assert_eq!(
+                (b.recovery.as_deref(), held(&vault).2.as_str()),
+                (Some(key.as_str()), key.as_str()),
+                "{choice:?}"
+            );
+        }
     }
 
     #[test]

@@ -538,6 +538,12 @@ fn mask(s: &mut Settings) {
             *shell = "(set)".into();
         }
     }
+    let usual = Settings::default();
+    for (path, usual) in [(&mut s.log_path, usual.log_path), (&mut s.ssh_keys_dir, usual.ssh_keys_dir)] {
+        if *path != usual {
+            set(path);
+        }
+    }
     s.custom_icons.clear();
     s.agent_grants.clear();
     s.open_in.clear();
@@ -697,7 +703,7 @@ pub async fn pick_background(window: tauri::Window) -> Res<Option<(String, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{is_latest_nightly, Personal, latest, mask, outside, semver, shell_env_lines, zip};
+    use super::{Personal, is_latest_nightly, latest, mask, outside, semver, shell_env_lines, zip};
 
     /// What the person typed freely never reaches a troubleshooting bundle.
     #[test]
@@ -705,8 +711,13 @@ mod tests {
         use super::{Highlight, Settings};
         let mut s = Settings {
             log_leave_out: vec!["hunter2".into()],
-            highlights: Highlight::defaults().into_iter().chain([Highlight { pattern: r"db01\.corp".into(), color: "#ff0000".into() }]).collect(),
+            highlights: Highlight::defaults()
+                .into_iter()
+                .chain([Highlight { pattern: r"db01\.corp".into(), color: "#ff0000".into() }])
+                .collect(),
             logo_link: "https://intra.corp".into(),
+            log_path: r"\\nas01\logs\x.log".into(),
+            ssh_keys_dir: r"D:\clients\acme".into(),
             ..Default::default()
         };
         let mine = crate::settings::Scheme { name: "corp-scheme".into(), ..s.scheme(true).clone() };
@@ -714,7 +725,10 @@ mod tests {
         s.custom_schemes.push(mine);
         mask(&mut s);
         let text = serde_json::to_string(&s).unwrap();
-        assert!(!["hunter2", "db01", "intra", "corp-scheme"].iter().any(|t| text.contains(t)), "{text}");
+        assert!(
+            !["hunter2", "db01", "intra", "corp-scheme", "nas01", "acme"].iter().any(|t| text.contains(t)),
+            "{text}"
+        );
         assert_eq!((s.log_leave_out.len(), &s.highlights[0]), (1, &Highlight::defaults()[0]));
     }
 
