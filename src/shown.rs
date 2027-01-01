@@ -107,7 +107,7 @@ impl Marks<'_> {
         let real = match name.split_once(':') {
             Some(("c", id)) => login(id).map(|c| c.password.clone()),
             Some(("g", id)) => login(id).and_then(|c| c.gateway.as_ref()).map(|g| g.password.clone()),
-            Some(("l", id)) => crate::config::login(id),
+            Some(("l", id)) => crate::config::login(id).ok().flatten(),
             _ => match name {
                 "ssh" => Some(self.settings.ssh_password.clone()),
                 "sync" => Some(self.settings.sync_token.clone()),

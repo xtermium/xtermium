@@ -111,6 +111,8 @@ pub struct App {
     rest: Mutex<Store>,
     /// The stored sessions couldn't be read, nor put aside: nothing may be saved over them, or synced.
     unread: std::sync::atomic::AtomicBool,
+    /// The same of the settings: these are the defaults, not the person's.
+    unread_settings: std::sync::atomic::AtomicBool,
     /// One-line message for the user (load errors).
     notice: Mutex<String>,
     /// Some(recoverable) while the data key is missing and the stored files can't be read yet.
@@ -273,6 +275,14 @@ impl App {
         }
     }
 
+    /// Stores the settings, unless the stored ones couldn't be read and are still there.
+    fn keep_settings(&self, settings: &Settings) -> Res<()> {
+        if self.unread_settings.load(Relaxed) {
+            return Err("Your settings couldn't be read, so nothing is saved over them. Restart xtermium to try again.".into());
+        }
+        settings.save().map_err(|e| format!("settings: {e:#}"))
+    }
+
     fn writable(&self) -> Res<()> {
         match self.unread.load(std::sync::atomic::Ordering::Relaxed) {
             true => Err("Your sessions couldn't be read, so nothing is saved over them. Restart xtermium to try again.".into()),
@@ -360,17 +370,21 @@ impl App {
     /// Reads everything stored, once the data key is available: as xtermium starts, and when it is opened after
     /// being sealed, which may be with tabs open.
     fn load(&self) {
+        self.unread_settings.store(false, Relaxed);
         let (mut settings, unread_settings) = match Settings::read() {
             Ok(s) => (s, String::new()),
             // Out of the way of the save below and every later one.
             Err(e) => (Settings::default(), match config::set_aside("settings") {
                 Ok(kept) => format!("Your settings couldn't be read ({e:#}), so these are the defaults. The old file is kept as {kept}."),
-                Err(_) => format!("Your settings couldn't be read ({e:#}). Restart xtermium to try again before you change any."),
+                Err(_) => {
+                    self.unread_settings.store(true, Relaxed);
+                    format!("Your settings couldn't be read ({e:#}), so these are the defaults. Restart xtermium to try again; nothing is saved over them until then.")
+                }
             }),
         };
         // Not over a file that is still there and may be readable again at the next start.
-        if settings.ensure_token() && (unread_settings.is_empty() || config::missing("settings")) {
-            let _ = settings.save();
+        if settings.ensure_token() {
+            let _ = self.keep_settings(&settings);
         }
         if settings.high_priority {
             let _ = support::priority();
@@ -750,7 +764,7 @@ fn workspace_op(app: &App, op: WorkspaceOp) -> Res<Workspaces> {
     }
     app.save_store()?;
     let settings = app.settings.lock().unwrap().clone();
-    settings.save().map_err(fail)?;
+    app.keep_settings(&settings)?;
     Ok(app.in_use())
 }
 
@@ -903,7 +917,7 @@ fn commit_settings(app: &App, handle: &AppHandle, from: &str, settings: Settings
     if settings.restyles(&old) {
         app.restyle();
     }
-    settings.save().map_err(|e| format!("settings: {e:#}"))?;
+    app.keep_settings(&settings)?;
     // Detached tabs' windows follow (pane padding, theme).
     let shown = Page::from(&settings);
     let _ = handle.emit("settings", &shown);
@@ -1312,6 +1326,7 @@ fn replace_all(app: State<App>, window: tauri::Window, text: &str) -> Res<()> {
     app.set_all(store);
     // The person's own choice of what the file holds from here on.
     app.unread.store(false, std::sync::atomic::Ordering::Relaxed);
+    app.unread_settings.store(false, Relaxed);
     app.save_store()?;
     drop(switching);
     if let Some(k) = known {
@@ -1395,10 +1410,12 @@ async fn set_recovery(passphrase: String, current: String) -> Res<()> {
     if passphrase.chars().count() < 12 {
         return Err("Use a recovery passphrase of at least 12 characters.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || config::set_recovery(&passphrase, &current))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(fail)
+    let set = move || {
+        // Not while a sync gives the data another key: the passphrase has to open the one there is then.
+        let _switching = switching()?;
+        config::set_recovery(&passphrase, &current).map_err(fail)
+    };
+    tauri::async_runtime::spawn_blocking(set).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -1670,6 +1687,11 @@ fn after_lock(handle: &AppHandle) {
     }
 }
 
+/// Locked, and still to be sealed.
+fn unsealed() -> bool {
+    lock::is_locked() && seal::on() && !seal::sealed()
+}
+
 /// Sealing, opening and changing what opens it: one at a time.
 static TURN: Mutex<()> = Mutex::new(());
 /// The windows that have sent everything they had to save (`seal_ready`).
@@ -1698,8 +1720,14 @@ fn tell_seal(handle: &AppHandle, state: &'static str, notice: String) {
 }
 
 /// Seals a locked xtermium: what isn't saved yet is, then the key and every saved password go out of reach, and
-/// what else is private leaves memory. What runs in the tabs goes on. Nothing, if it was unlocked meanwhile.
+/// what else is private leaves memory. What runs in the tabs goes on. Nothing, if it was unlocked meanwhile. Where
+/// it can't be done, the loop that locks tries again every 10 s.
 fn seal_now(handle: &AppHandle) {
+    static TRYING: Mutex<()> = Mutex::new(());
+    let _one = match TRYING.try_lock() {
+        Err(std::sync::TryLockError::WouldBlock) => return,
+        one => one,
+    };
     // An edit made just before may still be on its way from a page that saves one thing at a time.
     *SAVED.lock().unwrap() = Some(HashSet::new());
     tell_seal(handle, "sealing", String::new());
@@ -1725,11 +1753,17 @@ fn seal_now(handle: &AppHandle) {
         empty(&app, &tabs)
     };
     match done {
-        Ok(()) => tell_seal(handle, "sealed", String::new()),
-        // It stays locked. What couldn't be saved (a full disk) would be lost by taking it from memory.
+        Ok(()) => {
+            seal::set_trouble(String::new());
+            tell_seal(handle, "sealed", String::new());
+        }
+        // It stays locked. What couldn't be saved (a full disk) would be lost by taking it from memory. The lock
+        // screen says so, and a note once it's unlocked: the person counts on it being sealed.
         Err(e) => {
             eprintln!("xtermium is locked but not sealed: {e:#}");
+            seal::set_trouble(format!("{e:#}"));
             SEALING.send_replace(false);
+            tell_seal(handle, "open", String::new());
         }
     }
 }
@@ -1737,13 +1771,15 @@ fn seal_now(handle: &AppHandle) {
 /// The moment itself, between two changes of the data (`SWITCHING`). An error, with nothing taken, when some of
 /// it can't be written first.
 fn empty(app: &App, tabs: &agent_guard::Tabs) -> anyhow::Result<()> {
+    seal::ready()?;
     // As good as always it is written already. (Sessions that couldn't be read are only what a page was told
     // isn't saved.)
     if app.writable().is_ok() && toml::to_string_pretty(&app.all())? != config::read("sessions")? {
         app.save_store().map_err(anyhow::Error::msg)?;
     }
+    // (Nor is it a setting of theirs that differs, where the stored ones couldn't be read.)
     let settings = app.settings.lock().unwrap().clone();
-    if Settings::read()? != settings {
+    if !app.unread_settings.load(Relaxed) && Settings::read()? != settings {
         settings.save()?;
     }
     config::save_caches()?;
@@ -1760,6 +1796,7 @@ fn empty(app: &App, tabs: &agent_guard::Tabs) -> anyhow::Result<()> {
     seal::close()?;
     *app.store.lock().unwrap() = Store::default();
     *app.rest.lock().unwrap() = Store::default();
+    app.settings.lock().unwrap().open_in.clear(); // folders' names, read again as it opens
     config::drop_caches();
     handoff::drop_cache();
     agent_log::sealed();
@@ -1778,6 +1815,7 @@ fn open_sealed(handle: &AppHandle, with: &seal::With) -> anyhow::Result<()> {
     {
         let _switching = SWITCHING.lock().unwrap();
         app.notice.lock().unwrap().clear();
+        config::drop_caches();
         seal::within(|| app.load());
         if let Some(first) = notice {
             let mut n = app.notice.lock().unwrap();
@@ -1847,6 +1885,7 @@ async fn lock_unlock(handle: AppHandle, window: tauri::Window, proof: lock::Proo
             return open_sealed(&handle, &seal::With::Password(secret.into()));
         }
         lock::unlock(proof, hwnd)?;
+        seal::set_trouble(String::new());
         let _ = handle.emit("lock", false);
         Ok(())
     };
@@ -1859,14 +1898,18 @@ fn lock_challenge() -> String {
     lock::challenge()
 }
 
+/// Changes the lock. Not while a sync gives the data another key, or switches workspaces (`SWITCHING`): turning
+/// Seal off as the key changes could put the old one back alone. Windows Hello's question doesn't hold that up.
+fn change_lock(change: lock::Change, hwnd: isize) -> anyhow::Result<()> {
+    let _turn = TURN.lock().unwrap();
+    let _switching = (!matches!(change, lock::Change::Biometrics { on: true })).then(|| SWITCHING.lock().unwrap());
+    lock::set(change, hwnd)
+}
+
 #[tauri::command]
 async fn lock_set(handle: AppHandle, window: tauri::Window, change: lock::Change) -> Res<()> {
     let hwnd = hwnd(&window);
-    let set = move || {
-        let _turn = TURN.lock().unwrap();
-        lock::set(change, hwnd)
-    };
-    tauri::async_runtime::spawn_blocking(set).await.map_err(|e| e.to_string())?.map_err(fail)?;
+    tauri::async_runtime::spawn_blocking(move || change_lock(change, hwnd)).await.map_err(|e| e.to_string())?.map_err(fail)?;
     let _ = handle.emit("lock", lock::is_locked());
     Ok(())
 }
@@ -3635,6 +3678,7 @@ fn main() {
         store: Mutex::new(Store::default()),
         rest: Mutex::new(Store::default()),
         unread: Default::default(),
+        unread_settings: Default::default(),
         notice: Mutex::new(note),
         locked: Mutex::new(match key {
             config::KeyState::Ready | config::KeyState::Sealed => None,
@@ -3709,9 +3753,27 @@ fn main() {
                     std::thread::sleep(std::time::Duration::from_secs(10));
                     if lock::idle_check(&mut watch) {
                         after_lock(&handle);
+                    } else if unsealed() {
+                        seal_now(&handle);
                     }
                 }
             });
+            #[cfg(windows)]
+            {
+                let handle = a.handle().clone();
+                lock::before_sleep(move || {
+                    if lock::sleeping() {
+                        after_lock(&handle);
+                    }
+                    // Windows waits for this, and sleeps with what is in memory then.
+                    for _ in 0..90 {
+                        if !unsealed() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                });
+            }
             // Background tasks' questions become `prompt` events; the UI answers with prompt_reply.
             let handle = a.handle().clone();
             std::thread::spawn(move || {
@@ -4110,7 +4172,8 @@ pub(crate) mod tests {
         store.workspaces.push(config::Workspace { name: "Prod".into(), data });
         app.set_all(store);
         app.save_store().unwrap();
-        let mut settings = Settings { ssh_password: "default-pw".into(), sync_token: "sync-token".into(), automation: false, agent_rule: AgentRule::Allow, agent_log: true, ..Default::default() };
+        let open_in = [("a".repeat(32), vec!["Prod/Customer".to_string()])].into();
+        let mut settings = Settings { open_in, ssh_password: "default-pw".into(), sync_token: "sync-token".into(), automation: false, agent_rule: AgentRule::Allow, agent_log: true, ..Default::default() };
         settings.ensure_token();
         settings.save().unwrap();
         *app.settings.lock().unwrap() = settings.clone();
@@ -4146,6 +4209,7 @@ pub(crate) mod tests {
         for held in [&app.store, &app.rest] {
             assert_eq!(text(&held.lock().unwrap()), text(&Store::default()), "no host, user or name is left");
         }
+        assert!(app.settings.lock().unwrap().open_in.is_empty(), "nor a folder's");
 
         // No secret opens, wherever it is held; but the token the server knows its callers by.
         let mine = app.settings.lock().unwrap().clone();
@@ -4182,7 +4246,7 @@ pub(crate) mod tests {
             let target = config::Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), ..Default::default() };
             any(ssh::connect(&target, None, &ssh::Options::of(None), &app.prompter, None).await.map(drop))
         }));
-        assert!(config::login("root@db1:22").is_none());
+        assert_eq!(config::login("root@db1:22"), Err(seal::Closed), "not that there is none");
         config::forget("root@db1:22");
         config::remove("sessions");
         assert!(config::start_over().is_err(), "what runs in the tabs stays behind the lock");
@@ -4195,6 +4259,7 @@ pub(crate) mod tests {
                 refused(name, tool(name, json!({})).map(drop));
             }
         }
+        assert!(tool("sessions", json!({})).unwrap_err().contains("use the tabs that are open"));
         for (name, args) in [("open", json!({ "session": "db1" })), ("open", json!({ "address": "root@db1" })), ("open", json!({ "url": "https://a.example" })), ("run", json!({ "session": "db1", "command": "ls" })), ("run", json!({ "sessions": ["db1"], "command": "ls" })), ("reconnect", json!({ "tab": free }))] {
             refused(name, tool(name, args).map(drop));
         }
@@ -4226,7 +4291,7 @@ pub(crate) mod tests {
             assert_eq!(held.open().unwrap().as_str(), "pw");
             assert_eq!(mine.ssh_password.open().unwrap().as_str(), "default-pw");
             assert!(*app.settings.lock().unwrap() == settings);
-            assert_eq!(config::login("root@db1:22"), Some("remembered".into()));
+            assert_eq!(config::login("root@db1:22"), Ok(Some("remembered".into())));
             assert!(config::Known::with(|k| k.rdp.contains_key("host:3389")).unwrap());
             assert_eq!(handoff::all().unwrap().len(), 1);
         };
@@ -4239,6 +4304,55 @@ pub(crate) mod tests {
         }
         assert!(config::read("coop-log").unwrap().contains("\"ring\""));
         app.save_store().unwrap();
+
+        // Sealing that can't be done (seal.key is away) takes nothing, and says why; the next try may do it, and
+        // until then a PIN opens nothing.
+        let file = config::dir().join(seal::FILES[0]);
+        let key_file = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        lock::set(lock::Change::Pin { secret: "1234".into() }, 0).unwrap();
+        assert!(lock::lock());
+        seal_now(&handle);
+        assert!(!seal::sealed() && unsealed() && seal::trouble().contains("seal.key"));
+        assert!(lock::unlock(lock::Proof::Pin { secret: "1234".into() }, 0).is_err());
+        assert_eq!(text(&app.store.lock().unwrap()), store_text);
+        std::fs::write(&file, key_file).unwrap();
+        seal_now(&handle);
+        assert!(seal::sealed() && !unsealed() && seal::trouble().is_empty());
+        open_sealed(&handle, &seal::With::Password(password.to_string().into())).unwrap();
+        all_back();
+
+        // Settings that another program held as they were read stay as they are in the file, whatever comes next.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = config::dir().join("settings.xtm");
+            let before = std::fs::read(&file).unwrap();
+            assert!(lock::lock());
+            seal_now(&handle);
+            {
+                let _held = std::fs::File::options().read(true).share_mode(0).open(&file).unwrap();
+                open_sealed(&handle, &seal::With::Password(password.to_string().into())).unwrap();
+            }
+            assert!(app.notice.lock().unwrap().contains("Your settings couldn't be read"));
+            let theirs = Settings { font_size: 20.0, ..Default::default() };
+            assert!(app.keep_settings(&theirs).is_err());
+            assert!(lock::lock());
+            seal_now(&handle);
+            assert!(seal::sealed() && std::fs::read(&file).unwrap() == before);
+            open_sealed(&handle, &seal::With::Password(password.to_string().into())).unwrap();
+            all_back();
+        }
+
+        // The lock changes only between two changes of the data, a sync's new data key among them.
+        {
+            let held = SWITCHING.lock().unwrap();
+            let change = std::thread::spawn(|| change_lock(lock::Change::Agents { on: true }, 0));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!change.is_finished());
+            drop(held);
+            change.join().unwrap().unwrap();
+        }
 
         // And once more, with the passphrase.
         assert!(lock::lock());
@@ -4367,6 +4481,7 @@ pub(crate) mod tests {
                     store: Mutex::new(store),
                     rest: Mutex::new(Store::default()),
                     unread: Default::default(),
+                    unread_settings: Default::default(),
                     notice: Default::default(),
                     locked: Mutex::new(None),
                     settings: Mutex::new(Settings::default()),

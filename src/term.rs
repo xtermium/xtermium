@@ -2879,7 +2879,7 @@ fn winrm_password(
     if let Some(p) = shared {
         return Ok((p, false));
     }
-    if let Some(p) = crate::config::login(id) {
+    if let Some(p) = crate::config::login(id)? {
         return Ok((p, true));
     }
     let asked = tauri::async_runtime::block_on(prompt.ask("Password", format!("Password for {user}@{host}:"), true));

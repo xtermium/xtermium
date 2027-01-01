@@ -181,17 +181,49 @@ pub fn there(dir: &Path) -> bool {
     dir.join(FILE).exists()
 }
 
-/// Whether locking seals.
+/// Whether locking seals. Also while the folder is away (its drive was taken out): that doesn't turn it off.
 pub fn on() -> bool {
-    there(&config::dir())
+    there(&config::dir()) || OWN.lock().unwrap().is_some()
+}
+
+/// Whether `dir`'s seal.key is of data that was started over by an older xtermium, which doesn't know the file:
+/// it is set aside then. Left there, it would ask for a password that opens nothing of the new data, whose key is
+/// in the credential store and nowhere else.
+pub fn left_over(dir: &Path) -> bool {
+    if dir.join(config::RECOVERY).exists() {
+        return false; // its passphrase opens what there is (`open_without`)
+    }
+    let keys = match Keys::read(dir) {
+        // Not now: what it says may matter.
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() != std::io::ErrorKind::InvalidData) => return false,
+        keys => keys.ok(),
+    };
+    let theirs = |k: &Key| config::opens(dir, k) == Some(true) && keys.as_ref().and_then(|s| s.own_by(k)).is_none();
+    let over = config::stored_keys(dir).iter().any(theirs) && config::aside(dir, FILE).is_ok();
+    if over {
+        keep_tries(0, 0);
+    }
+    over
 }
 
 /// Seal on: the data key moves out of the credential store, into seal.key under the lock's `password`.
-pub fn turn_on(password: &str) -> Result<()> {
+/// `passphrase` is the recovery one, or "": it's needed where recovery.key doesn't say what it opens.
+pub fn turn_on(password: &str, passphrase: &str) -> Result<()> {
     let (dir, data) = (config::dir(), config::key()?);
     ensure!(!on(), "Seal is on already.");
     // With the key out of the credential store, a forgotten password would lose everything.
     ensure!(config::has_recovery(), "Seal needs a recovery passphrase first: it opens your data if you forget your password.");
+    if !config::recovery_proved(&data) {
+        ensure!(!passphrase.is_empty(), "Enter your recovery passphrase too: Seal has to know that it opens your data.");
+        ensure!(
+            config::recover(passphrase)? == data,
+            "That recovery passphrase opens a key your data doesn't have any more. Set a new passphrase first."
+        );
+    }
+    ensure!(
+        config::keychain_reads(&dir),
+        "The system's credential store can't be read now, so the key can't be taken out of it. Unlock it, then turn on Seal again."
+    );
     let own = Key::new(vault::random());
     let made = Keys { recovery: None, password: vault::wrap(password, &own)?, data: vec![Pair::new(&data, &own)] };
     let proved = made.write(&dir).and_then(|()| {
@@ -230,7 +262,11 @@ pub fn turn_off(passphrase: &str) -> Result<()> {
         );
     }
     step(false)?;
-    std::fs::remove_file(dir.join(FILE)).context("seal.key can't be removed")?;
+    match std::fs::remove_file(dir.join(FILE)) {
+        // Somebody deleted it.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && dir.exists() => {}
+        r => r.context("seal.key can't be removed")?,
+    }
     config::flush_name(&dir.join(FILE));
     config::set_kept(kept);
     *OWN.lock().unwrap() = None;
@@ -266,6 +302,12 @@ pub fn unchanged() -> Result<()> {
     keys.write(&dir)
 }
 
+/// A change of the data key was cut short (a full disk): some files may still have the one before it, until the
+/// next opening gives them the new one.
+pub fn halfway() -> bool {
+    Keys::read(&config::dir()).is_ok_and(|k| k.data.len() > 1)
+}
+
 /// Every file has the new data key: seal.key names it alone again.
 pub fn changed() -> Result<()> {
     let dir = config::dir();
@@ -292,7 +334,7 @@ fn settle(dir: &Path, keys: &Keys, own: &Key) -> Result<()> {
 /// Another recovery key was just written: one still waiting to be (`changing`) is older.
 pub fn recovery_written() -> Result<()> {
     let dir = config::dir();
-    if !on() {
+    if !there(&dir) {
         return Ok(());
     }
     let mut keys = Keys::read(&dir)?;
@@ -309,6 +351,24 @@ pub fn start() {
     shield::seal(None);
     AT_START.store(true, Relaxed);
     SEALED.send_replace(true);
+}
+
+/// An error when seal.key wouldn't bring back what is taken from memory: it can't be read now, or it is gone.
+pub fn ready() -> Result<()> {
+    let (data, own) = (config::key()?, own()?);
+    ensure!(Keys::read(&config::dir())?.keys(&own)?.contains(&data), "seal.key doesn't have the key your data has");
+    Ok(())
+}
+
+/// Why a locked xtermium couldn't be sealed, for the lock screen to say; "" when it was, or wasn't to be.
+static TROUBLE: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_trouble(why: String) {
+    *TROUBLE.lock().unwrap() = why;
+}
+
+pub fn trouble() -> String {
+    TROUBLE.lock().unwrap().clone()
 }
 
 /// From here on nothing is saved, and no secret opens. The caller takes what else is private from memory.
@@ -368,9 +428,9 @@ pub fn open(with: &With) -> Result<Option<String>> {
     *OWN.lock().unwrap() = Some(Shielded::new(own.as_slice()));
     config::set_kept(true);
     // Put back there by an older version, or left by a crash while Seal was turned on.
-    config::take_key_out(&dir, &data);
+    let out = config::take_key_out(&dir, &data);
     keep_tries(0, 0);
-    Ok(None)
+    Ok((!out).then(|| "The key to your data may still be in the system's credential store, which can't be read or doesn't let go of it, so Seal doesn't protect your data fully. Unlock that store: xtermium tries again each time you open it.".into()))
 }
 
 /// Whether `data` opens the folder's files. An error while the disk gives none of them: what follows a wrong
@@ -589,7 +649,7 @@ pub(crate) mod tests {
         for n in 0.. {
             put(&before, Some(&one()));
             assert!(matches!(restart(), KeyState::Ready));
-            let done = with_trouble(Trouble::Crash, n, || turn_on(PASSWORD));
+            let done = with_trouble(Trouble::Crash, n, || turn_on(PASSWORD, ""));
             assert!(there(&config::dir()) || in_store(), "step {n}: the key is somewhere");
             for with in [password(), passphrase()] {
                 match restart() {
@@ -635,18 +695,96 @@ pub(crate) mod tests {
             return;
         }
         let before = folder();
-        assert!(with_trouble(Trouble::Full, 0, || turn_on(PASSWORD)).is_none());
+        assert!(with_trouble(Trouble::Full, 0, || turn_on(PASSWORD, "")).is_none());
         let as_it_was = || files().into_iter().filter(|(n, _)| !n.ends_with(".tmp")).collect::<BTreeMap<_, _>>() == before;
         assert!(as_it_was() && in_store() && !on());
 
         config::keychain::STUCK.store(true, Relaxed);
-        assert!(turn_on(PASSWORD).is_err() && !on() && in_store());
+        assert!(turn_on(PASSWORD, "").is_err() && !on() && in_store());
         config::keychain::STUCK.store(false, Relaxed);
         all_there();
 
         // Without a passphrase a forgotten password would lose everything.
         std::fs::remove_file(config::dir().join(config::RECOVERY)).unwrap();
-        assert!(turn_on(PASSWORD).unwrap_err().to_string().contains("recovery passphrase") && !on());
+        assert!(turn_on(PASSWORD, "").unwrap_err().to_string().contains("recovery passphrase") && !on());
+    }
+
+    /// recovery.key has to open the data there is before the credential store gives the key up: it can be of the key
+    /// the data had before, damaged, or from a version that doesn't say what it opens.
+    #[test]
+    fn the_passphrase_has_to_open_the_data_first() {
+        if !alone("seal::tests::the_passphrase_has_to_open_the_data_first") {
+            return;
+        }
+        folder();
+        let file = config::dir().join(config::RECOVERY);
+        let refused = |passphrase: &str| {
+            let e = turn_on(PASSWORD, passphrase).unwrap_err().to_string();
+            assert!(!on() && in_store(), "{e}");
+            e
+        };
+        let good = std::fs::read_to_string(&file).unwrap();
+        let of = |k: &Key| toml::to_string(&vault::wrap(PASSPHRASE, k).unwrap()).unwrap();
+        for text in [of(&two()), good[..40].to_string(), String::new()] {
+            std::fs::write(&file, &text).unwrap();
+            refused("");
+            refused(PASSPHRASE);
+            // A first password then locks, and doesn't seal by itself.
+            config::write("lock", "").unwrap();
+            crate::lock::start();
+            crate::lock::set(crate::lock::Change::Password { secret: PASSWORD.into() }, 0).unwrap();
+            assert!(!on() && in_store());
+        }
+        // One that only the passphrase can tell of.
+        let old = vault::Recovery { proof: None, ..toml::from_str(&good).unwrap() };
+        std::fs::write(&file, toml::to_string(&old).unwrap()).unwrap();
+        assert!(refused("").starts_with("Enter your recovery passphrase"));
+        refused("another passphrase");
+        turn_on(PASSWORD, PASSPHRASE).unwrap();
+        assert!(on() && !in_store());
+    }
+
+    /// A credential store that is locked doesn't say that it has the key: Seal isn't turned on then, and an opening
+    /// says that the key may still be there.
+    #[test]
+    fn a_locked_credential_store_isnt_an_empty_one() {
+        if !alone("seal::tests::a_locked_credential_store_isnt_an_empty_one") {
+            return;
+        }
+        let before = folder();
+        let locked = |on| config::keychain::LOCKED.store(on, Relaxed);
+        locked(true);
+        assert!(turn_on(PASSWORD, "").unwrap_err().to_string().contains("credential store can't be read") && !on());
+        locked(false);
+        assert!(in_store() && files() == before);
+        turn_on(PASSWORD, "").unwrap();
+        assert!(config::put_key(&config::dir(), &one())); // (by an older version)
+        for with in [password(), passphrase()] {
+            restart();
+            locked(true);
+            assert!(open(&with).unwrap().is_some_and(|n| n.contains("credential store")));
+            reopened();
+            locked(false);
+        }
+        restart();
+        assert!(open(&password()).unwrap().is_none() && !in_store());
+    }
+
+    /// The folder goes away, or only seal.key: Seal is on all the same, and nothing is taken from memory that
+    /// couldn't be brought back. Turning it off still works.
+    #[test]
+    fn without_its_file_it_stays_on_and_doesnt_seal() {
+        if !alone("seal::tests::without_its_file_it_stays_on_and_doesnt_seal") {
+            return;
+        }
+        folder();
+        turn_on(PASSWORD, "").unwrap();
+        ready().unwrap();
+        std::fs::remove_file(config::dir().join(FILE)).unwrap();
+        assert!(on() && ready().is_err());
+        turn_off("").unwrap();
+        assert!(!on() && in_store() && matches!(restart(), KeyState::Ready));
+        all_there();
     }
 
     /// A computer without a credential store: seal.key is what opens it, and the passphrase has to be known for
@@ -662,7 +800,7 @@ pub(crate) mod tests {
         assert!(matches!(restart(), KeyState::Locked { recoverable: true }));
         config::unlock(PASSPHRASE).unwrap();
         assert!(config::no_keychain());
-        turn_on(PASSWORD).unwrap();
+        turn_on(PASSWORD, "").unwrap();
         assert!(!config::no_keychain());
         restart();
         assert!(open_up(&password()).unwrap() == one());
@@ -684,7 +822,7 @@ pub(crate) mod tests {
             return;
         }
         folder();
-        turn_on(PASSWORD).unwrap();
+        turn_on(PASSWORD, "").unwrap();
         let sealed = files();
         restart();
         crate::lock::start_sealed();
@@ -714,7 +852,7 @@ pub(crate) mod tests {
         }
         const THEIRS: &str = "the account's passphrase";
         folder();
-        turn_on(PASSWORD).unwrap();
+        turn_on(PASSWORD, "").unwrap();
         let (sealed, theirs) = (files(), toml::to_string(&vault::wrap(THEIRS, &two()).unwrap()).unwrap());
         let mut seen = (false, false);
         for n in 0.. {
@@ -747,12 +885,18 @@ pub(crate) mod tests {
         }
         assert_eq!(seen, (true, true));
 
-        // A full disk: still open, and after a restart with room again all is well.
+        // A full disk: still open, and after a restart with room again all is well. Until then nobody is told that
+        // there is nothing in a file, and writes that.
+        let mut half = false;
         for n in 0..6 {
             put(&sealed, None);
             restart();
             open_up(&password()).unwrap();
             let _ = with_trouble(Trouble::Full, n, || config::rekey(two(), Some(&theirs)));
+            half |= halfway();
+            for name in ["sessions", "settings", "send-0123456789abcdef"] {
+                assert!(config::read_to_change(name).map_or(halfway(), |text| !text.is_empty()), "step {n}: {name}");
+            }
             restart();
             open_up(&password()).unwrap();
             all_there();
@@ -760,6 +904,7 @@ pub(crate) mod tests {
             assert!(matches!(restart(), KeyState::Ready));
             all_there();
         }
+        assert!(half, "one of them was cut short halfway");
     }
 
     /// An older xtermium doesn't know seal.key: given the passphrase it puts the key back in the credential
@@ -770,7 +915,7 @@ pub(crate) mod tests {
             return;
         }
         folder();
-        turn_on(PASSWORD).unwrap();
+        turn_on(PASSWORD, "").unwrap();
         // It only opened the data.
         assert!(config::put_key(&config::dir(), &one()));
         assert!(matches!(restart(), KeyState::Sealed), "sealed, whatever the store has");
@@ -798,6 +943,35 @@ pub(crate) mod tests {
         assert!(!on() && in_store() && config::dir().join("seal.key.unreadable").exists());
     }
 
+    /// An older xtermium that had neither password nor passphrase started over, and leaves seal.key behind: what was
+    /// kept since opens by its key in the credential store, and seal.key is set aside.
+    #[test]
+    fn an_older_version_that_started_over() {
+        if !alone("seal::tests::an_older_version_that_started_over") {
+            return;
+        }
+        folder();
+        turn_on(PASSWORD, "").unwrap();
+        let dir = config::dir();
+        let sealed = std::fs::read(dir.join(FILE)).unwrap();
+        // With seal.key's own key in the store (a crash as it was turned on) it is sealed all the same.
+        std::fs::remove_file(dir.join(config::RECOVERY)).unwrap();
+        assert!(config::put_key(&dir, &one()));
+        assert!(matches!(restart(), KeyState::Sealed) && there(&dir));
+
+        for (name, text) in [("sessions", "the sessions"), ("settings", "the settings"), ("lock", ""), ("send-0123456789abcdef", "a list")] {
+            config::write_plain(&dir.join(format!("{name}.xtm")), &vault::seal(&two(), name, text.as_bytes())).unwrap();
+        }
+        for file in [sealed, b"junk".to_vec()] {
+            std::fs::write(dir.join(FILE), &file).unwrap();
+            assert!(config::put_key(&dir, &two()));
+            assert!(matches!(restart(), KeyState::Ready) && !on());
+            assert!(config::key().unwrap() == two());
+            all_there();
+        }
+        assert!(files().contains_key("seal.key.unreadable") && files().contains_key("seal.key.unreadable-2"));
+    }
+
     /// seal.key damaged: the passphrase still opens everything.
     #[test]
     fn a_damaged_file_leaves_the_passphrase() {
@@ -805,7 +979,7 @@ pub(crate) mod tests {
             return;
         }
         folder();
-        turn_on(PASSWORD).unwrap();
+        turn_on(PASSWORD, "").unwrap();
         std::fs::write(config::dir().join(FILE), "junk").unwrap();
         assert!(matches!(restart(), KeyState::Sealed));
         assert!(open(&password()).unwrap_err().to_string().contains("recovery passphrase"));
@@ -882,7 +1056,7 @@ pub(crate) mod tests {
         unlock(PASSWORD).unwrap();
         set("").unwrap();
         assert!(!on() && in_store());
-        assert!(crate::lock::set(Change::Seal { on: true, secret: PASSWORD.into() }, 0).is_err(), "no password");
+        assert!(crate::lock::set(Change::Seal { on: true, secret: PASSWORD.into(), passphrase: String::new() }, 0).is_err(), "no password");
         assert!(matches!(restart(), KeyState::Ready));
         all_there();
     }
@@ -894,7 +1068,7 @@ pub(crate) mod tests {
             return;
         }
         folder();
-        turn_on(PASSWORD).unwrap();
+        turn_on(PASSWORD, "").unwrap();
         let sealed = files();
         for n in 0.. {
             put(&sealed, None);

@@ -616,7 +616,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
     }
 
     let id = format!("{user}@{}:{}", ep.host, ep.port);
-    let mut stored = crate::config::login(&id);
+    let mut stored = crate::config::login(&id)?;
     let mut default = Some(d.password).filter(|p| !p.is_empty());
     // A key was taken and more is wanted, as a rule a one-time code: the server's own questions come
     // first, or the person would be asked for a password that nobody wants.
@@ -2339,7 +2339,7 @@ pub(crate) mod tests {
         let e = connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err();
         assert!(refused(&e) && format!("{e:#}").contains("takes keys only"), "{e:#}");
         assert!(!asked.lock().unwrap().iter().any(|t| t == "Password"), "{:?}", asked.lock().unwrap());
-        assert_eq!(config::login(&id), Some("saved".into()));
+        assert_eq!(config::login(&id), Ok(Some("saved".into())));
     }
 
     /// A client asked the echo server for agent forwarding.
@@ -2505,13 +2505,13 @@ pub(crate) mod tests {
             assert!(asked[0].0.contains("Verification code:") && asked[0].1 == Some(hidden), "{user}: {asked:?}");
             let (ok, _) = go(user, "000000").await;
             assert!(!ok);
-            assert_eq!(config::login(&id), Some("pw".into()), "{user}: a wrong code keeps the saved password");
+            assert_eq!(config::login(&id), Ok(Some("pw".into())), "{user}: a wrong code keeps the saved password");
         }
         // A plainly wrong password is still forgotten.
         let id = format!("tester@127.0.0.1:{port}");
         config::remember(&id, "old").unwrap();
         assert!(!go("tester", "").await.0);
-        assert_eq!(config::login(&id), None);
+        assert_eq!(config::login(&id), Ok(None));
     }
 
     /// Remote ports the echo server treats in its own way: always refused, and one that a dropped

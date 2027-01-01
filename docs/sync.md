@@ -35,7 +35,10 @@ m_cost = 65536      # Argon2id memory, KiB
 t_cost = 3          # Argon2id passes (parallelism 1, output 32 bytes)
 nonce = "<24 bytes, hex>"
 sealed_key = "<XChaCha20-Poly1305(data key), associated data 'recovery', hex>"
+proof = "<a sealed file (above) with nothing in it, under the data key, hex>"
 ```
+
+The proof's associated data is `recovery proof` and the five values above it, each after a space. Who has the data key sees by it that the file is of that key, without the passphrase (Seal asks before the key leaves the credential store). Files written before 2027 have none, and readers must take them without.
 
 **Folder export** (`*.xtermium`, not synced): `XTMX` | salt (16) | m_cost (u32) | t_cost (u32) | nonce (24) | ciphertext and tag. The key comes from Argon2id over the export passphrase, the associated data is `XTMX`, and the plaintext is a TOML `Store` holding only that folder's sessions and folders.
 

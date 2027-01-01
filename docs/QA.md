@@ -571,8 +571,12 @@ Crashes and full disks at every step of turning it on and off, of a new data key
 version in between, and every writer while sealed are tests (`src/seal.rs`, `sealing_takes_everything_and_gives_it_back`).
 Not run:
 
-- On macOS and Linux: the real credential stores (an entry that asks before it is deleted), and sealing as the computer
-  sleeps.
+- On macOS and Linux: the real credential stores (an entry that asks before it is deleted, a keyring that is locked as Seal
+  is turned on).
+- A real sleep. Windows tells xtermium just before it, and waits up to 2 seconds while it seals (`lock::before_sleep`; only
+  what it then does is tested). On macOS and Linux nothing listens for it: xtermium seals within 10 seconds of waking, so
+  what was written to the disk for the sleep is as it was while open. Settings says so there.
+- A folder on a drive that is taken out while xtermium is locked, and put back (its files gone one by one are tested).
 - A ring, a send, a BMC console and an FTP or S3 transfer that go on for hours while sealed, and a tunnel and a
   VNC desktop that drop meanwhile.
 - An older xtermium on a sealed folder (it asks for the recovery passphrase), then this one again.

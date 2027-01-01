@@ -84,13 +84,33 @@ pub struct Recovery {
     pub t_cost: u32,
     pub nonce: String,
     pub sealed_key: String,
+    /// Nothing, sealed under the key that is in it and bound to the rest: who has that key sees that this is of
+    /// it, without the passphrase ([`proved`]). None in one from before there was this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+}
+
+impl Recovery {
+    /// What its proof is bound to.
+    fn rest(&self) -> String {
+        format!("recovery proof {} {} {} {} {}", self.salt, self.m_cost, self.t_cost, self.nonce, self.sealed_key)
+    }
+}
+
+/// Whether `r` says by itself that `key` is what its passphrase opens.
+pub fn proved(r: &Recovery, key: &[u8; 32]) -> bool {
+    let proof = r.proof.as_deref().and_then(|p| unhex(p).ok());
+    proof.is_some_and(|p| open(key, &r.rest(), &p).is_ok())
 }
 
 pub fn wrap(passphrase: &str, key: &[u8; 32]) -> Result<Recovery> {
     let salt = random::<16>();
     let kek = derive(passphrase, &salt, M_COST, T_COST)?;
     let (nonce, ct) = seal_raw(&kek, b"recovery", key);
-    Ok(Recovery { salt: hex(&salt), m_cost: M_COST, t_cost: T_COST, nonce: hex(&nonce), sealed_key: hex(&ct) })
+    let mut r =
+        Recovery { salt: hex(&salt), m_cost: M_COST, t_cost: T_COST, nonce: hex(&nonce), sealed_key: hex(&ct), proof: None };
+    r.proof = Some(hex(&seal(key, &r.rest(), b"")));
+    Ok(r)
 }
 
 pub fn unwrap(passphrase: &str, r: &Recovery) -> Result<Key> {
@@ -220,6 +240,10 @@ mod tests {
         let r = wrap("correct horse", &key).unwrap();
         assert_eq!(*unwrap("correct horse", &r).unwrap(), key);
         assert!(unwrap("wrong", &r).is_err());
+        // It says whose it is, unless a part of it is another's, or it is from before it could.
+        assert!(proved(&r, &key) && !proved(&r, &[1; 32]));
+        assert!(!proved(&Recovery { sealed_key: wrap("x", &[1; 32]).unwrap().sealed_key, ..r.clone() }, &key));
+        assert!(!proved(&Recovery { proof: None, ..r }, &key));
 
         let file = export_seal("pw", b"folder").unwrap();
         assert_eq!(export_open("pw", &file).unwrap(), b"folder");

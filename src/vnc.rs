@@ -678,7 +678,7 @@ async fn begin(
     let who = if with.user.is_empty() { format!("{host}:{port}") } else { format!("{}@{host}:{port}", with.user) };
     let login_id = format!("vnc:{who}");
     if with.password.is_none() {
-        with.password = crate::config::login(&login_id);
+        with.password = crate::config::login(&login_id)?;
         with.saved = with.password.is_some();
     }
     let asked: Arc<Mutex<Option<(Secret, bool)>>> = Default::default();
@@ -1517,7 +1517,7 @@ mod tests {
             };
             let got = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await;
             assert_eq!(got.is_ok(), ok, "{w} × {h}: {:?}", got.err());
-            assert_eq!(crate::config::login(&id), Some("secret".into()), "{w} × {h}");
+            assert_eq!(crate::config::login(&id), Ok(Some("secret".into())), "{w} × {h}");
             crate::config::forget(&id);
             drop(serving.await.unwrap());
         }

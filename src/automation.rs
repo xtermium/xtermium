@@ -1121,7 +1121,12 @@ fn open_to(tool: &str, args: &Value) -> Result<(), String> {
     if !crate::lock::agents_go_on() {
         return Err(LOCKED.into());
     }
-    if sealed && !crate::agent_guard::sealed_too(tool, args) { Err(crate::seal::CLOSED.into()) } else { Ok(()) }
+    if sealed && !crate::agent_guard::sealed_too(tool, args) { Err(while_sealed()) } else { Ok(()) }
+}
+
+/// Sealed, xtermium isn't shut to an assistant: it says what is left to it.
+fn while_sealed() -> String {
+    format!("{} Until then you can use the tabs that are open (`tabs` lists them) and open a local shell (`open` with `shell`).", crate::seal::CLOSED)
 }
 
 /// Runs a tool for `caller`: every call, from an assistant, a script or the command line, comes

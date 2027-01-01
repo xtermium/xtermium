@@ -2056,7 +2056,7 @@ impl Browser {
             };
             let id = format!("s3:{user}@{place}");
             let mut shared = target.password.clone();
-            let mut stored = if shared.is_some() { None } else { crate::config::login(&id) };
+            let mut stored = if shared.is_some() { None } else { crate::config::login(&id)? };
             let mut note = String::new();
             let mut last = String::new();
             for _ in 0..3 {
@@ -2115,7 +2115,7 @@ impl Browser {
             };
             let id = format!("ftp:{user}@{place}");
             let mut shared = target.password.clone();
-            let mut stored = if shared.is_some() { None } else { crate::config::login(&id) };
+            let mut stored = if shared.is_some() { None } else { crate::config::login(&id)? };
             let mut note = String::new();
             let mut last = String::new();
             for _ in 0..3 {
@@ -4102,7 +4102,7 @@ mod tests {
             })
             .expect("no saved RDP session named or addressed like XT_SMB_HOST");
         let user = if user.is_empty() { "Administrator".to_string() } else { user };
-        let password = crate::config::login(&format!("rdp:{user}@{addr}:{port}")).expect("no saved password for that login");
+        let password = crate::config::login(&format!("rdp:{user}@{addr}:{port}")).unwrap().expect("no saved password for that login");
         println!("login: {user}@{host} (saved password)");
         let fs = Fs::Smb(Box::new(Smb::connect(&host, &user, &password, None).await.unwrap()));
         let shares = fs.list("/").await.unwrap();

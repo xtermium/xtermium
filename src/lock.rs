@@ -136,6 +136,8 @@ struct Passkey {
 #[derive(Default)]
 struct State {
     config: Config,
+    /// lock.xtm is there but couldn't be read, so `config` isn't what it says: nothing is saved over it.
+    unread: bool,
     locked: bool,
     /// The last unlock: the lock's settings can change for a while after it.
     confirmed: Option<Instant>,
@@ -159,6 +161,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 /// data); returns what to tell them.
 pub fn start() -> Option<String> {
     let read = crate::config::read("lock").and_then(|t| Ok(toml::from_str::<Config>(&t)?));
+    let mut unread = false;
     let (mut config, notice) = match read {
         Ok(c) => (c, None),
         Err(e) => (
@@ -167,9 +170,10 @@ pub fn start() -> Option<String> {
                 Ok(kept) => format!(
                     "The lock settings couldn't be read ({e:#}), so there is no lock now: set it again in Settings › Security. The old file is kept as {kept}."
                 ),
-                Err(_) => format!(
-                    "The lock settings couldn't be read ({e:#}), so xtermium isn't locked. Restart it to try again."
-                ),
+                Err(_) => {
+                    unread = true;
+                    format!("The lock settings couldn't be read ({e:#}), so xtermium doesn't lock by itself now. Restart it to try again.")
+                }
             }),
         ),
     };
@@ -180,7 +184,7 @@ pub fn start() -> Option<String> {
     }
     let wait = wait_left(config.fails, config.tried, unix()).map(|d| Instant::now() + d);
     *STATE.lock().unwrap() =
-        Some(State { locked: seal::sealed() || config.at_start(), config, wait, active: Some(Instant::now()), ..Default::default() });
+        Some(State { locked: seal::sealed() || config.at_start(), config, unread, wait, active: Some(Instant::now()), ..Default::default() });
     notice
 }
 
@@ -195,10 +199,14 @@ pub struct Info {
     /// Locking seals (seal.rs), and it is sealed now.
     seal: bool,
     sealed: bool,
+    /// Why it isn't, though it was to be (`seal::trouble`); "" if nothing went wrong.
+    trouble: String,
     /// Sealed since xtermium started: nothing runs behind the lock screen, and starting over is allowed.
     at_start: bool,
     /// There is a recovery passphrase, which Seal needs.
     recovery: bool,
+    /// It is known to open the data; else turning on Seal takes it too.
+    proved: bool,
     /// AI assistants go on while it's locked (`Config::agents`).
     agents: bool,
     /// When it locks by itself (`Config::after`).
@@ -216,13 +224,16 @@ pub fn info() -> Info {
     let hello = hello_available();
     let system = screen_locked().is_some();
     let (seal, sealed, recovery) = (seal::on(), seal::sealed(), crate::config::has_recovery());
+    let proved = crate::config::key().is_ok_and(|k| crate::config::recovery_proved(&k));
     with(|s| {
         let c = &s.config;
         Info {
             seal,
             sealed,
+            trouble: seal::trouble(),
             at_start: sealed && seal::at_start(),
             recovery,
+            proved,
             agents: c.agents,
             // (What opens seal.key, also where lock.xtm can't be read yet.)
             password: seal || sealed || !c.password.is_empty(),
@@ -297,7 +308,7 @@ pub fn opened(password: Option<&str>) {
         (s.locked, s.confirmed, s.wait, s.config.fails, s.config.tried) = (false, Some(Instant::now()), None, 0, 0);
         if hash.is_some() || before != 0 {
             s.config.password = hash.unwrap_or(std::mem::take(&mut s.config.password));
-            keep(&s.config);
+            keep(s);
         }
     });
 }
@@ -341,6 +352,48 @@ pub fn idle_check(watch: &mut Watch) -> bool {
         }
         due
     })
+}
+
+/// The computer is about to sleep: locks where the choice in Settings says so; true when this locked it.
+#[cfg(any(windows, test))]
+pub fn sleeping() -> bool {
+    with(|s| {
+        let due = !s.locked && s.config.any() && s.config.system;
+        if due {
+            (s.locked, s.confirmed) = (true, None);
+        }
+        due
+    })
+}
+
+/// Has Windows run `f` each time before the computer sleeps, and wait for it: it gives about 2 seconds.
+/// ponytail: Windows only. Elsewhere a sleep is seen as the computer wakes (`slept`), which memory written to
+/// the disk meanwhile was not sealed for; logind's PrepareForSleep and macOS' willSleep would tell it before.
+#[cfg(windows)]
+pub fn before_sleep(f: impl Fn() + Send + Sync + 'static) {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Power::{DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, PowerRegisterSuspendResumeNotification};
+    use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMSUSPEND};
+    static TELL: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+    unsafe extern "system" fn told(_: *const c_void, what: u32, _: *const c_void) -> u32 {
+        if what == PBT_APMSUSPEND
+            && let Some(f) = TELL.get()
+        {
+            // (A panic can't go through Windows.)
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        }
+        0
+    }
+    if TELL.set(Box::new(f)).is_err() {
+        return;
+    }
+    // For as long as xtermium runs, both of them.
+    let to = Box::leak(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback: Some(told), Context: std::ptr::null_mut() }));
+    let mut registered = std::ptr::null_mut();
+    let _ = unsafe {
+        PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, HANDLE(std::ptr::from_mut(to).cast()), &mut registered)
+    };
 }
 
 /// Time since some fixed moment, not counting sleep.
@@ -531,17 +584,20 @@ fn count(ok: bool) {
             s.wait = wait_after(s.config.fails).map(|d| Instant::now() + d);
         }
         if s.config.fails != before {
-            keep(&s.config);
+            keep(s);
         }
     });
 }
 
 /// Writes what only has to outlive a restart; where it can't be written it is still held until xtermium quits.
-fn keep(config: &Config) {
+fn keep(s: &State) {
     if seal::sealed() {
-        return seal::keep_tries(config.fails, config.tried);
+        return seal::keep_tries(s.config.fails, s.config.tried);
     }
-    let _ = toml::to_string(config).map_err(Into::into).and_then(|t| crate::config::write("lock", &t));
+    if s.unread {
+        return;
+    }
+    let _ = toml::to_string(&s.config).map_err(Into::into).and_then(|t| crate::config::write("lock", &t));
 }
 
 /// A passkey just made in the window: its id (base64url), algorithm, public key and client
@@ -567,10 +623,13 @@ pub enum Change {
         after: String,
     },
     /// Whether locking seals. `secret`: the lock's password to turn it on; the recovery passphrase to turn it
-    /// off on a computer with no credential store (`seal::turn_off` says so), else "".
+    /// off on a computer with no credential store (`seal::turn_off` says so), else "". `passphrase`: the recovery
+    /// one to turn it on, where it isn't known to open the data (`Info::proved`).
     Seal {
         on: bool,
         secret: String,
+        #[serde(default)]
+        passphrase: String,
     },
     /// AI assistants go on while it's locked.
     Agents {
@@ -581,6 +640,10 @@ pub enum Change {
 pub fn set(change: Change, hwnd: isize) -> Result<()> {
     seal::check()?;
     let mut config = with(|s| {
+        ensure!(
+            !s.unread,
+            "The lock settings couldn't be read, so nothing is saved over them. Restart xtermium to try again."
+        );
         let free = !s.config.any() || s.confirmed.is_some_and(|t| t.elapsed() < CHANGES);
         free.then(|| s.config.clone()).ok_or_else(|| anyhow!("Confirm it's you first."))
     })?;
@@ -625,12 +688,12 @@ pub fn set(change: Change, hwnd: isize) -> Result<()> {
             config.set_after(&after)?;
             ensure!(!config.never || !seal::on(), "{NOT_NEVER}");
         }
-        Change::Seal { on: false, secret } => return seal::turn_off(&secret),
-        Change::Seal { on: true, secret } => {
+        Change::Seal { on: false, secret, .. } => return seal::turn_off(&secret),
+        Change::Seal { on: true, secret, passphrase } => {
             ensure!(!config.password.is_empty(), "Set a password for the lock first.");
             ensure!(!config.never, "{NOT_NEVER}");
             ensure!(vault::check_secret(&secret, &config.password), "Wrong password.");
-            return seal::turn_on(&secret);
+            return seal::turn_on(&secret, &passphrase);
         }
         Change::Agents { on } => config.agents = on,
     }
@@ -646,7 +709,7 @@ pub fn set(change: Change, hwnd: isize) -> Result<()> {
             }
         } else if first && crate::config::has_recovery() {
             // What can't be sealed is locked; Settings shows which it is.
-            let _ = seal::turn_on(&secret);
+            let _ = seal::turn_on(&secret, "");
         }
     }
     with(|s| {
@@ -811,6 +874,46 @@ mod tests {
         *STATE.lock().unwrap() = None;
     }
 
+    /// Held by another program as it is read, lock.xtm is neither taken for none nor written over, whoever unlocks.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_isnt_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if !seal::tests::alone("lock::tests::a_held_file_isnt_written_over") {
+            return;
+        }
+        crate::ssh::tests::test_home();
+        let file = crate::config::dir().join("lock.xtm");
+        start();
+        set(Change::Password { secret: "correct horse".into() }, 0).unwrap();
+        set(Change::Pin { secret: "1234".into() }, 0).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        {
+            let _held = std::fs::File::options().read(true).share_mode(0).open(&file).unwrap();
+            assert!(start().unwrap().contains("Restart"));
+        }
+        opened(Some("correct horse"));
+        count(false);
+        count(true);
+        assert!(set(Change::Agents { on: false }, 0).is_err() && std::fs::read(&file).unwrap() == before);
+        assert_eq!(start(), None);
+        assert!(info().pin);
+    }
+
+    /// Only the choice that says so locks as the computer goes to sleep, and once.
+    #[test]
+    fn it_locks_before_the_computer_sleeps() {
+        if !seal::tests::alone("lock::tests::it_locks_before_the_computer_sleeps") {
+            return;
+        }
+        for (after, locks) in [("system", true), ("5", false), ("never", false)] {
+            let mut config = Config { pin: "x".into(), ..Default::default() };
+            config.set_after(after).unwrap();
+            *STATE.lock().unwrap() = Some(State { config, ..Default::default() });
+            assert_eq!((sleeping(), is_locked(), sleeping()), (locks, locks, false), "{after}");
+        }
+    }
+
     /// A lock.xtm from an older version keeps its meaning, and each choice says whether it locks
     /// at start, after a time without input, or with the computer.
     #[test]
@@ -867,11 +970,11 @@ mod tests {
         set(Change::Pin { secret: "1234".into() }, 0).unwrap();
         assert_eq!(now(), ("10".into(), false, false));
         // Seal, by the person's own choice, with the password to do it.
-        let seal_on = |p: &str| set(Change::Seal { on: true, secret: p.into() }, 0);
+        let seal_on = |p: &str| set(Change::Seal { on: true, secret: p.into(), passphrase: String::new() }, 0);
         assert!(seal_on("correct horse").is_err() && !info().seal);
         seal_on("another horse").unwrap();
         assert_eq!(now(), ("10".into(), true, false));
-        set(Change::Seal { on: false, secret: String::new() }, 0).unwrap();
+        set(Change::Seal { on: false, secret: String::new(), passphrase: String::new() }, 0).unwrap();
         assert!(!info().seal);
 
         for (change, recovery, expect) in [

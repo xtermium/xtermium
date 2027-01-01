@@ -378,7 +378,10 @@ impl RdpTab {
             let (domain, user) = split_user(&raw_user);
             let login_id = format!("rdp:{raw_user}@{host}:{port}");
             let shared = password.is_some();
-            let stored = password.or_else(|| crate::config::login(&login_id));
+            let stored = match password.map_or_else(|| crate::config::login(&login_id), |p| Ok(Some(p))) {
+                Ok(p) => p,
+                Err(e) => return status(&e.to_string(), true),
+            };
             let from_store = stored.is_some() && !shared;
             let (password, remember) = match stored {
                 Some(p) => (p, false),
