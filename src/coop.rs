@@ -24,6 +24,7 @@
 //! a slow link makes the ring lag, a lagging viewer is resynced meanwhile, see `Queue`).
 
 use crate::coop_log::{self, Event, Row};
+use crate::shield::Secret;
 use crate::{App, Tab, rdp, sync, term, web};
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayProtocolVersion, RelayUrl, SecretKey, TransportAddr};
@@ -470,13 +471,35 @@ struct Decisions {
     /// The latest look whose answer is shown: an older one that arrives after it is ignored.
     shown: u64,
     of: HashMap<String, Decision>,
+    /// Whom the owner let in, by this app's own record: the server's list alone lets in nobody.
+    approved: HashMap<String, Approval>,
+}
+
+/// The owner's yes to someone, for as long as the ring lasts.
+struct Approval {
+    no: u64,
+    /// The address it holds for: the first the server names after the yes (a person who only asks
+    /// has none there yet). Another needs a new yes.
+    node: Option<String>,
+    view_only: bool,
 }
 
 impl Decisions {
     fn make(&mut self, user: &str, kicked: bool) -> u64 {
         self.count += 1;
         self.of.insert(user.into(), Decision { no: self.count, kicked, heard: false });
+        if kicked {
+            self.approved.remove(user);
+        } else if let Some(a) = self.approved.get_mut(user) {
+            a.view_only = true;
+        }
         self.count
+    }
+
+    /// The owner's yes, once the server has it. `node`: the address of someone who is in already.
+    fn approve(&mut self, user: &str, view_only: bool, node: Option<String>) {
+        self.count += 1;
+        self.approved.insert(user.into(), Approval { no: self.count, node, view_only });
     }
 
     /// What the server still has to hear: who, the decision's number, and whether it is a kick.
@@ -492,7 +515,8 @@ impl Decisions {
     /// is sure to know.
     fn look(&mut self) -> (u64, Vec<u64>) {
         self.count += 1;
-        (self.count, self.of.values().filter(|d| d.heard).map(|d| d.no).collect())
+        let heard = self.of.values().filter(|d| d.heard).map(|d| d.no);
+        (self.count, heard.chain(self.approved.values().map(|a| a.no)).collect())
     }
 
     /// The list a look brought, put right by what the server may not know. False: a newer one is shown.
@@ -504,16 +528,32 @@ impl Decisions {
         // Someone who asks to join anew waits for a new yes, whatever was decided before.
         let asks = |id: &str| members.iter().any(|m| m.id == id && m.state == "pending");
         self.of.retain(|id, d| !known.contains(&d.no) && !asks(id));
+        // Whoever left, was removed or asks anew needs a new yes.
+        let stays = |id: &str| members.iter().any(|m| m.id == id && m.state == "approved");
+        self.approved.retain(|id, a| !known.contains(&a.no) || stays(id));
         self.apply(members);
         true
     }
 
-    fn apply(&self, members: &mut [ApiMember]) {
+    /// Someone the server calls approved without the owner's yes, or from another address than it
+    /// holds for, counts as asking: refused, and shown to the owner to decide.
+    fn apply(&mut self, members: &mut [ApiMember]) {
         for m in members {
             match self.of.get(&m.id) {
                 Some(d) if d.kicked => m.state = "kicked".into(),
                 Some(_) => m.view_only = true,
                 None => {}
+            }
+            if m.state != "approved" {
+                continue;
+            }
+            let node = m.node.as_ref().map(|n| n.id.clone());
+            match self.approved.get_mut(&m.id) {
+                Some(a) if a.node.is_none() || a.node == node => {
+                    a.node = node;
+                    m.view_only |= a.view_only;
+                }
+                _ => m.state = "pending".into(),
             }
         }
     }
@@ -1186,8 +1226,8 @@ fn current() -> Option<Arc<Ring>> {
     CURRENT.lock().unwrap().clone()
 }
 
-fn token(handle: &AppHandle) -> Res<String> {
-    let t = handle.state::<App>().settings.lock().unwrap().sync_token.trim().to_string();
+fn token(handle: &AppHandle) -> Res<Secret> {
+    let t = handle.state::<App>().settings.lock().unwrap().sync_token.clone();
     if t.is_empty() { Err(SIGN_IN.into()) } else { Ok(t) }
 }
 
@@ -2873,11 +2913,13 @@ pub async fn coop_create(handle: AppHandle) -> Res<Payload> {
         }
     };
     let me = info.owner.clone();
+    let mut members = info.members;
     let ring = Ring::new(handle, id, true, false, ep, me, info.owner);
     {
         let mut st = ring.st();
         st.passcode = Some((code, until));
-        st.members = info.members;
+        st.decided.apply(&mut members);
+        st.members = members;
     }
     ring.keep(spawn(ring.clone().accept_loop()));
     ring.keep(spawn(ring.clone().watch()));
@@ -3005,7 +3047,17 @@ async fn decide(user: &str, state: &str, view_only: Option<bool>) -> Res<Payload
         let _one = ring.telling.lock().await;
         call(&ring.handle, reqwest::Method::POST, &path, Some(body)).await.map_err(|e| said(&e))?;
         // An earlier decision to keep them from typing is over.
-        ring.st().decided.of.remove(user);
+        let mut st = ring.st();
+        st.decided.of.remove(user);
+        if state == "approved" {
+            let node = st
+                .members
+                .iter()
+                .find(|m| m.id == user && m.state == "approved")
+                .and_then(|m| m.node.as_ref())
+                .map(|n| n.id.clone());
+            st.decided.approve(user, view_only == Some(true), node);
+        }
     }
     let event = match (state, view_only) {
         ("kicked", _) => Event::Declined,
@@ -3524,10 +3576,12 @@ impl Own {
         crate::config::read("reach").ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
     }
 
-    /// Reads, changes and stores the file in one go.
+    /// Reads, changes and stores the file in one go; not one that can't be read now, which would lose this
+    /// computer's key and its pairings.
     fn edit<R>(f: impl FnOnce(&mut Own) -> R) -> Res<R> {
         let _one = OWN.lock().unwrap();
-        let mut own = Own::load();
+        let text = crate::config::read_to_change("reach").map_err(|e| e.to_string())?;
+        let mut own: Own = toml::from_str(&text).unwrap_or_default();
         let out = f(&mut own);
         let text = toml::to_string(&own).map_err(|e| e.to_string())?;
         crate::config::write("reach", &text).map_err(|e| e.to_string())?;
@@ -3691,7 +3745,7 @@ async fn reach_look(handle: &AppHandle) {
     let asked = {
         let app = handle.state::<App>();
         let s = app.settings.lock().unwrap();
-        s.reach && !s.sync_token.trim().is_empty()
+        s.reach && !s.sync_token.is_empty()
     };
     let wanted = asked && !crate::lock::is_locked() && crate::config::key().is_ok();
     let now = std::time::Instant::now();
@@ -3760,6 +3814,11 @@ pub fn locked() {
     }
     let driven: Vec<u32> = ring.st().hosted.iter().filter(|(_, h)| h.controller.is_some()).map(|(t, _)| *t).collect();
     driven.into_iter().for_each(|tab| ring.let_go(tab));
+}
+
+/// Whether a ring is on, this computer's or one it joined: it stays so while xtermium is locked or sealed.
+pub fn going_on() -> bool {
+    current().is_some()
 }
 
 /// xtermium is quitting (main.rs `RunEvent::Exit`): a computer standing by goes off the account's
@@ -4782,6 +4841,8 @@ mod tests {
     fn a_decision_holds_until_the_server_has_it() {
         let list = || vec![member("u1", "approved", "node-a"), member("u2", "approved", "node-b")];
         let mut d = Decisions::default();
+        d.approve("u1", false, None);
+        d.approve("u2", false, None);
         let before = d.look();
         let (kick, watch) = (d.make("u1", true), d.make("u2", false));
         let mut m = list();
@@ -4800,16 +4861,52 @@ mod tests {
         assert!(d.unheard().is_empty());
         let mut m = list();
         assert!(d.listed(crossing, &mut m) && m[0].state == "kicked" && m[1].view_only);
-        // From here the server's word counts again, and an older answer is ignored.
+        // With the server's word alone, what the owner decided still holds: the kicked one needs a
+        // new yes and the other only watches. An older answer is ignored.
         let look = d.look();
         let mut m = list();
-        assert!(d.listed(look, &mut m) && m[0].state == "approved" && !m[1].view_only);
+        assert!(d.listed(look, &mut m) && m[0].state == "pending" && m[1].view_only);
         assert!(!d.listed(late, &mut list()));
         // Someone taken out who asks anew is asking, not out.
         d.make("u1", true);
         let look = d.look();
         let mut m = vec![member("u1", "pending", "node-c")];
         assert!(d.listed(look, &mut m) && m[0].state == "pending" && d.unheard().is_empty());
+    }
+
+    /// The server's list alone lets nobody in: only whom the owner said yes to, from the address
+    /// that yes holds for, and to type only if the yes said so.
+    #[test]
+    fn only_the_owners_yes_lets_someone_in() {
+        let mut d = Decisions::default();
+        let listed = |d: &mut Decisions, mut m: Vec<ApiMember>| {
+            let look = d.look();
+            assert!(d.listed(look, &mut m));
+            m
+        };
+        let m = listed(&mut d, vec![member("u1", "approved", "node-a")]);
+        assert!(admit(&m, "node-a", "u1").is_err(), "never approved here");
+        assert_eq!(m[0].state, "pending", "shown as asking");
+        // A list asked for before the yes still shows them asking, and takes nothing away.
+        let early = d.look();
+        d.approve("u1", true, None);
+        assert!(d.listed(early, &mut [member("u1", "pending", "node-a")]));
+        let m = listed(&mut d, vec![member("u1", "approved", "node-a")]);
+        assert!(admit(&m, "node-a", "u1").unwrap().view_only, "to watch, whatever the server says");
+        assert!(
+            admit(&listed(&mut d, vec![member("u1", "approved", "node-b")]), "node-b", "u1").is_err(),
+            "another address"
+        );
+        assert!(admit(&listed(&mut d, vec![member("u1", "approved", "node-a")]), "node-a", "u1").is_ok());
+        // Asking anew ends the yes.
+        listed(&mut d, vec![member("u1", "pending", "node-a")]);
+        assert!(admit(&listed(&mut d, vec![member("u1", "approved", "node-a")]), "node-a", "u1").is_err());
+        // Set to watch here, they stay so once the server has heard.
+        d.approve("u1", false, None);
+        let no = d.make("u1", false);
+        d.hear(no);
+        listed(&mut d, vec![member("u1", "approved", "node-a")]);
+        assert!(admit(&listed(&mut d, vec![member("u1", "approved", "node-a")]), "node-a", "u1").unwrap().view_only);
     }
 
     /// However often viewers ask for a tab whole, it goes at once and then once every `WHOLE_EVERY`,

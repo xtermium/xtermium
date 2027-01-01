@@ -37,13 +37,22 @@ pub struct Labels {
     tasks: String,
     none: String,
     background: String,
+    lock: String,
     exit: String,
 }
 
 impl Default for Labels {
     fn default() -> Self {
         let s = |t: &str| t.to_string();
-        Self { open: s("Open"), window: s("New window"), tasks: s("Tasks"), none: s("No tasks"), background: s("background"), exit: s("Exit") }
+        Self {
+            open: s("Open"),
+            window: s("New window"),
+            tasks: s("Tasks"),
+            none: s("No tasks"),
+            background: s("background"),
+            lock: s("Lock"),
+            exit: s("Exit"),
+        }
     }
 }
 
@@ -88,8 +97,9 @@ fn menu(h: &AppHandle, tasks: &BTreeMap<String, Vec<Task>>, l: &Labels) -> tauri
     }
     let open = MenuItem::with_id(h, "open", plain(&l.open), true, None::<&str>)?;
     let window = MenuItem::with_id(h, "window", plain(&l.window), true, None::<&str>)?;
+    let lock = MenuItem::with_id(h, "lock", plain(&l.lock), true, None::<&str>)?;
     let exit = MenuItem::with_id(h, "exit", plain(&l.exit), true, None::<&str>)?;
-    Menu::with_items(h, &[&open, &window, &list, &PredefinedMenuItem::separator(h)?, &exit])
+    Menu::with_items(h, &[&open, &window, &list, &PredefinedMenuItem::separator(h)?, &lock, &exit])
 }
 
 /// The mark has no tile behind it, so each OS theme needs its own: white diamonds vanish on a
@@ -228,6 +238,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                 let h = h.clone();
                 tauri::async_runtime::spawn(async move { crate::wins::open(&h).await });
             }
+            "lock" => crate::lock_picked(h),
             "exit" => crate::quit(h),
             id => {
                 if let Some((window, key)) = id.strip_prefix("task:").and_then(|k| k.rsplit_once(':'))

@@ -344,7 +344,7 @@ fn ours(name: &str) -> bool {
         Some((was, n)) if n.is_empty() || n.strip_prefix('-').is_some_and(|n| n.parse::<u32>().is_ok()) => was,
         _ => name,
     };
-    FOLDERS.contains(&name) || FILES.contains(&name) || name.ends_with(".xtm")
+    FOLDERS.contains(&name) || FILES.contains(&name) || crate::seal::FILES.contains(&name) || name.ends_with(".xtm")
 }
 
 /// Takes a closed profile away: its folder and its key, then its place in the list. One in a folder picked
@@ -361,7 +361,7 @@ fn delete(base: &Path, id: &str, files: bool) -> Res<()> {
         }
         let still = |e: std::io::Error| format!("{} can't be deleted, something still uses it: {e}", dir.display());
         if dir.is_dir() && (p.folder.is_none() || files) {
-            let keys = config::keys_of(&dir);
+            let keys = config::entries(&dir);
             if p.folder.is_none() {
                 // Renamed first: that fails whole while a file in it is in use, and nothing is lost.
                 let gone = dir.with_extension("deleted");
@@ -375,9 +375,7 @@ fn delete(base: &Path, id: &str, files: bool) -> Res<()> {
                 }
                 let _ = std::fs::remove_dir(&dir); // only if nothing else is in it
             }
-            for k in keys {
-                let _ = k.delete_credential();
-            }
+            config::forget_keys(&keys);
         }
         list.profile.retain(|p| p.id != id);
         for s in [&mut list.start, &mut list.last] {

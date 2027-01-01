@@ -97,11 +97,11 @@ rustls-platform-verifier = "0.7"
 trash = { version = "5.4.2", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 
 # A website tab's WebView2 says when it gets the keyboard and which keys it got (web.rs), both
-# already in the build via wry; the lock asks Windows Hello and the time since the last input.
+# already in the build via wry; the lock asks Windows Hello, the time since the last input and whether Windows is locked.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 # WindowsWebServices: webauthn.h's types, for SSH security keys (fido.rs).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Memory", "Win32_System_ErrorReporting", "Win32_System_WinRT", "Security_Credentials_UI"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Memory", "Win32_System_Power", "Win32_System_ErrorReporting", "Win32_System_WindowsProgramming", "Win32_System_RemoteDesktop", "Win32_System_WinRT", "Security_Credentials_UI", "Win32_Security", "Win32_Security_Authorization", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 # Waits on Windows Hello's answer (lock.rs); the `windows` crate's own async types.
 windows-future = "0.3"
 

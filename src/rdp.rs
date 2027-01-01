@@ -8,6 +8,7 @@ use crate::picture::{MAX_IMAGE, from_picture, to_dib, to_png};
 pub use crate::picture::Picture;
 use crate::prompt::Prompter;
 use crate::rdp_proto::{FromHelper, ToHelper};
+use crate::shield::Secret;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{BufReader, BufWriter};
@@ -264,7 +265,7 @@ pub struct RdpTab {
     stdin: Arc<Mutex<Option<BufWriter<ChildStdin>>>>,
     child: Arc<Mutex<Option<Child>>>,
     /// The user and password the session logged in with: the file panel can use them for SMB.
-    login: Arc<Mutex<Option<(String, String)>>>,
+    login: Arc<Mutex<Option<(String, Secret)>>>,
     /// The file panel (SMB), once connected.
     pub files: Option<crate::files::Browser>,
     /// The login's SSH gateway: the file panel reaches the shares through it too.
@@ -317,7 +318,7 @@ impl RdpTab {
         quality: u8,
         sound: u8,
         threads: u16,
-        password: Option<String>,
+        password: Option<Secret>,
         gateway: Option<config::Endpoint>,
     ) -> Self {
         let tab = Self {
@@ -371,17 +372,29 @@ impl RdpTab {
             } else {
                 user
             };
+            if let Err(e) = crate::seal::check() {
+                return status(&e.to_string(), true);
+            }
             let (domain, user) = split_user(&raw_user);
             let login_id = format!("rdp:{raw_user}@{host}:{port}");
             let shared = password.is_some();
-            let stored = password.or_else(|| crate::config::login(&login_id));
+            let stored = match password.map_or_else(|| crate::config::login(&login_id), |p| Ok(Some(p))) {
+                Ok(p) => p,
+                Err(e) => return status(&e.to_string(), true),
+            };
             let from_store = stored.is_some() && !shared;
             let (password, remember) = match stored {
                 Some(p) => (p, false),
                 None => match ask("Password", format!("Password for {raw_user}@{host}:"), true) {
-                    Some(p) => p,
+                    Some((p, remember)) => (p.into(), remember),
                     None => return status("cancelled", true),
                 },
+            };
+
+            // (Sealed since the login was looked up.)
+            let plain = match password.open() {
+                Ok(p) => p,
+                Err(e) => return status(&e.to_string(), true),
             };
 
             // Through a gateway, the helper connects to a local port forwarded to the host; the
@@ -416,12 +429,12 @@ impl RdpTab {
             // to the helper ahead of this.
             let mut to_helper = c.stdin.take().map(BufWriter::new);
             if let Some(w) = to_helper.as_mut() {
-                let connect = ToHelper::Connect {
+                let mut connect = ToHelper::Connect {
                     host: to_host,
                     port: to_port,
                     user,
                     domain,
-                    password: password.clone(),
+                    password: plain.to_string(),
                     width: size[0],
                     height: size[1],
                     quality,
@@ -433,6 +446,9 @@ impl RdpTab {
                     gateway: rd_gateway.clone(),
                 };
                 let _ = connect.write(w);
+                if let ToHelper::Connect { password, .. } = &mut connect {
+                    zeroize::Zeroize::zeroize(password);
+                }
             }
             {
                 // Closed while the helper started: `drop` found none to end, so it ends here. (It says
@@ -471,7 +487,7 @@ impl RdpTab {
                     }
                     FromHelper::Size { width, height } => {
                         if remember {
-                            let _ = crate::config::remember(&login_id, &password);
+                            let _ = crate::config::remember(&login_id, password.clone());
                         }
                         *login.lock().unwrap() = Some((raw_user.clone(), password.clone()));
                         let mut p = picture.lock().unwrap();
@@ -616,7 +632,7 @@ impl RdpTab {
         (p.w > 0).then(|| p.clone())
     }
 
-    pub fn login(&self) -> Option<(String, String)> {
+    pub fn login(&self) -> Option<(String, Secret)> {
         self.login.lock().unwrap().clone()
     }
 

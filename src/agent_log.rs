@@ -6,6 +6,7 @@
 //! long it was. Answers and error messages aren't either (they may quote it).
 
 use crate::agent_guard::{Target, visible};
+use crate::shield::Waiting;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -49,12 +50,42 @@ struct Log {
 
 /// Read from its file when first needed.
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
+/// What came while the log couldn't be read (xtermium is sealed), for when it can.
+static LATER: Waiting = Waiting::new();
 
-fn with<R>(f: impl FnOnce(&mut Log) -> R) -> R {
-    f(LOG.lock().unwrap().get_or_insert_with(|| {
-        let text = crate::config::read_if("agent-log").unwrap_or_default();
-        Log { rows: serde_json::from_str(&text).unwrap_or_default(), dirty: false }
-    }))
+/// None while the file can't be read, with nothing kept: the next write would lose what is in it.
+fn with<R>(f: impl FnOnce(&mut Log) -> R) -> Option<R> {
+    let mut log = LOG.lock().unwrap();
+    if log.is_none() {
+        let text = crate::config::read_to_change("agent-log").ok()?;
+        let unwritten = LATER.whole();
+        let rows = serde_json::from_str(unwritten.as_ref().map_or(&text, |t| t)).unwrap_or_default();
+        let mut read = Log { rows, dirty: unwritten.is_some() };
+        LATER.take().into_iter().for_each(|r| read.add(r));
+        *log = Some(read);
+    }
+    log.as_mut().map(f)
+}
+
+fn add(row: Row) {
+    // (`with` takes the row only once it has the log.)
+    if with(|l| l.add(row.clone())).is_none() {
+        LATER.push(&row, ROWS);
+    }
+}
+
+/// xtermium is sealed: nothing of the log stays readable in memory. One that couldn't be written waits whole.
+pub fn sealed() {
+    if let Some(log) = LOG.lock().unwrap().take().filter(|l| l.dirty) {
+        LATER.keep(&serde_json::to_string(&log.rows).unwrap_or_default());
+    }
+}
+
+/// It's open again: what waited is written.
+pub fn unsealed() {
+    if with(|_| ()).is_some() {
+        flush();
+    }
 }
 
 fn cut(s: &str, n: usize) -> String {
@@ -188,7 +219,7 @@ impl Entry {
 impl Drop for Entry {
     fn drop(&mut self) {
         if let Some(r) = self.0.take() {
-            with(|l| l.add(r));
+            add(r);
             flush_soon();
         }
     }
@@ -231,18 +262,20 @@ pub fn flush() {
     static WRITING: Mutex<()> = Mutex::new(());
     let _one = WRITING.lock().unwrap();
     // The log isn't held while it's sealed and written: calls go on.
-    let text = with(|l| std::mem::take(&mut l.dirty).then(|| serde_json::to_string(&l.rows).unwrap_or_default()));
+    let text =
+        with(|l| std::mem::take(&mut l.dirty).then(|| serde_json::to_string(&l.rows).unwrap_or_default())).flatten();
     if let Some(text) = text
         && crate::config::write("agent-log", &text).is_err()
+        && with(|l| l.dirty = true).is_none()
     {
-        with(|l| l.dirty = true); // the next one tries again
+        LATER.keep(&text); // sealed meanwhile (else the next one tries again)
     }
 }
 
 /// The activity log, newest first.
 #[tauri::command]
 pub fn agent_log() -> Vec<Row> {
-    with(|l| l.rows.iter().rev().cloned().collect())
+    with(|l| l.rows.iter().rev().cloned().collect()).unwrap_or_default()
 }
 
 #[tauri::command]

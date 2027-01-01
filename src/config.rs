@@ -1,13 +1,14 @@
 //! Sessions, folders and tunnels (`sessions.xtm`), trusted server keys (`known.xtm`), and the
 //! encrypted storage they and the settings live in.
 
-use crate::shield::Shielded;
+use crate::shield::{Secret, Shielded};
 use crate::vault::{self, Key};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use zeroize::Zeroizing;
 
@@ -177,7 +178,7 @@ pub struct Credential {
     #[serde(default)]
     pub user: String,
     #[serde(default)]
-    pub password: String,
+    pub password: Secret,
     /// Private key path (SSH).
     #[serde(default)]
     pub key: Portable,
@@ -196,7 +197,7 @@ pub struct Gateway {
     #[serde(default)]
     pub user: String,
     #[serde(default)]
-    pub password: String,
+    pub password: Secret,
     /// Private key path. Empty = agent / default keys / password.
     #[serde(default)]
     pub key: Portable,
@@ -571,7 +572,7 @@ pub enum Kind {
         credential: String,
         /// The shared login's password, filled in to connect (Store::resolve); never stored.
         #[serde(skip)]
-        password: Option<String>,
+        password: Option<Secret>,
     },
     /// An AI coding agent's command line, run locally in `dir` (empty: the home folder):
     /// `tool` is one of `AGENTS` (run with the flags for `mode`, `effort` and `model`, then
@@ -612,6 +613,8 @@ pub enum Kind {
         skills_known: Option<Vec<String>>,
         /// Environment variables for the tool, one `NAME=value` a line (`Kind::agent_env`); they
         /// go over the ones xtermium sets, so a session can point a tool at another key or host.
+        /// Plain text in memory too, unlike a saved password (shield.rs `Secret`): it's free text that
+        /// the page shows and edits.
         #[serde(default)]
         env: String,
         /// A past conversation to go on with, by the tool's id for it (the session history panel,
@@ -1018,7 +1021,7 @@ pub struct Endpoint {
     pub credential: String,
     /// The shared login's password, filled in to connect (Store::resolve); never stored.
     #[serde(skip)]
-    pub password: Option<String>,
+    pub password: Option<Secret>,
 }
 
 impl Default for Endpoint {
@@ -1136,7 +1139,13 @@ pub fn base() -> PathBuf {
 /// Makes the data folder, for this user alone (Unix mode 700): besides the encrypted files it
 /// holds plain ones, website profiles' cookies, terminal logs, browser data, which a shared
 /// computer's other users could otherwise read. Called at start (instance.rs `claim`).
+/// On Windows the user profile sees to that, and a folder made outside it gets rules of its own;
+/// one that was there is left as it is.
 pub fn private(dir: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        windows_private::make(dir, Path::new(&profile));
+    }
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -1144,6 +1153,87 @@ pub fn private(dir: &Path) -> std::io::Result<()> {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+#[cfg(windows)]
+mod windows_private {
+    use std::path::Path;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{
+        GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows::Win32::Storage::FileSystem::{CreateDirectoryW, GetDriveTypeW};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::core::{HSTRING, PWSTR};
+
+    /// Makes `dir`, if it isn't there or is empty (a folder just picked for a profile; nothing in it can count on
+    /// the rules it had), with access for this user alone: anywhere outside `profile` it would
+    /// otherwise take its parent's rules, which on most drives let every user of the computer read and change it.
+    /// Not on a removable or network drive: a portable folder has to open on the next computer. Whatever fails
+    /// here, `private` still makes the folder.
+    pub(super) fn make(dir: &Path, profile: &Path) {
+        let Ok(dir) = std::path::absolute(dir) else { return };
+        let lower = |p: &Path| Path::new(&p.to_string_lossy().to_lowercase()).to_path_buf();
+        if lower(&dir).starts_with(lower(profile)) {
+            return;
+        }
+        let (Some(root), Some(parent)) = (dir.ancestors().last(), dir.parent()) else { return };
+        // DRIVE_FIXED.
+        if unsafe { GetDriveTypeW(&HSTRING::from(root.as_os_str())) } != 3 || std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        let Some(sid) = user_sid() else { return };
+        // (`remove_dir` takes an empty folder only.)
+        if dir.exists() && (dir.is_symlink() || std::fs::remove_dir(&dir).is_err()) {
+            return;
+        }
+        // A protected DACL (nothing inherited) with one rule: this user, everything, and so what is made inside.
+        let rules = HSTRING::from(format!("D:P(A;OICI;FA;;;{sid})"));
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(&rules, SDDL_REVISION_1, &mut descriptor, None)
+                .is_err()
+            {
+                return;
+            }
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.0,
+                bInheritHandle: false.into(),
+            };
+            let _ = CreateDirectoryW(&HSTRING::from(dir.as_os_str()), Some(&attributes));
+            LocalFree(Some(HLOCAL(descriptor.0)));
+        }
+    }
+
+    /// The signed-in user's SID, as written in rules ("S-1-5-21-…").
+    pub(super) fn user_sid() -> Option<String> {
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+            // u64s, so the TOKEN_USER the system writes there is aligned.
+            let mut buf = [0u64; 32];
+            let mut len = 0;
+            let got = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast()),
+                size_of_val(&buf) as u32,
+                &mut len,
+            );
+            let _ = CloseHandle(token);
+            got.ok()?;
+            let user = &*buf.as_ptr().cast::<TOKEN_USER>();
+            let mut text = PWSTR::null();
+            ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+            let sid = text.to_string().ok();
+            LocalFree(Some(HLOCAL(text.0.cast())));
+            sid
+        }
+    }
 }
 
 /// The windows' browser data (WebView2, WebKitGTK; macOS keeps it in its own place), shared by
@@ -1205,10 +1295,6 @@ const FILES: [&str; 15] = ["sessions", "settings", "known", "tabs", "sync", "log
 
 /// Every encrypted file there can be: `FILES`, and the workspaces' own backgrounds
 /// (`background-<workspace id>`, `Settings::background_of`).
-fn files() -> Vec<String> {
-    files_in(&dir())
-}
-
 fn files_in(dir: &Path) -> Vec<String> {
     let own = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().strip_suffix(".xtm")?.to_string();
@@ -1221,31 +1307,90 @@ fn files_in(dir: &Path) -> Vec<String> {
     });
     FILES.iter().map(|f| f.to_string()).chain(own).collect()
 }
-const RECOVERY: &str = "recovery.key";
+pub const RECOVERY: &str = "recovery.key";
 
 pub enum KeyState {
     Ready,
+    /// The lock's password opens it, or the recovery passphrase (seal.rs).
+    Sealed,
     /// Files are encrypted but the key isn't in the keychain: unlock with the recovery passphrase.
     Locked {
         recoverable: bool,
     },
 }
 
-/// One keychain entry per data folder, so portable installs (`XTERMIUM_HOME`) keep their own key.
+/// The name of a data folder's keychain entry, one each, so portable installs (`XTERMIUM_HOME`) keep their own key.
 /// It goes by the folder's path, as versions up to 0.11 look for it; a second one goes by the
 /// folder's own id (`folder_id`), so a folder that was moved, or is named another way, still opens.
-fn keychain() -> Option<keyring::Entry> {
-    keychain_of(&dir())
-}
-
-fn keychain_of(dir: &Path) -> Option<keyring::Entry> {
+fn entry_of(dir: &Path) -> String {
     use sha2::{Digest, Sha256};
     let id = vault::hex(&Sha256::digest(dir.to_string_lossy().as_bytes())[..8]);
-    keyring::Entry::new("xtermium", &format!("data-key-{id}")).ok()
+    format!("data-key-{id}")
 }
 
-fn keychain_by_id(id: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new("xtermium", &format!("data-key-id-{id}")).ok()
+fn entry_by_id(id: &str) -> String {
+    format!("data-key-id-{id}")
+}
+
+/// The system's credential store.
+#[cfg(not(test))]
+mod keychain {
+    fn entry(name: &str) -> keyring::Result<keyring::Entry> {
+        keyring::Entry::new("xtermium", name)
+    }
+
+    /// None when there is no such entry, or no store at all. An error when the store doesn't say: it is locked,
+    /// or the person refused.
+    pub fn get(name: &str) -> Result<Option<String>, ()> {
+        match entry(name).and_then(|e| e.get_password()) {
+            Ok(text) => Ok(Some(text)),
+            Err(keyring::Error::NoEntry | keyring::Error::NoDefaultStore) => Ok(None),
+            Err(_) => Err(()),
+        }
+    }
+
+    pub fn set(name: &str, text: &str) -> bool {
+        entry(name).is_ok_and(|e| e.set_password(text).is_ok())
+    }
+
+    pub fn delete(name: &str) {
+        let _ = entry(name).map(|e| e.delete_credential());
+    }
+}
+
+/// The tests', which never touch the person's own.
+#[cfg(test)]
+pub mod keychain {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    static KEPT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    /// A computer without one.
+    pub static NONE: AtomicBool = AtomicBool::new(false);
+    /// One that lets nothing be deleted.
+    pub static STUCK: AtomicBool = AtomicBool::new(false);
+    /// One that is locked.
+    pub static LOCKED: AtomicBool = AtomicBool::new(false);
+
+    pub fn get(name: &str) -> Result<Option<String>, ()> {
+        if LOCKED.load(Relaxed) {
+            return Err(());
+        }
+        Ok(KEPT.lock().unwrap().get(name).filter(|_| !NONE.load(Relaxed)).cloned())
+    }
+
+    pub fn set(name: &str, text: &str) -> bool {
+        !NONE.load(Relaxed)
+            && !LOCKED.load(Relaxed)
+            && KEPT.lock().unwrap().insert(name.into(), text.into()).is_none_or(|_| true)
+    }
+
+    pub fn delete(name: &str) {
+        if !STUCK.load(Relaxed) && !LOCKED.load(Relaxed) {
+            KEPT.lock().unwrap().remove(name);
+        }
+    }
 }
 
 /// The data folder's own id, 32 hex digits. No secret: it only names the key in the keychain.
@@ -1269,32 +1414,67 @@ fn own_folder_id(dir: &Path) -> Option<String> {
     folder_id(dir)
 }
 
-/// The keychain's entries for a data folder that is being deleted.
-pub fn keys_of(dir: &Path) -> Vec<keyring::Entry> {
-    let by_id = folder_id(dir).and_then(|id| keychain_by_id(&id));
-    by_id.into_iter().chain(keychain_of(dir)).collect()
+/// The names of the keychain's entries for a data folder.
+pub fn entries(dir: &Path) -> Vec<String> {
+    std::iter::once(entry_of(dir)).chain(folder_id(dir).map(|id| entry_by_id(&id))).collect()
 }
 
-fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
-    let text = Zeroizing::new(entry?.get_password().ok()?);
+/// Those of a folder that is gone.
+pub fn forget_keys(entries: &[String]) {
+    entries.iter().for_each(|e| keychain::delete(e));
+}
+
+fn kept(entry: &str) -> Option<Key> {
+    key_of(keychain::get(entry).ok()?)
+}
+
+fn key_of(text: Option<String>) -> Option<Key> {
+    let text = Zeroizing::new(text?);
     vault::whole(&Zeroizing::new(vault::unhex(&text).ok()?))
+}
+
+/// Whether the keychain says what it has for `dir` (or there is none): not while it is locked.
+pub fn keychain_reads(dir: &Path) -> bool {
+    entries(dir).iter().all(|e| keychain::get(e).map(Zeroizing::new).is_ok())
+}
+
+/// The keys the keychain has for `dir`.
+pub fn stored_keys(dir: &Path) -> Vec<Key> {
+    entries(dir).iter().filter_map(|e| kept(e)).collect()
+}
+
+/// Puts the key in the keychain; whether it reads back from there.
+pub fn put_key(dir: &Path, k: &Key) -> bool {
+    keep_key_in(dir, k) && kept(&entry_of(dir)).as_ref() == Some(k)
+}
+
+/// Takes the key out of the keychain, whichever entries have it; whether none has it any more. One that can't be
+/// read may have it, and stays: it could be another folder's.
+pub fn take_key_out(dir: &Path, k: &Key) -> bool {
+    let entries = entries(dir);
+    entries.iter().filter(|e| kept(e).as_ref() == Some(k)).for_each(|e| keychain::delete(e));
+    entries.iter().all(|e| keychain::get(e).is_ok_and(|text| key_of(text).as_ref() != Some(k)))
 }
 
 /// Puts the key in the keychain, under the folder's path and its id, and notes whether it's kept
 /// by the path (`no_keychain`). An entry that has it already isn't written again: a keychain may ask at each.
 fn keep_key(k: &Key) {
-    UNKEPT.store(!keep_key_in(&dir(), k), std::sync::atomic::Ordering::Relaxed);
+    set_kept(keep_key_in(&dir(), k));
+}
+
+/// Notes whether the next start finds this run's key by itself, or by the lock's password (seal.rs).
+pub fn set_kept(kept: bool) {
+    UNKEPT.store(!kept, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn keep_key_in(dir: &Path, k: &Key) -> bool {
-    let keep = |entry: Option<keyring::Entry>, had: Option<Key>| {
-        had.as_ref() == Some(k)
-            || entry.is_some_and(|e| e.set_password(&Zeroizing::new(vault::hex(k.as_slice()))).is_ok())
+    let keep = |entry: String| {
+        kept(&entry).as_ref() == Some(k) || keychain::set(&entry, &Zeroizing::new(vault::hex(k.as_slice())))
     };
     if let Some(id) = own_folder_id(dir) {
-        keep(keychain_by_id(&id), kept(keychain_by_id(&id)));
+        keep(entry_by_id(&id));
     }
-    keep(keychain_of(dir), kept(keychain_of(dir)))
+    keep(entry_of(dir))
 }
 
 /// Gives the new, empty data folder `dir` its key, and the recovery passphrase that opens it. Not
@@ -1310,7 +1490,7 @@ pub fn new_recovery(dir: &Path, passphrase: &str) -> Result<()> {
 
 /// Whether `k` opens any of the encrypted files in `dir`; None when there are none, or not one
 /// of them can be read just now.
-fn opens(dir: &Path, k: &Key) -> Option<bool> {
+pub fn opens(dir: &Path, k: &Key) -> Option<bool> {
     let mut read = false;
     for f in files_in(dir) {
         let Ok(sealed) = std::fs::read(dir.join(format!("{f}.xtm"))) else { continue };
@@ -1320,6 +1500,10 @@ fn opens(dir: &Path, k: &Key) -> Option<bool> {
         read = true;
     }
     read.then_some(false)
+}
+
+pub fn any_files(dir: &Path) -> bool {
+    files_in(dir).iter().any(|f| dir.join(format!("{f}.xtm")).exists())
 }
 
 /// The folder's key among those the keychain has: the one by its path, else the one by its id.
@@ -1337,11 +1521,14 @@ pub fn set_key(k: impl Into<Key>) {
     *KEY.lock().unwrap() = Some(Shielded::new(k.into().as_slice()));
 }
 
+/// Every read and write of the encrypted files needs it, so this is what stops them while xtermium is sealed.
 pub fn key() -> Result<Key> {
-    KEY.lock().unwrap().as_ref().map(Shielded::open_key).ok_or_else(|| anyhow::anyhow!("sessions are locked"))
+    crate::seal::check()?;
+    KEY.lock().unwrap().as_ref().and_then(Shielded::open_key).ok_or_else(|| anyhow::anyhow!("sessions are locked"))
 }
 
-/// The key as it is kept in memory, for what holds on to it (an encrypted log being written).
+/// The key as it is kept in memory, for what holds on to it (an encrypted log being written): it doesn't
+/// open while xtermium is sealed.
 pub fn shielded_key() -> Option<Shielded> {
     KEY.lock().unwrap().clone()
 }
@@ -1363,14 +1550,18 @@ pub fn unkept() -> bool {
 /// Loads the key from the keychain, or makes one on first run.
 pub fn init_key() -> KeyState {
     let dir = dir();
-    let by_id = || folder_id(&dir).and_then(|id| kept(keychain_by_id(&id)));
-    if let Some(k) = choose(kept(keychain()), by_id, |k| opens(&dir, k)) {
+    // Whatever the keychain has: a crash while Seal was turned on, or an older version, can have left it there.
+    if crate::seal::there(&dir) && !crate::seal::left_over(&dir) {
+        return KeyState::Sealed;
+    }
+    let by_id = || folder_id(&dir).and_then(|id| kept(&entry_by_id(&id)));
+    if let Some(k) = choose(kept(&entry_of(&dir)), by_id, |k| opens(&dir, k)) {
         set_key(k.clone());
         // (It came from the keychain: whether both entries can be written now changes nothing.)
         keep_key_in(&dir, &k);
         return KeyState::Ready;
     }
-    if files().iter().any(|f| path(f).exists()) {
+    if any_files(&dir) {
         return KeyState::Locked { recoverable: has_recovery() };
     }
     let k = Key::new(vault::random());
@@ -1383,10 +1574,24 @@ pub fn has_recovery() -> bool {
     dir().join(RECOVERY).exists()
 }
 
+fn recovery() -> Result<vault::Recovery> {
+    Ok(toml::from_str(&std::fs::read_to_string(dir().join(RECOVERY))?)?)
+}
+
+/// The data key that the recovery passphrase opens.
+pub fn recover(passphrase: &str) -> Result<Key> {
+    vault::unwrap(passphrase, &recovery()?)
+}
+
+/// Whether recovery.key says by itself that it has the data key `k`, which one from an earlier version doesn't.
+/// It may be of a key the data had before: a crash as an account was joined leaves it behind.
+pub fn recovery_proved(k: &Key) -> bool {
+    recovery().is_ok_and(|r| vault::proved(&r, k))
+}
+
 /// Brings the key back from the recovery passphrase and puts it in the keychain.
 pub fn unlock(passphrase: &str) -> Result<()> {
-    let r: vault::Recovery = toml::from_str(&std::fs::read_to_string(dir().join(RECOVERY))?)?;
-    let k = vault::unwrap(passphrase, &r)?;
+    let k = recover(passphrase)?;
     set_key(k.clone());
     keep_key(&k);
     Ok(())
@@ -1408,30 +1613,114 @@ pub fn recovery_text() -> Option<String> {
 }
 
 pub fn set_recovery_text(text: &str) -> Result<()> {
-    write_plain(&dir().join(RECOVERY), text.as_bytes())
+    write_plain(&dir().join(RECOVERY), text.as_bytes())?;
+    crate::seal::recovery_written()
 }
 
 /// Makes `new` the data key, encrypting every stored file again under it (joining a synced
-/// account, whose key the other devices use).
+/// account, whose key the other devices use), and `recovery` the recovery key that goes with it.
 ///
 /// ponytail: files are rewritten one by one; a crash halfway leaves some under each key, and
-/// the recovery passphrase only opens the new ones. Write them all aside first if that matters.
-pub fn rekey(new: Key) -> Result<()> {
+/// the recovery passphrase only opens the new ones. Write them all aside first if that matters. (With Seal on,
+/// seal.key has both keys meanwhile, and the next opening finishes it.)
+pub fn rekey(new: Key, recovery: Option<&str>) -> Result<()> {
     let old = key()?;
-    let mut plain = vec![];
-    for f in files().into_iter().filter(|f| path(f).exists()) {
-        let text = std::fs::read(path(&f)).map_err(Into::into).and_then(|b| vault::open(&old, &f, &b)).map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
-        plain.push((f, text));
+    let dir = dir();
+    let seal = crate::seal::on();
+    if seal {
+        crate::seal::changing(&new, recovery)?;
     }
-    set_key(new.clone());
-    for (f, p) in plain {
-        write_plain(&path(&f), &vault::seal(&new, &f, &p))?;
+    if let Err(e) = rekey_in(&dir, &old, &new, || set_key(new.clone())) {
+        if seal && key().is_ok_and(|k| k == old) {
+            let _ = crate::seal::unchanged(); // else the next opening makes the change after all
+        }
+        return Err(e);
+    }
+    if seal {
+        // The files have the new key, and seal.key both: what fails here is done at the next opening.
+        if let Err(e) = crate::seal::changed() {
+            eprintln!("the change of the data key isn't finished: {e:#}");
+        }
+        return Ok(());
     }
     // Kept as soon as the files need it, whatever becomes of the restore points: without it they'd open
     // no more after a restart.
     keep_key(&new);
     crate::snapshot::rekey(&old, &new);
+    // Only what opens earlier logs and screenshots: that it can't be written must not stop the caller, who
+    // has the recovery key for the new data key still to write.
+    if let Err(e) = keep_old_key(&dir, &old, &new) {
+        eprintln!("the earlier data key wasn't kept: {e:#}");
+    }
+    recovery.map_or(Ok(()), set_recovery_text)
+}
+
+/// Gives the key `new` to everything of `dir` that `old` still opens, its restore points included, and notes
+/// `old` among the earlier ones. Done again, it changes nothing.
+pub fn reseal(dir: &Path, old: &Key, new: &Key) -> Result<()> {
+    for f in files_in(dir) {
+        let file = dir.join(format!("{f}.xtm"));
+        if !file.exists() {
+            continue;
+        }
+        // (A damaged file, which neither opens, stays as it is.)
+        let sealed = std::fs::read(&file).with_context(|| format!("{f}.xtm can't be read"))?;
+        if let Ok(plain) = vault::open(old, &f, &sealed).map(Zeroizing::new) {
+            write_plain(&file, &vault::seal(new, &f, &plain))?;
+        }
+    }
+    crate::snapshot::rekey(old, new);
+    if old_keys_in(dir, new).contains(old) { Ok(()) } else { keep_old_key(dir, old, new) }
+}
+
+/// Seals the files of `dir` under `new`; `switch` runs once all are read, to make it the key in use.
+fn rekey_in(dir: &Path, old: &Key, new: &Key, switch: impl FnOnce()) -> Result<()> {
+    let file = |f: &str| dir.join(format!("{f}.xtm"));
+    let mut plain = vec![];
+    for f in files_in(dir).into_iter().filter(|f| file(f).exists()) {
+        let text = std::fs::read(file(&f))
+            .map_err(Into::into)
+            .and_then(|b| vault::open(old, &f, &b))
+            .map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
+        plain.push((f, text));
+    }
+    switch();
+    for (f, p) in plain {
+        write_plain(&file(&f), &vault::seal(new, &f, &p))?;
+    }
     Ok(())
+}
+
+/// The data keys this folder had before, sealed with the one it has: the logs and screenshots written under
+/// them aren't sealed again (they can be anywhere, and some still being written), so they open with these.
+const OLD_KEYS: &str = "old-keys";
+
+/// None when there are none, or the file was sealed with a key that `current` isn't.
+fn old_keys_in(dir: &Path, current: &Key) -> Vec<Key> {
+    let sealed = std::fs::read(dir.join(format!("{OLD_KEYS}.xtm"))).ok();
+    let text = sealed.and_then(|b| vault::open(current, OLD_KEYS, &b).ok()).and_then(|b| String::from_utf8(b).ok());
+    let text = Zeroizing::new(text.unwrap_or_default());
+    text.lines().filter_map(|l| vault::whole(&Zeroizing::new(vault::unhex(l).ok()?))).collect()
+}
+
+/// Adds `old` to the earlier keys, sealed with `new`. A list that `old` doesn't open (an older xtermium changed
+/// the key since, which leaves it alone) is set aside, not written over.
+fn keep_old_key(dir: &Path, old: &Key, new: &Key) -> Result<()> {
+    let file = format!("{OLD_KEYS}.xtm");
+    let mut keys = old_keys_in(dir, old);
+    if keys.is_empty() && dir.join(&file).exists() {
+        aside(dir, &file)?;
+    }
+    keys.push(old.clone());
+    let text = Zeroizing::new(keys.iter().map(|k| vault::hex(k.as_slice()) + "\n").collect::<String>());
+    write_plain(&dir.join(&file), &vault::seal(new, OLD_KEYS, text.as_bytes()))
+}
+
+/// The data key, then the ones before it, for what can be sealed with any of them.
+pub fn keys() -> Result<Vec<Key>> {
+    let current = key()?;
+    let old = old_keys_in(&dir(), &current);
+    Ok(std::iter::once(current).chain(old).collect())
 }
 
 /// Sets the recovery passphrase. Changing one there is takes `current`, so whoever sits at an
@@ -1444,7 +1733,7 @@ pub fn set_recovery(passphrase: &str, current: &str) -> Result<()> {
         }
     }
     let r = vault::wrap(passphrase, &*key()?)?;
-    write_plain(&dir().join(RECOVERY), toml::to_string_pretty(&r)?.as_bytes())
+    set_recovery_text(&toml::to_string_pretty(&r)?)
 }
 
 /// Puts `<name>.xtm`, which can't be read, out of the way of the next save, beside where it was and
@@ -1454,7 +1743,7 @@ pub fn set_aside(name: &str) -> Result<String> {
 }
 
 /// Renames `file` in `dir` to `<file>.unreadable` (`-2`, `-3`…: none put there before is written over).
-fn aside(dir: &Path, file: &str) -> Result<String> {
+pub fn aside(dir: &Path, file: &str) -> Result<String> {
     let free = |n: &String| !dir.join(n).exists();
     let to = std::iter::once(format!("{file}.unreadable"))
         .chain((2..).map(|i| format!("{file}.unreadable-{i}")))
@@ -1466,9 +1755,13 @@ fn aside(dir: &Path, file: &str) -> Result<String> {
 
 /// What the old key opens, and its passphrase-sealed copy, all kept: a backup of the key or the
 /// passphrase can still open them. `recovery.key` must lose its name, so that the new key is never
-/// paired with the old passphrase.
+/// paired with the old passphrase, and so must `seal.key`, last: until then it says that there is data.
 fn put_all_aside(dir: &Path) -> Result<()> {
-    for f in files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.to_string()]) {
+    for f in files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([
+        RECOVERY.into(),
+        format!("{OLD_KEYS}.xtm"),
+        crate::seal::FILES[0].into(),
+    ]) {
         if dir.join(&f).exists() {
             aside(dir, &f)?;
         }
@@ -1478,24 +1771,44 @@ fn put_all_aside(dir: &Path) -> Result<()> {
 
 /// Locked with no way back: set the unreadable files aside and start over with a new key.
 pub fn start_over() -> Result<()> {
+    // It would take the lock away with the rest: the lock screen has no way past it. Sealed since the start,
+    // there is nothing behind it: no tab is open, and what is set aside stays as closed as it was.
+    anyhow::ensure!(!crate::lock::is_locked() || crate::seal::at_start(), "Unlock xtermium first.");
     put_all_aside(&dir())?;
     let k = Key::new(vault::random());
+    crate::seal::start_over(&k);
     set_key(k.clone());
     keep_key(&k);
     Ok(())
 }
 
 pub fn write_plain(path: &Path, data: &[u8]) -> Result<()> {
+    // One write at a time: two of the same file share its temporary one, and could mix into a file that opens no more.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     std::fs::create_dir_all(path.parent().unwrap())?;
     // Write-then-rename so a crash never leaves a truncated file. On disk before the rename: after
     // a power cut the file system may otherwise keep the rename but not the data, an empty file.
     let tmp = path.with_extension("tmp");
     let mut f = std::fs::File::create(&tmp)?;
+    crate::seal::step(true)?;
     std::io::Write::write_all(&mut f, data)?;
     f.sync_all()?;
     drop(f);
+    crate::seal::step(false)?;
     std::fs::rename(tmp, path)?;
-    Ok(())
+    crate::seal::step(false)
+}
+
+/// Has the disk keep the name `path` just got or lost, before something counts on it. Where the system can't (a
+/// network folder) it is as sure as any other save.
+pub fn flush_name(path: &Path) {
+    #[cfg(unix)]
+    let of = path.parent().and_then(|d| File::open(d).ok());
+    // Windows writes its log of names out with any file it is asked to.
+    #[cfg(windows)]
+    let of = File::options().write(true).open(path).ok();
+    let _ = of.map(|f| f.sync_all());
 }
 
 pub fn missing(name: &str) -> bool {
@@ -1504,19 +1817,44 @@ pub fn missing(name: &str) -> bool {
 
 /// Takes `<name>.xtm` away (a workspace's own background, once it shows nothing).
 pub fn remove(name: &str) {
-    let _ = std::fs::remove_file(path(name));
+    if crate::seal::check().is_ok() {
+        let _ = std::fs::remove_file(path(name));
+    }
 }
 
 pub fn write(name: &str, text: &str) -> Result<()> {
     write_plain(&path(name), &vault::seal(&*key()?, name, text.as_bytes()))
 }
 
-/// The decrypted contents of `<name>.xtm`; empty when there is no such file.
+/// The decrypted contents of `<name>.xtm`; empty when there is no such file. While xtermium is sealed never that:
+/// with its drive away for a moment, whoever keeps what was read would have nothing, and save it once it's back.
 pub fn read(name: &str) -> Result<String> {
+    crate::seal::check()?;
     if !path(name).exists() {
         return Ok(String::new());
     }
     Ok(String::from_utf8(vault::open(&*key()?, name, &std::fs::read(path(name))?)?)?)
+}
+
+/// The decrypted contents of `<name>.xtm` for who changes and writes it next. An error while there is no key,
+/// or when the disk doesn't give the file: taken for empty, it would be written over with nothing. One that no
+/// key opens counts as none, or nothing could ever be kept there again, and is set aside. Not while a change of
+/// the data key is only half done: the next opening gives this file the new one (`seal::halfway`).
+pub fn read_to_change(name: &str) -> Result<String> {
+    let keys = keys()?;
+    if !path(name).exists() {
+        return Ok(String::new());
+    }
+    let sealed = std::fs::read(path(name))?;
+    if let Some(text) = keys.iter().find_map(|k| String::from_utf8(vault::open(k, name, &sealed).ok()?).ok()) {
+        return Ok(text);
+    }
+    anyhow::ensure!(
+        !crate::seal::halfway(),
+        "The change of your data's key isn't finished. Lock xtermium and unlock it again to finish it."
+    );
+    set_aside(name)?;
+    Ok(String::new())
 }
 
 /// The decrypted contents of `<name>.xtm`, or None when there is no such file (sync sends only
@@ -1527,11 +1865,11 @@ pub fn read_if(name: &str) -> Option<String> {
 
 impl Store {
     pub fn load() -> Result<Self> {
-        Ok(toml::from_str(&read("sessions")?)?)
+        Ok(toml::from_str(&Zeroizing::new(read("sessions")?))?)
     }
 
     pub fn save(&self) -> Result<()> {
-        write("sessions", &toml::to_string_pretty(self)?)
+        write("sessions", &Zeroizing::new(toml::to_string_pretty(self)?))
     }
 
     /// Moves folder `from` to path `to`, its subfolders and sessions along, as the sidebar's
@@ -1650,7 +1988,7 @@ impl Store {
 
     /// A session as it connects: shared logins filled in. Returns the password an RDP or VNC
     /// session gets from one (SSH endpoints and WinRM sessions carry theirs).
-    pub fn resolve(&self, kind: &mut Kind) -> Option<String> {
+    pub fn resolve(&self, kind: &mut Kind) -> Option<Secret> {
         match kind {
             Kind::Ssh(s) => {
                 // The login's gateway is the jump host, unless the session names its own.
@@ -2018,6 +2356,17 @@ pub struct Known {
 }
 
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+/// A change of the trusted servers, or of the saved logins, couldn't be written: memory alone has it.
+static KNOWN_UNSAVED: AtomicBool = AtomicBool::new(false);
+static LOGINS_UNSAVED: AtomicBool = AtomicBool::new(false);
+
+/// Writes `<name>.xtm`, and notes whether that is still to do (`save_caches`).
+fn write_cache(name: &str, text: &str, unsaved: &AtomicBool) -> Result<()> {
+    unsaved.store(true, Relaxed);
+    write(name, text)?;
+    unsaved.store(false, Relaxed);
+    Ok(())
+}
 
 impl Known {
     fn load() -> Result<Self> {
@@ -2035,10 +2384,29 @@ impl Known {
         let r = f(known);
         let after = toml::to_string(known)?;
         if after != before {
-            write("known", &after)?;
+            write_cache("known", &after, &KNOWN_UNSAVED)?;
         }
         Ok(r)
     }
+}
+
+/// Writes what an earlier save of the trusted servers or the saved logins couldn't. Only that: a list that was
+/// read as empty while the folder's drive was away is never put over the one that is there.
+pub fn save_caches() -> Result<()> {
+    if let Some(known) = KNOWN.lock().unwrap().as_ref().filter(|_| KNOWN_UNSAVED.load(Relaxed)) {
+        write_cache("known", &toml::to_string(known)?, &KNOWN_UNSAVED)?;
+    }
+    if let Some(list) = LOGINS.lock().unwrap().as_ref().filter(|_| LOGINS_UNSAVED.load(Relaxed)) {
+        write_cache("logins", &Zeroizing::new(toml::to_string(&Logins { list: list.clone() })?), &LOGINS_UNSAVED)?;
+    }
+    Ok(())
+}
+
+/// xtermium is sealed: the trusted servers and the saved logins leave memory, to be read again once it's open.
+pub fn drop_caches() {
+    (*KNOWN.lock().unwrap(), *LOGINS.lock().unwrap()) = (None, None);
+    KNOWN_UNSAVED.store(false, Relaxed);
+    LOGINS_UNSAVED.store(false, Relaxed);
 }
 
 // ---- FTP servers the person agreed to send a password to unencrypted ----
@@ -2051,16 +2419,17 @@ static PLAIN: Mutex<()> = Mutex::new(());
 /// computer's keys leaves it alone.
 pub fn plain_list() -> Vec<String> {
     let _one = PLAIN.lock().unwrap();
-    plain_read()
+    plain_read().unwrap_or_default()
 }
 
-fn plain_read() -> Vec<String> {
+/// An error when it can't be read now (`read_to_change`).
+fn plain_read() -> Result<Vec<String>> {
     #[derive(Deserialize, Default)]
     struct Kept {
         #[serde(default)]
         ids: Vec<String>,
     }
-    read("ftp-plain").ok().and_then(|t| toml::from_str::<Kept>(&t).ok()).unwrap_or_default().ids
+    Ok(toml::from_str::<Kept>(&read_to_change("ftp-plain")?).unwrap_or_default().ids)
 }
 
 fn plain_write(ids: &[String]) -> Result<()> {
@@ -2077,7 +2446,7 @@ pub fn plain_known(id: &str) -> bool {
 
 pub fn plain_allow(id: &str) -> Result<()> {
     let _one = PLAIN.lock().unwrap();
-    let mut ids = plain_read();
+    let mut ids = plain_read()?;
     if !ids.iter().any(|i| i == id) {
         ids.push(id.into());
         plain_write(&ids)?;
@@ -2087,7 +2456,7 @@ pub fn plain_allow(id: &str) -> Result<()> {
 
 pub fn plain_forget(id: &str) -> Result<()> {
     let _one = PLAIN.lock().unwrap();
-    let mut ids = plain_read();
+    let mut ids = plain_read()?;
     ids.retain(|i| i != id);
     plain_write(&ids)
 }
@@ -2111,7 +2480,7 @@ pub fn set_workspace(name: &str) {
 pub struct Login {
     /// What it opens: `user@host:port` (SSH), `rdp:user@host:port`, `vnc:host:port` or `vnc:user@host:port`.
     pub id: String,
-    pub password: String,
+    pub password: Secret,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -2151,26 +2520,30 @@ pub fn logins<R>(f: impl FnOnce(&mut Vec<Login>) -> R) -> Result<R> {
     let mut guard = LOGINS.lock().unwrap();
     let list = match guard.as_mut() {
         Some(l) => l,
-        None => guard.insert(toml::from_str::<Logins>(&read("logins")?)?.list),
+        None => guard.insert(toml::from_str::<Logins>(&Zeroizing::new(read("logins")?))?.list),
     };
     let before = list.clone();
     let r = f(list);
     if *list != before {
-        write("logins", &toml::to_string(&Logins { list: list.clone() })?)?;
+        write_cache("logins", &Zeroizing::new(toml::to_string(&Logins { list: list.clone() })?), &LOGINS_UNSAVED)?;
     }
     Ok(r)
 }
 
-/// The password saved for `id`.
-pub fn login(id: &str) -> Option<String> {
-    logins(|l| l.iter().find(|x| x.id == id).map(|x| x.password.clone())).ok().flatten()
+/// The password saved for `id`. An error while xtermium is sealed, also since a moment ago, never "there is
+/// none": the person would be asked for it behind the lock screen.
+pub fn login(id: &str) -> Result<Option<Secret>, crate::seal::Closed> {
+    let found = logins(|l| l.iter().find(|x| x.id == id).map(|x| x.password.clone()));
+    crate::seal::check()?;
+    Ok(found.ok().flatten())
 }
 
 /// Saves a password, for every workspace.
-pub fn remember(id: &str, password: &str) -> Result<()> {
+pub fn remember(id: &str, password: impl Into<Secret>) -> Result<()> {
+    let password = password.into();
     logins(|l| match l.iter_mut().find(|x| x.id == id) {
-        Some(x) => x.password = password.into(),
-        None => l.push(Login { id: id.into(), password: password.into() }),
+        Some(x) => x.password = password,
+        None => l.push(Login { id: id.into(), password }),
     })
 }
 
@@ -2198,6 +2571,135 @@ mod tests {
             assert_eq!(read("test-aside").unwrap(), "");
         }
         assert!(set_aside("test-aside").is_err(), "nothing there to keep");
+    }
+
+    /// Who changes a file that no key opens begins with nothing, and what was there is kept beside it.
+    #[test]
+    fn a_damaged_file_is_kept_before_it_is_changed() {
+        let _ = std::fs::remove_file(dir().join("test-change.xtm.unreadable"));
+        set_key([7; 32]);
+        write_plain(&path("test-change"), b"junk").unwrap();
+        assert_eq!(read_to_change("test-change").unwrap(), "");
+        assert_eq!(std::fs::read(dir().join("test-change.xtm.unreadable")).unwrap(), b"junk");
+        write("test-change", "text").unwrap();
+        assert_eq!(read_to_change("test-change").unwrap(), "text");
+    }
+
+    /// The folder's drive goes away for a moment: what is asked for then isn't taken for nothing and saved over
+    /// what there is once the drive is back.
+    #[test]
+    fn lists_read_while_the_folder_is_away_arent_saved() {
+        if !crate::seal::tests::alone("config::tests::lists_read_while_the_folder_is_away_arent_saved") {
+            return;
+        }
+        set_key([7; 32]);
+        remember("root@db1:22", "pw").unwrap();
+        Known::with(|k| k.rdp.insert("host:3389".into(), "aa".into())).unwrap();
+        let files = ["known", "logins"].map(|f| (path(f), std::fs::read(path(f)).unwrap()));
+        let away = || files.iter().for_each(|(p, _)| std::fs::remove_file(p).unwrap());
+        let back = || files.iter().for_each(|(p, b)| std::fs::write(p, b).unwrap());
+        let same = || files.iter().all(|(p, b)| std::fs::read(p).unwrap() == *b);
+
+        // Sealed, nothing is known of them.
+        crate::seal::start();
+        drop_caches();
+        away();
+        assert!(Known::with(|_| ()).is_err() && login("root@db1:22").is_err() && read("known").is_err());
+        back();
+        crate::shield::unseal(&[7; 32].into());
+        crate::seal::reopened();
+        set_key([7; 32]);
+        assert!(Known::with(|k| k.rdp.contains_key("host:3389")).unwrap());
+
+        // Open, they are empty as far as anyone can tell, which nobody changed them to.
+        drop_caches();
+        away();
+        assert!(Known::with(|k| k.rdp.is_empty()).unwrap() && login("root@db1:22") == Ok(None));
+        back();
+        save_caches().unwrap();
+        assert!(same(), "not written over");
+
+        // A change that couldn't be written is written by the next try.
+        drop_caches();
+        Known::with(|_| ()).unwrap();
+        *KEY.lock().unwrap() = None;
+        assert!(Known::with(|k| k.rdp.insert("b:3389".into(), "bb".into())).is_err());
+        set_key([7; 32]);
+        save_caches().unwrap();
+        assert!(read("known").unwrap().contains("b:3389"));
+    }
+
+    /// Writes of one file at once each land whole, one after the other.
+    #[test]
+    fn writes_of_one_file_at_once_dont_mix() {
+        let path = dir().join("at-once-test").join("file.xtm");
+        std::thread::scope(|s| {
+            for i in 1..=4 {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..50 {
+                        write_plain(path, &vec![i as u8; i * 1000]).unwrap();
+                    }
+                });
+            }
+        });
+        let last = std::fs::read(&path).unwrap();
+        assert!(last.len() == usize::from(last[0]) * 1000 && last.iter().all(|b| *b == last[0]));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The key changes on joining an account: what was sealed under earlier ones still opens.
+    #[test]
+    fn earlier_keys_are_kept() {
+        let d = dir().join("old-keys-test");
+        let _ = std::fs::remove_dir_all(&d);
+        let [one, two, three] = [1, 2, 3].map(|n| Key::new([n; 32]));
+        write_plain(&d.join("sessions.xtm"), &vault::seal(&one, "sessions", b"mine")).unwrap();
+        for (old, new) in [(&one, &two), (&two, &three)] {
+            rekey_in(&d, old, new, || ()).unwrap();
+            keep_old_key(&d, old, new).unwrap();
+        }
+        assert_eq!(vault::open(&three, "sessions", &std::fs::read(d.join("sessions.xtm")).unwrap()).unwrap(), b"mine");
+        assert!(old_keys_in(&d, &three) == [one.clone(), two.clone()]);
+        // A list under a key this one doesn't open is set aside, not lost.
+        keep_old_key(&d, &one, &two).unwrap();
+        assert!(old_keys_in(&d, &two) == [one.clone()] && d.join("old-keys.xtm.unreadable").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A data folder made outside the user profile is this user's alone; one that was there keeps its rules.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_folder_outside_the_profile_is_the_users_alone() {
+        let d = dir().join("acl-test");
+        let _ = std::fs::remove_dir_all(&d);
+        let rules = |p: &Path| {
+            let out = d.join("rules.txt");
+            let done = std::process::Command::new("icacls").arg(p).arg("/save").arg(&out).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+            // UTF-16: the name, then the rules in SDDL.
+            let bytes = std::fs::read(&out).unwrap();
+            String::from_utf16_lossy(
+                &bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>(),
+            )
+        };
+        std::fs::create_dir_all(d.join("there")).unwrap();
+        std::fs::write(d.join("there").join("in use"), "").unwrap();
+        // The temporary folder is in the profile, so another is given as the profile.
+        let elsewhere = d.join("profile");
+        windows_private::make(&d.join("there"), &elsewhere);
+        assert!(!rules(&d.join("there")).contains("D:P"), "a folder in use");
+        windows_private::make(&elsewhere.join("inside"), &elsewhere);
+        assert!(!elsewhere.join("inside").exists(), "the profile's rules do there");
+        std::fs::create_dir_all(d.join("new").join("data")).unwrap(); // picked in the dialog: there, and empty
+        windows_private::make(&d.join("new").join("data"), &elsewhere);
+        windows_private::make(&d.join("new").join("other"), &elsewhere);
+        assert!(rules(&d.join("new").join("other")).contains("D:P"));
+        let made = rules(&d.join("new").join("data"));
+        let acl = made.split_once("D:P").expect("nothing inherited").1.trim();
+        assert!(acl.ends_with(&format!("(A;OICI;FA;;;{})", windows_private::user_sid().unwrap())), "{made}");
+        assert_eq!(acl.matches('(').count(), 1, "{made}");
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// Starting over keeps the recovery key beside the files it opens, over none kept before.
@@ -2362,6 +2864,46 @@ mod tests {
         assert_eq!(s.sessions.len(), 1);
     }
 
+    /// The files as versions before 0.13 wrote them, when a password in memory was plain text: read, and
+    /// written back to the byte.
+    #[test]
+    fn passwords_are_stored_as_ever() {
+        let store = r#"session = []
+tunnel = []
+folder = []
+snippet = []
+
+[[credential]]
+id = "c1"
+name = "ops"
+user = "admin"
+password = 's3 "cr\et é'
+key = ""
+
+[credential.gateway]
+host = "bastion"
+port = 22
+user = ""
+password = "pw"
+key = ""
+
+[[credential]]
+id = "c2"
+name = "none"
+user = ""
+password = ""
+key = ""
+"#;
+        let read: Store = toml::from_str(store).unwrap();
+        assert_eq!(read.credentials[0].password, r#"s3 "cr\et é"#.into());
+        assert_eq!(read.credentials[0].gateway.as_ref().unwrap().password, "pw".into());
+        assert_eq!(toml::to_string_pretty(&read).unwrap(), store);
+
+        let logins = "[[login]]\nid = \"u@h:22\"\npassword = \"p'w\"\n";
+        assert_eq!(toml::to_string(&toml::from_str::<Logins>(logins).unwrap()).unwrap(), logins);
+        assert!(!format!("{:?} {:?}", read.credentials, toml::from_str::<Logins>(logins).unwrap().list).contains("pw"));
+    }
+
     #[test]
     fn shared_logins() {
         let mut store = Store::default();
@@ -2380,20 +2922,20 @@ mod tests {
         let mut kind = Kind::Ssh(ssh);
         assert_eq!(store.resolve(&mut kind), None, "SSH endpoints carry their password");
         let Kind::Ssh(s) = &kind else { panic!() };
-        assert_eq!((s.target.user.as_str(), s.target.password.as_deref()), ("admin", Some("s3cret")));
+        assert_eq!((s.target.user.as_str(), s.target.password.clone()), ("admin", Some("s3cret".into())));
         // What's stored names the login, never its password.
         let text = toml::to_string(&Session::new("db1", "", kind.clone())).unwrap();
         assert!(text.contains("credential = \"c1\"") && !text.contains("s3cret"), "{text}");
 
         let mut rdp =
             Kind::Rdp { host: "w".into(), port: 3389, user: String::new(), quality: None, credential: "c1".into(), smb_login: None, no_shares: false, folder: String::new(), microphone: false, kdc: String::new(), rd_gateway: String::new() };
-        assert_eq!(store.resolve(&mut rdp).as_deref(), Some("s3cret"));
+        assert_eq!(store.resolve(&mut rdp), Some("s3cret".into()));
         assert!(matches!(&rdp, Kind::Rdp { user, .. } if user == "admin"));
         let mut own = Kind::Vnc { host: "v".into(), port: 5900, user: "old".into(), credential: "gone".into(), view_only: false, tls: false, jpeg: false };
         assert_eq!(store.resolve(&mut own), None, "an unknown login changes nothing");
         assert!(matches!(&own, Kind::Vnc { user, .. } if user == "old"));
         let mut vnc = Kind::Vnc { host: "v".into(), port: 5900, user: "old".into(), credential: "c1".into(), view_only: false, tls: false, jpeg: false };
-        assert_eq!(store.resolve(&mut vnc).as_deref(), Some("s3cret"));
+        assert_eq!(store.resolve(&mut vnc), Some("s3cret".into()));
         assert!(matches!(&vnc, Kind::Vnc { user, .. } if user == "admin"), "the login's user wins, as for RDP");
         assert!(store.gateway(&rdp).is_none());
 
@@ -2402,7 +2944,7 @@ mod tests {
         store.credentials[0].gateway = Some(gw);
         let web = Kind::Browser { url: "https://pve:8006".into(), credential: "c1".into(), profile: String::new() };
         let e = store.gateway(&web).unwrap();
-        assert_eq!((e.host.as_str(), e.port, e.user.as_str(), e.password.as_deref()), ("bastion", 2222, "gw", Some("pw")));
+        assert_eq!((e.host.as_str(), e.port, e.user.as_str(), e.password), ("bastion", 2222, "gw", Some("pw".into())));
         assert!(store.gateway(&rdp).is_some() && store.gateway(&own).is_none());
         let mut ssh = Ssh::default();
         ssh.target.credential = "c1".into();
@@ -2481,7 +3023,7 @@ mod tests {
         // A sync that brings another computer's Known replaces ours; the agreement stays.
         Known::with(|k| *k = Known::default()).unwrap();
         assert!(plain_known("plain-test.example:21"));
-        assert!(files().contains(&"ftp-plain".to_string()), "it is sealed and re-sealed with the other files");
+        assert!(files_in(&dir()).contains(&"ftp-plain".to_string()), "it is sealed and re-sealed with the other files");
         plain_forget("plain-test.example:21").unwrap();
         assert!(!plain_known("plain-test.example:21"));
     }
@@ -2551,7 +3093,10 @@ mod tests {
             via
         };
         let v = via("ssh1").expect("the server is found");
-        assert_eq!((v.target.host.as_str(), v.target.user.as_str(), v.target.password.as_deref()), ("web.example", "ops", Some("pw")));
+        assert_eq!(
+            (v.target.host.as_str(), v.target.user.as_str(), v.target.password.clone()),
+            ("web.example", "ops", Some("pw".into()))
+        );
         assert!(via("").is_none(), "this computer");
         assert!(via("gone").is_none(), "an id that isn't there");
         assert!(via("sh1").is_none(), "only an SSH session counts");

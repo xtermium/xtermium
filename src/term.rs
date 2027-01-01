@@ -5,6 +5,7 @@
 use crate::config::{Kind, Session, Style};
 use crate::prompt::Prompter;
 use crate::settings::{Cursor, Scheme, rgb};
+use crate::shield::Secret;
 use crate::ssh::{self, Ctl};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -740,10 +741,16 @@ fn seal_piece(file: &mut impl Write, key: &[u8; 32], held: &mut Vec<u8>, n: &mut
 }
 
 /// An encrypted log or screenshot (`.xtm` in the logs and screenshots folders) as it was before
-/// sealing. A log cut short (a crash) gives the pieces that are whole.
-pub fn unsealed(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
+/// sealing. A log cut short (a crash) gives the pieces that are whole. `keys`: the data key and the ones
+/// before it (`config::keys`); a log added to after the key changed has pieces under each.
+pub fn unsealed(keys: &[crate::vault::Key], data: &[u8]) -> Result<Vec<u8>, String> {
+    let open = |name: &str, sealed: &[u8]| {
+        keys.iter()
+            .find_map(|k| crate::vault::open(k, name, sealed).ok())
+            .ok_or_else(|| "wrong key or damaged data".to_string())
+    };
     let Some(mut rest) = data.strip_prefix(SEALED_LOG) else {
-        return crate::vault::open(key, SHOT, data).map_err(|e| e.to_string());
+        return open(SHOT, data);
     };
     let mut out = vec![];
     for n in 0u64.. {
@@ -752,7 +759,7 @@ pub fn unsealed(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
         if after.len() < len {
             break;
         }
-        out.extend(crate::vault::open(key, &format!("log {n}"), &after[..len]).map_err(|e| e.to_string())?);
+        out.extend(open(&format!("log {n}"), &after[..len])?);
         rest = &after[len..];
     }
     Ok(out)
@@ -878,7 +885,8 @@ pub fn secret_line(text: &str) -> Option<usize> {
 
 /// A thread writing what's sent to `file`, off the terminal's lock. It flushes when things go
 /// quiet, and finishes the file once every sender is gone. With a `key` the text is sealed,
-/// a piece each quiet moment or 64 KB.
+/// a piece each quiet moment or 64 KB; while xtermium is sealed that key doesn't open, and the pieces
+/// wait in memory (`Late`).
 fn writer(
     mut file: std::io::BufWriter<std::fs::File>,
     key: Option<crate::shield::Shielded>,
@@ -890,9 +898,10 @@ fn writer(
         // The file is this thread's until its last piece is written.
         let _held = held;
         use std::sync::mpsc::RecvTimeoutError;
-        let mut held = vec![];
+        let moment = std::time::Duration::from_millis(500);
+        let (mut held, mut late) = (vec![], Late::default());
         loop {
-            match (rx.recv_timeout(std::time::Duration::from_millis(500)), &key) {
+            match (rx.recv_timeout(moment), &key) {
                 (Ok(text), None) => {
                     if file.write_all(text.as_bytes()).is_err() {
                         return;
@@ -900,7 +909,7 @@ fn writer(
                 }
                 (Ok(text), Some(key)) => {
                     held.extend_from_slice(text.as_bytes());
-                    if held.len() >= 1 << 16 && seal_piece(&mut file, &key.open_key(), &mut held, &mut n).is_err() {
+                    if held.len() >= 1 << 16 && late.write(&mut file, key, &mut held, &mut n).is_err() {
                         return;
                     }
                 }
@@ -909,19 +918,76 @@ fn writer(
                     let _ = file.flush();
                 }
                 (Err(RecvTimeoutError::Timeout), Some(key)) => {
-                    let _ = seal_piece(&mut file, &key.open_key(), &mut held, &mut n);
+                    let _ = late.write(&mut file, key, &mut held, &mut n);
                 }
-                (Err(RecvTimeoutError::Disconnected), key) => {
-                    let _ = match key {
-                        Some(key) => seal_piece(&mut file, &key.open_key(), &mut held, &mut n),
-                        None => file.flush(),
-                    };
+                (Err(RecvTimeoutError::Disconnected), None) => {
+                    let _ = file.flush();
+                    return;
+                }
+                (Err(RecvTimeoutError::Disconnected), Some(key)) => {
+                    // The tab is gone; what it printed while xtermium was sealed still goes to its log.
+                    while late.write(&mut file, key, &mut held, &mut n).is_ok() && late.any() {
+                        std::thread::sleep(moment);
+                    }
                     return;
                 }
             }
         }
     });
     tx
+}
+
+/// Pieces of an encrypted log that wait for its key, encrypted under the block that stays (shield.rs). They are
+/// lost if xtermium ends while it's sealed.
+#[derive(Default)]
+struct Late {
+    /// Each with how long its text is, and all of them.
+    pieces: std::collections::VecDeque<(usize, crate::shield::Shielded)>,
+    bytes: usize,
+    dropped: bool,
+}
+
+impl Late {
+    /// Of a tab's text; past it the oldest goes.
+    const MOST: usize = 16 << 20;
+
+    fn any(&self) -> bool {
+        !self.pieces.is_empty()
+    }
+
+    /// Writes `held`, and what waited before it; or has it wait, while `key` doesn't open.
+    fn write(
+        &mut self,
+        file: &mut std::io::BufWriter<std::fs::File>,
+        key: &crate::shield::Shielded,
+        held: &mut Vec<u8>,
+        n: &mut u64,
+    ) -> std::io::Result<()> {
+        let Some(key) = key.open_key() else {
+            if !held.is_empty() {
+                self.pieces.push_back((held.len(), crate::shield::Shielded::lasting(held)));
+                self.bytes += held.len();
+                held.clear();
+            }
+            while self.bytes > Self::MOST {
+                self.bytes -= self.pieces.pop_front().map_or(self.bytes, |(len, _)| len);
+                self.dropped = true;
+            }
+            return Ok(());
+        };
+        if std::mem::take(&mut self.dropped) {
+            let mut note = b"\n[xtermium was sealed; some of the output isn't here]\n".to_vec();
+            seal_piece(file, &key, &mut note, n)?;
+        }
+        while let Some((_, piece)) = self.pieces.front() {
+            if let Some(text) = piece.open() {
+                seal_piece(file, &key, &mut text.to_vec(), n)?;
+            }
+            self.pieces.pop_front();
+        }
+        self.bytes = 0;
+        seal_piece(file, &key, held, n)
+    }
 }
 
 impl Log {
@@ -956,7 +1022,10 @@ impl Log {
         }
         let when = now.format("%Y-%m-%d %H:%M:%S (UTC%:z)");
         let tx = writer(std::io::BufWriter::with_capacity(1 << 16, file), key, pieces_before, held);
-        tx.send(format!("xtermium log of {} ({}), started {when}\n\n", session.name, target(&session.kind))).ok()?;
+        // A custom shell's or agent's command line can carry a key: left out as in the rows.
+        let mut head = format!("xtermium log of {} ({}), started {when}", session.name, target(&session.kind));
+        redact(&mut head, &mut false, &to.leave_out);
+        tx.send(head + "\n\n").ok()?;
         Some(Log { leave_out: to.leave_out.clone(), ..Log::new(tx) })
     }
 }
@@ -1430,7 +1499,11 @@ impl Tab {
                         Ok(p) => p,
                         Err(e) => return done(Err(e)),
                     };
-                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), pass)], "", &style_term, size, rx, feed);
+                    let plain = match pass.open() {
+                        Ok(p) => p.to_string(),
+                        Err(e) => return done(Err(e.into())),
+                    };
+                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), plain)], "", &style_term, size, rx, feed);
                     // A saved password the host refuses is forgotten: the next try asks again.
                     if saved && r.as_ref().err().and_then(|e| e.downcast_ref::<Exited>()).is_some_and(|e| e.0 == WINRM_REFUSED) {
                         crate::config::forget(&id);
@@ -1723,6 +1796,10 @@ impl Tab {
         let mut i = self.inner.lock().unwrap();
         if !i.alive && k.key.eq_ignore_ascii_case("r") && !k.ctrl && !k.alt && !k.meta {
             drop(i);
+            // It waits until what it connects with is there again.
+            if crate::seal::sealed() && crate::seal::needed(&self.session.kind) {
+                return None;
+            }
             self.restart();
             return None;
         }
@@ -2727,7 +2804,8 @@ pub fn palette(s: &Style, base: ColorPalette) -> ColorPalette {
 /// The `code` command's arguments that open a terminal's folder in VS Code. An SSH session's
 /// `cwd` (absolute, on the host) opens there through the Remote-SSH extension, as the session's
 /// user, else `user` (Settings › Defaults). A local tab's opens as it is, or when the shell doesn't
-/// say (or names a folder that isn't here), the tab's starting folder or your home.
+/// say (or names a folder that isn't here, or on Windows a network one), the tab's starting folder
+/// or your home.
 pub fn code_args(kind: &Kind, cwd: &str, user: &str) -> Result<Vec<String>, String> {
     match kind {
         Kind::Ssh(s) => {
@@ -2744,6 +2822,9 @@ pub fn code_args(kind: &Kind, cwd: &str, user: &str) -> Result<Vec<String>, Stri
             let cwd = cwd.strip_prefix('/').filter(|p| cfg!(windows) && p.get(1..2) == Some(":")).unwrap_or(cwd);
             let home = directories::UserDirs::new().map(|d| d.home_dir().display().to_string()).unwrap_or_default();
             let dir = crate::paths::expand(dir.here()).display().to_string();
+            // Output names the shell's folder, and only looking at a network one signs this computer
+            // in to whoever it names. The tab's own starting folder is the person's.
+            let cwd = if cfg!(windows) && crate::paths::is_network(cwd) { "" } else { cwd };
             let folder = [cwd, &dir, &home].into_iter().find(|d| !d.is_empty() && std::path::Path::new(d).is_dir());
             Ok(vec![folder.ok_or("No folder to open.")?.to_string()])
         }
@@ -2780,17 +2861,24 @@ const WINRM_REFUSED: u32 = 2;
 /// The password a WinRM session with a user signs in with: its shared login's, else a saved one,
 /// else asked for (and saved when you tick Remember). Also whether it's a saved one, so one the
 /// host refuses can be forgotten.
-fn winrm_password(id: &str, user: &str, host: &str, shared: Option<String>, prompt: &Prompter) -> anyhow::Result<(String, bool)> {
+fn winrm_password(
+    id: &str,
+    user: &str,
+    host: &str,
+    shared: Option<Secret>,
+    prompt: &Prompter,
+) -> anyhow::Result<(Secret, bool)> {
     if let Some(p) = shared {
         return Ok((p, false));
     }
-    if let Some(p) = crate::config::login(id) {
+    if let Some(p) = crate::config::login(id)? {
         return Ok((p, true));
     }
     let asked = tauri::async_runtime::block_on(prompt.ask("Password", format!("Password for {user}@{host}:"), true));
     let (p, remember) = asked.ok_or_else(|| anyhow::anyhow!("cancelled"))?;
+    let p = Secret::from(p);
     if remember {
-        let _ = crate::config::remember(id, &p);
+        let _ = crate::config::remember(id, p.clone());
     }
     Ok((p, remember))
 }
@@ -3319,6 +3407,48 @@ mod tests {
             format!("vscode-remote://ssh-remote+{hex}/srv/my%20app%231")
         );
         assert!(code_args(&Kind::Telnet { host: "h".into(), port: 23 }, "/", "").is_err());
+    }
+
+    /// A folder the shell names is not looked at when it is spelled as a network one. (The folder
+    /// here is a real one spelled so, which needs no server.)
+    #[cfg(windows)]
+    #[test]
+    fn a_network_folder_from_output_is_not_opened() {
+        let start = crate::config::dir().join("unc-test");
+        std::fs::create_dir_all(&start).unwrap();
+        let named = format!(r"\\?\{}", dunce::canonicalize(&start).unwrap().display());
+        assert!(std::path::Path::new(&named).is_dir());
+        let shell = Kind::Shell { program: Default::default(), dir: Default::default() };
+        for cwd in [named.clone(), named.replace('\\', "/")] {
+            assert_ne!(code_args(&shell, &cwd, "").unwrap(), [cwd]);
+        }
+    }
+
+    /// A log's first line names the command line, and leaves out of it what the rows would.
+    #[test]
+    fn a_logs_header_leaves_secrets_out() {
+        let key = format!("sk-{}-{}", "ant", "q".repeat(30));
+        let own = "ACME-1234";
+        let session: Session = serde_json::from_value(serde_json::json!({
+            "name": "head",
+            "kind": { "type": "agent", "tool": "custom", "args": format!("tool --api-key={key} {own}") },
+        }))
+        .unwrap();
+        let path = logs_dir().join("header-test.log.txt");
+        let leave_out = Arc::new(vec![regex::Regex::new("ACME-[0-9]{4}").unwrap()]);
+        drop(
+            Log::open(&session, &LogTo { path: path.display().to_string(), leave_out, ..Default::default() }).unwrap(),
+        );
+        let mut said = String::new();
+        for _ in 0..500 {
+            said = std::fs::read_to_string(&path).unwrap_or_default();
+            if said.ends_with("\n\n") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(said.contains("--api-key=") && said.contains("[left out]"), "{said:?}");
+        assert!(!said.contains(&key) && !said.contains(own), "{said:?}");
     }
 
     /// Closing the tab ends a local program that's busy and never reads its input.
@@ -5312,11 +5442,18 @@ mod tests {
         seal_piece(&mut file, &key, &mut b"one\n".to_vec(), &mut n).unwrap();
         let first = file.len();
         seal_piece(&mut file, &key, &mut b"two\n".to_vec(), &mut n).unwrap();
-        assert_eq!(unsealed(&key, &file).unwrap(), b"one\ntwo\n");
-        assert_eq!(unsealed(&key, &file[..file.len() - 3]).unwrap(), b"one\n");
+        let held = [crate::vault::Key::new(key)];
+        assert_eq!(unsealed(&held, &file).unwrap(), b"one\ntwo\n");
+        assert_eq!(unsealed(&held, &file[..file.len() - 3]).unwrap(), b"one\n");
+        // Added to after the data key changed: the piece under each opens with the two of them.
+        let (mut mixed, mut m) = (file.clone(), n);
+        seal_piece(&mut mixed, &[8; 32], &mut b"three\n".to_vec(), &mut m).unwrap();
+        let both = [crate::vault::Key::new([8; 32]), held[0].clone()];
+        assert_eq!(unsealed(&both, &mixed).unwrap(), b"one\ntwo\nthree\n");
+        assert!(unsealed(&held, &mixed).is_err());
         let swapped = [SEALED_LOG.as_slice(), &file[first..], &file[4..first]].concat();
-        assert!(unsealed(&key, &swapped).is_err());
-        assert_eq!(unsealed(&key, &crate::vault::seal(&key, SHOT, b"png")).unwrap(), b"png");
+        assert!(unsealed(&held, &swapped).is_err());
+        assert_eq!(unsealed(&held, &crate::vault::seal(&key, SHOT, b"png")).unwrap(), b"png");
         // Adding to it: two whole pieces, and a cut third one ends where the second does.
         let whole = file.len() as u64;
         assert_eq!(pieces(&mut std::io::Cursor::new(&file)).unwrap(), Some((2, whole)));
@@ -5343,5 +5480,64 @@ mod tests {
         assert!(hold(&crate::config::dir().join("sessions.xtm"), false).is_none());
         let abs = std::env::temp_dir().join("x").join("{session}.txt");
         assert_eq!(at(&abs.display().to_string()), std::env::temp_dir().join("x").join("db_1.txt"));
+    }
+
+    /// What a tab prints while xtermium is sealed gets to its encrypted log once it's open again, in order, also
+    /// when the tab was closed meanwhile.
+    #[test]
+    fn a_log_waits_while_sealed() {
+        if !crate::seal::tests::alone("term::tests::a_log_waits_while_sealed") {
+            return;
+        }
+        let key = crate::vault::Key::new([7; 32]);
+        crate::config::set_key(key.clone());
+        let path = crate::config::dir().join("sealed.log");
+        std::fs::create_dir_all(crate::config::dir()).unwrap();
+        let log = || {
+            let mut file = std::fs::File::create(&path).unwrap();
+            file.write_all(SEALED_LOG).unwrap();
+            writer(std::io::BufWriter::new(file), crate::config::shielded_key(), 0, None)
+        };
+        let read = || {
+            String::from_utf8(unsealed(std::slice::from_ref(&key), &std::fs::read(&path).unwrap()).unwrap()).unwrap()
+        };
+        let becomes = |want: &str| {
+            for _ in 0..100 {
+                if read() == want {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("{:?}", read());
+        };
+        let tx = log();
+        tx.send("before\n".into()).unwrap();
+        becomes("before\n");
+        crate::seal::close().unwrap();
+        tx.send("while\n".into()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        tx.send("still\n".into()).unwrap();
+        drop(tx);
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        assert_eq!(read(), "before\n", "the key is away");
+        assert!(crate::shield::unseal(&key));
+        becomes("before\nwhile\nstill\n");
+
+        // Of more than is kept, the oldest goes, and the log says so.
+        let (mut late, mut n) = (Late::default(), 0);
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        file.write_all(SEALED_LOG).unwrap();
+        let shielded = crate::config::shielded_key().unwrap();
+        crate::seal::reopened();
+        crate::seal::close().unwrap();
+        for i in 0..Late::MOST / (1 << 20) + 2 {
+            late.write(&mut file, &shielded, &mut vec![b'a' + i as u8; 1 << 20], &mut n).unwrap();
+        }
+        assert!(late.bytes <= Late::MOST && late.dropped);
+        assert!(crate::shield::unseal(&key));
+        late.write(&mut file, &shielded, &mut b"end".to_vec(), &mut n).unwrap();
+        let text = read();
+        assert!(text.starts_with("\n[xtermium was sealed"), "{}", &text[..80]);
+        assert!(text.ends_with("rend") && !late.any() && late.bytes == 0);
     }
 }

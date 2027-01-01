@@ -5,12 +5,14 @@
 use crate::config::{self, Session};
 use crate::prompt::Prompter;
 use crate::rdp::Input;
+use crate::shield::Secret;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use vnc::{PixelFormat, Rect, ResizeError, VncConnector, VncEncoding, VncEvent, X11Event};
+use zeroize::Zeroizing;
 
 // The same messages as an RDP tab (rdp.rs).
 const MSG_SIZE: u8 = 2;
@@ -248,8 +250,12 @@ impl Screen {
         if self.dirty.is_empty() {
             return None;
         }
-        // Many small areas: one covering them all is cheaper to send and to draw.
-        if self.dirty.len() > 64 {
+        // Many small areas: one covering them all is cheaper to send and to draw. So is one when
+        // together they hold more than the screen: the server decides how often they overlap, and
+        // copying each would take many times the screen's memory.
+        let area: usize =
+            self.dirty.iter().map(|r| (r.width as usize).min(self.w) * (r.height as usize).min(self.h)).sum();
+        if self.dirty.len() > 64 || area > self.w * self.h {
             let (x0, y0) = self.dirty.iter().fold((u16::MAX, u16::MAX), |(x, y), r| (x.min(r.x), y.min(r.y)));
             // Wide enough not to overflow on areas reaching past 65535 (the server says where).
             let end = |at: u16, len: u16| u32::from(at) + u32::from(len);
@@ -282,7 +288,13 @@ impl VncTab {
     /// `password`: a shared login's (Credentials), used instead of the keychain or asking (its
     /// user is the session's by now, `Store::resolve`); `gateway`: its SSH gateway, which the
     /// server is reached through.
-    pub fn open(session: Session, prompt: Prompter, out: Channel, password: Option<String>, gateway: Option<config::Endpoint>) -> Self {
+    pub fn open(
+        session: Session,
+        prompt: Prompter,
+        out: Channel,
+        password: Option<Secret>,
+        gateway: Option<config::Endpoint>,
+    ) -> Self {
         let (tx, mut rx) = unbounded_channel();
         let config::Kind::Vnc { host, port, user, view_only, tls, jpeg, .. } = session.kind.clone() else { unreachable!("not VNC") };
         let (out, ring): (Out, Ring) = (Arc::new(Mutex::new(out)), Default::default());
@@ -321,7 +333,10 @@ impl VncTab {
                 }
                 status("reconnecting…", false);
                 // The tab may close meanwhile; what else it's asked waits for the desktop.
-                let wait = tokio::time::sleep(Duration::from_secs(2 * tries));
+                let wait = async {
+                    tokio::time::sleep(Duration::from_secs(2 * tries)).await;
+                    crate::seal::opened().await;
+                };
                 tokio::pin!(wait);
                 let closed = loop {
                     tokio::select! {
@@ -429,7 +444,11 @@ where
 /// A Tight JPEG rectangle as RGBA; None if it isn't a picture of that size.
 fn jpeg(r: Rect, data: &[u8]) -> Option<Vec<u8>> {
     use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    // The JPEG names its own size: one past the rectangle's is refused before it takes memory.
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGBA)
+        .set_max_width(r.width.into())
+        .set_max_height(r.height.into());
     let px = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options).decode().ok()?;
     (px.len() == r.width as usize * r.height as usize * 4).then_some(px)
 }
@@ -524,11 +543,11 @@ async fn secure(
         X509_VNC => {
             let mut challenge = [0u8; 16];
             tls.read_exact(&mut challenge).await?;
-            let password = password.await.map_err(|e| Final(e.to_string()))?;
+            let password = Zeroizing::new(password.await.map_err(|e| Final(e.to_string()))?);
             tls.write_all(&vnc::vnc_auth_response(&challenge, &password)).await?;
         }
         X509_PLAIN => {
-            let password = password.await.map_err(|e| Final(e.to_string()))?;
+            let password = Zeroizing::new(password.await.map_err(|e| Final(e.to_string()))?);
             tls.write_u32(user.len() as u32).await?;
             tls.write_u32(password.len() as u32).await?;
             tls.write_all(user.as_bytes()).await?;
@@ -610,7 +629,7 @@ struct With {
     /// server that takes one over TLS; others don't ask.
     user: String,
     /// The shared login's password, then whichever worked.
-    password: Option<String>,
+    password: Option<Secret>,
     /// The password came from the saved ones: forgotten if it stops working.
     saved: bool,
     /// Nothing typed, clicked or copied goes to the desktop.
@@ -659,19 +678,19 @@ async fn begin(
     let who = if with.user.is_empty() { format!("{host}:{port}") } else { format!("{}@{host}:{port}", with.user) };
     let login_id = format!("vnc:{who}");
     if with.password.is_none() {
-        with.password = crate::config::login(&login_id);
+        with.password = crate::config::login(&login_id)?;
         with.saved = with.password.is_some();
     }
-    let asked: Arc<Mutex<Option<(String, bool)>>> = Default::default();
+    let asked: Arc<Mutex<Option<(Secret, bool)>>> = Default::default();
     let auth = {
         let (prompt, asked, stored, who) = (prompt.clone(), asked.clone(), with.password.clone(), who);
         async move {
             if let Some(p) = stored {
-                return Ok(p);
+                return p.open().map(|p| p.to_string()).map_err(|e| vnc::VncError::General(e.into()));
             }
             let answer = prompt.ask("Password", format!("VNC password for {who}:"), true).await;
             let (p, remember) = answer.ok_or(vnc::VncError::General("cancelled".into()))?;
-            *asked.lock().unwrap() = Some((p.clone(), remember));
+            *asked.lock().unwrap() = Some((p.as_str().into(), remember));
             Ok(p)
         }
     };
@@ -686,7 +705,10 @@ async fn begin(
         // A Mac takes its own account (Apple Remote Desktop's sign-in) where the session has a
         // user, its password asked for if there is none yet; any other server is signed in to as before.
         if !with.user.is_empty() {
-            connector = connector.set_ard_credentials(with.user.clone(), with.password.clone().unwrap_or_default());
+            connector = connector.set_ard_credentials(
+                with.user.clone(),
+                with.password.as_ref().map(|p| p.open()).transpose()?.map(|p| p.to_string()).unwrap_or_default(),
+            );
         }
         encodings(connector, with.jpeg).build()?.try_start().await.and_then(|s| s.finish())
     };
@@ -709,7 +731,7 @@ async fn begin(
     };
     if let Some((p, remember)) = asked.lock().unwrap().take() {
         if remember {
-            let _ = crate::config::remember(&login_id, &p);
+            let _ = crate::config::remember(&login_id, p.clone());
         }
         (with.password, with.saved) = (Some(p), remember);
     }
@@ -1308,6 +1330,33 @@ mod tests {
         assert_eq!(m[9..], s.px[..]);
     }
 
+    /// However often the server says the same places changed, a frame is no more than the screen.
+    #[test]
+    fn overlapping_areas_go_as_one_screen() {
+        let mut s = Screen::new(100, 100);
+        for _ in 0..64 {
+            s.copy(Rect { x: 0, y: 0, width: 100, height: 100 }, Rect { x: 0, y: 0, width: 100, height: 100 });
+        }
+        assert_eq!(s.frame().unwrap().len(), 1 + 8 + 100 * 100 * 4);
+    }
+
+    /// A JPEG wider or higher than its rectangle is refused, whatever its pixel count.
+    #[test]
+    fn a_jpeg_larger_than_its_rectangle_is_refused() {
+        // A grey 4 × 4 baseline JPEG: one table of ones, one code in each Huffman table.
+        let mut data = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
+        data.extend([1; 64]);
+        data.extend([0xff, 0xc0, 0, 11, 8, 0, 4, 0, 4, 1, 1, 0x11, 0]);
+        for class in [0x00, 0x10] {
+            data.extend([0xff, 0xc4, 0, 20, class, 1]);
+            data.extend([0; 16]);
+        }
+        data.extend([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0x3f, 0xff, 0xd9]);
+        let decoded = |width, height| jpeg(Rect { x: 0, y: 0, width, height }, &data);
+        assert_eq!(decoded(4, 4).map(|px| px.len()), Some(64));
+        assert_eq!(decoded(2, 8), None);
+    }
+
     #[test]
     fn keysyms() {
         assert_eq!(
@@ -1468,7 +1517,7 @@ mod tests {
             };
             let got = begin("127.0.0.1", port, None, &mut with, &Prompter::new().0, &|_| {}).await;
             assert_eq!(got.is_ok(), ok, "{w} × {h}: {:?}", got.err());
-            assert_eq!(crate::config::login(&id).as_deref(), Some("secret"), "{w} × {h}");
+            assert_eq!(crate::config::login(&id), Ok(Some("secret".into())), "{w} × {h}");
             crate::config::forget(&id);
             drop(serving.await.unwrap());
         }
@@ -1719,7 +1768,7 @@ mod tests {
         use std::time::Instant;
         let at = std::env::var("XT_VNC").expect("XT_VNC=host:port");
         let (host, port) = at.rsplit_once(':').expect("host:port");
-        let password = std::env::var("XT_VNC_PASSWORD").ok();
+        let password = std::env::var("XT_VNC_PASSWORD").ok().map(Secret::from);
         // Every message the window would get: when, what, its bytes on the way, the pixels it paints.
         type Seen = Vec<(Instant, u8, usize, usize)>;
         let seen: Arc<Mutex<Seen>> = Default::default();

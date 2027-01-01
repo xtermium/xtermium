@@ -5,7 +5,7 @@ import { keysOf, shown } from "./actions";
 import { listen, type EventCallback } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { memberColor } from "./coop";
-import { COLORS, KIND_COLOR, kindIcon, OWNER_COLOR, system, type Background, type CoopClick, type CoopControl, type CoopCursor, type CoopEvent, type CoopSelection, type CoopRemote, type CoopRing, type SendView, type Session, type Scheme, type Settings, type Store, type WorkspaceInfo, type Workspaces } from "./api";
+import { COLORS, KIND_COLOR, kindIcon, OWNER_COLOR, SEALED, system, type Background, type CoopClick, type CoopControl, type CoopCursor, type CoopEvent, type CoopSelection, type CoopRemote, type CoopRing, type SendView, type Session, type Scheme, type SealEvent, type Settings, type Store, type WorkspaceInfo, type Workspaces } from "./api";
 import type { TabGroup } from "./groups";
 import { _, setLanguage } from "./i18n.svelte";
 import { shrinkIcon } from "./images";
@@ -69,7 +69,7 @@ export const app = $state({
     error: "",
     join: false,
     /** Both sides changed: the person picks one (App.svelte asks). */
-    conflict: null as { local: SyncSide; remote: SyncSide } | null,
+    conflict: null as SyncConflict | null,
     /** The recovery passphrase of a join waiting on that choice (memory only). */
     pass: "",
     /** Who is signed in and whether the account has Pro, as the server last said (`loadAccount`). */
@@ -282,8 +282,21 @@ function filled(s: Store): Store {
   return s;
 }
 
+/** The page has let go of the sessions (`letGo`), or never had them: what `app.store` holds is no data, and
+ *  saving it would leave nothing of theirs. Over only when a whole store is put in its place. */
+let emptied = false;
+
+/** Takes the sessions, and all that goes with them, from this page while xtermium is sealed. The workspace's id
+ *  stays: the open tabs are in it, so their panes do too. */
+function letGo() {
+  emptied = true;
+  // (`settings-changed` brings these back, before the page may save: store.ts `takeSettings`.)
+  if (app.settings) Object.assign(app.settings, { open_in: {}, agent_grants: [] });
+  Object.assign(app, { workspaces: [], workspaceList: [], store: filled({ session: [], tunnel: [], id: app.store.id } as unknown as Store) });
+}
+
 // Another window or automation (Settings > MCP) changed the sessions: show them as stored.
-mine<Store>("store", ({ payload: s }) => (app.store = filled(s)));
+mine<Store>("store", ({ payload: s }) => ((app.store = filled(s)), (emptied = false)));
 
 /** The colour a ring member wears everywhere, the same on every computer (coop.ts `memberColor`). */
 export const coopColor = (id: string) => {
@@ -315,6 +328,7 @@ export function useWorkspaces(w: Workspaces) {
   const switched = !!app.store.id && w.store.id !== app.store.id;
   if (switched) before = app.store.id;
   Object.assign(app, { workspaces: w.workspaces, workspaceList: w.workspace_list, workspace: w.workspace, store: filled(w.store) });
+  emptied = false;
   // Every way of switching ends here (the keys, the title bar's picker, the palette, automation),
   // so this is where it is said. One note at a time: stepping through workspaces shows the last.
   if (!switched) return;
@@ -336,6 +350,7 @@ export async function workspaceOp(
 /** Stores the sessions. One save at a time, so they reach the backend (which stores off its main
  *  thread) in order; edits made during one are stored together right after it. */
 export const saveStore = oneAtATime(async () => {
+  if (emptied) return;
   try {
     // The backend cleans what it stores (no control characters, valid ports, tidy folders).
     const workspace = app.workspace;
@@ -345,7 +360,7 @@ export const saveStore = oneAtATime(async () => {
     // copy would undo (the next save cleans it). Switched meanwhile: it was stored in the
     // workspace it came from. Usually only the sessions edited differ (dated by the backend): those
     // alone are taken, so the rest of the sidebar isn't drawn again.
-    if (workspace !== app.workspace || takeSaved(app.store.session, sent, stored)) return;
+    if (emptied || workspace !== app.workspace || takeSaved(app.store.session, sent, stored)) return;
     if (same($state.snapshot(app.store), sent)) app.store = stored;
   } catch (e) {
     app.status = _("save failed: {error}", { error: String(e) });
@@ -358,7 +373,9 @@ export type SyncSide = { at: number | null; device: string; os: string; ip: stri
 export type Account = { email: string; name: string | null; image: string | null; pro: { active: boolean; plan: string | null; until: number | null } };
 /** Why nothing synced, when the app acts on it rather than only showing it (src/sync.rs `Trouble`). */
 type Trouble = { kind: "signed_out" } | { kind: "needs_pro"; message: string } | { kind: "later"; after: number };
-type SyncReply = { join: boolean; conflict: { local: SyncSide; remote: SyncSide } | null; pulled: boolean; pushed: boolean; quota: { used: number; total: number } | null; trouble: Trouble | null; settings: Settings | null } & Workspaces;
+/** Both sides of a conflict, and why the cloud's isn't taken without asking (src/sync.rs `doubt`). */
+type SyncConflict = { local: SyncSide; remote: SyncSide; warning: "recovery" | "stale" | null };
+type SyncReply = { join: boolean; conflict: SyncConflict | null; pulled: boolean; pushed: boolean; quota: { used: number; total: number } | null; trouble: Trouble | null; settings: Settings | null } & Workspaces;
 
 /** Where Pro is bought: the page signs the person in first, so the purchase lands on the account. */
 export const CHECKOUT = "https://account.xtermium.com/checkout/monthly";
@@ -382,8 +399,12 @@ export function syncNow(passphrase?: string, choice?: "local" | "remote") {
   return attempt(passphrase, choice);
 }
 
+/** Sealing ended a sync, or kept one from starting: it goes on once xtermium is unlocked. */
+let syncDue = false;
+
 async function attempt(passphrase?: string, choice?: "local" | "remote") {
   const sync = app.sync;
+  if (lock.sealed) return (syncDue = true), false;
   if (!app.settings?.sync || app.locked !== null || sync.busy) return false;
   sync.busy = true;
   try {
@@ -409,6 +430,7 @@ async function attempt(passphrase?: string, choice?: "local" | "remote") {
     sync.last = new Date();
     return true;
   } catch (e) {
+    if (String(e).includes(SEALED)) return (syncDue = true), false;
     sync.error = String(e);
     // Wrong passphrase: keep asking for it.
     if (passphrase) throw e;
@@ -551,10 +573,20 @@ export function siteIcon(s: Session) {
     .catch(() => {}); // no icon: the kind's stays
 }
 
-/** Loads (or reloads, after unlocking) everything from the backend. */
-export async function boot() {
+/** Loads (or reloads, after unlocking) everything from the backend. False while xtermium is sealed: then there
+ *  is nothing to load yet but what the lock screen needs, and it's to be called again once `opened`. */
+export async function boot(): Promise<boolean> {
   const b = await invoke<import("./api").Boot>("boot");
   await setLanguage(b.settings.language);
+  lock.sealed = b.sealed;
+  if (b.sealed) {
+    emptied = true;
+    system.os = b.os;
+    lock.locked = true;
+    Object.assign(app, { settings: b.settings, version: b.version, os: b.os, recovery: b.recovery });
+    loadLock().catch(() => {});
+    return false;
+  }
   restore = b.tabs.map((s, i) => [s, b.labels[i] ?? "", b.tab_workspaces[i], b.tab_grouped[i]]);
   restoredGroups = b.tab_groups;
   useWorkspaces(b);
@@ -579,16 +611,22 @@ export async function boot() {
     // Whether Pro is still on, before anything shows it: `sync_pro` is only what the server said last time.
     loadAccount();
   }
+  return true;
 }
 
 // ---- the lock (src/lock.rs): a lock screen over every window until it's you ----
 
 /** The ways to unlock that are set (never their secrets), and the lock's state. `passkey`: its
- *  credential id and relying party. */
-export type LockInfo = { password: boolean; pin: boolean; passkey: [string, string] | null; biometrics: boolean; idle: number; locked: boolean; confirmed: boolean; hello: boolean };
+ *  credential id and relying party. `seal`: locking seals, and `sealed`: it is now, when only the password or the
+ *  recovery passphrase opens it (`at_start`: and it hasn't been open since it started). `recovery`: there is one,
+ *  which Seal needs, and `proved`: it is known to open the data. `trouble`: why it's locked but couldn't be sealed, or
+ *  "". `agents`: AI assistants go on while locked. */
+export type LockInfo = { password: boolean; pin: boolean; passkey: [string, string] | null; biometrics: boolean; seal: boolean; sealed: boolean; trouble: string; at_start: boolean; recovery: boolean; proved: boolean; agents: boolean; after: string; system: boolean; locked: boolean; confirmed: boolean; hello: boolean };
 export const lock = $state({
   /** The lock screen covers this window: from boot, then the `lock` event. */
   locked: false,
+  /** xtermium is sealed: this page has no sessions, and saves nothing (from boot, then the `seal` event). */
+  sealed: false,
   info: null as LockInfo | null,
   /** Settings asked to confirm it's you before the lock changes: called with the answer. */
   confirm: null as ((ok: boolean) => void) | null,
@@ -597,7 +635,48 @@ export async function loadLock() {
   lock.info = await invoke<LockInfo>("lock_info");
   lock.locked = lock.info.locked;
 }
-listen<boolean>("lock", ({ payload }) => ((lock.locked = payload), loadLock()));
+listen<boolean>("lock", ({ payload }) => {
+  lock.locked = payload;
+  // Locked while Settings was asking who it is: the screen is the lock's now, and that question is over.
+  if (payload) lock.confirm?.(false);
+  else {
+    if (lock.info?.trouble) toast(_("xtermium was locked but couldn't be sealed: {why}", { why: lock.info.trouble }), { label: _("OK"), run: () => {} }, true);
+    if (syncDue) syncNow(void (syncDue = false));
+  }
+  loadLock();
+});
+/** Who waits for xtermium to be open again (`opened`). */
+let waiting: (() => void)[] = [];
+listen<SealEvent>("seal", ({ payload: { state, notice } }) => {
+  if (state === "sealing") return; // App.svelte sends what it held back
+  lock.sealed = state === "sealed";
+  if (lock.sealed) letGo();
+  else {
+    for (const go of waiting.splice(0)) go();
+    // What was refused meanwhile isn't any more.
+    if (app.status.includes(SEALED)) app.status = "";
+    if (notice) toast(notice, { label: _("OK"), run: () => {} }, true);
+  }
+  loadLock();
+});
+/** Settles once xtermium isn't sealed. */
+export async function opened() {
+  // (Asked after the wait began, so that an opening in between isn't missed.)
+  const open = new Promise<void>((go) => waiting.push(go));
+  await loadLock();
+  if (lock.info?.sealed) await open;
+}
+/** Starts what a new tab runs. One that was on its way as xtermium was sealed starts once it's open. */
+export async function startTab<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  for (;;) {
+    try {
+      return await invoke<T>(command, args);
+    } catch (e) {
+      if (!String(e).includes(SEALED)) throw e;
+    }
+    await opened();
+  }
+}
 /** Unlocks while unlocked, before the lock's settings change: true once it's you. */
 export const confirmIt = () => new Promise<boolean>((done) => (lock.confirm = (ok) => ((lock.confirm = null), done(ok))));
 // Input here starts the lock's idle time over, said once a minute at most (on Windows and macOS

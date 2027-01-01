@@ -21,9 +21,12 @@ jobs:
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
         with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2027-01-01
+        with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: actions/setup-node@v7
@@ -36,6 +39,10 @@ jobs:
       - run: cargo test --locked
         working-directory: rdp
 
+      # The same build release.yml makes for macOS: both architectures in one app. Compiled before the signing
+      # secrets are in the job's environment, as in nightly.yml.
+      - run: npx tauri build --no-bundle --target universal-apple-darwin
+
       # Developer ID signing and notarization, when the repository has the Apple secrets.
       - run: sh scripts/apple-env.sh
         env:
@@ -46,8 +53,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
 
-      # The same build release.yml makes for macOS: both architectures in one app.
-      - run: npx tauri build --target universal-apple-darwin
+      - run: npx tauri bundle --target universal-apple-darwin
 
       # Both programs carry both CPUs, the app's signature holds, and xtermium starts on this Mac
       # (its help, which needs no window), natively and, where Rosetta is there, as Intel code.

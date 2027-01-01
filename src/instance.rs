@@ -11,14 +11,17 @@
 //! data folder (config::private), can't open shells here.
 //!
 //! "automation" in place of "show" is answered with the automation server's port and token, for the
-//! command line (cli.rs) on a computer without a keychain: it can't read the settings itself there.
+//! command line (cli.rs) where no keychain has the key, on a computer without one or with Seal on (seal.rs): it
+//! can't read the settings itself there.
 
+use crate::shield::Secret;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
+use zeroize::Zeroizing;
 
 /// This run's claim on its data folder, held until it exits.
 pub struct Instance {
@@ -41,6 +44,8 @@ pub fn claim_in(dir: &Path, here: Option<&str>) -> Option<Instance> {
     // More than once: another profile looking whether this one is open (`running`) holds it a moment.
     for _ in 0..5 {
         if lock.try_lock().is_ok() {
+            // The last run's: its port may be another program's by now, and this run writes its own.
+            let _ = std::fs::remove_file(port_file(dir));
             return Some(Instance { _lock: Some(lock) });
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -51,7 +56,10 @@ pub fn claim_in(dir: &Path, here: Option<&str>) -> Option<Instance> {
 
 /// Whether an xtermium runs on this data folder. Makes nothing there.
 pub fn running(dir: &Path) -> bool {
-    File::options().write(true).open(dir.join("instance.lock")).is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    File::options()
+        .write(true)
+        .open(dir.join("instance.lock"))
+        .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 /// Brings the window of the xtermium on `dir` forward, if one runs there. By an empty folder to open:
@@ -73,8 +81,8 @@ fn reach(port_file: &Path) -> std::io::Result<(TcpStream, String)> {
 }
 
 /// The port and token of the automation server of the xtermium on `dir` ("" while it is off). None when none
-/// runs there, it is locked, or its key is in a keychain, where the command line finds them by itself.
-pub fn automation(dir: &Path) -> Option<(u16, String)> {
+/// runs there, it is locked or sealed since it started, or its key is in a keychain, where the command line finds them by itself.
+pub fn automation(dir: &Path) -> Option<(u16, Secret)> {
     let (mut s, secret) = reach(&port_file(dir)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     s.write_all(format!("{secret}\nautomation").as_bytes()).ok()?;
@@ -83,6 +91,18 @@ pub fn automation(dir: &Path) -> Option<(u16, String)> {
     s.take(1024).read_to_string(&mut said).ok()?;
     let (port, token) = said.split_once('\n')?;
     Some((port.parse().ok()?, token.into()))
+}
+
+/// The port the automation server of the xtermium on `dir` listens on, 0 for none. None from a
+/// version that can't say: it closes without an answer. An error when it can't be asked (yet).
+pub fn listening(dir: &Path) -> std::io::Result<Option<u16>> {
+    let (mut s, secret) = reach(&port_file(dir))?;
+    s.set_read_timeout(Some(Duration::from_secs(5)))?;
+    s.write_all(format!("{secret}\nlistening").as_bytes())?;
+    s.shutdown(std::net::Shutdown::Write)?;
+    let mut said = String::new();
+    s.take(16).read_to_string(&mut said)?;
+    if said.is_empty() { Ok(None) } else { said.parse().map(Some).map_err(std::io::Error::other) }
 }
 
 /// Asks the running one to show its window (and open a shell in `here`).
@@ -113,14 +133,19 @@ pub fn shell_in(dir: &str) -> crate::Session {
 pub fn listen(handle: AppHandle) {
     let app = handle.clone();
     let automation = move || {
-        if !crate::config::no_keychain() || crate::config::key().is_err() {
+        if !crate::config::no_keychain() && !crate::seal::on() {
             return None;
         }
         let app = app.state::<crate::App>();
         let s = app.settings.lock().unwrap();
-        Some((s.automation_port, if s.automation { s.automation_token.clone() } else { String::new() }))
+        // None until the settings are read, which make one.
+        if s.automation_token.is_empty() {
+            return None;
+        }
+        Some((s.automation_port, if s.automation { s.automation_token.clone() } else { Secret::default() }))
     };
-    serve(&crate::config::dir(), automation, move |here| {
+    let listening = || crate::automation::ENDPOINT.lock().unwrap().as_ref().map_or(0, |(port, _)| *port);
+    serve(&crate::config::dir(), automation, listening, move |here| {
         // Settings › General: another start is another window, unless it brings a folder.
         if here.is_none() && handle.state::<crate::App>().settings.lock().unwrap().start_new_window {
             let h = handle.clone();
@@ -134,9 +159,10 @@ pub fn listen(handle: AppHandle) {
     });
 }
 
-fn serve(
+pub(crate) fn serve(
     dir: &Path,
-    automation: impl Fn() -> Option<(u16, String)> + Send + 'static,
+    automation: impl Fn() -> Option<(u16, Secret)> + Send + 'static,
+    listening: impl Fn() -> u16 + Send + 'static,
     show: impl Fn(Option<String>) + Send + 'static,
 ) {
     let Ok(listener) = TcpListener::bind("127.0.0.1:0") else { return };
@@ -157,8 +183,12 @@ fn serve(
             {
                 if rest == b"automation" {
                     if let Some((port, token)) = automation() {
-                        let _ = s.write_all(format!("{port}\n{token}").as_bytes());
+                        let _ = s.write_all(
+                            Zeroizing::new(format!("{port}\n{}", token.open().unwrap_or_default().as_str())).as_bytes(),
+                        );
                     }
+                } else if rest == b"listening" {
+                    let _ = s.write_all(listening().to_string().as_bytes());
                 } else if let Some(rest) = rest.strip_prefix(b"show") {
                     show(rest.strip_prefix(b"\n").map(|d| String::from_utf8_lossy(d).to_string()));
                 }
@@ -182,7 +212,7 @@ mod tests {
         let (s2, a2) = (shown.clone(), asked.clone());
         let server = Arc::new(std::sync::Mutex::new(None));
         let s3 = server.clone();
-        serve(&dir, move || s3.lock().unwrap().clone(), move |here| {
+        serve(&dir, move || s3.lock().unwrap().clone(), || 0, move |here| {
             *a2.lock().unwrap() = here;
             s2.store(true, Relaxed);
         });
@@ -205,7 +235,7 @@ mod tests {
         }
         // The command line's question, where no keychain has the key.
         assert_eq!(automation(&dir), None, "locked, or a keychain has it");
-        *server.lock().unwrap() = Some((8721, "token".to_string()));
+        *server.lock().unwrap() = Some((8721, "token".into()));
         assert_eq!(automation(&dir), Some((8721, "token".into())));
         std::fs::write(dir.join("instance.port.kept"), std::fs::read(port_file(&dir)).unwrap()).unwrap();
         std::fs::write(port_file(&dir), format!("{port}\nnot-the-secret")).unwrap();
@@ -219,7 +249,9 @@ mod tests {
         assert!(wait(&shown), "and again, with a folder");
         assert_eq!(asked.lock().unwrap().as_deref(), Some(r"C:\Users\me\proj"), "the folder came along");
         drop(first);
+        assert!(port_file(&dir).exists());
         assert!(claim_in(&dir, None).is_some(), "once it's gone, the next start runs");
+        assert!(!port_file(&dir).exists(), "the last run's port is nobody to ask");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

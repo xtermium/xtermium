@@ -11,7 +11,7 @@
   import AgentHand from "./AgentHand.svelte";
   import type { AgentWork } from "./agents.svelte";
   import Icon from "./Icon.svelte";
-  import { app, coopColor } from "./state.svelte";
+  import { app, coopColor, startTab } from "./state.svelte";
 
   let {
     session,
@@ -218,7 +218,7 @@
       const k = session.kind;
       const credential = k.type === "browser" || k.type === "kvm" ? k.credential : undefined;
       const profile = k.type === "browser" ? (k.profile ?? null) : null;
-      id = await invoke<number>("web_open", { url: home, credential, vendor: kvm?.vendor ?? null, profile, session: $state.snapshot(session) });
+      id = await startTab<number>("web_open", { url: home, credential, vendor: kvm?.vendor ?? null, profile, session: $state.snapshot(session) });
     } catch (e) {
       error = String(e);
       return;

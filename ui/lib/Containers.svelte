@@ -16,7 +16,7 @@
   import Modal from "./Modal.svelte";
   import { step } from "./pick";
   import SessionIcon from "./SessionIcon.svelte";
-  import { app, lock, lookOf } from "./state.svelte";
+  import { app, lock, lookOf, startTab } from "./state.svelte";
 
   let {
     session,
@@ -94,7 +94,7 @@
     try {
       // One moving here from another window is attached to, if it still runs.
       let found = attach && (await invoke<boolean>("tab_attach", { id: attach, out: new Channel() })) ? attach : 0;
-      found ||= await invoke<number>("containers_tab", { session: $state.snapshot(session) });
+      found ||= await startTab<number>("containers_tab", { session: $state.snapshot(session) });
       // Closed while starting: end it now (onDestroy found no id yet).
       if (gone) return void (!released && invoke("containers_tab_close", { id: found }));
       id = found;

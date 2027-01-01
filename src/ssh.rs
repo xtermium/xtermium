@@ -1,5 +1,6 @@
 use crate::config::{self, Endpoint, Tunnel, TunnelKind};
 use crate::prompt::Prompter;
+use crate::shield::Secret;
 use crate::{certs, fido};
 use anyhow::{Context, Result, anyhow, bail};
 use russh::client::{self, AuthResult, Handle};
@@ -265,6 +266,8 @@ pub async fn connect(
     prompt: &Prompter,
     forward_to: Option<(String, u16, Arc<Traffic>)>,
 ) -> Result<Conn> {
+    // Neither the trusted server keys nor a password can be had then.
+    crate::seal::check()?;
     // Once for each of the two servers there may be.
     for _ in 0..2 {
         let e = match connect_once(target, jump, opts, prompt, forward_to.clone()).await {
@@ -479,7 +482,7 @@ fn client_config(o: &Options, to: &Endpoint) -> client::Config {
 pub struct Defaults {
     pub user: String,
     pub key: String,
-    pub password: String,
+    pub password: Secret,
     pub ciphers: Vec<String>,
     pub keepalive: u32,
     pub compression: bool,
@@ -579,6 +582,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
                 for n in 1..=3 {
                     let text = format!("{again}Passphrase for {}:", path.display());
                     let Some((pass, _)) = prompt.ask("Key passphrase", text, true).await else { break };
+                    let pass = zeroize::Zeroizing::new(pass);
                     match keys::load_secret_key(&path, Some(&pass)) {
                         Ok(k) => {
                             opened = Some(k);
@@ -612,7 +616,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
     }
 
     let id = format!("{user}@{}:{}", ep.host, ep.port);
-    let mut stored = crate::config::login(&id);
+    let mut stored = crate::config::login(&id)?;
     let mut default = Some(d.password).filter(|p| !p.is_empty());
     // A key was taken and more is wanted, as a rule a one-time code: the server's own questions come
     // first, or the person would be asked for a password that nobody wants.
@@ -638,7 +642,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
             (None, None) => {
                 let notes: String = login.notes.iter().map(|n| format!("{n}\n")).collect();
                 match prompt.ask("Password", format!("{notes}Password for {user}@{}:", ep.host), true).await {
-                    Some((p, r)) => (p, r, false),
+                    Some((p, r)) => (p.into(), r, false),
                     None => return Err(login.error("cancelled")),
                 }
             }
@@ -646,7 +650,7 @@ async fn log_in(h: &mut Handle<Client>, ep: &Endpoint, prompt: &Prompter, login:
         let took = password_auth(h, &user, ep, &pass, prompt).await?;
         if took == Took::In {
             if remember {
-                let _ = crate::config::remember(&id, &pass);
+                let _ = crate::config::remember(&id, pass);
             }
             return Ok(());
         }
@@ -739,12 +743,19 @@ enum Took {
 }
 
 /// Tries `pass`: as a password, then for the server's own questions.
-async fn password_auth(h: &mut Handle<Client>, user: &str, ep: &Endpoint, pass: &str, prompt: &Prompter) -> Result<Took> {
-    let taken = match h.authenticate_password(user, pass).await? {
+async fn password_auth(
+    h: &mut Handle<Client>,
+    user: &str,
+    ep: &Endpoint,
+    pass: &Secret,
+    prompt: &Prompter,
+) -> Result<Took> {
+    // (As a String of its own, which russh takes: nothing here holds it while the server thinks.)
+    let taken = match h.authenticate_password(user, pass.open()?.to_string()).await? {
         AuthResult::Success => return Ok(Took::In),
         AuthResult::Failure { partial_success, .. } => partial_success,
     };
-    interactive(h, user, ep, Some(pass.to_string()), taken, prompt).await
+    interactive(h, user, ep, Some(pass.clone()), taken, prompt).await
 }
 
 /// Whether a server's question is for a one-time code, not the password.
@@ -758,15 +769,22 @@ fn wants_code(question: &str) -> bool {
 /// Keyboard-interactive: the server's own questions. The first hidden one that isn't for a code gets
 /// the password (asked for if there is none), unless the server has `taken` it already; the person
 /// answers every other, in the server's words, hidden unless the server says to show it.
-async fn interactive(h: &mut Handle<Client>, user: &str, ep: &Endpoint, mut pass: Option<String>, taken: bool, prompt: &Prompter) -> Result<Took> {
+async fn interactive(
+    h: &mut Handle<Client>,
+    user: &str,
+    ep: &Endpoint,
+    mut pass: Option<Secret>,
+    taken: bool,
+    prompt: &Prompter,
+) -> Result<Took> {
     use client::KeyboardInteractiveAuthResponse as K;
-    let (mut given, mut unsure, mut keep) = (taken, taken, None::<String>);
+    let (mut given, mut unsure, mut keep) = (taken, taken, None::<Secret>);
     let mut resp = h.authenticate_keyboard_interactive_start(user, None).await?;
     for _ in 0..10 {
         let (name, instructions, prompts) = match resp {
             K::Success => {
                 if let Some(p) = keep {
-                    let _ = crate::config::remember(&format!("{user}@{}:{}", ep.host, ep.port), &p);
+                    let _ = crate::config::remember(&format!("{user}@{}:{}", ep.host, ep.port), p);
                 }
                 return Ok(Took::In);
             }
@@ -779,10 +797,11 @@ async fn interactive(h: &mut Handle<Client>, user: &str, ep: &Endpoint, mut pass
                 given = true;
                 if pass.is_none() {
                     let (p, remember) = prompt.ask("Password", format!("Password for {user}@{}:", ep.host), true).await.ok_or_else(|| anyhow!("cancelled"))?;
+                    let p = Secret::from(p);
                     keep = remember.then(|| p.clone());
                     pass = Some(p);
                 }
-                answers.extend(pass.clone());
+                answers.extend(pass.as_ref().map(|p| p.open()).transpose()?.map(|p| p.to_string()));
                 continue;
             }
             unsure = true;
@@ -1414,7 +1433,10 @@ pub async fn tunnel(
     let listener = TcpListener::bind((t.bind.as_str(), t.listen_port)).await?;
     let dest = (t.kind != TunnelKind::Dynamic).then_some((t.dest_host, t.dest_port));
     let up = format!("listening on {}:{}", t.bind, t.listen_port);
-    keep_serving(listener, (&t.ssh, jump), conn, &prompt, dest, traffic, |s| status(s.unwrap_or_else(|| up.clone()))).await
+    keep_serving(listener, (&t.ssh, jump), conn, &prompt, (dest, false), traffic, |s| {
+        status(s.unwrap_or_else(|| up.clone()))
+    })
+    .await
 }
 
 /// A local port that reaches a session's host through an SSH gateway (a shared login's).
@@ -1434,7 +1456,7 @@ pub async fn forward(gateway: &Endpoint, dest: Option<(String, u16)>, prompt: &P
     let task = tokio::spawn(async move {
         let traffic = Arc::new(Traffic::default());
         let _cut = Cut(traffic.clone());
-        let _ = keep_serving(listener, (&gateway, None), conn, &prompt, dest, traffic, |_| {}).await;
+        let _ = keep_serving(listener, (&gateway, None), conn, &prompt, (dest, true), traffic, |_| {}).await;
     });
     Ok(Forward { port, _task: Task(task) })
 }
@@ -1447,19 +1469,19 @@ async fn keep_serving(
     (ssh, jump): (&Endpoint, Option<&Endpoint>),
     mut conn: Conn,
     prompt: &Prompter,
-    dest: Option<(String, u16)>,
+    (dest, own_only): (Option<(String, u16)>, bool),
     traffic: Arc<Traffic>,
     status: impl Fn(Option<String>) + Sync,
 ) -> Result<()> {
     loop {
         status(None);
-        serve(&listener, Arc::new(conn), dest.clone(), traffic.clone()).await?;
+        serve(&listener, Arc::new(conn), (dest.clone(), own_only), traffic.clone()).await?;
         conn = reconnect(ssh, jump, prompt, None, &|s| status(Some(s))).await?;
     }
 }
 
 /// Connects again after a drop, waiting 1, 2, 4… up to 30 s between tries, for as long as it
-/// takes. A refused login or host key ends it: trying again won't help, and would ask again.
+/// takes, and until xtermium is open if it's sealed. A refused login or host key ends it: trying again won't help, and would ask again.
 async fn reconnect(
     ssh: &Endpoint,
     jump: Option<&Endpoint>,
@@ -1471,6 +1493,10 @@ async fn reconnect(
     loop {
         status(format!("connection lost; connecting again in {wait} s…"));
         tokio::time::sleep(Duration::from_secs(wait)).await;
+        if crate::seal::sealed() {
+            status("connection lost; connecting again once xtermium is unlocked…".into());
+            crate::seal::opened().await;
+        }
         status("connecting again…".into());
         match connect(ssh, jump, &Options::carrier(), prompt, fwd.clone()).await {
             Ok(c) => return Ok(c),
@@ -1488,8 +1514,14 @@ pub fn refused(e: &anyhow::Error) -> bool {
 }
 
 /// Sends each connection to `listener` over `conn`: to `dest`, or with None, where its SOCKS5
-/// request asks. Returns once `conn` has closed.
-async fn serve(listener: &TcpListener, conn: Arc<Conn>, dest: Option<(String, u16)>, traffic: Arc<Traffic>) -> Result<()> {
+/// request asks. Returns once `conn` has closed. `own_only`: a port nobody asked for by name
+/// (`forward`), so only this user's programs may use it; a tunnel the person set up is theirs to share.
+async fn serve(
+    listener: &TcpListener,
+    conn: Arc<Conn>,
+    (dest, own_only): (Option<(String, u16)>, bool),
+    traffic: Arc<Traffic>,
+) -> Result<()> {
     loop {
         // Wakes every second to notice a closed connection without waiting for a client.
         let (mut tcp, peer) = tokio::select! {
@@ -1513,6 +1545,9 @@ async fn serve(listener: &TcpListener, conn: Arc<Conn>, dest: Option<(String, u1
         };
         if conn.handle.is_closed() {
             return Ok(());
+        }
+        if own_only && !listener.local_addr().is_ok_and(|here| crate::peer::ours(peer, here)) {
+            continue;
         }
         // Small writes (keystrokes, RDP input) go out at once.
         let _ = tcp.set_nodelay(true);
@@ -1722,6 +1757,34 @@ pub(crate) mod tests {
         echo_through(port, &opts(&["aes128-gcm@openssh.com"], true), 1 << 20).await.unwrap();
         assert!(echo_through(port, &opts(&["chacha20-poly1305@openssh.com"], true), 1 << 16).await.is_err());
         assert!(echo_through(port, &opts(&["aes128-gcm@openssh.com"], false), 1 << 16).await.is_err());
+    }
+
+    /// A tunnel whose connection drops while xtermium is sealed waits, and is up again once it's open.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tunnel_waits_while_sealed() {
+        if !crate::seal::tests::alone("ssh::tests::a_tunnel_waits_while_sealed") {
+            return;
+        }
+        test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let target = Endpoint {
+            host: "127.0.0.1".into(),
+            port,
+            user: "tester".into(),
+            password: Some("pw".into()),
+            ..Default::default()
+        };
+        let said = Mutex::new(vec![]);
+        let status = |s: String| said.lock().unwrap().push(s);
+        let prompt = yes_prompter();
+        crate::seal::close().unwrap();
+        let again = reconnect(&target, None, &prompt, None, &status);
+        tokio::pin!(again);
+        assert!(tokio::time::timeout(Duration::from_secs(3), &mut again).await.is_err());
+        assert!(said.lock().unwrap().last().unwrap().contains("once xtermium is unlocked"));
+        assert!(crate::shield::unseal(&[7; 32].into()));
+        crate::seal::reopened();
+        assert!(!again.await.unwrap().handle.is_closed());
     }
 
     /// Throughput per cipher, to choose the default order:
@@ -2290,7 +2353,7 @@ pub(crate) mod tests {
         let e = connect(&target, None, &Options::of(None), &prompter, None).await.map(drop).unwrap_err();
         assert!(refused(&e) && format!("{e:#}").contains("takes keys only"), "{e:#}");
         assert!(!asked.lock().unwrap().iter().any(|t| t == "Password"), "{:?}", asked.lock().unwrap());
-        assert_eq!(config::login(&id).as_deref(), Some("saved"));
+        assert_eq!(config::login(&id), Ok(Some("saved".into())));
     }
 
     /// A client asked the echo server for agent forwarding.
@@ -2456,13 +2519,13 @@ pub(crate) mod tests {
             assert!(asked[0].0.contains("Verification code:") && asked[0].1 == Some(hidden), "{user}: {asked:?}");
             let (ok, _) = go(user, "000000").await;
             assert!(!ok);
-            assert_eq!(config::login(&id).as_deref(), Some("pw"), "{user}: a wrong code keeps the saved password");
+            assert_eq!(config::login(&id), Ok(Some("pw".into())), "{user}: a wrong code keeps the saved password");
         }
         // A plainly wrong password is still forgotten.
         let id = format!("tester@127.0.0.1:{port}");
         config::remember(&id, "old").unwrap();
         assert!(!go("tester", "").await.0);
-        assert_eq!(config::login(&id), None);
+        assert_eq!(config::login(&id), Ok(None));
     }
 
     /// Remote ports the echo server treats in its own way: always refused, and one that a dropped
@@ -2957,7 +3020,7 @@ pub(crate) mod tests {
     /// (wrong first, then right), shell echo, and a local tunnel.
     #[tokio::test(flavor = "multi_thread")]
     async fn shell_and_tunnel_against_local_server() {
-        let home = test_home();
+        test_home();
         let port = echo_server(russh::Preferred::DEFAULT).await;
 
         let (prompter, rx) = Prompter::new();
@@ -3074,6 +3137,17 @@ pub(crate) mod tests {
         let mut c = TcpStream::connect(("127.0.0.1", f.port)).await.unwrap();
         c.write_all(b"via gateway").await.unwrap();
         assert_eq!(read(&mut c, 11).await, b"via gateway");
+        // Another user's program gets nothing through it, nor through a website's SOCKS5 port.
+        for dest in [Some(("x".into(), 1)), None] {
+            let f = forward(&target, dest, &p2).await.unwrap();
+            crate::peer::STRANGERS.lock().unwrap().push(f.port);
+            let mut c = TcpStream::connect(("127.0.0.1", f.port)).await.unwrap();
+            let _ = c.write_all(&[5, 1, 0]).await;
+            let got =
+                tokio::time::timeout(Duration::from_secs(5), c.read(&mut [0u8; 3])).await.expect("closed at once");
+            assert!(matches!(got, Ok(0) | Err(_)), "another user's program was served: {got:?}");
+            crate::peer::STRANGERS.lock().unwrap().retain(|p| *p != f.port);
+        }
         let s = forward(&target, None, &p2).await.unwrap();
         let mut c = TcpStream::connect(("127.0.0.1", s.port)).await.unwrap();
         c.write_all(&[5, 1, 0]).await.unwrap();
@@ -3135,6 +3209,5 @@ pub(crate) mod tests {
         }
         assert!(back, "the gateway didn't come back after its link dropped");
         assert_eq!(links.lock().unwrap().len(), 1, "one new connection");
-        let _ = std::fs::remove_dir_all(home);
     }
 }

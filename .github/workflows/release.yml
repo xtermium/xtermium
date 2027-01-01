@@ -70,6 +70,7 @@ jobs:
         with:
           # The release notes read the history back to the previous release's tag.
           fetch-depth: 0
+          persist-credentials: false
 
       # What Tauri needs (libdbus for its window layer), plus libudev for serial ports.
       - if: runner.os == 'Linux'
@@ -78,8 +79,9 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
             libudev-dev libdbus-1-dev libasound2-dev pkg-config
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2027-01-01
         with:
+          toolchain: stable
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: actions/setup-node@v7
@@ -90,7 +92,7 @@ jobs:
 
       # THIRD-PARTY-NOTICES.txt for exactly what this build ships (scripts/notices.mjs); the
       # installers carry it with LICENSE and NOTICE.
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2.91.15
         with:
           tool: cargo-about@0.9.3
       - run: npm run notices
@@ -111,7 +113,7 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
 
       - id: tauri
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signed for xtermium to update itself, as nightly.yml does; the action then adds the

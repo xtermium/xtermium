@@ -10,7 +10,7 @@
   import FileList, { type Snapshot } from "./FileList.svelte";
   import Icon from "./Icon.svelte";
   import SessionIcon from "./SessionIcon.svelte";
-  import { lookOf } from "./state.svelte";
+  import { lookOf, startTab } from "./state.svelte";
   import Transfers from "./Transfers.svelte";
 
   let {
@@ -76,7 +76,7 @@
       // One moving here from another window is attached to; if it is gone, it opens anew.
       const local = attach ? await invoke<number | null>("files_local", { id: attach }) : null;
       if (attach && local && (await invoke<boolean>("tab_attach", { id: attach, out: new Channel() }))) found = { id: attach, local };
-      found ??= await invoke<{ id: number; local: number }>("files_tab", { session: $state.snapshot(session) });
+      found ??= await startTab<{ id: number; local: number }>("files_tab", { session: $state.snapshot(session) });
       // Closed while starting: end it now (onDestroy found no id yet).
       if (gone) return void (!released && invoke("files_tab_close", { id: found.id }));
       ids = found;

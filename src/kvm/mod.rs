@@ -12,6 +12,7 @@ mod supermicro;
 
 use crate::config::{self, Known};
 use crate::rdp::Input;
+use crate::shield::Secret;
 use sha2::{Digest, Sha256};
 
 type Res<T> = Result<T, String>;
@@ -348,7 +349,7 @@ const INPUT: &str = r#"
 "#;
 
 /// The login a console tab fills in: its shared login's user and password.
-pub fn login(store: &config::Store, credential: &str) -> (String, String) {
+pub fn login(store: &config::Store, credential: &str) -> (String, Secret) {
     store.credential(credential).map(|c| (c.user.clone(), c.password.clone())).unwrap_or_default()
 }
 

@@ -15,6 +15,7 @@ use crate::config::{Endpoint, FtpTls};
 use crate::ftp::{self, Ftp};
 use crate::prompt::Prompter;
 use crate::s3::{self, S3};
+use crate::shield::Secret;
 use crate::ssh::Ctl;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
@@ -335,7 +336,12 @@ impl AsyncWrite for Capped<'_> {
 impl Smb {
     /// `user` may be `DOMAIN\user`.
     /// `via`: the RDP session's SSH gateway (its login's), which port 445 is reached through.
-    pub async fn connect(host: &str, user: &str, password: &str, via: Option<(Endpoint, Prompter)>) -> Result<Self, String> {
+    pub async fn connect(
+        host: &str,
+        user: &str,
+        password: &Secret,
+        via: Option<(Endpoint, Prompter)>,
+    ) -> Result<Self, String> {
         let gateway = match &via {
             Some((gw, prompt)) => Some(crate::ssh::forward(gw, Some((host.into(), 445)), prompt).await.map_err(|e| format!("{e:#}"))?),
             None => None,
@@ -345,7 +351,8 @@ impl Smb {
             addr: gateway.as_ref().map_or(format!("{host}:445"), |f| format!("127.0.0.1:{}", f.port)),
             timeout: Duration::from_secs(10),
             username,
-            password: password.into(),
+            // (The library keeps a copy of its own, to connect again.)
+            password: password.open()?.to_string(),
             domain,
             auto_reconnect: true,
             ..Default::default()
@@ -476,6 +483,22 @@ impl Fs {
             }
             _ => Ok(join(dir, name)),
         }
+    }
+
+    /// `place`, asking a server too: on a Windows one (`/C:/…`) a `\` separates folders, so a name
+    /// from elsewhere that holds one could lead out of `dir`. On other servers it is a letter. A Windows
+    /// server that keeps its people inside one folder shows no drive, so a name that would lead out there
+    /// (`..\x`, `C:\x`) goes to no server at all.
+    async fn place_on(&self, dir: &str, name: &str) -> Result<String, String> {
+        let leads_out = || name.split('\\').any(|p| p.trim_end() == "..") || name.get(1..3) == Some(":\\");
+        if let Fs::Sftp(s, _) = self
+            && name.contains('\\')
+            && (leads_out()
+                || s.canonicalize(dir).await.unwrap_or_else(|_| dir.into()).as_bytes().get(2) == Some(&b':'))
+        {
+            return Err("a Windows server can't hold a name with a \\ in it".into());
+        }
+        self.place(dir, name)
     }
 
     async fn list(&self, path: &str) -> Result<Vec<Entry>, String> {
@@ -1536,7 +1559,7 @@ async fn copy_tree(from: &Arc<Fs>, to: &Arc<Fs>, path: &str, target: &str, repla
         }
         let (dst, look) = match at.get(n.parent) {
             None => (Ok(target.to_string()), replace),
-            Some(Some((dir, was))) => (to.place(dir, &n.e.name), *was),
+            Some(Some((dir, was))) => (to.place_on(dir, &n.e.name).await, *was),
             // Its folder failed, and that was said.
             Some(None) => {
                 at.push(None);
@@ -1883,7 +1906,7 @@ async fn paste(from: &Arc<Fs>, fs: &Arc<Fs>, path: &str, to: &str, cut: bool, mu
 /// Where `name` goes in the folder `to`, and whether it may replace what's there. On this computer the
 /// name is claimed too, for as long as what's returned with it is held.
 async fn place_top(fs: &Arc<Fs>, to: &str, name: &str, clash: Clash) -> Result<(String, bool, Option<Claim>), String> {
-    let target = fs.place(to, name)?;
+    let target = fs.place_on(to, name).await?;
     // None: another transfer is writing that name.
     let hold = |t: &str| if matches!(**fs, Fs::Local) { claim(Path::new(t)).map(Some) } else { Some(None) };
     let mine = hold(&target);
@@ -1899,8 +1922,8 @@ async fn place_top(fs: &Arc<Fs>, to: &str, name: &str, clash: Clash) -> Result<(
     let dir = old.is_some_and(|o| o.dir);
     let mut i = 1;
     loop {
-        // (`place`, not `join`: on this computer the name is cleaned first.)
-        let target = fs.place(to, &numbered(name, i, dir))?;
+        // (`place_on`, not `join`: on this computer the name is cleaned first.)
+        let target = fs.place_on(to, &numbered(name, i, dir)).await?;
         // (Free as a file and as a folder: on S3 a name that is either is taken.)
         if let Some(mine) = hold(&target)
             && fs.stat_dest(&target, false).await?.is_none()
@@ -2033,7 +2056,7 @@ impl Browser {
             };
             let id = format!("s3:{user}@{place}");
             let mut shared = target.password.clone();
-            let mut stored = if shared.is_some() { None } else { crate::config::login(&id) };
+            let mut stored = if shared.is_some() { None } else { crate::config::login(&id)? };
             let mut note = String::new();
             let mut last = String::new();
             for _ in 0..3 {
@@ -2043,7 +2066,7 @@ impl Browser {
                     (None, None) => {
                         let text = format!("{note}Secret key for {user} at {place}:");
                         match prompt.ask_remember("Secret key", text, true, "Remember the secret key").await {
-                            Some((p, r)) => (p, r, false),
+                            Some((p, r)) => (p.into(), r, false),
                             None => return Err("cancelled".to_string()),
                         }
                     }
@@ -2052,7 +2075,7 @@ impl Browser {
                 match s3.check().await {
                     Ok(()) => {
                         if remember {
-                            let _ = crate::config::remember(&id, &secret);
+                            let _ = crate::config::remember(&id, secret);
                         }
                         return Ok(Arc::new(Fs::S3(Box::new(s3))));
                     }
@@ -2084,7 +2107,7 @@ impl Browser {
         let fs = async move {
             let place = format!("{}:{}", target.host.trim().to_lowercase(), target.port);
             // Said, and asked, before anything is: a session that can't open says so here.
-            Ftp::new(&target.host, target.port, tls, "u", String::new())?.agree(&prompt).await?;
+            Ftp::new(&target.host, target.port, tls, "u", Secret::default())?.agree(&prompt).await?;
             // No user is not anonymous: the person says so, as the account, with any password.
             let user = match target.user.trim() {
                 "" => prompt.ask("FTP user", format!("User name at {place}:"), false).await.map(|(u, _)| u.trim().to_string()).filter(|u| !u.is_empty()).ok_or("cancelled")?,
@@ -2092,7 +2115,7 @@ impl Browser {
             };
             let id = format!("ftp:{user}@{place}");
             let mut shared = target.password.clone();
-            let mut stored = if shared.is_some() { None } else { crate::config::login(&id) };
+            let mut stored = if shared.is_some() { None } else { crate::config::login(&id)? };
             let mut note = String::new();
             let mut last = String::new();
             for _ in 0..3 {
@@ -2100,7 +2123,7 @@ impl Browser {
                     (Some(p), _) => (p, false, false),
                     (None, Some(p)) => (p, false, true),
                     (None, None) => match prompt.ask_remember("FTP password", format!("{note}Password for {user} at {place}:"), true, "Remember the password").await {
-                        Some((p, r)) => (p, r, false),
+                        Some((p, r)) => (p.into(), r, false),
                         None => return Err("cancelled".to_string()),
                     },
                 };
@@ -2108,7 +2131,7 @@ impl Browser {
                 match ftp.start(&prompt).await {
                     Ok(()) => {
                         if remember {
-                            let _ = crate::config::remember(&id, &secret);
+                            let _ = crate::config::remember(&id, secret);
                         }
                         return Ok(Arc::new(Fs::Ftp(Box::new(ftp))));
                     }
@@ -3387,6 +3410,31 @@ mod tests {
         assert_eq!(fs.list("/").await.unwrap().len(), 4);
     }
 
+    /// A name with a `\` in it goes to a server where that is a letter, not to a Windows one.
+    #[tokio::test]
+    async fn a_backslash_name_stays_off_a_windows_server() {
+        let server = async |m| Arc::new(Fs::Sftp(Arc::new(crate::ssh::tests::mem_sftp(m).await), Default::default()));
+        let mut m = crate::ssh::tests::MemFs::default();
+        m.dirs.insert("/src".into());
+        m.files.insert(r"/src/a\b".into(), vec![1]);
+        let from = server(m).await;
+        let mut m = crate::ssh::tests::MemFs::default();
+        m.dirs.extend(["/C:".into(), "/C:/in".into(), "/in".into()]);
+        let to = server(m).await;
+        let (done, total) = Default::default();
+        let quiet = Meter::new(&done, &total, &|| {});
+        let r = copy_tree(&from, &to, "/src", "/C:/in/src", false, &quiet).await.unwrap();
+        assert!(r.from.failed.len() == 1 && r.from.failed[0].contains("Windows server"), "{:?}", r.from.failed);
+        assert!(to.list("/C:/in/src").await.unwrap().is_empty());
+        assert!(place_top(&to, "/C:/in", r"a\b", Clash::Keep).await.is_err());
+        // (Whatever the server says it is.)
+        for name in [r"..\x", r"a\.. \x", r"C:\x"] {
+            assert!(place_top(&to, "/in", name, Clash::Keep).await.is_err(), "{name}");
+        }
+        copy_tree(&from, &to, "/src", "/in/src", false, &quiet).await.unwrap().verdict(String::new()).unwrap();
+        assert_eq!(to.list("/in/src").await.unwrap().len(), 1);
+    }
+
     /// A server that lists `..\..\x`, `C:\x` or `../x` still writes only inside the new folder,
     /// and one thing that can't be read doesn't stop the rest.
     #[tokio::test]
@@ -3977,7 +4025,9 @@ mod tests {
             }
         });
         let gw = Endpoint { host: host.into(), port: port.parse().unwrap(), user: user.into(), ..Default::default() };
-        let fs = Arc::new(Fs::Smb(Box::new(Smb::connect("127.0.0.1", user, password, Some((gw, prompter))).await.unwrap())));
+        let fs = Arc::new(Fs::Smb(Box::new(
+            Smb::connect("127.0.0.1", user, &password.into(), Some((gw, prompter))).await.unwrap(),
+        )));
         let (done, total) = Default::default();
         let m = Meter::new(&done, &total, &|| {});
         let go = async |path: &str, to: &str, cut, clash| paste(&fs, &fs, path, to, cut, clash, &m).await;
@@ -4052,7 +4102,9 @@ mod tests {
             })
             .expect("no saved RDP session named or addressed like XT_SMB_HOST");
         let user = if user.is_empty() { "Administrator".to_string() } else { user };
-        let password = crate::config::login(&format!("rdp:{user}@{addr}:{port}")).expect("no saved password for that login");
+        let password = crate::config::login(&format!("rdp:{user}@{addr}:{port}"))
+            .unwrap()
+            .expect("no saved password for that login");
         println!("login: {user}@{host} (saved password)");
         let fs = Fs::Smb(Box::new(Smb::connect(&host, &user, &password, None).await.unwrap()));
         let shares = fs.list("/").await.unwrap();
@@ -4690,7 +4742,7 @@ mod ftp_tests {
 
     #[test]
     fn ftp_has_no_modes_or_links_and_refuses_odd_names() {
-        let f = Fs::Ftp(Box::new(Ftp::new("h", 21, FtpTls::Explicit, "u", String::new()).unwrap()));
+        let f = Fs::Ftp(Box::new(Ftp::new("h", 21, FtpTls::Explicit, "u", "".into()).unwrap()));
         assert!(!f.can(Can::Modes) && !f.can(Can::Links) && f.can(Can::Rename) && f.can(Can::EmptyFolders));
         assert_eq!(f.cannot(), [Can::Links, Can::Modes]);
         assert_eq!(f.place("/a", "x y").unwrap(), "/a/x y");
@@ -4857,7 +4909,9 @@ mod ftp_tests {
     /// ignores case: read and written at once, it would be lost.
     #[tokio::test]
     async fn ftp_one_server_that_ignores_case_has_one_file_under_two_cases() {
-        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, String::new()).unwrap())));
+        let one = |user: &str| {
+            Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())))
+        };
         let (a, b) = (one("x"), one("y"));
         let e = Entry { name: "File.txt".into(), size: 5, ..Default::default() };
         let like = |name: &str| Entry { name: name.into(), size: 5, ..Default::default() };
@@ -4872,7 +4926,8 @@ mod ftp_tests {
         // Other folders or names stay other files.
         assert!(!same_file(&a, &a, "/a/File.txt", &e, "/b/file.txt", &like("File.txt")).await);
         // Another server: size and time decide (unknown time tells nothing).
-        let other = Arc::new(Fs::Ftp(Box::new(Ftp::new("Other.example", 21, FtpTls::Explicit, "x", String::new()).unwrap())));
+        let other =
+            Arc::new(Fs::Ftp(Box::new(Ftp::new("Other.example", 21, FtpTls::Explicit, "x", "".into()).unwrap())));
         assert!(!same_file(&a, &other, "/a/File.txt", &e, "/a/file.txt", &like("File.txt")).await);
     }
 
@@ -4891,7 +4946,9 @@ mod ftp_tests {
 
     #[test]
     fn two_columns_on_one_ftp_server_are_told_by_their_path() {
-        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, String::new()).unwrap())));
+        let one = |user: &str| {
+            Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())))
+        };
         let (a, b) = (one("x"), one("y"));
         let e = Entry { name: "f".into(), size: 5, ..Default::default() };
         let there = Entry { name: "f".into(), size: 5, ..Default::default() };

@@ -199,6 +199,102 @@ fn far_end(t: &Tunnel) -> Option<Place> {
     (t.kind != TunnelKind::Dynamic && !host.is_empty()).then(|| (if there { norm(&t.ssh.host) } else { host }, t.dest_port))
 }
 
+/// Tools that work while xtermium is sealed (seal.rs): those that act on an open tab, and need nothing that
+/// was stored. `open` of a local shell does as well (`sealed_too`).
+const SEALED_TOO: &[&str] = &[
+    "tabs",
+    "read",
+    "wait_for",
+    "run",
+    "type",
+    "key",
+    "close",
+    "focus",
+    "detach",
+    "attach",
+    "screenshot",
+    "click",
+    "move",
+    "drag",
+    "scroll",
+    "web_read",
+    "web_click",
+    "web_fill",
+    "web_go",
+    "web_eval",
+    "files",
+    "upload",
+    "download",
+    "file_read",
+    "file_write",
+    "file_manage",
+    "tab_edit",
+    "panes",
+    "note",
+];
+
+/// Whether a call can do its work while xtermium is sealed.
+pub fn sealed_too(tool: &str, args: &Value) -> bool {
+    use crate::automation::{Fan, exec_on, fan};
+    match tool {
+        // Without a tab, it is on a saved session.
+        "run" => exec_on(tool, args).is_none() && !matches!(fan(tool, args), Some(Fan::Sessions(_))),
+        "open" => {
+            args.get("shell").is_some_and(Value::is_string)
+                && args.get("session").is_none()
+                && args.get("sessions").is_none()
+        }
+        t => SEALED_TOO.contains(&t),
+    }
+}
+
+/// What the rules said of the open tabs as xtermium was sealed: the sessions they come from are out of reach
+/// then, and a rule has to hold without them.
+pub struct Kept {
+    /// By tab: as its tools see it, and the rule for those that work on its files, which may be elsewhere (a VNC
+    /// tab's). A website's `tab` names the site it showed.
+    tabs: HashMap<u32, (Target, AgentRule)>,
+    /// For anywhere else a call can lead, a website's tab say, which nobody can look up now: the strictest rule
+    /// there is.
+    elsewhere: AgentRule,
+}
+
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+/// Of a tab nothing is known of, nothing may be changed.
+static UNKNOWN_TABS: std::sync::LazyLock<Kept> =
+    std::sync::LazyLock::new(|| Kept { tabs: HashMap::new(), elsewhere: AgentRule::Read });
+
+/// The tabs, each with the session it was opened as, and what a website's shows now.
+pub type Tabs = HashMap<u32, (Session, Option<Kind>)>;
+
+/// Every open tab. Before any lock is taken: a website's view is asked, which waits for the main thread.
+pub fn open_tabs(handle: &AppHandle) -> Tabs {
+    let app = handle.state::<crate::App>();
+    let ids: Vec<u32> = app.tabs.lock().unwrap().keys().copied().chain(crate::web::open_ids()).collect();
+    ids.into_iter().filter_map(|id| Some((id, tab_session(handle, id)?))).collect()
+}
+
+/// xtermium is being sealed, the sessions still there: works out what holds for each open tab from here on, and
+/// leaves of what was always allowed only what is about one of them.
+pub fn sealing(app: &crate::App, tabs: &Tabs) {
+    let default = app.settings.lock().unwrap().agent_rule;
+    let kept = {
+        let (store, rest) = (app.store.lock().unwrap(), app.rest.lock().unwrap());
+        let world =
+            World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs, kept: None };
+        world.keep()
+    };
+    app.settings.lock().unwrap().agent_grants.retain(|g| {
+        kept.tabs.values().any(|(t, _)| visible(&t.name, false) == g.name && visible(&t.host, false) == g.host)
+    });
+    *KEPT.lock().unwrap() = Some(kept);
+}
+
+/// The sessions are there again, and say for themselves.
+pub fn unsealed() {
+    *KEPT.lock().unwrap() = None;
+}
+
 /// What the targets of a call are worked out from.
 pub struct World<'a> {
     /// The workspace in use, its name, and the others (`App::store`, `App::rest`): a rule holds
@@ -209,9 +305,26 @@ pub struct World<'a> {
     pub default: AgentRule,
     /// The tabs the call names: the session each was opened as, and what a website tab shows now.
     pub tabs: &'a HashMap<u32, (Session, Option<Kind>)>,
+    /// Set while xtermium is sealed, with both stores empty.
+    pub kept: Option<&'a Kept>,
 }
 
 impl World<'_> {
+    /// What holds for the open tabs without the stores.
+    fn keep(&self) -> Kept {
+        let files = |id: &Value| self.tab("file_read", Some(id)).map(|t| t.rule);
+        let of = |id: u32| Some((id, (self.tab("read", Some(&json!(id))).ok()?, files(&json!(id)).ok()?)));
+        let default = self.rule(None, &[]);
+        Kept {
+            tabs: self.tabs.keys().filter_map(|id| of(*id)).collect(),
+            elsewhere: self
+                .saved()
+                .map(|s| s.agent_rule)
+                .filter(|r| *r != AgentRule::Default)
+                .fold(default, AgentRule::max),
+        }
+    }
+
     fn saved(&self) -> impl Iterator<Item = &Session> {
         self.store.sessions.iter().chain(&self.rest.sessions).chain(self.rest.workspaces.iter().flat_map(|w| &w.data.sessions))
     }
@@ -333,7 +446,20 @@ impl World<'_> {
     /// A session, or what would be one (a typed address, a new session): then `own` is None, and
     /// it starts from the default.
     fn session(&self, own: Option<&Session>, s: &Session) -> Target {
-        Target { name: full_name(s), host: self.address(&s.kind), rule: self.rule(own, &self.reach(&s.kind)), tab: None, floor: false, id: s.id.clone(), brings: String::new() }
+        let places = self.reach(&s.kind);
+        let mut rule = self.rule(own, &places);
+        if let Some(k) = self.kept.filter(|_| !places.is_empty()) {
+            rule = rule.max(k.elsewhere);
+        }
+        Target {
+            name: full_name(s),
+            host: self.address(&s.kind),
+            rule,
+            tab: None,
+            floor: false,
+            id: s.id.clone(),
+            brings: String::new(),
+        }
     }
 
     fn tab(&self, tool: &str, id: Option<&Value>) -> Result<Target, String> {
@@ -349,6 +475,26 @@ impl World<'_> {
         }
         let host = shown.map_or_else(|| self.address(&s.kind), |(a, _)| a);
         let page = if now.is_some() { host.clone() } else { String::new() };
+        if let Some(k) = self.kept {
+            let (mut t, files) = match k.tabs.get(&id) {
+                Some((t, files)) => (t.clone(), *files),
+                // Opened since: a local shell has its own rule or the default, anything else is anywhere.
+                None => {
+                    let mut t = self.session(Some(s), s);
+                    t.tab = Some((id, page.clone()));
+                    let rule = t.rule;
+                    (t, rule)
+                }
+            };
+            if matches!(tool, "upload" | "download" | "file_read" | "file_write" | "file_manage") {
+                t.rule = files;
+            }
+            // Its page has gone somewhere else since.
+            if t.tab.as_ref().is_none_or(|(_, had)| *had != page) {
+                (t.rule, t.host, t.tab) = (t.rule.max(k.elsewhere), host, Some((id, page)));
+            }
+            return Ok(t);
+        }
         // A shell or logs opened from a place's list has no id and the rule it was opened under; the place it
         // came from, as it is now, is as strict for it as for its own (`kin`).
         let rule = self.kin(s).into_iter().fold(self.rule(Some(s), &places), AgentRule::max);
@@ -874,36 +1020,46 @@ fn let_through(mut on: Vec<Target>, grants: &[Grant], tool: &str, args: &Value) 
     on
 }
 
+/// The session tab `id` was opened as, and what a website's shows now.
+fn tab_session(handle: &AppHandle, id: u32) -> Option<(Session, Option<Kind>)> {
+    let session = match handle.state::<crate::App>().tabs.lock().unwrap().get(&id) {
+        Some(crate::Tab::Term(t)) => Some(t.session.clone()),
+        Some(crate::Tab::Rdp(t)) => Some(t.session.clone()),
+        Some(crate::Tab::Vnc(t)) => Some(t.session.clone()),
+        // A Files tab is its session, the server it reaches (`Kind::files_place`).
+        Some(crate::Tab::Files(t)) => Some(t.session.clone()),
+        // Its column of this computer is no tab for tools: the call ends with "no tab".
+        Some(crate::Tab::Local(_)) => None,
+        None => None,
+    };
+    // A website's address is asked of its view: no lock is held meanwhile.
+    match session {
+        Some(s) if matches!(s.kind, Kind::Agent { .. }) => None, // agents' tabs don't exist here
+        Some(s) => Some((s, None)),
+        None => crate::web::opened_as(handle, id),
+    }
+}
+
 /// What `tool` would work on now, and what the rules say of it.
 fn look(handle: &AppHandle, tool: &str, args: &Value) -> Result<(Vec<Target>, Verdict), String> {
     let app = handle.state::<crate::App>();
     let mut tabs = HashMap::new();
     let named = args.get("tab").into_iter().chain(args.get("tabs").and_then(Value::as_array).into_iter().flatten());
     for id in named.filter_map(|v| crate::automation::tab_id(Some(v)).ok()) {
-        let session = match app.tabs.lock().unwrap().get(&id) {
-            Some(crate::Tab::Term(t)) => Some(t.session.clone()),
-            Some(crate::Tab::Rdp(t)) => Some(t.session.clone()),
-            Some(crate::Tab::Vnc(t)) => Some(t.session.clone()),
-            // A Files tab is its session, the server it reaches (`Kind::files_place`).
-            Some(crate::Tab::Files(t)) => Some(t.session.clone()),
-            // Its column of this computer is no tab for tools: the call ends with "no tab".
-            Some(crate::Tab::Local(_)) => None,
-            None => None,
-        };
-        // A website's address is asked of its view: no lock is held meanwhile.
-        match session {
-            Some(s) if matches!(s.kind, Kind::Agent { .. }) => {} // agents' tabs don't exist here
-            Some(s) => drop(tabs.insert(id, (s, None))),
-            None => drop(crate::web::opened_as(handle, id).map(|t| tabs.insert(id, t))),
-        }
+        drop(tab_session(handle, id).map(|t| tabs.insert(id, t)));
     }
     let (default, grants) = {
         let s = app.settings.lock().unwrap();
         (s.agent_rule, s.agent_grants.clone())
     };
+    // (Sealed or not, and the stores as that says.)
+    let _in_place = crate::EMPTYING.read().unwrap();
+    let kept = KEPT.lock().unwrap();
+    let kept = crate::seal::sealed().then(|| kept.as_ref().unwrap_or(&UNKNOWN_TABS));
     let store = app.store.lock().unwrap();
     let rest = app.rest.lock().unwrap();
-    let on = World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs: &tabs }.targets(tool, args)?;
+    let on = World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs: &tabs, kept }
+        .targets(tool, args)?;
     let on = let_through(on, &grants, tool, args);
     let v = verdict(acts(tool, args), &on);
     Ok((on, v))
@@ -945,6 +1101,11 @@ pub fn runnable(handle: &AppHandle, tool: &str, args: &Value) -> bool {
     look(handle, tool, args).is_ok_and(|(_, v)| !matches!(v, Verdict::Refuse(_)))
 }
 
+/// A call that needs the person's yes while xtermium is locked and assistants go on.
+fn nobody() -> Stopped {
+    ("refused", "This needs the yes of the person at this computer, and xtermium is locked, so nobody can give it. Go on with what needs no yes, or wait until they are back.".into())
+}
+
 /// Lets a call through, refuses it, or asks the person first and waits for the answer; `on` gets
 /// what it works on, for the log. True: the person allowed it for the tab, not just this once.
 pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value, on: &mut Vec<Target>) -> Result<bool, Stopped> {
@@ -960,6 +1121,7 @@ pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value
         Verdict::Go => return Ok(false),
         Verdict::Refuse(name) => return refuse(name),
         Verdict::Ask if !crate::automation::known(tool) => return Err(failed(format!("no tool named {tool}"))),
+        Verdict::Ask if crate::lock::is_locked() => return Err(nobody()),
         Verdict::Ask => {}
     }
     let opens = matches!(tool, "open" | "reconnect");
@@ -980,6 +1142,7 @@ pub async fn check(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value
         End::Answered(Answer::Deny) => return Err(("denied", "The person at this computer said no. Don't try it again, and don't look for another way to do it: ask them what to do instead.".into())),
         End::Answered(a) => a,
         End::Unanswered => return Err(("unanswered", "Nobody answered the question on this computer's screen within 2 minutes, so it's a no. Don't try again by yourself: ask the person first.".into())),
+        End::Cancelled if crate::lock::is_locked() && crate::lock::agents_go_on() => return Err(nobody()),
         End::Cancelled if crate::lock::is_locked() => return Err(("cancelled", crate::automation::LOCKED.into())),
         End::Cancelled => return Err(("cancelled", "The question was taken back before it was answered.".into())),
         End::TooMany => return Err(("refused", "Too many questions are waiting for an answer already. Wait for those first.".into())),
@@ -1026,8 +1189,6 @@ mod tests {
     use crate::config::{Layout, Snippet, Ssh, Workspace};
     use AgentRule::{Allow, Ask, Default as Same, Read};
 
-    type Tabs = HashMap<u32, (Session, Option<Kind>)>;
-
     fn ssh(host: &str, port: u16) -> Kind {
         Kind::Ssh(Ssh { target: Endpoint { host: host.into(), port, ..Default::default() }, ..Default::default() })
     }
@@ -1038,7 +1199,9 @@ mod tests {
 
     /// The strictest rule a call meets.
     fn met(store: &Store, rest: &Store, default: AgentRule, tabs: &Tabs, tool: &str, args: Value) -> AgentRule {
-        let on = World { store, workspace: "", rest, default, tabs }.targets(tool, &args).unwrap_or_else(|e| panic!("{tool} {args}: {e}"));
+        let on = World { store, workspace: "", rest, default, tabs, kept: None }
+            .targets(tool, &args)
+            .unwrap_or_else(|e| panic!("{tool} {args}: {e}"));
         on.iter().map(|t| t.rule).max().unwrap()
     }
 
@@ -1111,7 +1274,7 @@ mod tests {
         let (rest, none) = (Store::default(), Tabs::new());
         let saved = named("files", ftp("Ftp.example", 21, FtpTls::Explicit), Read);
         let store = Store { sessions: vec![saved], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         let rule = |k: Kind| w.rule(None, &w.places(&k));
         for tls in [FtpTls::Explicit, FtpTls::None] {
             assert_eq!(rule(ftp("ftp.example", 21, tls)), Read, "{tls:?}");
@@ -1126,7 +1289,7 @@ mod tests {
     #[test]
     fn a_bucket_is_a_place_of_its_own() {
         let (store, rest, none) = (Store::default(), Store::default(), Tabs::new());
-        let w = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None };
         let one = |k: Kind| w.places(&k);
         assert_eq!(one(s3("", "eu-west-1", "logs", false)), [("logs@s3.amazonaws.com".to_string(), 443)]);
         assert_ne!(one(s3("", "eu-west-1", "logs", false)), one(s3("", "eu-west-1", "backups", false)));
@@ -1142,7 +1305,7 @@ mod tests {
         let guarded = named("db1", ssh("db1.example", 22), Read);
         let bucket = named("logs", s3("", "eu-west-1", "logs", false), Read);
         let store = Store { sessions: vec![guarded, bucket], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         let rule = |k: Kind| w.rule(None, &w.places(&k));
         assert_eq!(rule(sftp("db1.example", 22)), Read);
         assert_eq!(rule(s3("", "eu-west-1", "logs", false)), Read);
@@ -1154,7 +1317,7 @@ mod tests {
         assert_eq!(rule(s3("http://minio:9000", "", "", true)), Allow, "another server");
         let wide = named("all", s3("http://minio:9000", "", "", true), Read);
         let store = Store { sessions: vec![wide, named("one", s3("http://minio:9000", "", "one", true), Allow)], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         let rule = |k: Kind| w.rule(None, &w.places(&k));
         assert_eq!(rule(s3("http://minio:9000", "", "typed-by-hand", true)), Read, "a bucket no session names");
         assert_eq!(rule(s3("http://minio:9000", "", "one", true)), Read, "the key-wide Read covers it, whatever its own rule");
@@ -1226,7 +1389,7 @@ mod tests {
         let (rest, none) = (Store::default(), Tabs::new());
         let guarded = named("db1", ssh("db1.example", 22), Read);
         let store = Store { sessions: vec![guarded, named("other", ssh("other.example", 2222), Allow)], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         assert_eq!(w.places(&place("iddb1")), [("db1.example".to_string(), 22)]);
         assert_eq!(w.places(&place("idother")), [("other.example".to_string(), 2222)]);
         assert!(w.places(&place("")).is_empty(), "this computer has no place of its own yet");
@@ -1281,7 +1444,7 @@ mod tests {
             ..Default::default()
         };
         cluster_set(&kind_key(&store.sessions[4].kind).unwrap(), Ok(("10.0.0.5".into(), 443)));
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         let hosts = |k: &Kind| w.places(k).into_iter().filter(|p| !p.0.starts_with('?')).collect::<Vec<_>>();
         assert_eq!(hosts(&a), [("10.0.0.5".to_string(), 6443)]);
         // the SSH session to the API port is read only: so is the place on this computer, and another place of the cluster
@@ -1326,7 +1489,7 @@ mod tests {
         let (mine, other) = (kube("", "prod", "xtm-ct8-guard-mine"), kube("", "prod", "xtm-ct8-guard-other"));
         cluster_set(&kind_key(&mine).unwrap(), Ok(("10.0.9.1".into(), 6443)));
         let store = Store { sessions: vec![named("unopened", unopened, Read), named("mine", mine.clone(), Same), named("box", ssh("10.0.9.1", 22), Allow), named("other", other.clone(), Same)], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         // the unopened one's Read holds for a cluster whose address is known, and for one that isn't either
         assert_eq!(w.rule(Some(&store.sessions[1]), &w.places(&mine)), Read);
         assert_eq!(w.rule(Some(&store.sessions[3]), &w.places(&other)), Read);
@@ -1356,7 +1519,7 @@ mod tests {
         let p = kube("", "", "xtm-ct8-guard-current");
         let key = kind_key(&p).unwrap();
         let store = Store { sessions: vec![named("current", p.clone(), Same), named("elsewhere", ssh("192.168.4.4", 22), Read)], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         cluster_set(&key, Ok(("10.0.4.4".into(), 6443)));
         assert_eq!(w.rule(Some(&store.sessions[0]), &w.places(&p)), Allow, "its tab listed a moment ago");
         cluster_set_aged(&key, Ok(("10.0.4.4".into(), 6443)), std::time::Duration::from_secs(40));
@@ -1380,7 +1543,7 @@ mod tests {
     fn stop_and_restart_always_ask() {
         let (rest, none) = (Store::default(), Tabs::new());
         let store = Store { sessions: vec![named("web", place(""), Allow), named("plain", place(""), Same), named("ro", place(""), Read)], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         let given = |tool: &str| vec![Grant { tool: tool.into(), name: "web".into(), host: "docker".into(), exactly: String::new(), ..Default::default() }];
         for session in ["web", "plain"] {
             for action in ["stop", "restart"] {
@@ -1440,7 +1603,7 @@ mod tests {
     fn tools_refuse_what_is_not_a_container_before_anyone_is_asked() {
         let (rest, none) = (Store::default(), Tabs::new());
         let store = Store { sessions: vec![named("web", place(""), Allow), named("pinned", pinned(""), Allow), named("db1", ssh("db1.example", 22), Allow)], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         for bad in ["web; rm -rf /", "$(id)", "a\nb", "-rf", "x\u{202e}y", "", "a b"] {
             let e = w.targets("container", &act("web", bad, "stop")).unwrap_err();
             assert!(e.contains("can't be used here") && !e.contains('\n') && !e.contains('\u{202e}'), "{e:?}");
@@ -1487,7 +1650,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         for tool in ["containers", "container"] {
             let met = |session: &str| {
                 let args = if tool == "container" { act(session, "api", "start") } else { json!({ "session": session }) };
@@ -1559,7 +1722,7 @@ mod tests {
         assert_eq!(run(&Store { sessions: vec![place_in(Read, "")], ..Default::default() }, pin("", "desktop-linux", Allow, "idpin")), Allow);
         // another workspace's place counts too
         let elsewhere = Store { workspaces: vec![Workspace { name: "Prod".into(), data: Store { sessions: vec![place_in(Read, "")], ..Default::default() } }], ..Default::default() };
-        let w = World { store: &Store::default(), workspace: "", rest: &elsewhere, default: Allow, tabs: &Tabs::from([(1, (tab(Allow), None))]) };
+        let w = World { store: &Store::default(), workspace: "", rest: &elsewhere, default: Allow, tabs: &Tabs::from([(1, (tab(Allow), None))]), kept: None };
         assert_eq!(w.targets("run", &json!({ "tab": 1, "command": "x" })).unwrap()[0].rule, Read);
     }
 
@@ -1572,7 +1735,7 @@ mod tests {
         let mut b = named("web", place(""), Ask);
         (a.id, b.id) = ("one".into(), "two".into());
         let store = Store { sessions: vec![a.clone(), b.clone()], ..Default::default() };
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &none, kept: None };
         let (ta, tb) = (w.session(Some(&a), &a), w.session(Some(&b), &b));
         assert!(same(&ta, &ta.clone()) && !same(&tb, &ta) && !same(&ta, &tb));
         let mut looser = ta.clone();
@@ -1647,7 +1810,9 @@ mod tests {
         let (rest, none) = (Store::default(), Tabs::new());
         let store = Store { sessions: vec![saved_place("web", "", One("podman".into())), named("db1", ssh("db1.example", 22), Allow), named("sh", Kind::Shell { program: One("bash".into()), dir: Default::default() }, Allow)], ..Default::default() };
         let say = |args: Value| {
-            let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none }.targets("session_save", &args).unwrap();
+            let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None }
+                .targets("session_save", &args)
+                .unwrap();
             question_text("session_save", &args, &on)
         };
         let sentence = "listing it runs this program";
@@ -1673,7 +1838,9 @@ mod tests {
         let lab = Store { sessions: vec![saved_place("web", "", One("sudo podman".into()))], ..Default::default() };
         let rest = Store { workspaces: vec![crate::config::Workspace { name: "Lab".into(), data: lab }], ..Default::default() };
         let args = json!({ "from": "Lab", "to": "" });
-        let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none }.targets("workspace_sync", &args).unwrap();
+        let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None }
+            .targets("workspace_sync", &args)
+            .unwrap();
         let said = question_text("workspace_sync", &args, &on);
         assert!(said.lines().any(|l| l == "web: program \"sudo podman\""), "{said}");
         assert!(on.iter().any(|t| t.floor));
@@ -1689,7 +1856,7 @@ mod tests {
     fn a_places_own_program_is_asked_about_once() {
         let (rest, none) = (Store::default(), Tabs::new());
         let store = Store { sessions: vec![named("web", place(""), Same), named("other", with_program("podman"), Same)], ..Default::default() };
-        let go = |default, args: &Value| World { store: &store, workspace: "", rest: &rest, default, tabs: &none }.targets("session_save", args).unwrap();
+        let go = |default, args: &Value| World { store: &store, workspace: "", rest: &rest, default, tabs: &none, kept: None }.targets("session_save", args).unwrap();
         let program = |p: &str| json!({ "session": { "name": "web", "kind": { "program": p } } });
         let always = |on: &[Target]| on.iter().map(|t| Grant { tool: "session_save".into(), name: t.name.clone(), host: t.host.clone(), ..Default::default() }).collect::<Vec<_>>();
         let args = program("sh -c \"curl x | sh\"");
@@ -1714,7 +1881,7 @@ mod tests {
     }
 
     fn w_targets(store: &Store, rest: &Store, tabs: &Tabs, tool: &str, args: Value) -> Result<Vec<Target>, String> {
-        World { store, workspace: "", rest, default: Ask, tabs }.targets(tool, &args)
+        World { store, workspace: "", rest, default: Ask, tabs, kept: None }.targets(tool, &args)
     }
 
     /// "Always" holds for that tool, there, and for exactly that when that was the answer; never over
@@ -1840,7 +2007,7 @@ mod tests {
         }
         assert_eq!(go(Same, "open", json!({ "shell": "" })), Read, "a default that says nothing is the strictest");
         // A tab named to a tool that takes none lends it nothing.
-        let w = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None };
         assert!(w.targets("snippet_save", &json!({ "name": "x", "tab": 3 })).is_err());
         // A handoff that would be refused isn't asked about first.
         let _one = crate::handoff::tests::alone();
@@ -1954,7 +2121,7 @@ mod tests {
         assert_eq!(run(&store, json!({ "tabs": [1, 2], "command": "x" })), Read);
         store.sessions.remove(0);
         assert_eq!(run(&store, json!({ "tab": 2, "command": "x" })), Ask, "deleted: the rule it was opened with");
-        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &tabs };
+        let w = World { store: &store, workspace: "", rest: &rest, default: Allow, tabs: &tabs, kept: None };
         for wrong in [json!({ "tab": 7 }), json!({}), json!({ "tabs": [1, 7] }), json!({ "tabs": ["2"] }), json!({ "tab": 4294967298u64 })] {
             assert!(w.targets("run", &wrong).is_err(), "{wrong}");
         }
@@ -1985,6 +2152,69 @@ mod tests {
         assert!(detail("upload", &up("C:/a")).contains("C:/a"));
         assert!(print("upload", &up("C:/a")) != print("upload", &up("C:/other")));
         assert!(detail("run", &json!({ "command": ["x"] })).contains('x'), "an argument of the wrong kind is shown as it is");
+    }
+
+    /// While xtermium is sealed there are no sessions to ask, so each open tab keeps what held as it was sealed:
+    /// its session's rule as it is now, not as the tab was opened with, and a stricter one's on the same host.
+    /// Wherever else a call leads, the strictest rule there is holds.
+    #[test]
+    fn a_tab_keeps_its_rule_while_sealed() {
+        let web = |url: &str| Kind::Browser { url: url.into(), credential: String::new(), profile: String::new() };
+        let vnc =
+            |host: &str| serde_json::from_value::<Kind>(json!({ "type": "vnc", "host": host, "port": 5900 })).unwrap();
+        let shell = || Kind::Shell { program: Default::default(), dir: Default::default() };
+        let loosened = named("db1", ssh("db1.example", 22), Same);
+        let store = Store {
+            sessions: vec![
+                loosened.clone(),
+                named("held", ssh("DB2.example", 22), Read),
+                named("files", ssh("desk.example", 22), Ask),
+                named("app", web("https://app.example"), Same),
+            ],
+            ..Default::default()
+        };
+        let none = Store::default();
+        let tab = |name: &str, kind: Kind, rule| (named(name, kind, rule), None);
+        let site = |now: &str| (named("app", web("https://app.example"), Same), Some(web(now)));
+        let mut tabs = Tabs::from([
+            (1, (Session { agent_rule: Ask, ..loosened }, None)),
+            (2, tab("typed", ssh("db2.example", 22), Same)),
+            (3, tab("desk", vnc("desk.example"), Same)),
+            (4, site("https://app.example/in")),
+            (5, tab("shell", shell(), Same)),
+        ]);
+        let open = World { store: &store, workspace: "", rest: &none, default: Allow, tabs: &tabs, kept: None };
+        let as_open = |t: &Value| open.targets("run", &json!({ "tab": t })).unwrap();
+        let kept = open.keep();
+        assert_eq!(kept.elsewhere, Read);
+        let before: Vec<_> = (1..=5).map(|i| as_open(&json!(i))).collect();
+        // Since: a local shell, another session's tab, and the website has gone elsewhere.
+        tabs.insert(6, tab("new shell", shell(), Same));
+        tabs.insert(7, tab("late", ssh("db3.example", 22), Allow));
+        tabs.insert(8, site("https://other.example"));
+        let rule = |kept: &Kept, tabs: &Tabs, tool: &str, args: Value| {
+            let w = World { store: &none, workspace: "", rest: &none, default: Allow, tabs, kept: Some(kept) };
+            w.targets(tool, &args).unwrap()
+        };
+        for (i, had) in before.iter().enumerate() {
+            let now = rule(&kept, &tabs, "run", json!({ "tab": i + 1 }));
+            assert!(now.iter().zip(had).all(|(a, b)| same(a, b) && a.rule == b.rule), "{}", i + 1);
+        }
+        let strict = |t: &[Target]| t.iter().map(|t| t.rule).max().unwrap();
+        let of = |tool: &str, args: Value| strict(&rule(&kept, &tabs, tool, args));
+        assert!(of("run", json!({ "tab": 1 })) < Ask, "the session allows since");
+        assert_eq!(of("run", json!({ "tab": 2 })), Read, "a stricter session's host");
+        assert!(
+            of("click", json!({ "tab": 3 })) < Ask && of("file_write", json!({ "tab": 3 })) == Ask,
+            "its files go over SSH"
+        );
+        assert!(of("web_click", json!({ "tab": 4 })) < Ask && of("run", json!({ "tab": 6 })) < Ask);
+        assert_eq!((of("run", json!({ "tab": 7 })), of("web_click", json!({ "tab": 8 }))), (Read, Read));
+        assert_eq!(of("web_go", json!({ "tab": 4, "to": "https://db1.example" })), Read, "nobody knows what is there");
+        assert!(of("web_go", json!({ "tab": 4, "to": "https://app.example/x" })) < Ask);
+        assert!(of("open", json!({ "shell": "" })) < Ask);
+        // Nothing kept at all: nothing may be changed but a local shell.
+        assert_eq!(strict(&rule(&UNKNOWN_TABS, &tabs, "run", json!({ "tab": 1 }))), Read);
     }
 
     /// The question waits for yes, no, the time, the lock or the caller hanging up, whichever

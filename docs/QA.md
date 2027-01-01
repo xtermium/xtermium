@@ -95,6 +95,7 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 - Lock after idle minutes while typing and clicking only inside a website or BMC console tab (it now goes by the input of the whole computer, as on Windows).
 - The fix for the SSH key picker hanging ([issue #40](https://github.com/xtermium/xtermium/issues/40)): native dialogs now open with the calling window as their parent (PR #39). Not confirmed on a Mac.
 - The app's own title bar: the overlay style with its three buttons, dragging.
+- Lock when the computer locks or sleeps, and Lock in the menu bar and the tray (not compiled on Windows).
 - The per-system shortcuts (⌘ in place of Ctrl), as the wiki's shortcut table lists them.
 - Opening the signed, notarized `.dmg` downloaded in a browser: Gatekeeper asks only its usual
   question about an app from the internet, with no Privacy & Security › Open Anyway.
@@ -152,7 +153,7 @@ a command and the login shell's environment read from the host. Not seen yet:
 
 ## Right to left
 
-- The Arabic locale with the title bar (Lock before the field), the activity bar down the
+- The Arabic locale with the title bar, the activity bar down the
   window's edge and the Getting started guide.
 - More tabs than fit in Arabic: the strip scrolls from the right, each arrow points and goes the
   way its end leads, and the All tabs list opens on screen.
@@ -563,6 +564,34 @@ seen there, except:
 - An edit saved in the moment a sync that also takes the account's files goes up.
 - The translations of the texts it added, which are machine-made.
 - Not run in it: serial ports, BMC consoles, sound and microphone, Windows Hello, 150% scaling with several monitors.
+
+## Seal (2027-01-01)
+
+Crashes and full disks at every step of turning it on and off, of a new data key and of a new password, an older
+version in between, and every writer while sealed are tests (`src/seal.rs`, `sealing_takes_everything_and_gives_it_back`).
+Not run:
+
+- On macOS and Linux: the real credential stores (an entry that asks before it is deleted, a keyring that is locked as Seal
+  is turned on).
+- A real sleep. Windows tells xtermium just before it, and waits up to 2 seconds while it seals (`lock::before_sleep`; only
+  what it then does is tested). On macOS and Linux nothing listens for it: xtermium seals within 10 seconds of waking, so
+  what was written to the disk for the sleep is as it was while open. Settings says so there.
+- A folder on a drive that is taken out while xtermium is locked, and put back (its files gone one by one are tested).
+- Known limit: memory was searched after sealing (Ubuntu and Windows 11, 2027-01-01). A saved password that came from
+  the disk is in none of xtermium's processes. One typed since the last start can still be in the webview's, which wipes
+  nothing it frees, and on Linux in the main process once. Hosts' addresses are found in both. Restarting xtermium
+  clears them.
+- A ring, a send, a BMC console and an FTP or S3 transfer that go on for hours while sealed, and a tunnel and a
+  VNC desktop that drop meanwhile.
+- An older xtermium on a sealed folder (it asks for the recovery passphrase), then this one again.
+- Turning Seal off on a computer without a credential store, where Settings then asks for the recovery passphrase.
+- An SSH connection that drops while sealed and comes back after (a telnet one was), and a sync that sealing ended.
+- The translations of its texts, which are machine-made, and the lock screen read by a screen reader.
+
+Seen in the running app on Windows, in a folder of its own: turning Seal on and off in Settings, a wrong password, the lock
+screen locked, sealed and sealed at the start, opening with the password and with the passphrase, starting over, two windows
+and a tab in its own window, a half-filled session form that is still there after, a setting changed in the moment it
+locked, a dropped telnet tab that waited, and the command line meanwhile (a local shell opened, a saved session refused).
 
 ## Bug hunt of 2026-12-26
 

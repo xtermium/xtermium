@@ -14,6 +14,7 @@
   import { _ } from "./i18n.svelte";
   import Logo from "./Logo.svelte";
   import { menu } from "./menu";
+  import { lock } from "./state.svelte";
 
   /** `title`: the window's name, shown in the centre unless `children` draw the centre themselves.
    *  `start`: buttons after the mark (the main window's tunnels and saved layouts).
@@ -39,14 +40,14 @@
   const keep = (e: MouseEvent) => e.preventDefault();
 
   /** The window's menu a right click on the bar's free space, or the mark, opens: on Windows the
-   *  system's own (main.rs `window_menu`: Restore, Move, Size, Minimize, Maximize, New window, Close), on
+   *  system's own (main.rs `window_menu`: Restore, Move, Size, Minimize, Maximize, New window, Lock, Close), on
    *  Linux one drawn here at this point; macOS has none. A click on a tool or the field is theirs. */
   let winMenu = $state<{ x: number; y: number } | null>(null);
   function context(e: MouseEvent) {
     if (OS === "macos" || (e.target as Element).closest("button, input, .field")) return;
     e.preventDefault();
     if (OS === "windows")
-      invoke<boolean>("window_menu", { newWindow: newWindow ? _("New window") : null })
+      invoke<boolean>("window_menu", { newWindow: newWindow ? _("New window") : null, lock: _("Lock") })
         .then((picked) => picked && newWindow?.())
         .catch(() => {});
     else winMenu = { x: e.clientX, y: e.clientY };
@@ -94,7 +95,8 @@
     <button onclick={() => w.minimize()}>{_("Minimize")}</button>
     <button onclick={() => w.toggleMaximize()}>{max ? _("Restore down") : _("Maximize")}</button>
     {#if newWindow}<button class="sep" onclick={newWindow}>{_("New window")}</button>{/if}
-    <button class:sep={!newWindow} onclick={() => w.close()}>{_("Close")}</button>
+    {#if !lock.locked}<button class:sep={!newWindow} onclick={() => invoke("lock_menu")}>{_("Lock")}</button>{/if}
+    <button class:sep={!newWindow && lock.locked} onclick={() => w.close()}>{_("Close")}</button>
   </div>
 {/if}
 

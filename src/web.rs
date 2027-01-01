@@ -49,6 +49,51 @@ struct Notice {
 struct Popup {
     id: u32,
     url: String,
+    /// Whether a click asked for it, the person's or an assistant's; None where the system's view
+    /// doesn't tell.
+    click: Option<bool>,
+}
+
+/// WebView2's word on each window a tab's page asked for that `on_new_window` hasn't had yet.
+#[cfg(windows)]
+static CLICKS: Mutex<BTreeMap<u32, Vec<(Url, bool)>>> = Mutex::new(BTreeMap::new());
+
+/// Whether a click asked for the window tab `id` now wants at `url`. An assistant's counts like the
+/// person's: it goes on with the tab that opens, with nobody there to take an offer.
+fn clicked(id: u32, url: &Url) -> Option<bool> {
+    // (Asked of the view in any case, which forgets its word with that.)
+    let told = told(id, url);
+    if OPEN.lock().unwrap().get(&id).and_then(|o| o.acted).is_some_and(|t| t.elapsed() < ACTED) {
+        Some(true)
+    } else {
+        told
+    }
+}
+
+/// How long a window the page asks for is still put down to an assistant's click: as long as
+/// Chromium takes one for a person's (a page may ask its server first).
+const ACTED: Duration = Duration::from_secs(5);
+
+/// An assistant's click or form is about to go to tab `id`'s page (`clicked`).
+fn acting(id: u32) {
+    if let Some(o) = OPEN.lock().unwrap().get_mut(&id) {
+        o.acted = Some(std::time::Instant::now());
+    }
+}
+
+/// What the system's view says of it.
+#[cfg(windows)]
+fn told(id: u32, url: &Url) -> Option<bool> {
+    let mut all = CLICKS.lock().unwrap();
+    let asked = all.get_mut(&id).and_then(|l| l.iter().position(|(u, _)| u == url).map(|i| l.remove(i).1));
+    // Nothing heard of it is no click.
+    Some(asked.unwrap_or(false))
+}
+
+/// WebKitGTK refuses a window a script asks for without a click; WKWebView doesn't say.
+#[cfg(not(windows))]
+fn told(_: u32, _: &Url) -> Option<bool> {
+    cfg!(target_os = "linux").then_some(true)
 }
 
 fn label(id: u32) -> String {
@@ -101,6 +146,8 @@ struct Opened {
     loading: bool,
     /// The view is on screen (`web_place`); a hidden one doesn't draw.
     shown: bool,
+    /// When an assistant last clicked or sent a form in it (`clicked`).
+    acted: Option<std::time::Instant>,
 }
 static OPEN: Mutex<BTreeMap<u32, Opened>> = Mutex::new(BTreeMap::new());
 
@@ -135,6 +182,7 @@ pub async fn web_open(
     };
     // As the page's `location.host` reads it: the port only when it isn't the scheme's own.
     let origin = format!("{}{}", url.host_str().unwrap_or_default(), url.port().map(|p| format!(":{p}")).unwrap_or_default());
+    let bmc = url.host_str().unwrap_or_default().to_string();
     // The console's certificate pin: `host:port` (kvm.rs `trust`).
     #[cfg(windows)]
     let (pin, home) = (format!("{}:{}", url.host_str().unwrap_or_default(), url.port_or_known_default().unwrap_or(443)), url.clone());
@@ -182,6 +230,7 @@ pub async fn web_open(
         // Pop-ups and links that open a new window open as a new website tab (App.svelte); a
         // console's (the BMC opens the console itself in one) open in its own tab instead.
         .on_new_window(move |url, _| {
+            let click = clicked(id, &url);
             match url.scheme() {
                 "http" | "https" if kvm => {
                     if let Some(w) = h3.get_webview(&label(id)) {
@@ -189,7 +238,7 @@ pub async fn web_open(
                     }
                 }
                 "http" | "https" => {
-                    let _ = h3.emit("web-popup", Popup { id, url: url.to_string() });
+                    let _ = h3.emit("web-popup", Popup { id, url: url.to_string(), click });
                 }
                 _ => {}
             }
@@ -239,12 +288,16 @@ pub async fn web_open(
         });
     }
     if kvm {
-        let relay = crate::kvm::relay::address().await.unwrap_or_default();
+        // Only iDRAC's console goes through the relay, and only to the BMC it was opened for.
+        let relay = match vendor.as_deref() {
+            Some("idrac") => crate::kvm::relay::address(&bmc).await.unwrap_or_default(),
+            _ => String::new(),
+        };
         builder = builder.initialization_script_for_all_frames(crate::kvm::login_script(
             vendor.as_deref().unwrap_or_default(),
             &origin,
             &user,
-            &password,
+            &password.open()?,
             &relay,
         ));
     }
@@ -286,6 +339,12 @@ pub async fn web_open(
     if let Some(f) = fwd {
         let proxy = format!("socks5://127.0.0.1:{}", f.port).parse().map_err(|_| "bad proxy address")?;
         builder = builder.proxy_url(proxy);
+        // Chromium goes past a proxy for this computer's own addresses, so a site at the gateway's 127.0.0.1 was
+        // looked for here. `<-loopback>` stops that. These arguments replace wry's, which are named again.
+        #[cfg(windows)]
+        {
+            builder = builder.additional_browser_args(&gateway_args(f.port));
+        }
         GATEWAYS.lock().unwrap().insert(id, f);
     }
     let view = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).map_err(|e| {
@@ -302,7 +361,21 @@ pub async fn web_open(
         heard(&w.inner());
     });
     let profile = if shared { profile } else { String::new() };
-    OPEN.lock().unwrap().insert(id, Opened { name: session.name.clone(), session, kvm, title: String::new(), profile, proxied, temp, loading: true, shown: false });
+    OPEN.lock().unwrap().insert(
+        id,
+        Opened {
+            name: session.name.clone(),
+            session,
+            kvm,
+            title: String::new(),
+            profile,
+            proxied,
+            temp,
+            loading: true,
+            shown: false,
+            acted: None,
+        },
+    );
     // Clicks in the page never reach xtermium's own page, so the view says when it gets the
     // keyboard: its pane becomes the focused one (Web.svelte). And xtermium's shortcuts, which
     // the page would otherwise take (Alt+arrows: back and forward), go to xtermium.
@@ -311,6 +384,7 @@ pub async fn web_open(
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         };
+        use windows::core::{BOOL, PWSTR};
         let (h, h2) = (window.app_handle().clone(), window.app_handle().clone());
         let _ = view.with_webview(move |w| {
             let got = webview2_com::FocusChangedEventHandler::create(Box::new(move |_, _| {
@@ -347,6 +421,31 @@ pub async fn web_open(
                 let _ = w.controller().add_GotFocus(&got, &mut token);
                 let _ = w.controller().add_AcceleratorKeyPressed(&keys, &mut token);
             }
+            if kvm {
+                return;
+            }
+            // Runs in the same event as wry's handler, which only queues `on_new_window`: so the
+            // answer is here before that asks for it.
+            let asked = webview2_com::NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let (mut uri, mut click) = (PWSTR::null(), BOOL::default());
+                // SAFETY: the event's arguments, valid during the call; the text is ours to free.
+                let uri = unsafe {
+                    args.Uri(&mut uri)?;
+                    args.IsUserInitiated(&mut click)?;
+                    webview2_com::take_pwstr(uri)
+                };
+                if let Ok(url) = Url::parse(&uri) {
+                    CLICKS.lock().unwrap().entry(id).or_default().push((url, click.as_bool()));
+                }
+                Ok(())
+            }));
+            // SAFETY: as above.
+            unsafe {
+                if let Ok(core) = w.controller().CoreWebView2() {
+                    let _ = core.add_NewWindowRequested(&asked, &mut token);
+                }
+            }
         });
     }
     // A BMC signs its own certificate, which the browser view refuses: a console trusts it on
@@ -361,6 +460,8 @@ pub async fn web_open(
         // One question at a time: every request of the page meets the same certificate.
         let asking = Arc::new(AtomicBool::new(false));
         let first = home.to_string();
+        // The one trusted here last: an open console goes on while xtermium is sealed, which has the others.
+        let trusted = std::sync::Mutex::new(None);
         let _ = view.with_webview(move |w| {
             let handler = webview2_com::ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -371,7 +472,10 @@ pub async fn web_open(
                     crate::kvm::pem_fingerprint(&webview2_com::take_pwstr(pem))
                 };
                 let Some(fp) = fp else { return Ok(()) };
-                if crate::config::Known::with(|k| k.https.get(&pin) == Some(&fp)).unwrap_or(false) {
+                let mut trusted = trusted.lock().unwrap();
+                let known = crate::config::Known::with(|k| k.https.get(&pin) == Some(&fp));
+                if known.unwrap_or_else(|_| trusted.as_ref() == Some(&fp)) {
+                    *trusted = Some(fp);
                     // SAFETY: as above.
                     unsafe { args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)? };
                 } else if !asking.swap(true, Ordering::Relaxed) {
@@ -880,6 +984,7 @@ pub async fn page_click(handle: &AppHandle, id: u32, target: &Target) -> Res<ser
 async fn go(handle: &AppHandle, id: u32) -> Res<()> {
     let view = site_view(handle, id)?;
     let act = "(() => { const s = window.__xtermium, go = s && s.go; if (go) { delete s.go; go(); } return ''; })()";
+    acting(id);
     // (No answer is what a page that left gives.)
     let _ = tokio::time::timeout(Duration::from_secs(5), eval(&view, act.into())).await;
     // Another page starts loading a moment later.
@@ -1192,6 +1297,15 @@ impl Drive {
                 let m = modifier(&code);
                 self.modifiers = if down { self.modifiers | m } else { self.modifiers & !m };
                 let (key, vk) = key_of(&code, self.modifiers & 8 != 0);
+                // The page is in the owner's own browser view, so the editing chords would paste the
+                // owner's clipboard into it, or replace it: Ctrl or Meta with C, V or X, Ctrl or
+                // Shift with Insert, Shift with Delete. The view goes by the virtual key, and by the
+                // name of the keys that do just that.
+                let (ctrl, shift) = (self.modifiers & 6 != 0, self.modifiers & 8 != 0);
+                let chord = ctrl && matches!(vk, 0x43 | 0x56 | 0x58) || (ctrl || shift) && vk == 0x2D || shift && vk == 0x2E;
+                if down && (chord || matches!(key.as_str(), "Copy" | "Cut" | "Paste")) {
+                    return vec![];
+                }
                 self.keys.retain(|k| *k != code);
                 if down && vk != 0 {
                     self.keys.push(code.clone());
@@ -1305,6 +1419,8 @@ pub async fn site_input(_: &AppHandle, _: u32, _: Input) -> Res<()> {
 #[tauri::command]
 pub async fn web_close(window: Window, id: u32) {
     WORKED_BY.lock().unwrap().remove(&id);
+    #[cfg(windows)]
+    CLICKS.lock().unwrap().remove(&id);
     crate::coop::forget(id);
     let temp = OPEN.lock().unwrap().remove(&id).is_some_and(|o| o.temp);
     if let Ok(w) = web(&window, id) {
@@ -1507,9 +1623,26 @@ fn forget_profile(id: u32) {
     });
 }
 
+/// What WebView2's browser is started with for a website behind an SSH gateway: wry's own arguments, the
+/// gateway's SOCKS port as the proxy, and no exception to it.
+#[cfg(any(windows, test))]
+fn gateway_args(port: u16) -> String {
+    format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required \
+         --proxy-server=socks5://127.0.0.1:{port} --proxy-bypass-list=<-loopback>"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing goes past the gateway, this computer's own addresses included.
+    #[test]
+    fn a_gateway_takes_every_address() {
+        let args = gateway_args(4242);
+        assert!(args.contains(" --proxy-server=socks5://127.0.0.1:4242 ") && args.ends_with(" --proxy-bypass-list=<-loopback>"), "{args}");
+    }
 
     /// Website keys are named as the UI names shortcuts (no modifier is held during tests).
     #[cfg(windows)]
@@ -1554,4 +1687,68 @@ mod tests {
         assert_eq!((d.modifiers, d.buttons), (0, 0));
     }
 
+    /// Nothing a ring member presses in a shared website reaches the owner's clipboard.
+    #[cfg(windows)]
+    #[test]
+    fn ring_keys_leave_the_clipboard_alone() {
+        let key = |code: &str, down| Input::Key { code: code.into(), down };
+        for (held, codes) in [
+            ("ControlLeft", &["KeyC", "KeyV", "Keyv", "KeyX", "Insert"][..]),
+            ("MetaRight", &["KeyV"]),
+            ("ShiftLeft", &["Insert", "Delete"]),
+        ] {
+            let mut d = Drive::default();
+            d.event(key(held, true));
+            for code in codes {
+                assert!(d.event(key(code, true)).is_empty(), "{held} + {code}");
+            }
+        }
+        let mut d = Drive::default();
+        for code in ["Copy", "Cut", "Paste"] {
+            assert!(d.event(key(code, true)).is_empty(), "{code}");
+        }
+        assert!(
+            !d.event(key("KeyV", true)).is_empty() && !d.event(key("Delete", true)).is_empty(),
+            "the keys by themselves"
+        );
+        d.event(key("ControlLeft", true));
+        assert!(!d.event(key("KeyA", true)).is_empty(), "other chords");
+    }
+
+    /// A window the page asks for after an assistant's click opens as after a person's, for a
+    /// moment and from that tab only.
+    #[test]
+    fn an_assistants_click_opens_its_window() {
+        let session: Session = serde_json::from_value(
+            serde_json::json!({ "name": "site", "kind": { "type": "browser", "url": "https://a.test" } }),
+        )
+        .unwrap();
+        let (id, other) = (u32::MAX, u32::MAX - 1);
+        for id in [id, other] {
+            let session = session.clone();
+            OPEN.lock().unwrap().insert(
+                id,
+                Opened {
+                    name: String::new(),
+                    session,
+                    kvm: false,
+                    title: String::new(),
+                    profile: String::new(),
+                    proxied: false,
+                    temp: false,
+                    loading: false,
+                    shown: false,
+                    acted: None,
+                },
+            );
+        }
+        let url = Url::parse("https://a.test/new").unwrap();
+        let unasked = told(id, &url);
+        assert_eq!(clicked(id, &url), unasked);
+        acting(id);
+        assert_eq!((clicked(id, &url), clicked(other, &url)), (Some(true), unasked));
+        OPEN.lock().unwrap().get_mut(&id).unwrap().acted = std::time::Instant::now().checked_sub(ACTED);
+        assert_eq!(clicked(id, &url), unasked, "long after it");
+        OPEN.lock().unwrap().retain(|i, _| *i != id && *i != other);
+    }
 }

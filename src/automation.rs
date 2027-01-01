@@ -12,6 +12,7 @@
 use crate::agent_guard::Caller;
 use crate::config::{Kind, Session, Store};
 use crate::rdp::{Input, Picture};
+use crate::shield::Secret;
 use crate::{App, Tab};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -909,18 +910,34 @@ pub(crate) async fn asked(app: &App, handle: &AppHandle, window: Option<&str>, e
     }
 }
 
-/// Stores the sessions and has the window show them.
-fn store_changed(app: &App, handle: &AppHandle, mut store: crate::config::Store) -> Result<(), String> {
+/// Edits `held`, the store in use, and cleans what came of it. `SWITCHING` is held from reading it to putting
+/// it back, so calls made at once, a save, a switch or a pull can't come in between and be lost. `edit`
+/// mustn't take that lock.
+fn edit_held<T>(
+    held: &std::sync::Mutex<crate::config::Store>,
+    edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>,
+) -> Result<T, String> {
+    let _switching = crate::switching()?;
+    let mut store = held.lock().unwrap().clone();
+    let out = edit(&mut store)?;
     store.sanitize();
-    {
-        let mut held = app.store.lock().unwrap();
-        store.stamp(&held, crate::config::now_ms());
-        *held = store;
-    }
+    let mut held = held.lock().unwrap();
+    store.stamp(&held, crate::config::now_ms());
+    *held = store;
+    Ok(out)
+}
+
+/// Edits the store in use (`edit_held`), stores it and has the windows show it.
+fn edit_store<T>(
+    app: &App,
+    handle: &AppHandle,
+    edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>,
+) -> Result<T, String> {
+    let out = edit_held(&app.store, edit)?;
     app.save_store()?;
     let store = app.store.lock().unwrap().clone();
     crate::wins::tell_others(handle, "", "store", crate::shown::Page::from(&store));
-    Ok(())
+    Ok(out)
 }
 
 /// A key chord ("ctrl+shift+t", "Enter", "alt+F4", "a") as the terminal (`key`, a DOM key name)
@@ -1091,21 +1108,38 @@ pub(crate) fn png(p: Picture, region: Option<[u32; 4]>, max_width: u32) -> Resul
 /// What every tool answers while xtermium is locked; the command line prints it.
 pub(crate) const LOCKED: &str = "xtermium is locked. Unlock it on this computer to use the MCP server and the command line.";
 
-/// Tools wait while xtermium is locked (lock.rs), whoever calls them: an assistant, a script, the
-/// command line. The MCP handshake and the tool list still answer (`rpc`): they say nothing about
-/// your sessions, and a client whose handshake fails drops the server until it's reconnected.
-fn unlocked() -> Result<(), String> {
-    if crate::lock::is_locked() { Err(LOCKED.into()) } else { Ok(()) }
+/// Whether a tool may run now. While xtermium is locked (lock.rs) none does, whoever calls it: an assistant, a
+/// script, the command line; unless the person has them go on. Then all do, or, with xtermium sealed
+/// (seal.rs), those that need nothing of what is out of reach. The MCP handshake and the tool list always
+/// answer (`rpc`): they say nothing about your sessions, and a client whose handshake fails drops the server
+/// until it's reconnected.
+fn open_to(tool: &str, args: &Value) -> Result<(), String> {
+    let sealed = crate::seal::sealed();
+    if !sealed && !crate::lock::is_locked() {
+        return Ok(());
+    }
+    if !crate::lock::agents_go_on() {
+        return Err(LOCKED.into());
+    }
+    if sealed && !crate::agent_guard::sealed_too(tool, args) { Err(while_sealed()) } else { Ok(()) }
+}
+
+/// Sealed, xtermium isn't shut to an assistant: it says what is left to it.
+fn while_sealed() -> String {
+    format!(
+        "{} Until then you can use the tabs that are open (`tabs` lists them) and open a local shell (`open` with `shell`).",
+        crate::seal::CLOSED
+    )
 }
 
 /// Runs a tool for `caller`: every call, from an assistant, a script or the command line, comes
-/// through here. Not while locked; then the session's rule for assistants (agent_guard.rs), which
+/// through here. Not while locked, unless the person says so (`open_to`); then the session's rule for assistants (agent_guard.rs), which
 /// may ask the person first; and however it ends, it's in the activity log (agent_log.rs).
 pub async fn call(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value) -> Result<Value, String> {
     let args = &numbered(tool, args);
     let keep = handle.state::<App>().settings.lock().unwrap().agent_log;
     let mut entry = crate::agent_log::Entry::new(keep, &caller.who, tool, args);
-    if let Err(e) = unlocked() {
+    if let Err(e) = open_to(tool, args) {
         entry.outcome("locked");
         return Err(e);
     }
@@ -1501,7 +1535,8 @@ async fn reached(connected: impl Future<Output = Result<(), String>>) -> Result<
         () = gone => return Err("the caller hung up before the connection was there, so nothing was run".into()),
         c = tokio::time::timeout(crate::agent_guard::ANSWER, connected) => c.map_err(|_| "not connected after 2 minutes (a question in xtermium may be unanswered), so nothing was run")??,
     }
-    unlocked()
+    // (Its callers need what sealing takes away, so any such tool stands for them.)
+    open_to("sessions", &Value::Null)
 }
 
 /// What a command printed, as `run` on a session and `container` answer it: `output` and `stderr`, each the last `keep`
@@ -1687,7 +1722,7 @@ async fn ssh_run(handle: &AppHandle, args: &Value) -> Result<Value, String> {
 }
 
 async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, String> {
-    unlocked()?;
+    open_to(tool, args)?;
     let app = handle.state::<App>();
     let text = |k: &str| args.get(k).and_then(Value::as_str).ok_or_else(|| format!("missing \"{k}\""));
     let num = |k: &str| args.get(k).and_then(Value::as_i64);
@@ -1813,7 +1848,6 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 return Err("name the folder, like \"Prod/Web\" (the top level isn't one)".into());
             }
             let icon = icon_arg(args.get("icon")).await?;
-            let mut store = app.store.lock().unwrap().clone();
             let to = match args.get("to").and_then(Value::as_str) {
                 Some(t) => crate::clean::folder(t),
                 None => from.clone(),
@@ -1824,33 +1858,42 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             if to.starts_with(&format!("{from}/")) {
                 return Err("a folder can't move into itself".into());
             }
-            store.move_folder(&from, &to);
-            let at = match store.folders.iter().position(|f| f.path == to) {
-                Some(i) => i,
-                None => {
-                    store.folders.push(crate::config::Folder { path: to.clone(), ..Default::default() });
-                    store.folders.len() - 1
+            edit_store(&app, handle, |store| {
+                store.move_folder(&from, &to);
+                let at = match store.folders.iter().position(|f| f.path == to) {
+                    Some(i) => i,
+                    None => {
+                        store.folders.push(crate::config::Folder { path: to.clone(), ..Default::default() });
+                        store.folders.len() - 1
+                    }
+                };
+                let f = &mut store.folders[at];
+                if let Some(c) = args.get("color").and_then(Value::as_str) {
+                    f.color = c.into();
                 }
-            };
-            let f = &mut store.folders[at];
-            if let Some(c) = args.get("color").and_then(Value::as_str) {
-                f.color = c.into();
-            }
-            if let Some(i) = icon {
-                f.icon = i;
-            }
-            if let Some(s) = args.get("still").and_then(Value::as_bool) {
-                f.still = s;
-            }
-            if let Some(t) = args.get("tags").and_then(Value::as_array) {
-                f.tags = t.iter().filter_map(Value::as_str).map(String::from).collect();
-            }
-            // As the sidebar keeps them: only folders with something to remember, or nothing in them.
-            let used = |p: &str| store.sessions.iter().any(|s| s.folder == p || s.folder.starts_with(&format!("{p}/")));
-            let keep: Vec<bool> = store.folders.iter().map(|f| !f.tags.is_empty() || !f.color.is_empty() || !f.icon.is_empty() || f.order > 0 || !used(&f.path)).collect();
-            let mut keep = keep.into_iter();
-            store.folders.retain(|_| keep.next().unwrap_or(true));
-            store_changed(&app, handle, store)?;
+                if let Some(i) = icon {
+                    f.icon = i;
+                }
+                if let Some(s) = args.get("still").and_then(Value::as_bool) {
+                    f.still = s;
+                }
+                if let Some(t) = args.get("tags").and_then(Value::as_array) {
+                    f.tags = t.iter().filter_map(Value::as_str).map(String::from).collect();
+                }
+                // As the sidebar keeps them: only folders with something to remember, or nothing in them.
+                let used =
+                    |p: &str| store.sessions.iter().any(|s| s.folder == p || s.folder.starts_with(&format!("{p}/")));
+                let keep: Vec<bool> = store
+                    .folders
+                    .iter()
+                    .map(|f| {
+                        !f.tags.is_empty() || !f.color.is_empty() || !f.icon.is_empty() || f.order > 0 || !used(&f.path)
+                    })
+                    .collect();
+                let mut keep = keep.into_iter();
+                store.folders.retain(|_| keep.next().unwrap_or(true));
+                Ok(())
+            })?;
             let store = app.store.lock().unwrap();
             let f = store.folders.iter().find(|f| f.path == to).cloned().unwrap_or_else(|| crate::config::Folder { path: to.clone(), ..Default::default() });
             Ok(json!({ "saved": { "path": f.path, "color": f.color, "icon": icon_shown(&f.icon), "still": f.still, "tags": f.tags }, "moved": to != from }))
@@ -1864,19 +1907,20 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             }
             let mut args = args.clone();
             args["session"] = patch;
-            let mut store = app.store.lock().unwrap().clone();
-            let (at, session) = session_patched(&store, &args)?;
-            let (name, folder) = (session.name.clone(), crate::clean::folder(&session.folder));
-            if at.is_none_or(|i| store.sessions[i].name != name || store.sessions[i].folder != folder)
-                && store.sessions.iter().any(|s| s.name == name && s.folder == folder)
-            {
-                return Err(format!("a session named {name} is already in that folder"));
-            }
-            match at {
-                Some(i) => store.sessions[i] = session,
-                None => store.sessions.push(session),
-            }
-            store_changed(&app, handle, store)?;
+            let (name, folder, at) = edit_store(&app, handle, |store| {
+                let (at, session) = session_patched(store, &args)?;
+                let (name, folder) = (session.name.clone(), crate::clean::folder(&session.folder));
+                if at.is_none_or(|i| store.sessions[i].name != name || store.sessions[i].folder != folder)
+                    && store.sessions.iter().any(|s| s.name == name && s.folder == folder)
+                {
+                    return Err(format!("a session named {name} is already in that folder"));
+                }
+                match at {
+                    Some(i) => store.sessions[i] = session,
+                    None => store.sessions.push(session),
+                }
+                Ok((name, folder, at))
+            })?;
             // As stored: cleaned, defaults filled in.
             let store = app.store.lock().unwrap();
             let saved = store.sessions.iter().find(|s| s.name == name && s.folder == folder).map(|s| {
@@ -1889,10 +1933,11 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         }
         "session_delete" => {
             let want = text("session")?;
-            let mut store = app.store.lock().unwrap().clone();
-            let i = find_session(&store, want)?;
-            store.sessions.remove(i);
-            store_changed(&app, handle, store)?;
+            edit_store(&app, handle, |store| {
+                let i = find_session(store, want)?;
+                store.sessions.remove(i);
+                Ok(())
+            })?;
             Ok(json!({ "deleted": want }))
         }
         "logins" => {
@@ -1914,14 +1959,23 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         }
         "move_to_workspace" => {
             let list = |k: &str| -> Vec<&str> { args.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect() };
-            let store = app.store.lock().unwrap().clone();
-            let sessions = list("sessions").into_iter().map(|want| find_session(&store, want)).collect::<Result<Vec<_>, _>>()?;
-            let folders: Vec<String> = list("folders").into_iter().map(crate::clean::folder).collect();
-            if let Some(f) = folders.iter().find(|f| f.is_empty() || !store.sessions.iter().any(|s| s.folder == **f || s.folder.starts_with(&format!("{f}/"))) && !store.folders.iter().any(|d| d.path == **f)) {
-                return Err(format!("no folder named {f}"));
-            }
-            let moved = sessions.len() + folders.len();
-            let w = crate::move_op(&app, text("to")?, &sessions, &folders)?;
+            let mut moved = 0;
+            let w = crate::move_op(&app, text("to")?, |store| {
+                let sessions = list("sessions")
+                    .into_iter()
+                    .map(|want| find_session(store, want))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let folders: Vec<String> = list("folders").into_iter().map(crate::clean::folder).collect();
+                if let Some(f) = folders.iter().find(|f| {
+                    f.is_empty()
+                        || !store.sessions.iter().any(|s| s.folder == **f || s.folder.starts_with(&format!("{f}/")))
+                            && !store.folders.iter().any(|d| d.path == **f)
+                }) {
+                    return Err(format!("no folder named {f}"));
+                }
+                moved = sessions.len() + folders.len();
+                Ok((sessions, folders))
+            })?;
             crate::wins::tell_others(handle, "", "workspaces", &w);
             Ok(json!({ "moved": moved, "to": text("to")? }))
         }
@@ -2137,6 +2191,9 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 // A plain r connects a disconnected tab again (term.rs `Tab::key`), as at the keyboard.
                 if !t.alive() && !matches!(chords.as_slice(), [c] if c.key.eq_ignore_ascii_case("r") && !c.ctrl && !c.alt && !c.meta) {
                     return Err(disconnected(id));
+                }
+                if !t.alive() && crate::seal::needed(&t.session.kind) {
+                    crate::seal::check()?;
                 }
                 from = t.cursor_row();
                 // A tab that was disconnected takes nothing more: its `r` connects it.
@@ -2368,57 +2425,64 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             if name.is_empty() {
                 return Err("the snippet needs a name".into());
             }
-            let mut store = app.store.lock().unwrap().clone();
             let run = args.get("run").and_then(Value::as_bool);
-            let created = match store.snippets.iter_mut().find(|s| s.name == name) {
-                Some(s) => {
-                    (s.text, s.run) = (body.into(), run.unwrap_or(s.run));
-                    false
-                }
-                None => {
-                    store.snippets.push(crate::config::Snippet { name: name.into(), text: body.into(), run: run.unwrap_or(true) });
-                    true
-                }
-            };
-            store_changed(&app, handle, store)?;
+            let created = edit_store(&app, handle, |store| {
+                Ok(match store.snippets.iter_mut().find(|s| s.name == name) {
+                    Some(s) => {
+                        (s.text, s.run) = (body.into(), run.unwrap_or(s.run));
+                        false
+                    }
+                    None => {
+                        store.snippets.push(crate::config::Snippet {
+                            name: name.into(),
+                            text: body.into(),
+                            run: run.unwrap_or(true),
+                        });
+                        true
+                    }
+                })
+            })?;
             Ok(json!({ "saved": name, "created": created }))
         }
         "snippet_delete" => {
             let name = text("name")?;
-            let mut store = app.store.lock().unwrap().clone();
-            let before = store.snippets.len();
-            store.snippets.retain(|s| s.name != name);
-            if store.snippets.len() == before {
-                return Err(format!("no snippet named {name}"));
-            }
-            store_changed(&app, handle, store)?;
+            edit_store(&app, handle, |store| {
+                let before = store.snippets.len();
+                store.snippets.retain(|s| s.name != name);
+                if store.snippets.len() == before {
+                    return Err(format!("no snippet named {name}"));
+                }
+                Ok(())
+            })?;
             Ok(json!({ "deleted": name }))
         }
         "tunnel_save" => {
-            let mut store = app.store.lock().unwrap().clone();
-            let (at, tunnel) = tunnel_patched(&store, args)?;
-            let saved = json!(tunnel);
-            // A running tunnel keeps what it started with: as in the window, it's stopped before it's changed.
-            if at.is_some() && app.tunnels.lock().unwrap().get(&tunnel.name).is_some_and(|r| r.live()) {
-                return Err(format!("the tunnel {} is running: tunnel_stop it first", tunnel.name));
-            }
-            match at {
-                Some(i) => store.tunnels[i] = tunnel,
-                None => store.tunnels.push(tunnel),
-            }
-            store_changed(&app, handle, store)?;
+            let (saved, at) = edit_store(&app, handle, |store| {
+                let (at, tunnel) = tunnel_patched(store, args)?;
+                let saved = json!(tunnel);
+                // A running tunnel keeps what it started with: as in the window, it's stopped before it's changed.
+                if at.is_some() && app.tunnels.lock().unwrap().get(&tunnel.name).is_some_and(|r| r.live()) {
+                    return Err(format!("the tunnel {} is running: tunnel_stop it first", tunnel.name));
+                }
+                match at {
+                    Some(i) => store.tunnels[i] = tunnel,
+                    None => store.tunnels.push(tunnel),
+                }
+                Ok((saved, at))
+            })?;
             Ok(json!({ "saved": saved, "created": at.is_none() }))
         }
         "tunnel_delete" => {
             let name = text("name")?;
-            let mut store = app.store.lock().unwrap().clone();
-            let before = store.tunnels.len();
-            store.tunnels.retain(|t| t.name != name);
-            if store.tunnels.len() == before {
-                return Err(format!("no tunnel named {name}"));
-            }
-            crate::tunnel_stop(handle.state(), name.into());
-            store_changed(&app, handle, store)?;
+            edit_store(&app, handle, |store| {
+                let before = store.tunnels.len();
+                store.tunnels.retain(|t| t.name != name);
+                if store.tunnels.len() == before {
+                    return Err(format!("no tunnel named {name}"));
+                }
+                crate::tunnel_stop(handle.state(), name.into());
+                Ok(())
+            })?;
             Ok(json!({ "deleted": name }))
         }
         "tunnel_start" => {
@@ -2456,7 +2520,19 @@ fn tunnel_up(status: &str) -> Option<Result<Value, String>> {
 }
 
 /// The running server's port and token, for agent tabs (`agent_launch`).
-pub static ENDPOINT: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new(None);
+pub static ENDPOINT: std::sync::Mutex<Option<(u16, Secret)>> = std::sync::Mutex::new(None);
+/// The server is on its way: `ENDPOINT` is about to be filled in, unless the port can't be had.
+pub static STARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `ENDPOINT`, once a server that is still starting listens: a tab reopened as xtermium starts gets
+/// it too. Waits up to 5 s, so never call it on the main thread.
+fn endpoint() -> Option<(u16, Secret)> {
+    let until = Instant::now() + Duration::from_secs(5);
+    while STARTING.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    ENDPOINT.lock().unwrap().clone()
+}
 
 /// An agent tab's command line and environment: the agent's command line (`Kind::agent_argv`),
 /// the servers and skills the session turned off (`off`, `skills_off`: `agent_mcp::turn_off`) and, while automation runs
@@ -2518,7 +2594,7 @@ fn toml_for_cmd(text: &str) -> String {
 
 /// Whether `agent_launch` gives the tool xtermium's server.
 pub fn has_own_server(tool: &str, off: &[String]) -> bool {
-    matches!(tool, "claude" | "codex") && ENDPOINT.lock().unwrap().is_some() && !off.iter().any(|n| n == crate::agent_mcp::OWN)
+    matches!(tool, "claude" | "codex") && !off.iter().any(|n| n == crate::agent_mcp::OWN) && endpoint().is_some()
 }
 
 /// Starts the agent from handoff note `id` ("": none) with a first prompt, the last of its command
@@ -2552,9 +2628,9 @@ pub fn with_handoff(tool: &str, id: &str, server: bool, argv: &mut Vec<String>) 
 /// goes in the environment only, never on the command line or on disk. omp takes servers only from
 /// its own `mcp.json` files, so it gets none here (the wiki says how to add one by hand).
 fn with_own_server(tool: &str, mut argv: Vec<String>) -> (Vec<String>, Vec<(String, String)>) {
-    let Some((port, token)) = ENDPOINT.lock().unwrap().clone() else { return (argv, vec![]) };
+    let Some((port, token)) = endpoint() else { return (argv, vec![]) };
     let url = format!("http://127.0.0.1:{port}/mcp");
-    let env = vec![("XTERMIUM_TOKEN".to_string(), token)];
+    let env = vec![("XTERMIUM_TOKEN".to_string(), token.open().unwrap_or_default().to_string())];
     match tool {
         // Claude reads `${VAR}` in a configuration file.
         "claude" => {
@@ -2604,12 +2680,19 @@ fn kind_name(k: &crate::Kind) -> &'static str {
 /// Serves until the task is aborted (which also drops every open connection). `network`: on
 /// every interface, for assistants on other machines, over HTTPS; they name this computer as
 /// they please (no Host check; the token and the refusal of web pages still hold).
-pub async fn serve(handle: AppHandle, port: u16, token: String, network: bool) -> std::io::Result<()> {
+pub async fn serve(handle: AppHandle, port: u16, token: Secret, network: bool) -> std::io::Result<()> {
+    // Windows lets one program have every interface and another loopback, at the same port, and
+    // this computer's own callers then reach the second. So loopback is taken first, and kept.
+    let loopback = if network && cfg!(windows) { Some(TcpListener::bind(("127.0.0.1", port)).await?) } else { None };
     let listener = TcpListener::bind((if network { "0.0.0.0" } else { "127.0.0.1" }, port)).await?;
     let tls = if network { Some(acceptor()?) } else { None };
+    crate::serving(&handle.state::<crate::App>(), port, &token, network);
     let mut conns = tokio::task::JoinSet::new();
     loop {
-        let (sock, peer) = listener.accept().await?;
+        let (sock, peer) = tokio::select! {
+            a = listener.accept() => a?,
+            a = async { loopback.as_ref().unwrap().accept().await }, if loopback.is_some() => a?,
+        };
         let (handle, token, tls) = (handle.clone(), token.clone(), tls.clone());
         conns.spawn(async move {
             let Some(tls) = tls else { return converse(sock, &handle, &token, port, false).await };
@@ -2643,7 +2726,13 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(120);
 
 /// Requests and answers over one connection (plain or TLS), until it closes or goes quiet.
-async fn converse(stream: impl AsyncRead + AsyncWrite + Unpin, handle: &AppHandle, token: &str, port: u16, network: bool) {
+async fn converse(
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    handle: &AppHandle,
+    token: &Secret,
+    port: u16,
+    network: bool,
+) {
     let (r, mut w) = tokio::io::split(stream);
     let mut r = BufReader::new(r);
     while let Ok(Some(req)) = tokio::time::timeout(IDLE, read_request(&mut r)).await {
@@ -2827,7 +2916,19 @@ pub(crate) async fn read_request(r: &mut (impl AsyncBufReadExt + Unpin)) -> Opti
     Some(Request { method, path, headers, body, close })
 }
 
-async fn respond(handle: &AppHandle, req: &Request, hung_up: tokio::sync::watch::Receiver<bool>, token: &str, port: u16, network: bool) -> (&'static str, String) {
+/// Whether `given` is the token. Nothing given is no token, also when the one in memory doesn't open.
+fn lets_in(token: &Secret, given: &str) -> bool {
+    !given.is_empty() && token.open().is_ok_and(|t| same(given.as_bytes(), t.as_bytes()))
+}
+
+async fn respond(
+    handle: &AppHandle,
+    req: &Request,
+    hung_up: tokio::sync::watch::Receiver<bool>,
+    token: &Secret,
+    port: u16,
+    network: bool,
+) -> (&'static str, String) {
     let error = |status, msg: &str| (status, json!({ "error": msg }).to_string());
     if !network && !local_host(req.headers.get("host").map(String::as_str), port) {
         return error("403 Forbidden", "wrong Host");
@@ -2846,7 +2947,7 @@ async fn respond(handle: &AppHandle, req: &Request, hung_up: tokio::sync::watch:
         return error("405 Method Not Allowed", "POST JSON-RPC messages to /mcp");
     }
     let given = req.headers.get("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
-    if token.is_empty() || !same(given.as_bytes(), token.as_bytes()) {
+    if !lets_in(token, given) {
         return error("401 Unauthorized", "missing or wrong token (Settings > MCP)");
     }
     let Ok(msg) = serde_json::from_slice::<Value>(&req.body) else {
@@ -2991,7 +3092,42 @@ pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Calls that change the store at once each keep the others' change.
+    #[test]
+    fn edits_made_at_once_are_all_kept() {
+        let held = std::sync::Mutex::new(Store::default());
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let held = &held;
+                s.spawn(move || {
+                    super::edit_held(held, |store| {
+                        // Long enough that calls not held apart would all read the same store.
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        store.snippets.push(crate::config::Snippet {
+                            name: format!("at-once-{i}"),
+                            text: "x".into(),
+                            run: false,
+                        });
+                        Ok(())
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert_eq!(held.lock().unwrap().snippets.len(), 8);
+    }
+
     use super::*;
+
+    #[test]
+    fn no_token_lets_nobody_in() {
+        assert!(lets_in(&"t0k3n".into(), "t0k3n"));
+        for (token, given) in
+            [("t0k3n".into(), ""), ("t0k3n".into(), "other"), (Secret::default(), ""), (Secret::damaged(), "")]
+        {
+            assert!(!lets_in(&token, given), "{given}");
+        }
+    }
 
     #[test]
     fn only_local_callers() {
@@ -3111,6 +3247,66 @@ mod tests {
         *ENDPOINT.lock().unwrap() = None;
         // Automation off: the agent's own command line, nothing added.
         assert_eq!(agent_launch("claude", vec!["claude".into()], &[], &[], false, "", "", "").0, ["claude"]);
+
+        // Another program holds the port: no agent tab is pointed at it and given the token. Once
+        // the port is ours, it is. (Here, since `ENDPOINT` is one for all tests.)
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        let handle = crate::tests::app();
+        let app = handle.state::<crate::App>();
+        let set = |on: bool| {
+            {
+                let mut s = app.settings.lock().unwrap();
+                (s.automation, s.automation_port, s.automation_token) = (on, port, "tok".into());
+            }
+            crate::apply_automation(&app, &handle);
+        };
+        let wait = |done: &dyn Fn() -> bool| {
+            for _ in 0..250 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no answer from the server");
+        };
+        set(true);
+        assert!(ENDPOINT.lock().unwrap().is_none(), "not before it listens");
+        wait(&|| !app.automation_error.lock().unwrap().is_empty());
+        assert!(ENDPOINT.lock().unwrap().is_none());
+        assert!(with_own_server("claude", vec!["claude".into()]).1.is_empty(), "no token");
+        drop(other);
+        set(false);
+        set(true);
+        assert_eq!(
+            with_own_server("claude", vec!["claude".into()]).1.len(),
+            1,
+            "a tab opened while the server starts waits for it"
+        );
+        set(false);
+        assert!(ENDPOINT.lock().unwrap().is_none());
+        // On the network too, nobody else can have loopback's port, and this computer's callers are answered there.
+        #[allow(deprecated)] // ring on purpose; see main.rs.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        app.settings.lock().unwrap().automation_network = true;
+        set(true);
+        wait(&|| ENDPOINT.lock().unwrap().is_some());
+        assert!(
+            std::net::TcpListener::bind(("127.0.0.1", port)).is_err(),
+            "loopback's port is held while the server runs"
+        );
+        let mut caller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        caller.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        std::io::Write::write_all(
+            &mut caller,
+            format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+        let mut said = [0u8; 8];
+        std::io::Read::read_exact(&mut caller, &mut said).unwrap();
+        assert_eq!(&said, b"HTTP/1.1");
+        set(false);
+        app.settings.lock().unwrap().automation_network = false;
     }
 
     /// Codex's prompt is one argument that an npm `.cmd` shim hands to cmd.exe: nothing in it may
@@ -3191,13 +3387,20 @@ mod tests {
         let _one = crate::lock::TESTING.lock().unwrap();
         crate::config::set_key([7; 32]); // the tests' key (ssh.rs `test_home`): the lock saves its settings
         let password = || "correct horse".to_string();
+        let open = || open_to("sessions", &json!({}));
         crate::lock::set(Change::Password { secret: password() }, 0).unwrap();
+        crate::lock::set(Change::Agents { on: false }, 0).unwrap();
         assert!(crate::lock::lock());
-        assert_eq!(unlocked(), Err(LOCKED.to_string()));
+        assert_eq!(open(), Err(LOCKED.to_string()));
         assert!(crate::lock::unlock(Proof::Password { secret: "wrong horse".into() }, 0).is_err());
-        assert_eq!(unlocked(), Err(LOCKED.to_string()), "a wrong password doesn't open it");
+        assert_eq!(open(), Err(LOCKED.to_string()), "a wrong password doesn't open it");
         crate::lock::unlock(Proof::Password { secret: password() }, 0).unwrap();
-        assert_eq!(unlocked(), Ok(()));
+        assert_eq!(open(), Ok(()));
+        // Assistants go on, as a lock set up now has it.
+        crate::lock::set(Change::Agents { on: true }, 0).unwrap();
+        assert!(crate::lock::lock());
+        assert_eq!(open(), Ok(()));
+        crate::lock::unlock(Proof::Password { secret: password() }, 0).unwrap();
         crate::lock::set(Change::Password { secret: String::new() }, 0).unwrap();
     }
 
@@ -3440,7 +3643,9 @@ mod tests {
     /// What the question shows is all there is: an argument the tool doesn't take ends the call
     /// before anyone is asked, and a shell's folder isn't looked at before the yes.
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn nothing_is_looked_at_or_asked_that_the_question_does_not_show() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         let handle = crate::tests::app();
         // Hung up already: a question, if one were put, ends at once.
         let caller = Caller { who: "test".into(), hung_up: tokio::sync::watch::channel(true).1 };
@@ -3492,7 +3697,9 @@ mod tests {
     /// (`call`) or without them (`one`), nothing is read, written, sent or deleted there.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn tools_reach_the_server_side_only() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         let handle = crate::tests::app();
         let port = crate::ssh::tests::echo_server(russh::Preferred::DEFAULT).await;
         let dir = crate::config::dir().join("tools-files-test");
@@ -3981,7 +4188,9 @@ mod tests {
     /// the rules or without them, and `tabs` doesn't list it. `open` no longer turns Kubernetes away.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn a_places_list_is_no_tab_to_drive() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         use crate::config::Engine;
         let handle = crate::tests::app();
         let state = handle.state::<App>();
@@ -4158,7 +4367,9 @@ mod tests {
     /// file changed and a part of it read.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn file_tools_make_folders_hash_and_change_one_part() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         use sha2::Digest;
         let handle = crate::tests::app();
         let port = crate::ssh::tests::echo_server(russh::Preferred::DEFAULT).await;

@@ -2,10 +2,11 @@
 //! the automation tools (automation.rs) on the running app, so Settings > MCP must be on;
 //! the port and token come from the (encrypted) settings, so nothing extra is stored.
 
+use crate::shield::Secret;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
 Drive the running xtermium (turn on Settings > MCP first). Output is JSON.
@@ -626,16 +627,15 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
         return Err("Automation is off: turn it on in xtermium, Settings > MCP.".into());
     }
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments, "structured": true } }).to_string();
-    let mut sock = TcpStream::connect(("127.0.0.1", port))
-        .map_err(|e| format!("xtermium isn't running (or not on port {port}): {e}"))?;
+    let mut sock = connect(&crate::config::dir(), port, Duration::from_secs(5))?;
     // A tool may wait ten minutes for output, after up to two for the person's yes (agent_guard.rs).
     sock.set_read_timeout(Some(Duration::from_secs(780))).ok();
-    let req = format!(
+    let req = zeroize::Zeroizing::new(format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Session-Id: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        token,
+        token.open()?.as_str(),
         crate::automation::session_id(crate::automation::COMMAND_LINE),
         body.len()
-    );
+    ));
     sock.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     sock.read_to_end(&mut raw).map_err(|e| e.to_string())?;
@@ -652,16 +652,42 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
     Ok(result["structuredContent"].clone())
 }
 
+/// A connection to the automation server of the xtermium on `dir`, for the token to be sent over.
+/// Any user of the computer can take a port, so the running app is first asked over its own channel,
+/// whose secret is in the data folder, whether `port` is its own. One from before it could say is
+/// taken at its word. One that is still starting is given `patience`.
+fn connect(dir: &std::path::Path, port: u16, patience: Duration) -> Result<TcpStream, String> {
+    let until = Instant::now() + patience;
+    loop {
+        if !crate::instance::running(dir) {
+            return Err("xtermium isn't running.".into());
+        }
+        let why = match crate::instance::listening(dir) {
+            Ok(Some(p)) if p != port => format!("xtermium isn't listening on port {port}: see Settings > MCP."),
+            Ok(_) => break,
+            Err(_) => "xtermium is still starting: try again in a moment.".into(),
+        };
+        if Instant::now() >= until {
+            return Err(why);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("xtermium isn't running (or not on port {port}): {e}"))
+}
+
 /// The automation server's port, and its token ("" while automation is off).
-fn server() -> Result<(u16, String), String> {
+fn server() -> Result<(u16, Secret), String> {
     match crate::config::init_key() {
         crate::config::KeyState::Ready => {
             let s = crate::Settings::load();
-            Ok((s.automation_port, if s.automation { s.automation_token } else { String::new() }))
+            Ok((s.automation_port, if s.automation { s.automation_token } else { Secret::default() }))
         }
         // No keychain has the key: the running xtermium, once unlocked, says it.
-        crate::config::KeyState::Locked { .. } => crate::instance::automation(&crate::config::dir())
-            .ok_or_else(|| "xtermium's data is locked: unlock it in the app first.".into()),
+        state => crate::instance::automation(&crate::config::dir()).ok_or_else(|| match state {
+            _ if !crate::instance::running(&crate::config::dir()) => "xtermium isn't running.".into(),
+            crate::config::KeyState::Sealed => crate::seal::CLOSED.into(),
+            _ => "xtermium's data is locked: unlock it in the app first.".into(),
+        }),
     }
 }
 
@@ -711,6 +737,49 @@ fn attach_console() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The token goes only to a running xtermium that listens on that port itself.
+    #[test]
+    fn the_token_is_for_our_own_server() {
+        let dir = std::env::temp_dir().join(format!("xtermium-cli-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let refused = |why: &str| {
+            assert!(connect(&dir, port, Duration::ZERO).is_err(), "{why}");
+            assert!(server.accept().is_err(), "nothing is sent: {why}");
+        };
+        let soon = Duration::from_secs(5);
+        refused("no app runs: whoever has the port is a stranger");
+        let _app = crate::instance::claim_in(&dir, None).expect("the first start runs");
+        refused("it is still starting and can't be asked yet");
+
+        // A version that can't say closes without an answer.
+        let old = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::fs::write(dir.join("instance.port"), format!("{}\nsecret", old.local_addr().unwrap().port())).unwrap();
+        let answers = std::thread::spawn(move || old.accept().unwrap().0.read_to_end(&mut Vec::new()).unwrap());
+        assert!(connect(&dir, port, soon).is_ok(), "an older one is taken at its word");
+        answers.join().unwrap();
+        std::fs::remove_file(dir.join("instance.port")).unwrap();
+
+        // Started meanwhile, first its own channel, then the server: the command waits for both.
+        let (listens, d) = (std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)), dir.clone());
+        let l = listens.clone();
+        let start = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let l2 = l.clone();
+            crate::instance::serve(&d, || None, move || l2.load(std::sync::atomic::Ordering::Relaxed), |_| {});
+            std::thread::sleep(Duration::from_millis(200));
+            l.store(port, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert!(connect(&dir, port, soon).is_ok());
+        start.join().unwrap();
+        while server.accept().is_ok() {}
+        listens.store(port ^ 1, std::sync::atomic::Ordering::Relaxed);
+        refused("it listens elsewhere");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// A call over several sessions of which one failed isn't a success to a script.
     #[test]

@@ -19,7 +19,7 @@
   import Modal from "./Modal.svelte";
   import { settle } from "./motion";
   import SessionIcon from "./SessionIcon.svelte";
-  import { app, folderAt, folderColor, inside, lookOf, saveStore, sessionId, sessionKey, tip, toast, useWorkspaces } from "./state.svelte";
+  import { app, folderAt, folderColor, inside, lock, lookOf, saveStore, sessionId, sessionKey, tip, toast, useWorkspaces } from "./state.svelte";
 
   const KIND_NAMES: Record<string, string> = {
     ssh: "SSH",
@@ -127,13 +127,13 @@
   /** The workspace's open folders as they were left (Settings > General): each workspace has its own. */
   const kept = (id: string) => Object.fromEntries((app.settings?.remember_folders ? (app.settings.open_in[id] ?? []) : []).map((p) => [p, true]));
   /** The workspace `open` is of: its folders are loaded before they are stored again. */
-  let openOf = app.store.id;
+  let openOf: string | null = app.store.id;
   /** Open folders; they come back next time. */
-  let open = $state<Record<string, boolean>>(kept(openOf));
-  // Another workspace shows: its own folders open, before the tree is drawn.
+  let open = $state<Record<string, boolean>>(kept(app.store.id));
+  // Another workspace shows: its own folders open, before the tree is drawn. None while xtermium is sealed.
   $effect.pre(() => {
-    const id = app.store.id;
-    if (id !== openOf) untrack(() => ([open, openOf, query] = [kept(id), id, ""]));
+    const id = lock.sealed ? null : app.store.id;
+    if (id !== openOf) untrack(() => ([open, openOf, query] = [id === null ? {} : kept(id), id, ""]));
   });
 
   // ---- the field on top: the tree narrows to the sessions that have every word typed, in their
@@ -182,7 +182,7 @@
   );
   $effect(() => {
     const s = app.settings;
-    if (!s) return;
+    if (!s || lock.sealed) return; // sealed, there are no folders to go by
     const id = app.store.id;
     if (id !== openOf) return;
     const list = s.remember_folders ? Object.keys(open).filter((p) => open[p] && folders.has(p)).sort() : [];

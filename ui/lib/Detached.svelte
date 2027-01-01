@@ -18,7 +18,7 @@
   import Icon from "./Icon.svelte";
   import Keys from "./Keys.svelte";
   import { menu } from "./menu";
-  import { app, lock } from "./state.svelte";
+  import { app, lock, opened } from "./state.svelte";
   import LockScreen from "./LockScreen.svelte";
   import Modal from "./Modal.svelte";
   import Rdp from "./Rdp.svelte";
@@ -55,14 +55,22 @@
   let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => (systemDark = e.matches));
 
-  invoke<Boot>("boot").then(async (b) => {
-    await setLanguage(b.settings.language);
+  (async () => {
+    let b: Boot;
+    for (;;) {
+      b = await invoke<Boot>("boot");
+      await setLanguage(b.settings.language);
+      if (!b.sealed) break;
+      // Moved here in the moment xtermium was sealed: the lock screen is all it shows until it's open.
+      [app.settings, lock.locked, lock.sealed] = [b.settings, true, true];
+      await opened();
+    }
     app.settings = b.settings;
     // Whose background this window shows: the workspace in use when it opened.
     app.store.id = b.store.id;
-    lock.locked = b.lock;
+    [lock.locked, lock.sealed] = [b.lock, false];
     ready = true;
-  });
+  })();
   // Changed in the main window's Settings.
   listen<Settings>("settings", (e) => {
     if (e.payload.language !== app.settings?.language) setLanguage(e.payload.language);
