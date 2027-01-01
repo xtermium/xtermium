@@ -740,10 +740,14 @@ fn seal_piece(file: &mut impl Write, key: &[u8; 32], held: &mut Vec<u8>, n: &mut
 }
 
 /// An encrypted log or screenshot (`.xtm` in the logs and screenshots folders) as it was before
-/// sealing. A log cut short (a crash) gives the pieces that are whole.
-pub fn unsealed(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
+/// sealing. A log cut short (a crash) gives the pieces that are whole. `keys`: the data key and the ones
+/// before it (`config::keys`); a log added to after the key changed has pieces under each.
+pub fn unsealed(keys: &[crate::vault::Key], data: &[u8]) -> Result<Vec<u8>, String> {
+    let open = |name: &str, sealed: &[u8]| {
+        keys.iter().find_map(|k| crate::vault::open(k, name, sealed).ok()).ok_or_else(|| "wrong key or damaged data".to_string())
+    };
     let Some(mut rest) = data.strip_prefix(SEALED_LOG) else {
-        return crate::vault::open(key, SHOT, data).map_err(|e| e.to_string());
+        return open(SHOT, data);
     };
     let mut out = vec![];
     for n in 0u64.. {
@@ -752,7 +756,7 @@ pub fn unsealed(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
         if after.len() < len {
             break;
         }
-        out.extend(crate::vault::open(key, &format!("log {n}"), &after[..len]).map_err(|e| e.to_string())?);
+        out.extend(open(&format!("log {n}"), &after[..len])?);
         rest = &after[len..];
     }
     Ok(out)
@@ -5312,11 +5316,18 @@ mod tests {
         seal_piece(&mut file, &key, &mut b"one\n".to_vec(), &mut n).unwrap();
         let first = file.len();
         seal_piece(&mut file, &key, &mut b"two\n".to_vec(), &mut n).unwrap();
-        assert_eq!(unsealed(&key, &file).unwrap(), b"one\ntwo\n");
-        assert_eq!(unsealed(&key, &file[..file.len() - 3]).unwrap(), b"one\n");
+        let held = [crate::vault::Key::new(key)];
+        assert_eq!(unsealed(&held, &file).unwrap(), b"one\ntwo\n");
+        assert_eq!(unsealed(&held, &file[..file.len() - 3]).unwrap(), b"one\n");
+        // Added to after the data key changed: the piece under each opens with the two of them.
+        let (mut mixed, mut m) = (file.clone(), n);
+        seal_piece(&mut mixed, &[8; 32], &mut b"three\n".to_vec(), &mut m).unwrap();
+        let both = [crate::vault::Key::new([8; 32]), held[0].clone()];
+        assert_eq!(unsealed(&both, &mixed).unwrap(), b"one\ntwo\nthree\n");
+        assert!(unsealed(&held, &mixed).is_err());
         let swapped = [SEALED_LOG.as_slice(), &file[first..], &file[4..first]].concat();
-        assert!(unsealed(&key, &swapped).is_err());
-        assert_eq!(unsealed(&key, &crate::vault::seal(&key, SHOT, b"png")).unwrap(), b"png");
+        assert!(unsealed(&held, &swapped).is_err());
+        assert_eq!(unsealed(&held, &crate::vault::seal(&key, SHOT, b"png")).unwrap(), b"png");
         // Adding to it: two whole pieces, and a cut third one ends where the second does.
         let whole = file.len() as u64;
         assert_eq!(pieces(&mut std::io::Cursor::new(&file)).unwrap(), Some((2, whole)));

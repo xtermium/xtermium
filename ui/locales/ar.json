@@ -75,6 +75,8 @@
   "OK": "حسنًا",
   "Sync: {error}": "المزامنة: {error}",
   "Sync conflict": "تعارض في المزامنة",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "مفتاح الاسترداد في النسخة السحابية ليس المفتاح الذي حُفظت به. ما لم تكن تعرف السبب، فاحتفظ بنسخة هذا الجهاز.",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "النسخة السحابية أقدم من آخر مزامنة لهذا الجهاز، أو ليست ما حُفظ في حسابك. راجع النسختين قبل أن تختار.",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "تغيّرت جلساتك على هذا الجهاز وفي السحابة منذ آخر مزامنة. اختر النسخة التي تُحفظ: تُستبدل الأخرى ولا يُدمج شيء.",
   "This device": "هذا الجهاز",
   "Cloud": "السحابة",

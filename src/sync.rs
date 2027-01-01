@@ -90,6 +90,13 @@ impl std::fmt::Debug for Extras {
 }
 
 impl Extras {
+    /// Whether writing these (what a sync brought) would write over something changed on this device meanwhile:
+    /// the settings, logins or background are no longer what was `sent`. SSH keys are only ever added.
+    pub fn overwrites(&self, sent: &Extras, here: &Extras) -> bool {
+        let slots = self.slots().into_iter().zip(sent.slots()).zip(here.slots());
+        slots.take(3).any(|((coming, sent), here)| coming != sent && here != sent && here != coming)
+    }
+
     /// This device's copy of each ticked file; the others aren't even read.
     pub fn local(s: &Settings, pick: Pick) -> Self {
         let file = |i: usize| pick.has(i).then(|| crate::config::read_if(NAMES[i].0)).flatten();
@@ -132,6 +139,10 @@ pub struct State {
     /// account's copy of it wins. None: written by an older version, or never in sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<[bool; 4]>,
+    /// The digest of the account's recovery key then, which tells which side changed it since. None: written by an
+    /// older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
 }
 
 /// Which copy wins a conflict.
@@ -162,6 +173,9 @@ pub struct Side {
 pub struct Conflict {
     pub local: Side,
     pub remote: Side,
+    /// Why the account's copy isn't taken without asking ([`doubt`]): "recovery" or "stale"; None when both
+    /// sides changed.
+    pub warning: Option<&'static str>,
 }
 
 #[derive(Serialize, Default, Debug)]
@@ -179,6 +193,9 @@ pub struct Outcome {
     /// The SSH keys the pulled copy held, `None` when it had none (for [`push_keys`]).
     #[serde(skip)]
     pub cloud_keys: Option<String>,
+    /// A pull left this device's newer recovery key in place: it still has to go up (for [`push_keys`]).
+    #[serde(skip)]
+    pub kept_recovery: bool,
 }
 
 /// The server holds a vault this device's key can't open: join it with the recovery passphrase.
@@ -211,12 +228,30 @@ struct Files {
     ssh_keys: Option<String>,
 }
 
-/// Who uploaded a revision, sealed with the data: the server never sees it.
+/// Who uploaded a revision and what it held, sealed with the data: the server never sees it.
 #[derive(Serialize, Deserialize, Default)]
 struct Meta {
     device: String,
     os: String,
     at: u64,
+    /// The revision the upload was to become, and digests of its recovery key and of its other files
+    /// ([`files_digest`]): what [`doubt`] holds the server's answer to. Older uploads have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<String>,
+}
+
+fn sha(text: &str) -> String {
+    vault::hex(&Sha256::digest(text.as_bytes()))
+}
+
+/// One digest of every sealed file of an upload but `meta`.
+fn files_digest(f: &Files) -> String {
+    let optional = [&f.settings, &f.logins, &f.background, &f.ssh_keys].map(|s| s.as_deref().unwrap_or(""));
+    sha(&[f.sessions.as_str(), f.known.as_str()].into_iter().chain(optional).collect::<Vec<_>>().join("\0"))
 }
 
 /// What the server recorded about the upload that made the current revision.
@@ -518,7 +553,7 @@ impl Api {
 
     /// Ok(new revision and the storage left), or Err(current revision) when `base` is out of date.
     async fn put(&self, base: u64, dev: &Device) -> Result<Result<(u64, Option<Quota>), u64>> {
-        let body = json!({ "base": base, "files": seal(dev), "recovery": dev.recovery.as_deref().unwrap_or("") });
+        let body = json!({ "base": base, "files": seal(dev, base + 1), "recovery": dev.recovery.as_deref().unwrap_or("") });
         let (status, body) = self
             .send(self.http.put(&self.url).header("Content-Type", "application/json").body(body.to_string()))
             .await?;
@@ -625,7 +660,18 @@ impl Device {
     }
 
     fn synced_at(&mut self, revision: u64) {
-        self.state = State { revision, synced: self.digest(), picked: Some(std::array::from_fn(|i| self.pick.has(i))) };
+        let recovery = Some(sha(self.recovery.as_deref().unwrap_or("")));
+        self.state = State { revision, synced: self.digest(), picked: Some(std::array::from_fn(|i| self.pick.has(i))), recovery };
+    }
+
+    /// Whether the account's recovery key `theirs` is the one that stands: the side that changed it since the
+    /// last sync keeps it, whichever side's data wins. When both did, or that isn't known, it goes with the data.
+    fn takes_recovery(&self, theirs: &str, with_the_data: bool) -> bool {
+        match &self.state.recovery {
+            Some(then) if *then == sha(self.recovery.as_deref().unwrap_or("")) => true,
+            Some(then) if *then == sha(theirs) => false,
+            _ => with_the_data,
+        }
     }
 
     /// Whether optional file `i` was ticked since the last sync.
@@ -681,19 +727,29 @@ impl Device {
     }
 }
 
-fn seal(dev: &Device) -> Files {
+fn seal(dev: &Device, revision: u64) -> Files {
     let file = |name, text: String| B64.encode(vault::seal(&dev.key, name, text.as_bytes()));
     let (device, os) = this_device();
     let x = dev.wanted();
-    Files {
+    let mut files = Files {
         sessions: file("sessions", toml::to_string_pretty(&dev.store).unwrap_or_default()),
         known: file("known", toml::to_string(&dev.known).unwrap_or_default()),
-        meta: file("meta", toml::to_string(&Meta { device, os, at: now() }).unwrap_or_default()),
+        meta: String::new(),
         settings: x.settings.map(|t| file("settings", t)),
         logins: x.logins.map(|t| file("logins", t)),
         background: x.background.map(|t| file("background", t)),
         ssh_keys: x.ssh_keys.map(|t| file("ssh-keys", t)),
-    }
+    };
+    let meta = Meta {
+        device,
+        os,
+        at: now(),
+        revision: Some(revision),
+        recovery: Some(sha(dev.recovery.as_deref().unwrap_or(""))),
+        files: Some(files_digest(&files)),
+    };
+    files.meta = file("meta", toml::to_string(&meta).unwrap_or_default());
+    files
 }
 
 /// The account's copy, decrypted.
@@ -703,6 +759,8 @@ struct Opened {
     side: Side,
     /// Whichever optional files the account's copy holds (one that won't open counts as absent).
     extras: Extras,
+    /// None when there is none that opens.
+    meta: Option<Meta>,
 }
 
 fn open(key: &Key, r: &Remote) -> Result<Opened> {
@@ -710,7 +768,7 @@ fn open(key: &Key, r: &Remote) -> Result<Opened> {
         |name, b64: &str| -> Result<String> { Ok(String::from_utf8(vault::open(key, name, &B64.decode(b64)?)?)?) };
     let store: Store = toml::from_str(&file("sessions", &r.files.sessions)?)?;
     let known: Known = toml::from_str(&file("known", &r.files.known)?)?;
-    let meta: Meta = file("meta", &r.files.meta).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
+    let meta: Option<Meta> = file("meta", &r.files.meta).ok().and_then(|t| toml::from_str(&t).ok());
     let extra = |name, b64: &Option<String>| b64.as_deref().and_then(|b| file(name, b).ok());
     let extras = Extras {
         settings: extra("settings", &r.files.settings),
@@ -718,17 +776,34 @@ fn open(key: &Key, r: &Remote) -> Result<Opened> {
         background: extra("background", &r.files.background),
         ssh_keys: extra("ssh-keys", &r.files.ssh_keys),
     };
+    let said = meta.as_ref();
     let side = Side {
-        at: r.updated.at.or((meta.at > 0).then_some(meta.at)),
-        device: meta.device,
-        os: meta.os,
+        at: r.updated.at.or(said.map(|m| m.at).filter(|at| *at > 0)),
+        device: said.map(|m| m.device.clone()).unwrap_or_default(),
+        os: said.map(|m| m.os.clone()).unwrap_or_default(),
         ip: r.updated.ip.clone(),
         location: r.updated.location.clone(),
         sessions: store.sessions.len(),
         tunnels: store.tunnels.len(),
         keys: known.ssh.len() + known.rdp.len(),
     };
-    Ok(Opened { store, known, side, extras })
+    Ok(Opened { store, known, side, extras, meta })
+}
+
+/// Why the account's copy can't be taken without asking; None when, as far as can be told, it is what was last
+/// saved to it. Only the data key writes `meta`, and every version has uploaded one, so a recovery key other than
+/// this device's has to come with one that opens. What an older xtermium's `meta` doesn't say isn't checked.
+fn doubt(meta: Option<&Meta>, r: &Remote, dev: &Device) -> Option<&'static str> {
+    let swapped = dev.recovery.as_deref() != Some(r.recovery.as_str())
+        && meta.is_none_or(|m| m.recovery.as_ref().is_some_and(|d| *d != sha(&r.recovery)));
+    if swapped {
+        return Some("recovery");
+    }
+    let stale = r.revision < dev.state.revision
+        || meta.is_some_and(|m| {
+            m.revision.is_some_and(|n| n != r.revision) || m.files.as_ref().is_some_and(|d| *d != files_digest(&r.files))
+        });
+    stale.then_some("stale")
 }
 
 /// Brings this device and the server level. When both changed, returns the conflict and changes
@@ -749,7 +824,8 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
             Some(remote) => {
                 out.quota = remote.quota;
                 let theirs = open(&dev.key, &remote).map_err(|_| NeedsPassphrase)?;
-                if choice != Some(Choice::Local) {
+                let doubt = doubt(theirs.meta.as_ref(), &remote, dev);
+                if choice != Some(Choice::Local) && (doubt.is_none() || choice == Some(Choice::Remote)) {
                     for (i, copy) in theirs.extras.slots().into_iter().enumerate() {
                         if dev.fresh(i) && copy.is_some() && dev.extras.slots()[i] != copy {
                             dev.extras.slots_mut()[i].clone_from(copy);
@@ -770,19 +846,33 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
                     digest(&theirs.store, &theirs.known, Some(&remote.recovery), &dev.settled(e)) == dev.state.synced
                 };
                 let moved = remote.revision != dev.state.revision && !(changed && only_keys());
-                if moved && (!changed || choice == Some(Choice::Remote)) {
+                if moved && (choice == Some(Choice::Remote) || (!changed && doubt.is_none())) {
+                    let takes = doubt.is_some() || dev.takes_recovery(&remote.recovery, true);
                     dev.store = theirs.store;
                     dev.known = theirs.known;
                     out.cloud_keys = theirs.extras.ssh_keys.clone();
                     dev.take(theirs.extras);
-                    dev.recovery = Some(remote.recovery);
-                    dev.synced_at(remote.revision);
+                    if takes {
+                        dev.recovery = Some(remote.recovery);
+                        dev.synced_at(remote.revision);
+                    } else {
+                        // This device's newer key stays. In sync is the cloud's, so ours counts as a change made
+                        // here until it is up.
+                        let mine = dev.recovery.replace(remote.recovery);
+                        dev.synced_at(remote.revision);
+                        out.kept_recovery = mine != dev.recovery;
+                        dev.recovery = mine;
+                    }
                     out.pulled = true;
                     return Ok(out);
                 }
                 if moved && choice.is_none() {
-                    out.conflict = Some(Conflict { local: dev.side(), remote: theirs.side });
+                    out.conflict = Some(Conflict { local: dev.side(), remote: theirs.side, warning: doubt });
                     return Ok(out);
+                }
+                // This device's data wins: a recovery key changed on the other side alone still stands.
+                if moved && doubt.is_none() && dev.takes_recovery(&remote.recovery, false) {
+                    dev.recovery = Some(remote.recovery);
                 }
                 remote.revision
             }
@@ -797,15 +887,16 @@ pub async fn sync(dev: &mut Device, api: &Api, choice: Option<Choice>) -> Result
     bail!("The sync server kept changing during the sync; try again.")
 }
 
-/// After a pull. Synced SSH keys are only ever added on disk, so the folder can hold more than the
+/// After a pull. With `recovery` ([`Outcome::kept_recovery`]) this device's recovery key goes up. Synced SSH keys are only ever added on disk, so the folder can hold more than the
 /// account's copy, which would count as a change made here and turn the next edit elsewhere into a
 /// false conflict, or the account's copy can have none (a device that doesn't sync them uploaded
 /// since). `dev` is this device as it is now, `pulled` the keys the pulled copy held
 /// ([`Outcome::cloud_keys`]): when they differ, its own go up at once. Nothing of a newer server copy
 /// is kept here (the caller saves only after an upload). True when it went up; a failure is left for
 /// the next sync.
-pub async fn push_keys(dev: &mut Device, api: &Api, pulled: &Option<String>) -> bool {
-    dev.pick.ssh_keys && dev.extras.ssh_keys != *pulled && sync(dev, api, None).await.is_ok_and(|o| o.pushed)
+pub async fn push_keys(dev: &mut Device, api: &Api, pulled: &Option<String>, recovery: bool) -> bool {
+    let keys = dev.pick.ssh_keys && dev.extras.ssh_keys != *pulled;
+    (keys || recovery) && sync(dev, api, None).await.is_ok_and(|o| o.pushed)
 }
 
 /// Joins the account's vault from a device with its own key: the recovery passphrase unseals the
@@ -821,7 +912,7 @@ pub async fn join(dev: &mut Device, api: &Api, passphrase: &str, choice: Option<
     let none = Extras::default();
     let differs = digest(&theirs.store, &theirs.known, None, &none) != digest(&dev.store, &dev.known, None, &none);
     if dev.has_data() && differs && choice.is_none() {
-        let conflict = Conflict { local: dev.side(), remote: theirs.side };
+        let conflict = Conflict { local: dev.side(), remote: theirs.side, warning: None };
         return Ok(Outcome { conflict: Some(conflict), ..Default::default() });
     }
     dev.key = key;
@@ -1015,7 +1106,108 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
     }
 
     fn sealed(d: &Device) -> serde_json::Value {
-        serde_json::to_value(seal(d)).unwrap()
+        serde_json::to_value(seal(d, 1)).unwrap()
+    }
+
+    /// Two devices of one account, in sync on `server`.
+    async fn pair() -> (Api, Arc<Mutex<Vault>>, Device, Device) {
+        #[allow(deprecated)] // ring on purpose (no post-quantum kex there); see main.rs.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let (url, vault) = server().await;
+        let api = Api::new(&url, "t").unwrap();
+        let mut a = device(&["a1"]);
+        a.recovery = Some("first passphrase's key".into());
+        sync(&mut a, &api, None).await.unwrap();
+        let mut b = Device { key: a.key.clone(), ..device(&[]) };
+        assert!(sync(&mut b, &api, None).await.unwrap().pulled);
+        (api, vault, a, b)
+    }
+
+    fn held(vault: &Mutex<Vault>) -> (u64, serde_json::Value, String) {
+        vault.lock().unwrap().clone().unwrap()
+    }
+
+    fn warned(o: &Outcome) -> Option<&str> {
+        o.conflict.as_ref().and_then(|c| c.warning)
+    }
+
+    /// A recovery key that didn't come from a device with the data key is never taken without asking.
+    #[tokio::test]
+    async fn a_changed_recovery_key_needs_its_meta() {
+        let (api, vault, _a, mut b) = pair().await;
+        let (rev, files, mine) = held(&vault);
+        let mut stripped = files.clone();
+        stripped.as_object_mut().unwrap().remove("meta");
+        for files in [files, stripped] {
+            for theirs in ["", "someone else's key"] {
+                *vault.lock().unwrap() = Some((rev + 1, files.clone(), theirs.into()));
+                let o = sync(&mut b, &api, None).await.unwrap();
+                assert_eq!((warned(&o), o.pulled, o.pushed), (Some("recovery"), false, false), "{theirs}");
+                assert_eq!(b.recovery.as_deref(), Some(mine.as_str()));
+            }
+        }
+        // Keeping this device's copy puts its own key back.
+        assert!(sync(&mut b, &api, Some(Choice::Local)).await.unwrap().pushed);
+        assert_eq!(held(&vault).2, mine);
+    }
+
+    /// An older copy served again, under its own number or a newer one, and files of two copies, are asked about.
+    #[tokio::test]
+    async fn an_older_copy_is_asked_about() {
+        let (api, vault, mut a, mut b) = pair().await;
+        let old = held(&vault);
+        add(&mut a, "a2");
+        a.known.ssh.insert("h:22".into(), "ssh-ed25519 AAAA".into());
+        sync(&mut a, &api, None).await.unwrap();
+        sync(&mut b, &api, None).await.unwrap();
+        let new = held(&vault);
+        let mut mixed = new.1.clone();
+        mixed["known"] = old.1["known"].clone();
+        for served in [old.clone(), (new.0 + 1, old.1.clone(), old.2.clone()), (new.0 + 1, mixed, new.2.clone())] {
+            *vault.lock().unwrap() = Some(served);
+            let o = sync(&mut b, &api, None).await.unwrap();
+            assert_eq!((warned(&o), o.pulled, o.pushed), (Some("stale"), false, false));
+            assert_eq!(names(&b), ["a1", "a2"]);
+        }
+        // The person's word takes it.
+        *vault.lock().unwrap() = Some((new.0 + 1, old.1, old.2));
+        assert!(sync(&mut b, &api, Some(Choice::Remote)).await.unwrap().pulled);
+        assert_eq!(names(&b), ["a1"]);
+    }
+
+    /// An older xtermium's `meta` says who and when only: its new passphrase comes in as before.
+    #[tokio::test]
+    async fn an_older_versions_upload_is_taken_as_before() {
+        let (api, vault, a, mut b) = pair().await;
+        let (rev, mut files, _) = held(&vault);
+        let meta = "device = \"old\"\nos = \"Linux\"\nat = 1\n";
+        files["meta"] = json!(B64.encode(vault::seal(&a.key, "meta", meta.as_bytes())));
+        *vault.lock().unwrap() = Some((rev + 1, files, "changed on the older one".into()));
+        assert!(sync(&mut b, &api, None).await.unwrap().pulled);
+        assert_eq!(b.recovery.as_deref(), Some("changed on the older one"));
+    }
+
+    /// Settling a conflict over the data doesn't bring back a recovery passphrase the other side replaced.
+    #[tokio::test]
+    async fn a_new_passphrase_outlasts_a_conflict() {
+        // Changed elsewhere, and this device's data wins.
+        let (api, vault, mut a, mut b) = pair().await;
+        a.recovery = Some("second".into());
+        sync(&mut a, &api, None).await.unwrap();
+        add(&mut b, "b1");
+        assert!(sync(&mut b, &api, None).await.unwrap().conflict.is_some());
+        assert!(sync(&mut b, &api, Some(Choice::Local)).await.unwrap().pushed);
+        assert_eq!((held(&vault).2.as_str(), b.recovery.as_deref()), ("second", Some("second")));
+        // Changed here, and the cloud's data wins.
+        assert!(sync(&mut a, &api, None).await.unwrap().pulled);
+        add(&mut b, "b2");
+        sync(&mut b, &api, None).await.unwrap();
+        a.recovery = Some("third".into());
+        let o = sync(&mut a, &api, Some(Choice::Remote)).await.unwrap();
+        assert!(o.pulled && o.kept_recovery);
+        assert_eq!((names(&a), a.recovery.as_deref()), (vec!["a1", "b1", "b2"], Some("third")));
+        assert!(push_keys(&mut a, &api, &o.cloud_keys, o.kept_recovery).await);
+        assert_eq!(held(&vault).2, "third");
     }
 
     #[test]
@@ -1209,10 +1401,10 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         sync(&mut a, &api, None).await.unwrap();
         let mut b = Device { pick: ALL, ..device(&[]) };
         let pulled = join(&mut b, &api, "correct horse battery", None).await.unwrap().cloud_keys;
-        assert!(!push_keys(&mut b.clone(), &api, &pulled).await, "nothing of its own: nothing to send");
+        assert!(!push_keys(&mut b.clone(), &api, &pulled, false).await, "nothing of its own: nothing to send");
         let own = pulled.as_ref().map(|k| format!("{k}\n# B's own key\n"));
         b.extras.ssh_keys = own.clone();
-        assert!(push_keys(&mut b, &api, &pulled).await);
+        assert!(push_keys(&mut b, &api, &pulled, false).await);
 
         // A edits without having seen that: no question either.
         add(&mut a, "a2");
@@ -1222,7 +1414,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         let o = sync(&mut b, &api, None).await.unwrap();
         assert!(o.pulled && o.conflict.is_none());
         b.extras.ssh_keys = own.clone();
-        assert!(push_keys(&mut b, &api, &o.cloud_keys).await);
+        assert!(push_keys(&mut b, &api, &o.cloud_keys, false).await);
         let o = sync(&mut a, &api, None).await.unwrap();
         assert!(o.pulled && o.conflict.is_none());
         assert_eq!(a.extras.ssh_keys, own);
@@ -1235,7 +1427,7 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert!(vault.lock().unwrap().as_ref().unwrap().1.get("ssh-keys").is_none());
         let o = sync(&mut b, &api, None).await.unwrap();
         assert!(o.pulled && o.cloud_keys.is_none());
-        assert!(push_keys(&mut b, &api, &o.cloud_keys).await);
+        assert!(push_keys(&mut b, &api, &o.cloud_keys, false).await);
         assert!(vault.lock().unwrap().as_ref().unwrap().1["ssh-keys"].is_string());
     }
 

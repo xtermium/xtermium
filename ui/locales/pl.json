@@ -75,6 +75,8 @@
   "OK": "OK",
   "Sync: {error}": "Synchronizacja: {error}",
   "Sync conflict": "Konflikt synchronizacji",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "Klucz odzyskiwania kopii w chmurze nie jest tym, z którym ją zapisano. Jeśli nie wiesz dlaczego, zachowaj kopię z tego urządzenia.",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "Kopia w chmurze jest starsza niż ostatnia synchronizacja tego urządzenia lub nie jest tym, co zapisano na Twoim koncie. Sprawdź obie przed wyborem.",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "Od ostatniej synchronizacji sesje zmieniły się zarówno na tym urządzeniu, jak i w chmurze. Wybierz, którą kopię zachować: druga zostanie zastąpiona, nic nie jest scalane.",
   "This device": "To urządzenie",
   "Cloud": "Chmura",

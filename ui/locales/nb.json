@@ -491,6 +491,8 @@
   "Switch to it": "Bytt til det",
   "Sync": "Synkroniser",
   "Sync conflict": "Synkroniseringskonflikt",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "Gjenopprettingsnøkkelen til skykopien er ikke den den ble lagret med. Behold kopien på denne enheten med mindre du vet hvorfor.",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "Skykopien er eldre enn forrige synkronisering på denne enheten, eller er ikke det som ble lagret på kontoen din. Sjekk begge før du velger.",
   "Sync now": "Synkroniser nå",
   "Sync: {error}": "Synkronisering: {error}",
   "Synced at {time}": "Synkronisert {time}",

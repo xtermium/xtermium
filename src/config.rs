@@ -1136,7 +1136,13 @@ pub fn base() -> PathBuf {
 /// Makes the data folder, for this user alone (Unix mode 700): besides the encrypted files it
 /// holds plain ones, website profiles' cookies, terminal logs, browser data, which a shared
 /// computer's other users could otherwise read. Called at start (instance.rs `claim`).
+/// On Windows the user profile sees to that, and a folder made outside it gets rules of its own;
+/// one that was there is left as it is.
 pub fn private(dir: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        windows_private::make(dir, Path::new(&profile));
+    }
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -1144,6 +1150,70 @@ pub fn private(dir: &Path) -> std::io::Result<()> {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+#[cfg(windows)]
+mod windows_private {
+    use std::path::Path;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows::Win32::Security::{GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows::Win32::Storage::FileSystem::{CreateDirectoryW, GetDriveTypeW};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::core::{HSTRING, PWSTR};
+
+    /// Makes `dir`, if it isn't there, with access for this user alone: anywhere outside `profile` it would
+    /// otherwise take its parent's rules, which on most drives let every user of the computer read and change it.
+    /// Not on a removable or network drive: a portable folder has to open on the next computer. Whatever fails
+    /// here, `private` still makes the folder.
+    pub(super) fn make(dir: &Path, profile: &Path) {
+        let Ok(dir) = std::path::absolute(dir) else { return };
+        let lower = |p: &Path| Path::new(&p.to_string_lossy().to_lowercase()).to_path_buf();
+        if dir.exists() || lower(&dir).starts_with(lower(profile)) {
+            return;
+        }
+        let (Some(root), Some(parent)) = (dir.ancestors().last(), dir.parent()) else { return };
+        // DRIVE_FIXED.
+        if unsafe { GetDriveTypeW(&HSTRING::from(root.as_os_str())) } != 3 || std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        let Some(sid) = user_sid() else { return };
+        // A protected DACL (nothing inherited) with one rule: this user, everything, and so what is made inside.
+        let rules = HSTRING::from(format!("D:P(A;OICI;FA;;;{sid})"));
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(&rules, SDDL_REVISION_1, &mut descriptor, None).is_err() {
+                return;
+            }
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.0,
+                bInheritHandle: false.into(),
+            };
+            let _ = CreateDirectoryW(&HSTRING::from(dir.as_os_str()), Some(&attributes));
+            LocalFree(Some(HLOCAL(descriptor.0)));
+        }
+    }
+
+    /// The signed-in user's SID, as written in rules ("S-1-5-21-…").
+    pub(super) fn user_sid() -> Option<String> {
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+            // u64s, so the TOKEN_USER the system writes there is aligned.
+            let mut buf = [0u64; 32];
+            let mut len = 0;
+            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), size_of_val(&buf) as u32, &mut len);
+            let _ = CloseHandle(token);
+            got.ok()?;
+            let user = &*buf.as_ptr().cast::<TOKEN_USER>();
+            let mut text = PWSTR::null();
+            ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+            let sid = text.to_string().ok();
+            LocalFree(Some(HLOCAL(text.0.cast())));
+            sid
+        }
+    }
 }
 
 /// The windows' browser data (WebView2, WebKitGTK; macOS keeps it in its own place), shared by
@@ -1418,20 +1488,60 @@ pub fn set_recovery_text(text: &str) -> Result<()> {
 /// the recovery passphrase only opens the new ones. Write them all aside first if that matters.
 pub fn rekey(new: Key) -> Result<()> {
     let old = key()?;
-    let mut plain = vec![];
-    for f in files().into_iter().filter(|f| path(f).exists()) {
-        let text = std::fs::read(path(&f)).map_err(Into::into).and_then(|b| vault::open(&old, &f, &b)).map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
-        plain.push((f, text));
-    }
-    set_key(new.clone());
-    for (f, p) in plain {
-        write_plain(&path(&f), &vault::seal(&new, &f, &p))?;
-    }
+    let dir = dir();
+    rekey_in(&dir, &old, &new, || set_key(new.clone()))?;
     // Kept as soon as the files need it, whatever becomes of the restore points: without it they'd open
     // no more after a restart.
     keep_key(&new);
     crate::snapshot::rekey(&old, &new);
+    keep_old_key(&dir, &old, &new)
+}
+
+/// Seals the files of `dir` under `new`; `switch` runs once all are read, to make it the key in use.
+fn rekey_in(dir: &Path, old: &Key, new: &Key, switch: impl FnOnce()) -> Result<()> {
+    let file = |f: &str| dir.join(format!("{f}.xtm"));
+    let mut plain = vec![];
+    for f in files_in(dir).into_iter().filter(|f| file(f).exists()) {
+        let text = std::fs::read(file(&f)).map_err(Into::into).and_then(|b| vault::open(old, &f, &b)).map_err(|e: anyhow::Error| e.context(format!("{f}.xtm can't be read")))?;
+        plain.push((f, text));
+    }
+    switch();
+    for (f, p) in plain {
+        write_plain(&file(&f), &vault::seal(new, &f, &p))?;
+    }
     Ok(())
+}
+
+/// The data keys this folder had before, sealed with the one it has: the logs and screenshots written under
+/// them aren't sealed again (they can be anywhere, and some still being written), so they open with these.
+const OLD_KEYS: &str = "old-keys";
+
+/// None when there are none, or the file was sealed with a key that `current` isn't.
+fn old_keys_in(dir: &Path, current: &Key) -> Vec<Key> {
+    let sealed = std::fs::read(dir.join(format!("{OLD_KEYS}.xtm"))).ok();
+    let text = sealed.and_then(|b| vault::open(current, OLD_KEYS, &b).ok()).and_then(|b| String::from_utf8(b).ok());
+    let text = Zeroizing::new(text.unwrap_or_default());
+    text.lines().filter_map(|l| vault::whole(&Zeroizing::new(vault::unhex(l).ok()?))).collect()
+}
+
+/// Adds `old` to the earlier keys, sealed with `new`. A list that `old` doesn't open (an older xtermium changed
+/// the key since, which leaves it alone) is set aside, not written over.
+fn keep_old_key(dir: &Path, old: &Key, new: &Key) -> Result<()> {
+    let file = format!("{OLD_KEYS}.xtm");
+    let mut keys = old_keys_in(dir, old);
+    if keys.is_empty() && dir.join(&file).exists() {
+        aside(dir, &file)?;
+    }
+    keys.push(old.clone());
+    let text = Zeroizing::new(keys.iter().map(|k| vault::hex(k.as_slice()) + "\n").collect::<String>());
+    write_plain(&dir.join(&file), &vault::seal(new, OLD_KEYS, text.as_bytes()))
+}
+
+/// The data key, then the ones before it, for what can be sealed with any of them.
+pub fn keys() -> Result<Vec<Key>> {
+    let current = key()?;
+    let old = old_keys_in(&dir(), &current);
+    Ok(std::iter::once(current).chain(old).collect())
 }
 
 /// Sets the recovery passphrase. Changing one there is takes `current`, so whoever sits at an
@@ -1468,7 +1578,7 @@ fn aside(dir: &Path, file: &str) -> Result<String> {
 /// passphrase can still open them. `recovery.key` must lose its name, so that the new key is never
 /// paired with the old passphrase.
 fn put_all_aside(dir: &Path) -> Result<()> {
-    for f in files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.to_string()]) {
+    for f in files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.to_string(), format!("{OLD_KEYS}.xtm")]) {
         if dir.join(&f).exists() {
             aside(dir, &f)?;
         }
@@ -1486,6 +1596,9 @@ pub fn start_over() -> Result<()> {
 }
 
 pub fn write_plain(path: &Path, data: &[u8]) -> Result<()> {
+    // One write at a time: two of the same file share its temporary one, and could mix into a file that opens no more.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     std::fs::create_dir_all(path.parent().unwrap())?;
     // Write-then-rename so a crash never leaves a truncated file. On disk before the rename: after
     // a power cut the file system may otherwise keep the rename but not the data, an empty file.
@@ -2198,6 +2311,73 @@ mod tests {
             assert_eq!(read("test-aside").unwrap(), "");
         }
         assert!(set_aside("test-aside").is_err(), "nothing there to keep");
+    }
+
+    /// Writes of one file at once each land whole, one after the other.
+    #[test]
+    fn writes_of_one_file_at_once_dont_mix() {
+        let path = dir().join("at-once-test").join("file.xtm");
+        std::thread::scope(|s| {
+            for i in 1..=4 {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..50 {
+                        write_plain(path, &vec![i as u8; i * 1000]).unwrap();
+                    }
+                });
+            }
+        });
+        let last = std::fs::read(&path).unwrap();
+        assert!(last.len() == usize::from(last[0]) * 1000 && last.iter().all(|b| *b == last[0]));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The key changes on joining an account: what was sealed under earlier ones still opens.
+    #[test]
+    fn earlier_keys_are_kept() {
+        let d = dir().join("old-keys-test");
+        let _ = std::fs::remove_dir_all(&d);
+        let [one, two, three] = [1, 2, 3].map(|n| Key::new([n; 32]));
+        write_plain(&d.join("sessions.xtm"), &vault::seal(&one, "sessions", b"mine")).unwrap();
+        for (old, new) in [(&one, &two), (&two, &three)] {
+            rekey_in(&d, old, new, || ()).unwrap();
+            keep_old_key(&d, old, new).unwrap();
+        }
+        assert_eq!(vault::open(&three, "sessions", &std::fs::read(d.join("sessions.xtm")).unwrap()).unwrap(), b"mine");
+        assert!(old_keys_in(&d, &three) == [one.clone(), two.clone()]);
+        // A list under a key this one doesn't open is set aside, not lost.
+        keep_old_key(&d, &one, &two).unwrap();
+        assert!(old_keys_in(&d, &two) == [one.clone()] && d.join("old-keys.xtm.unreadable").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A data folder made outside the user profile is this user's alone; one that was there keeps its rules.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_folder_outside_the_profile_is_the_users_alone() {
+        let d = dir().join("acl-test");
+        let _ = std::fs::remove_dir_all(&d);
+        let rules = |p: &Path| {
+            let out = d.join("rules.txt");
+            let done = std::process::Command::new("icacls").arg(p).arg("/save").arg(&out).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+            // UTF-16: the name, then the rules in SDDL.
+            let bytes = std::fs::read(&out).unwrap();
+            String::from_utf16_lossy(&bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
+        };
+        std::fs::create_dir_all(d.join("there")).unwrap();
+        // The temporary folder is in the profile, so another is given as the profile.
+        let elsewhere = d.join("profile");
+        windows_private::make(&d.join("there"), &elsewhere);
+        assert!(!rules(&d.join("there")).contains("D:P"), "a folder that was there");
+        windows_private::make(&elsewhere.join("inside"), &elsewhere);
+        assert!(!elsewhere.join("inside").exists(), "the profile's rules do there");
+        windows_private::make(&d.join("new").join("data"), &elsewhere);
+        let made = rules(&d.join("new").join("data"));
+        let acl = made.split_once("D:P").expect("nothing inherited").1.trim();
+        assert!(acl.ends_with(&format!("(A;OICI;FA;;;{})", windows_private::user_sid().unwrap())), "{made}");
+        assert_eq!(acl.matches('(').count(), 1, "{made}");
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// Starting over keeps the recovery key beside the files it opens, over none kept before.
