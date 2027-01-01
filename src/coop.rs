@@ -3571,10 +3571,12 @@ impl Own {
         crate::config::read("reach").ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
     }
 
-    /// Reads, changes and stores the file in one go.
+    /// Reads, changes and stores the file in one go; not one that can't be read now, which would lose this
+    /// computer's key and its pairings.
     fn edit<R>(f: impl FnOnce(&mut Own) -> R) -> Res<R> {
         let _one = OWN.lock().unwrap();
-        let mut own = Own::load();
+        let text = crate::config::read_to_change("reach").map_err(|e| e.to_string())?;
+        let mut own: Own = toml::from_str(&text).unwrap_or_default();
         let out = f(&mut own);
         let text = toml::to_string(&own).map_err(|e| e.to_string())?;
         crate::config::write("reach", &text).map_err(|e| e.to_string())?;

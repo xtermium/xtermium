@@ -53,7 +53,7 @@ pub fn list(tool: &str, dir: &str) -> Vec<Conversation> {
 
 /// Keeps `title` for the conversation at `path`, in xtermium's own file: the tool's stays as it is.
 pub fn rename(path: &str, title: &str) -> anyhow::Result<()> {
-    let mut all = titles();
+    let mut all = kept_titles()?;
     let title = crate::clean::text(title);
     if title.is_empty() {
         all.remove(path);
@@ -78,17 +78,22 @@ pub fn delete(tool: &str, path: &str) -> anyhow::Result<()> {
     if !inside || file.extension().is_none_or(|e| e != "jsonl") {
         anyhow::bail!("not one of the tool's conversations");
     }
+    let mut all = kept_titles()?;
     std::fs::remove_file(file)?;
-    let mut all = titles();
     if all.remove(path).is_some() {
         crate::config::write("agent-titles", &serde_json::to_string(&all)?)?;
     }
     Ok(())
 }
 
-/// The titles given here, by transcript path.
+/// The titles given here, by transcript path; none when they can't be read.
 fn titles() -> BTreeMap<String, String> {
-    crate::config::read_if("agent-titles").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    kept_titles().unwrap_or_default()
+}
+
+/// The same for who changes them.
+fn kept_titles() -> anyhow::Result<BTreeMap<String, String>> {
+    Ok(serde_json::from_str(&crate::config::read_to_change("agent-titles")?).unwrap_or_default())
 }
 
 fn home() -> Option<PathBuf> {

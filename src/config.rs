@@ -1320,21 +1320,59 @@ pub enum KeyState {
     },
 }
 
-/// One keychain entry per data folder, so portable installs (`XTERMIUM_HOME`) keep their own key.
+/// The name of a data folder's keychain entry, one each, so portable installs (`XTERMIUM_HOME`) keep their own key.
 /// It goes by the folder's path, as versions up to 0.11 look for it; a second one goes by the
 /// folder's own id (`folder_id`), so a folder that was moved, or is named another way, still opens.
-fn keychain() -> Option<keyring::Entry> {
-    keychain_of(&dir())
-}
-
-fn keychain_of(dir: &Path) -> Option<keyring::Entry> {
+fn entry_of(dir: &Path) -> String {
     use sha2::{Digest, Sha256};
     let id = vault::hex(&Sha256::digest(dir.to_string_lossy().as_bytes())[..8]);
-    keyring::Entry::new("xtermium", &format!("data-key-{id}")).ok()
+    format!("data-key-{id}")
 }
 
-fn keychain_by_id(id: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new("xtermium", &format!("data-key-id-{id}")).ok()
+fn entry_by_id(id: &str) -> String {
+    format!("data-key-id-{id}")
+}
+
+/// The system's credential store.
+#[cfg(not(test))]
+mod keychain {
+    fn entry(name: &str) -> Option<keyring::Entry> {
+        keyring::Entry::new("xtermium", name).ok()
+    }
+
+    pub fn get(name: &str) -> Option<String> {
+        entry(name)?.get_password().ok()
+    }
+
+    pub fn set(name: &str, text: &str) -> bool {
+        entry(name).is_some_and(|e| e.set_password(text).is_ok())
+    }
+
+    pub fn delete(name: &str) {
+        let _ = entry(name).map(|e| e.delete_credential());
+    }
+}
+
+/// The tests', which never touch the person's own.
+#[cfg(test)]
+mod keychain {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    static KEPT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+    pub fn get(name: &str) -> Option<String> {
+        KEPT.lock().unwrap().get(name).cloned()
+    }
+
+    pub fn set(name: &str, text: &str) -> bool {
+        KEPT.lock().unwrap().insert(name.into(), text.into());
+        true
+    }
+
+    pub fn delete(name: &str) {
+        KEPT.lock().unwrap().remove(name);
+    }
 }
 
 /// The data folder's own id, 32 hex digits. No secret: it only names the key in the keychain.
@@ -1358,14 +1396,18 @@ fn own_folder_id(dir: &Path) -> Option<String> {
     folder_id(dir)
 }
 
-/// The keychain's entries for a data folder that is being deleted.
-pub fn keys_of(dir: &Path) -> Vec<keyring::Entry> {
-    let by_id = folder_id(dir).and_then(|id| keychain_by_id(&id));
-    by_id.into_iter().chain(keychain_of(dir)).collect()
+/// The names of the keychain's entries for a data folder.
+pub fn entries(dir: &Path) -> Vec<String> {
+    std::iter::once(entry_of(dir)).chain(folder_id(dir).map(|id| entry_by_id(&id))).collect()
 }
 
-fn kept(entry: Option<keyring::Entry>) -> Option<Key> {
-    let text = Zeroizing::new(entry?.get_password().ok()?);
+/// Those of a folder that is gone.
+pub fn forget_keys(entries: &[String]) {
+    entries.iter().for_each(|e| keychain::delete(e));
+}
+
+fn kept(entry: &str) -> Option<Key> {
+    let text = Zeroizing::new(keychain::get(entry)?);
     vault::whole(&Zeroizing::new(vault::unhex(&text).ok()?))
 }
 
@@ -1376,14 +1418,13 @@ fn keep_key(k: &Key) {
 }
 
 fn keep_key_in(dir: &Path, k: &Key) -> bool {
-    let keep = |entry: Option<keyring::Entry>, had: Option<Key>| {
-        had.as_ref() == Some(k)
-            || entry.is_some_and(|e| e.set_password(&Zeroizing::new(vault::hex(k.as_slice()))).is_ok())
+    let keep = |entry: String| {
+        kept(&entry).as_ref() == Some(k) || keychain::set(&entry, &Zeroizing::new(vault::hex(k.as_slice())))
     };
     if let Some(id) = own_folder_id(dir) {
-        keep(keychain_by_id(&id), kept(keychain_by_id(&id)));
+        keep(entry_by_id(&id));
     }
-    keep(keychain_of(dir), kept(keychain_of(dir)))
+    keep(entry_of(dir))
 }
 
 /// Gives the new, empty data folder `dir` its key, and the recovery passphrase that opens it. Not
@@ -1452,8 +1493,8 @@ pub fn unkept() -> bool {
 /// Loads the key from the keychain, or makes one on first run.
 pub fn init_key() -> KeyState {
     let dir = dir();
-    let by_id = || folder_id(&dir).and_then(|id| kept(keychain_by_id(&id)));
-    if let Some(k) = choose(kept(keychain()), by_id, |k| opens(&dir, k)) {
+    let by_id = || folder_id(&dir).and_then(|id| kept(&entry_by_id(&id)));
+    if let Some(k) = choose(kept(&entry_of(&dir)), by_id, |k| opens(&dir, k)) {
         set_key(k.clone());
         // (It came from the keychain: whether both entries can be written now changes nothing.)
         keep_key_in(&dir, &k);
@@ -1661,6 +1702,18 @@ pub fn read(name: &str) -> Result<String> {
         return Ok(String::new());
     }
     Ok(String::from_utf8(vault::open(&*key()?, name, &std::fs::read(path(name))?)?)?)
+}
+
+/// The decrypted contents of `<name>.xtm` for who changes and writes it next. An error while there is no key,
+/// or when the disk doesn't give the file: taken for empty, it would be written over with nothing. Only one
+/// that is damaged for good counts as none, or nothing could ever be kept there again.
+pub fn read_to_change(name: &str) -> Result<String> {
+    let key = key()?;
+    if !path(name).exists() {
+        return Ok(String::new());
+    }
+    let sealed = std::fs::read(path(name))?;
+    Ok(vault::open(&key, name, &sealed).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default())
 }
 
 /// The decrypted contents of `<name>.xtm`, or None when there is no such file (sync sends only
@@ -2195,16 +2248,17 @@ static PLAIN: Mutex<()> = Mutex::new(());
 /// computer's keys leaves it alone.
 pub fn plain_list() -> Vec<String> {
     let _one = PLAIN.lock().unwrap();
-    plain_read()
+    plain_read().unwrap_or_default()
 }
 
-fn plain_read() -> Vec<String> {
+/// An error when it can't be read now (`read_to_change`).
+fn plain_read() -> Result<Vec<String>> {
     #[derive(Deserialize, Default)]
     struct Kept {
         #[serde(default)]
         ids: Vec<String>,
     }
-    read("ftp-plain").ok().and_then(|t| toml::from_str::<Kept>(&t).ok()).unwrap_or_default().ids
+    Ok(toml::from_str::<Kept>(&read_to_change("ftp-plain")?).unwrap_or_default().ids)
 }
 
 fn plain_write(ids: &[String]) -> Result<()> {
@@ -2221,7 +2275,7 @@ pub fn plain_known(id: &str) -> bool {
 
 pub fn plain_allow(id: &str) -> Result<()> {
     let _one = PLAIN.lock().unwrap();
-    let mut ids = plain_read();
+    let mut ids = plain_read()?;
     if !ids.iter().any(|i| i == id) {
         ids.push(id.into());
         plain_write(&ids)?;
@@ -2231,7 +2285,7 @@ pub fn plain_allow(id: &str) -> Result<()> {
 
 pub fn plain_forget(id: &str) -> Result<()> {
     let _one = PLAIN.lock().unwrap();
-    let mut ids = plain_read();
+    let mut ids = plain_read()?;
     ids.retain(|i| i != id);
     plain_write(&ids)
 }

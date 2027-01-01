@@ -230,7 +230,12 @@ fn run() -> &'static str {
 /// Works on the notes, read from their file the first time and written back after a change.
 fn drawing<T>(change: bool, f: impl FnOnce(&mut Drawing) -> T) -> T {
     let mut guard = DRAWING.lock().unwrap_or_else(|e| e.into_inner());
-    let notes = guard.get_or_insert_with(|| crate::config::read_if(DRAWING_FILE).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    if guard.is_none() {
+        // Not kept as none when they can't be read now: the next change would write over them.
+        let Ok(text) = crate::config::read_to_change(DRAWING_FILE) else { return f(&mut Drawing::default()) };
+        *guard = Some(serde_json::from_str(&text).unwrap_or_default());
+    }
+    let notes = guard.as_mut().unwrap();
     let out = f(notes);
     if change && let Ok(text) = serde_json::to_string(notes) {
         // (A locked program can't seal: the notes then live as long as it does.)
