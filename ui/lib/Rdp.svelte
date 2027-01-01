@@ -15,7 +15,7 @@
   import Icon from "./Icon.svelte";
   import Keys from "./Keys.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
-  import { app, failed } from "./state.svelte";
+  import { app, failed, startTab } from "./state.svelte";
   import { retype } from "./ime";
   import { areasIn, letGo, received } from "./shared";
   import { surface, type Surface } from "./surface";
@@ -327,7 +327,7 @@
     else {
       insecure = !tunneled();
       asked = [width, height];
-      id = await invoke<number>("open_rdp", {
+      id = await startTab<number>("open_rdp", {
         session: $state.snapshot(session),
         out,
         width,

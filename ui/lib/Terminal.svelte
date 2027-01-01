@@ -24,7 +24,7 @@
   import { contexts } from "./surface";
   import Icon from "./Icon.svelte";
   import { dialogTakesKeys } from "./Modal.svelte";
-  import { app, failed, coopColor } from "./state.svelte";
+  import { app, failed, coopColor, lock, startTab } from "./state.svelte";
   /** `blink`: the cursor blinks while focused; `line`: line height as a multiple of the font's. */
   type Look = { font: string; size: number; cursor: "Block" | "Bar" | "Underline"; blink: boolean; line: number; fg: number; bg: number; cc: number };
   type Frame = { rows: number; scroll?: number; lines: [number, Run[]][]; meta?: Meta; style?: Look };
@@ -670,8 +670,16 @@
     attempt = RETRIES;
   }
 
+  /** A try that came due while xtermium was sealed, when there is no password to sign in with. */
+  let held = false;
+  $effect(() => {
+    if (!lock.sealed && held) untrack(reconnectNow);
+  });
+
   function reconnectNow() {
     stopRetry();
+    held = lock.sealed;
+    if (held) return;
     if (id && !meta.alive) invoke("term_key", { id, key: { key: "r", ctrl: false, alt: false, shift: false, meta: false } });
   }
 
@@ -936,7 +944,7 @@
     }
     // One moving here is attached to; if it ended meanwhile, the session starts again.
     else if (attach && (await invoke<boolean>("tab_attach", { id: attach, out }))) id = attach;
-    else id = await invoke<number>("open_term", { session: $state.snapshot(session), out, assistant });
+    else id = await startTab<number>("open_term", { session: $state.snapshot(session), out, assistant }).catch((e) => (failed(e), 0));
     // Closed while starting: end it now (onDestroy found no id yet).
     if (gone) return void (!remote && invoke("close_tab", { id }));
     if (!remote) onid(id);

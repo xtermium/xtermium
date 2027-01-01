@@ -19,7 +19,7 @@
   import Modal from "./Modal.svelte";
   import { settle } from "./motion";
   import SessionIcon from "./SessionIcon.svelte";
-  import { app, folderAt, folderColor, inside, lookOf, saveStore, sessionId, sessionKey, tip, toast, useWorkspaces } from "./state.svelte";
+  import { app, folderAt, folderColor, inside, lock, lookOf, saveStore, sessionId, sessionKey, tip, toast, useWorkspaces } from "./state.svelte";
 
   const KIND_NAMES: Record<string, string> = {
     ssh: "SSH",
@@ -182,7 +182,7 @@
   );
   $effect(() => {
     const s = app.settings;
-    if (!s) return;
+    if (!s || lock.sealed) return; // sealed, there are no folders to go by
     const id = app.store.id;
     if (id !== openOf) return;
     const list = s.remember_folders ? Object.keys(open).filter((p) => open[p] && folders.has(p)).sort() : [];

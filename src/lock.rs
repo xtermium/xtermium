@@ -195,6 +195,8 @@ pub struct Info {
     /// Locking seals (seal.rs), and it is sealed now.
     seal: bool,
     sealed: bool,
+    /// Sealed since xtermium started: nothing runs behind the lock screen, and starting over is allowed.
+    at_start: bool,
     /// There is a recovery passphrase, which Seal needs.
     recovery: bool,
     /// AI assistants go on while it's locked (`Config::agents`).
@@ -219,6 +221,7 @@ pub fn info() -> Info {
         Info {
             seal,
             sealed,
+            at_start: sealed && seal::at_start(),
             recovery,
             agents: c.agents,
             // (What opens seal.key, also where lock.xtm can't be read yet.)

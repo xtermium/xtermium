@@ -519,10 +519,13 @@ export type Boot = {
 
 /** The `seal` event, in every window. "sealing": send the saves that are held back, then call `seal_ready`; it goes
  *  on after 2 s without, and may not come to it (unlocked meanwhile, or the disk is full: then it's only locked).
- *  "sealed": the page lets go of the sessions, and of whatever lists hosts beside the open tabs; a store without
- *  an `id` is never saved. "open": the data is back; what waited (a reconnect, a sync) goes on, and a page that
+ *  "sealed": the page lets go of the sessions, and of whatever lists hosts beside the open tabs; the store it is
+ *  left with is never saved (state.svelte.ts `emptied`). "open": the data is back; what waited (a reconnect, a sync) goes on, and a page that
  *  booted sealed boots again. `notice`: what went wrong as the data was read, or "". */
 export type SealEvent = { state: "sealing" | "sealed" | "open"; notice: string };
+
+/** What a command that needs what is out of reach says while sealed (src/seal.rs `CLOSED`). */
+export const SEALED = "xtermium is sealed. Unlock it on this computer first.";
 
 /** What `lock_set` changes (src/lock.rs `Change`), within five minutes of an unlock. An empty secret removes that way
  *  to unlock; the password's turns Seal off first.

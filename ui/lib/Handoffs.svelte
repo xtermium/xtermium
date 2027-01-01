@@ -9,7 +9,7 @@
   import { continueIn, type Handoff } from "./handoffs";
   import { menu as menuAt } from "./menu";
   import { openSettings } from "./Settings.svelte";
-  import { app, toast } from "./state.svelte";
+  import { app, lock, toast } from "./state.svelte";
   import { editHandoff } from "./HandoffEdit.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -29,6 +29,7 @@
   let deleting = $state<Handoff | null>(null);
 
   async function load(of = where) {
+    if (lock.sealed) return;
     try {
       const l = await invoke<Handoff[]>("handoffs", { dir: of });
       if (of !== where) return; // another tab was focused meanwhile
@@ -38,7 +39,9 @@
     }
   }
   $effect(() => {
+    // (Sealed, the notes go from here too; they are read again once it's open.)
     list = null;
+    if (lock.sealed) deleting = null;
     load(where);
   });
   $effect(() => {

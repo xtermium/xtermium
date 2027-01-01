@@ -7,7 +7,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { bindings, cell, chord, DIRECTIONS, EDGES, even, fill as fillIn, follow, layoutAfterClose, MOVES, neighbour, nudge, resize as resized, placeholders, stays, tile, tileRows, zoomed, type Filter, type Sizes, altGr } from "./lib/actions";
   import { arrange, dropPart, GROUP_ICON, groupAt, newGroup, type TabGroup } from "./lib/groups";
-  import { AGENT_DOES, broadcasts, COLORS, copyName, ENGINES, here, isDesktop, joinsBroadcast, marked, MCP_TOOLS, newId, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, sshSessions, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type Portable, type SavedLayout, type Session, type Snippet, type Update } from "./lib/api";
+  import { AGENT_DOES, broadcasts, COLORS, copyName, ENGINES, here, isDesktop, joinsBroadcast, marked, MCP_TOOLS, newId, newSession, openUrl, seeThrough, shape as shapeUi, SKILL_TOOLS, sshSessions, type AgentAnswer, type AgentQuestion, type CoopRemote, type Meta, type Portable, type SavedLayout, type SealEvent, type Session, type Snippet, type Update } from "./lib/api";
   import Guide, { guideRows, type Step } from "./lib/Guide.svelte";
   import Logo from "./lib/Logo.svelte";
   import Account from "./lib/Account.svelte";
@@ -42,7 +42,8 @@
   import StatusBar from "./lib/StatusBar.svelte";
   import { _, N_, setLanguage } from "./lib/i18n.svelte";
   import { shareBlock, sharesAgain } from "./lib/coop";
-  import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, restoredGroups, saveStore, sendOver, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
+  import { heldBack } from "./lib/serial";
+  import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, opened, restoredGroups, saveStore, sendOver, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
   import { TOKEN } from "./lib/store";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
@@ -293,7 +294,11 @@
   const places: Record<number, Containers | undefined> = $state({});
   let nextKey = 1;
 
-  boot().then(() => {
+  // Sealed, there is no data to build the window from: the lock screen is all it shows until it's opened.
+  async function load() {
+    while (!(await boot())) await opened();
+  }
+  load().then(() => {
     ready = true;
     applyCustomCss();
     groups = restoredGroups;
@@ -378,7 +383,6 @@
   $effect(() => void (app.settings && app.locked === null && !lock.locked && untrack(pairingsDropped)));
   listen("reach-reset", pairingsDropped);
 
-  let saveTimer = 0;
   let loaded = false;
   /** The settings as last stored, by this window or another: they are to be shown, not stored again. */
   let taken = "";
@@ -395,30 +399,32 @@
   });
   $effect(() => {
     const settings = $state.snapshot(app.settings);
-    if (!settings) return;
+    // Sealed, nothing can be saved: what changes meanwhile (or the defaults, before it was ever open) is looked at
+    // again once it's open.
+    if (!settings || lock.sealed) return;
     const now = JSON.stringify(settings);
     if (!loaded) return void ([loaded, taken] = [true, now]); // just loaded: nothing to save
-    clearTimeout(saveTimer);
-    if (now === taken) return;
-    saveTimer = setTimeout(() => {
-      taken = now;
-      invoke<NonNullable<typeof app.settings>>("save_settings", { settings }).then((stored) => {
-        // What the backend made something else of comes back: a number out of its range, a switch the
-        // system refused, and a password typed here, of which only its mark stays (src/shown.rs). Not other
-        // text: it may still be being typed.
-        const [s, sent, now] = [app.settings, settings, stored].map((x) => x as unknown as Record<string, unknown>);
-        for (const k of Object.keys(now)) {
-          const secret = ["ssh_password", "sync_token", "automation_token"].includes(k);
-          if (!s || !(secret || typeof now[k] === "number" || typeof now[k] === "boolean") || s[k] !== sent[k] || s[k] === now[k]) continue;
-          s[k] = now[k];
-          const was = JSON.parse(taken);
-          if (was[k] === sent[k]) taken = JSON.stringify({ ...was, [k]: now[k] });
-        }
-      }, failed);
-    }, 150);
+    if (now === taken) return void settingsSave.drop();
+    settingsSave.later({ settings, now });
+  });
+  const settingsSave = heldBack(150, ({ settings, now }: { settings: NonNullable<typeof app.settings>; now: string }) => {
+    taken = now;
+    return invoke<NonNullable<typeof app.settings>>("save_settings", { settings }).then((stored) => {
+      // What the backend made something else of comes back: a number out of its range, a switch the
+      // system refused, and a password typed here, of which only its mark stays (src/shown.rs). Not other
+      // text: it may still be being typed.
+      const [s, sent, now] = [app.settings, settings, stored].map((x) => x as unknown as Record<string, unknown>);
+      for (const k of Object.keys(now)) {
+        const secret = ["ssh_password", "sync_token", "automation_token"].includes(k);
+        if (!s || !(secret || typeof now[k] === "number" || typeof now[k] === "boolean") || s[k] !== sent[k] || s[k] === now[k]) continue;
+        s[k] = now[k];
+        const was = JSON.parse(taken);
+        if (was[k] === sent[k]) taken = JSON.stringify({ ...was, [k]: now[k] });
+      }
+    }, failed);
   });
   // Open tabs are remembered (Settings > General > Reopen tabs).
-  let tabsTimer = 0;
+  const tabsSave = heldBack(300, (open: Record<string, unknown>) => invoke("save_tabs", open).catch(failed));
   $effect(() => {
     if (!ready) return;
     // A tab's colour goes with its session; the name it was given beside it.
@@ -431,8 +437,22 @@
     const workspaces = kept.map((t) => t.workspace);
     const grouped = kept.map((t) => t.group ?? "");
     const groupsNow = $state.snapshot(groups);
-    clearTimeout(tabsTimer);
-    tabsTimer = setTimeout(() => invoke("save_tabs", { tabs: list, labels, workspaces, grouped, groups: groupsNow }).catch(failed), 300);
+    tabsSave.later({ tabs: list, labels, workspaces, grouped, groups: groupsNow });
+  });
+  // About to be sealed: the saves held back or on their way go first, and then the backend may go on.
+  mine<SealEvent>("seal", async ({ payload: { state } }) => {
+    if (state !== "sealing") return;
+    await Promise.allSettled([settingsSave.now(), tabsSave.now(), saveStore.idle()]);
+    invoke("seal_ready").catch(() => {});
+  });
+  // Sealed: what holds a copy of the sessions, or lists more than the open tabs, goes. The lists that show
+  // `app.store` are empty by themselves, so a form half filled in under the lock screen is still there after.
+  $effect(() => {
+    if (!lock.sealed) return;
+    untrack(() => {
+      app.showSettings = showPalette = showImport = showExport = false;
+      asking = null;
+    });
   });
 
   // Broadcast outlines animate as one: every outline animation starts at the same moment, so
@@ -2117,6 +2137,7 @@
   });
   // A tab of a workspace that's gone (deleted) joins the one in use, or no strip would show it.
   $effect(() => {
+    if (lock.sealed) return; // no workspace is known for now
     const known = new Set(app.workspaceList.map((w) => w.id));
     const here = app.store.id;
     untrack(() => tabs.forEach((t) => known.has(t.workspace) || (t.workspace = here)));
@@ -2512,6 +2533,7 @@
   // seen, nor for steps only now known (the lock's state arrives after the window opens), nor on a
   // workspace switch: one with saved sessions ticks "Save your first server", but nobody did that.
   $effect(() => {
+    if (lock.sealed) return; // no session is there for now: a step that was done still is
     const rows = app.settings ? guideRows() : [];
     const switched = guideWorkspace !== undefined && guideWorkspace !== app.workspace;
     guideWorkspace = app.workspace;
