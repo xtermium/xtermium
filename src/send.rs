@@ -330,6 +330,17 @@ fn save() {
     }
 }
 
+/// Whether files are on their way, or wait for the other person: they go on while xtermium is locked or sealed.
+pub fn going_on() -> bool {
+    all().iter().any(|s| !s.over() && !s.paused())
+}
+
+/// xtermium is being sealed: how far each got, while it can be written. What they do from here on is written
+/// once it's open again (`keeper` tries all along).
+pub fn sealing() {
+    save();
+}
+
 /// The sends kept from before, once their file can be read.
 fn load(handle: &AppHandle) -> bool {
     if config::key().is_err() {

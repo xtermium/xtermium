@@ -6,12 +6,14 @@
 //! the passkey's public key, which never go to the UI. Changing them takes an unlock first, unless
 //! none is set yet.
 //!
-//! It guards automation too: while it's locked `automation::call` refuses every tool, for MCP
-//! clients and the `xtermium` command line alike (only the MCP handshake and tool list answer).
+//! With Seal (seal.rs), locking also takes the data out of reach, and then only the password opens it: a
+//! PIN, a passkey and Windows Hello say who is there, but no key can be made of them.
 //!
-//! ponytail: so scripts and agents left running stop at their next tool call when it locks, the
-//! idle lock included. A per-token "keeps working while locked" switch if someone needs that.
+//! It guards automation too: while it's locked `automation::call` refuses every tool, for MCP
+//! clients and the `xtermium` command line alike (only the MCP handshake and tool list answer), unless
+//! `agents` says that they go on.
 
+use crate::seal;
 use crate::vault;
 use anyhow::{Result, anyhow, bail, ensure};
 use base64::Engine;
@@ -48,6 +50,10 @@ struct Config {
     /// It never locks by itself, not even at start.
     #[serde(default)]
     never: bool,
+    /// AI assistants and the command line go on while it's locked. Not in a file from before there was this
+    /// choice: an update loosens nothing.
+    #[serde(default)]
+    agents: bool,
     /// Wrong passwords and PINs in a row, and when the last one was (Unix seconds): kept, so that
     /// quitting doesn't end the wait.
     #[serde(default)]
@@ -174,7 +180,7 @@ pub fn start() -> Option<String> {
     }
     let wait = wait_left(config.fails, config.tried, unix()).map(|d| Instant::now() + d);
     *STATE.lock().unwrap() =
-        Some(State { locked: config.at_start(), config, wait, active: Some(Instant::now()), ..Default::default() });
+        Some(State { locked: seal::sealed() || config.at_start(), config, wait, active: Some(Instant::now()), ..Default::default() });
     notice
 }
 
@@ -186,6 +192,13 @@ pub struct Info {
     /// The passkey's credential id and relying party, for `navigator.credentials.get`.
     passkey: Option<(String, String)>,
     biometrics: bool,
+    /// Locking seals (seal.rs), and it is sealed now.
+    seal: bool,
+    sealed: bool,
+    /// There is a recovery passphrase, which Seal needs.
+    recovery: bool,
+    /// AI assistants go on while it's locked (`Config::agents`).
+    agents: bool,
     /// When it locks by itself (`Config::after`).
     after: String,
     /// This computer says when it's locked, so "When the computer locks or sleeps" works fully.
@@ -200,10 +213,16 @@ pub struct Info {
 pub fn info() -> Info {
     let hello = hello_available();
     let system = screen_locked().is_some();
+    let (seal, sealed, recovery) = (seal::on(), seal::sealed(), crate::config::has_recovery());
     with(|s| {
         let c = &s.config;
         Info {
-            password: !c.password.is_empty(),
+            seal,
+            sealed,
+            recovery,
+            agents: c.agents,
+            // (What opens seal.key, also where lock.xtm can't be read yet.)
+            password: seal || sealed || !c.password.is_empty(),
             pin: !c.pin.is_empty(),
             passkey: c.passkey.as_ref().map(|p| (p.id.clone(), p.rp.clone())),
             biometrics: c.biometrics,
@@ -226,13 +245,58 @@ pub fn is_locked() -> bool {
     with(|s| s.locked)
 }
 
+/// Whether AI assistants and the command line go on while it's locked.
+pub fn agents_go_on() -> bool {
+    with(|s| s.config.agents)
+}
+
 /// Locks, if there is a way to unlock; says whether it's locked.
 pub fn lock() -> bool {
+    let sealed = seal::on() || seal::sealed();
     with(|s| {
-        s.locked = s.config.any();
+        s.locked = sealed || s.config.any();
         s.confirmed = None;
         s.locked
     })
+}
+
+/// A start that finds seal.key: locked, with nothing of lock.xtm to go by but how many passwords were wrong.
+pub fn start_sealed() {
+    let (fails, tried) = seal::tries();
+    // A clock set back since: as in `start`.
+    let config = Config { fails, tried: tried.min(unix()), ..Default::default() };
+    if config.tried != tried {
+        seal::keep_tries(config.fails, config.tried);
+    }
+    let wait = wait_left(config.fails, config.tried, unix()).map(|d| Instant::now() + d);
+    *STATE.lock().unwrap() =
+        Some(State { locked: true, config, wait, active: Some(Instant::now()), ..Default::default() });
+}
+
+/// Lets `check` look at a password for what is sealed: not while the next try waits, and a wrong one
+/// (`seal::Wrong`) counts as any other.
+pub fn guess<T>(check: impl FnOnce() -> Result<T>) -> Result<T> {
+    waited()?;
+    let r = check();
+    if r.as_ref().is_err_and(|e| e.is::<seal::Wrong>()) {
+        count(false);
+    }
+    r
+}
+
+/// xtermium isn't sealed any more, and lock.xtm read again: unlocked, by `password` if it was that.
+pub fn opened(password: Option<&str>) {
+    // lock.xtm can be older than seal.key (a crash between the two, or it was lost): seal.key's is the one.
+    let kept = with(|s| s.config.password.clone());
+    let hash = password.filter(|p| !vault::check_secret(p, &kept)).and_then(|p| vault::hash_secret(p).ok());
+    with(|s| {
+        let before = s.config.fails;
+        (s.locked, s.confirmed, s.wait, s.config.fails, s.config.tried) = (false, Some(Instant::now()), None, 0, 0);
+        if hash.is_some() || before != 0 {
+            s.config.password = hash.unwrap_or(std::mem::take(&mut s.config.password));
+            keep(&s.config);
+        }
+    });
 }
 
 /// The window saw input (keys, the pointer).
@@ -411,10 +475,10 @@ pub enum Proof {
 /// window Windows Hello's question belongs to. Wrong passwords and PINs make the next try wait,
 /// more each time from the fifth.
 pub fn unlock(proof: Proof, hwnd: isize) -> Result<()> {
-    let config = with(|s| match s.wait.filter(|w| *w > Instant::now()) {
-        Some(w) => Err(anyhow!("Too many tries. Try again in {} s.", (w - Instant::now()).as_secs() + 1)),
-        None => Ok(s.config.clone()),
-    })?;
+    let config = waited()?;
+    // Locking with Seal on is sealing, also in the moment before it is done.
+    let password = matches!(proof, Proof::Password { .. });
+    ensure!(password || !(is_locked() && seal::on()), "{NEEDS_PASSWORD}");
     // Not a wrong try: there is nothing to guess, and it would make the first try at one set later wait.
     match &proof {
         Proof::Password { .. } => ensure!(!config.password.is_empty(), "No password is set."),
@@ -435,22 +499,46 @@ pub fn unlock(proof: Proof, hwnd: isize) -> Result<()> {
             (hello(hwnd)?, "Windows Hello didn't confirm it's you.")
         }
     };
-    let counts = matches!(proof, Proof::Password { .. } | Proof::Pin { .. });
+    if ok || matches!(proof, Proof::Password { .. } | Proof::Pin { .. }) {
+        count(ok);
+    }
+    ensure!(ok, "{wrong}");
+    Ok(())
+}
+
+/// What is said to a PIN, a passkey or Windows Hello while xtermium is sealed.
+pub const NEEDS_PASSWORD: &str = "xtermium is sealed: only your password or the recovery passphrase opens it.";
+
+/// The settings as they are, unless the next try has to wait.
+fn waited() -> Result<Config> {
+    with(|s| match s.wait.filter(|w| *w > Instant::now()) {
+        Some(w) => Err(anyhow!("Too many tries. Try again in {} s.", (w - Instant::now()).as_secs() + 1)),
+        None => Ok(s.config.clone()),
+    })
+}
+
+/// A right try unlocks, a wrong one makes the next wait.
+fn count(ok: bool) {
     with(|s| {
         let before = s.config.fails;
         if ok {
             (s.locked, s.confirmed, s.wait, s.config.fails, s.config.tried) = (false, Some(Instant::now()), None, 0, 0);
-        } else if counts {
+        } else {
             (s.config.fails, s.config.tried) = (s.config.fails.saturating_add(1), unix());
             s.wait = wait_after(s.config.fails).map(|d| Instant::now() + d);
         }
         if s.config.fails != before {
-            // A count that can't be written is still held until xtermium quits.
-            let _ = toml::to_string(&s.config).map_err(Into::into).and_then(|t| crate::config::write("lock", &t));
+            keep(&s.config);
         }
     });
-    ensure!(ok, "{wrong}");
-    Ok(())
+}
+
+/// Writes what only has to outlive a restart; where it can't be written it is still held until xtermium quits.
+fn keep(config: &Config) {
+    if seal::sealed() {
+        return seal::keep_tries(config.fails, config.tried);
+    }
+    let _ = toml::to_string(config).map_err(Into::into).and_then(|t| crate::config::write("lock", &t));
 }
 
 /// A passkey just made in the window: its id (base64url), algorithm, public key and client
@@ -475,18 +563,40 @@ pub enum Change {
     After {
         after: String,
     },
+    /// Whether locking seals. `secret`: the lock's password to turn it on; the recovery passphrase to turn it
+    /// off on a computer with no credential store (`seal::turn_off` says so), else "".
+    Seal {
+        on: bool,
+        secret: String,
+    },
+    /// AI assistants go on while it's locked.
+    Agents {
+        on: bool,
+    },
 }
 
 pub fn set(change: Change, hwnd: isize) -> Result<()> {
+    seal::check()?;
     let mut config = with(|s| {
         let free = !s.config.any() || s.confirmed.is_some_and(|t| t.elapsed() < CHANGES);
         free.then(|| s.config.clone()).ok_or_else(|| anyhow!("Confirm it's you first."))
     })?;
+    let before = config.clone();
+    // The password that seal.key is to open with from now on.
+    let mut password = None;
     match change {
-        Change::Password { secret } if secret.is_empty() => config.password.clear(),
+        Change::Password { secret } if secret.is_empty() => {
+            // Nothing would open it.
+            seal::turn_off("").map_err(|e| e.context("Turn Seal off first"))?;
+            config.password.clear();
+        }
         Change::Password { secret } => {
             ensure!(secret.chars().count() >= 8, "Use a password of at least 8 characters.");
             config.password = vault::hash_secret(&secret)?;
+            if !before.any() {
+                config.set_after(if screen_locked().is_some() { "system" } else { "15" })?;
+            }
+            password = Some(secret);
         }
         Change::Pin { secret } if secret.is_empty() => config.pin.clear(),
         Change::Pin { secret } => {
@@ -508,9 +618,34 @@ pub fn set(change: Change, hwnd: isize) -> Result<()> {
             config.biometrics = true;
         }
         Change::Biometrics { on: false } => config.biometrics = false,
-        Change::After { after } => config.set_after(&after)?,
+        Change::After { after } => {
+            config.set_after(&after)?;
+            ensure!(!config.never || !seal::on(), "{NOT_NEVER}");
+        }
+        Change::Seal { on: false, secret } => return seal::turn_off(&secret),
+        Change::Seal { on: true, secret } => {
+            ensure!(!config.password.is_empty(), "Set a password for the lock first.");
+            ensure!(!config.never, "{NOT_NEVER}");
+            ensure!(vault::check_secret(&secret, &config.password), "Wrong password.");
+            return seal::turn_on(&secret);
+        }
+        Change::Agents { on } => config.agents = on,
     }
+    let first = !before.any() && config.any();
+    config.agents |= first;
     crate::config::write("lock", &toml::to_string(&config)?)?;
+    if let Some(secret) = password {
+        if seal::on() {
+            if let Err(e) = seal::rewrap(&secret) {
+                // Both or none. (Where this can't be written either, `opened` goes by seal.key.)
+                let _ = toml::to_string(&before).map_err(Into::into).and_then(|t| crate::config::write("lock", &t));
+                return Err(e);
+            }
+        } else if first && crate::config::has_recovery() {
+            // What can't be sealed is locked; Settings shows which it is.
+            let _ = seal::turn_on(&secret);
+        }
+    }
     with(|s| {
         // The first way to unlock: the next changes need no unlock first either, for a while.
         if !s.config.any() {
@@ -520,6 +655,9 @@ pub fn set(change: Change, hwnd: isize) -> Result<()> {
     });
     Ok(())
 }
+
+/// Without asking at start, nothing would open what is sealed.
+const NOT_NEVER: &str = "With Seal, xtermium asks for your password when it starts: \"Never\" and Seal don't go together.";
 
 /// Checks a passkey's answer (WebAuthn assertion): the client data asked for this challenge
 /// from this origin, the authenticator data is for this relying party with the user present and
@@ -702,6 +840,55 @@ mod tests {
         }
         assert!(Config::default().set_after("soon").is_err());
         assert!(!Config { system: true, ..Default::default() }.due(None, hour, true), "nothing to unlock with");
+    }
+
+    /// A lock from before Seal keeps all it had: it only locks, and assistants stop with it. A first password
+    /// sets up the new defaults; what comes after it changes nothing else.
+    #[test]
+    fn an_older_lock_keeps_what_it_has() {
+        if !seal::tests::alone("lock::tests::an_older_lock_keeps_what_it_has") {
+            return;
+        }
+        crate::ssh::tests::test_home();
+        std::fs::create_dir_all(crate::config::dir()).unwrap();
+        crate::config::set_recovery("a passphrase long enough", "").unwrap();
+        let hash = vault::hash_secret("correct horse").unwrap();
+        let old = format!("password = \"{hash}\"\npin = \"\"\nidle = 10\nsystem = false\nnever = false\nfails = 0\n");
+        crate::config::write("lock", &old).unwrap();
+        assert_eq!(start(), None);
+        let now = || (info().after, info().seal, info().agents);
+        assert_eq!((is_locked(), now()), (true, ("10".into(), false, false)));
+        let password = |p: &str| unlock(Proof::Password { secret: p.into() }, 0);
+        password("correct horse").unwrap();
+        set(Change::Password { secret: "another horse".into() }, 0).unwrap();
+        set(Change::Pin { secret: "1234".into() }, 0).unwrap();
+        assert_eq!(now(), ("10".into(), false, false));
+        // Seal, by the person's own choice, with the password to do it.
+        let seal_on = |p: &str| set(Change::Seal { on: true, secret: p.into() }, 0);
+        assert!(seal_on("correct horse").is_err() && !info().seal);
+        seal_on("another horse").unwrap();
+        assert_eq!(now(), ("10".into(), true, false));
+        set(Change::Seal { on: false, secret: String::new() }, 0).unwrap();
+        assert!(!info().seal);
+
+        for (change, recovery, expect) in [
+            (Change::Password { secret: "correct horse".into() }, true, true),
+            (Change::Password { secret: "correct horse".into() }, false, false),
+            (Change::Pin { secret: "1234".into() }, true, false),
+        ] {
+            seal::turn_off("").unwrap();
+            crate::config::write("lock", "").unwrap();
+            start();
+            let file = crate::config::dir().join("recovery.key");
+            let _ = std::fs::remove_file(&file);
+            if recovery {
+                crate::config::set_recovery("a passphrase long enough", "").unwrap();
+            }
+            let first = matches!(change, Change::Password { .. });
+            set(change, 0).unwrap();
+            let after = if !first { "restart" } else if screen_locked().is_some() { "system" } else { "15" };
+            assert_eq!(now(), (after.into(), expect, true));
+        }
     }
 
     #[test]

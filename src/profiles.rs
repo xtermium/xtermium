@@ -344,7 +344,7 @@ fn ours(name: &str) -> bool {
         Some((was, n)) if n.is_empty() || n.strip_prefix('-').is_some_and(|n| n.parse::<u32>().is_ok()) => was,
         _ => name,
     };
-    FOLDERS.contains(&name) || FILES.contains(&name) || name.ends_with(".xtm")
+    FOLDERS.contains(&name) || FILES.contains(&name) || crate::seal::FILES.contains(&name) || name.ends_with(".xtm")
 }
 
 /// Takes a closed profile away: its folder and its key, then its place in the list. One in a folder picked

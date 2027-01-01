@@ -5,6 +5,7 @@
 //! backed up, sent to guests or the server, or shown by a tool. coop.rs says what happens; this
 //! gathers, keeps and writes it out.
 
+use crate::shield::Waiting;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -179,14 +180,21 @@ impl Log {
 
 /// Read from its file when first needed.
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
+/// What came while the log couldn't be read (xtermium is sealed), for when it can: a ring and its row.
+static LATER: Waiting = Waiting::new();
 
 /// Runs `f` on the log; None when its file is there and can't be read, so it is never written over.
 fn with<R>(f: impl FnOnce(&mut Log) -> R) -> Option<R> {
     let mut log = LOG.lock().unwrap();
     if log.is_none() {
+        crate::config::key().ok()?;
         let text = if crate::config::missing("coop-log") { String::new() } else { crate::config::read("coop-log").ok()? };
         let rings = if text.is_empty() { vec![] } else { serde_json::from_str(&text).ok()? };
-        let mut read = Log { rings, dirty: false };
+        let unwritten = LATER.whole().and_then(|t| serde_json::from_str(&t).ok());
+        let mut read = Log { dirty: unwritten.is_some(), rings: unwritten.unwrap_or(rings) };
+        for (ring, row) in LATER.take::<(String, Row)>() {
+            read.add(&ring, row);
+        }
         read.bound(crate::config::now_ms());
         *log = Some(read);
     }
@@ -195,8 +203,24 @@ fn with<R>(f: impl FnOnce(&mut Log) -> R) -> Option<R> {
 
 /// Adds a row to ring `ring`'s log, to be written soon.
 pub fn add(ring: &str, row: Row) {
-    with(|l| l.add(ring, row));
+    if with(|l| l.add(ring, row.clone())).is_none() && crate::seal::sealed() {
+        LATER.push(&(ring, &row), ROWS);
+    }
     flush_soon();
+}
+
+/// xtermium is sealed: nothing of the log stays readable in memory. One that couldn't be written waits whole.
+pub fn sealed() {
+    if let Some(log) = LOG.lock().unwrap().take().filter(|l| l.dirty) {
+        LATER.keep(&serde_json::to_string(&log.rings).unwrap_or_default());
+    }
+}
+
+/// It's open again: what waited is written.
+pub fn unsealed() {
+    if with(|_| ()).is_some() {
+        flush();
+    }
 }
 
 fn flush_soon() {
@@ -220,8 +244,9 @@ pub fn flush() {
     let text = LOG.lock().unwrap().as_mut().and_then(|l| std::mem::take(&mut l.dirty).then(|| serde_json::to_string(&l.rings).unwrap_or_default()));
     if let Some(text) = text
         && crate::config::write("coop-log", &text).is_err()
+        && with(|l| l.dirty = true).is_none()
     {
-        with(|l| l.dirty = true);
+        LATER.keep(&text); // sealed meanwhile
     }
 }
 

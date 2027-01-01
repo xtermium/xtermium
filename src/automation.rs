@@ -917,7 +917,7 @@ fn edit_held<T>(
     held: &std::sync::Mutex<crate::config::Store>,
     edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>,
 ) -> Result<T, String> {
-    let _switching = crate::SWITCHING.lock().unwrap();
+    let _switching = crate::switching()?;
     let mut store = held.lock().unwrap().clone();
     let out = edit(&mut store)?;
     store.sanitize();
@@ -1108,21 +1108,30 @@ pub(crate) fn png(p: Picture, region: Option<[u32; 4]>, max_width: u32) -> Resul
 /// What every tool answers while xtermium is locked; the command line prints it.
 pub(crate) const LOCKED: &str = "xtermium is locked. Unlock it on this computer to use the MCP server and the command line.";
 
-/// Tools wait while xtermium is locked (lock.rs), whoever calls them: an assistant, a script, the
-/// command line. The MCP handshake and the tool list still answer (`rpc`): they say nothing about
-/// your sessions, and a client whose handshake fails drops the server until it's reconnected.
-fn unlocked() -> Result<(), String> {
-    if crate::lock::is_locked() { Err(LOCKED.into()) } else { Ok(()) }
+/// Whether a tool may run now. While xtermium is locked (lock.rs) none does, whoever calls it: an assistant, a
+/// script, the command line; unless the person has them go on. Then all do, or, with xtermium sealed
+/// (seal.rs), those that need nothing of what is out of reach. The MCP handshake and the tool list always
+/// answer (`rpc`): they say nothing about your sessions, and a client whose handshake fails drops the server
+/// until it's reconnected.
+fn open_to(tool: &str, args: &Value) -> Result<(), String> {
+    let sealed = crate::seal::sealed();
+    if !sealed && !crate::lock::is_locked() {
+        return Ok(());
+    }
+    if !crate::lock::agents_go_on() {
+        return Err(LOCKED.into());
+    }
+    if sealed && !crate::agent_guard::sealed_too(tool, args) { Err(crate::seal::CLOSED.into()) } else { Ok(()) }
 }
 
 /// Runs a tool for `caller`: every call, from an assistant, a script or the command line, comes
-/// through here. Not while locked; then the session's rule for assistants (agent_guard.rs), which
+/// through here. Not while locked, unless the person says so (`open_to`); then the session's rule for assistants (agent_guard.rs), which
 /// may ask the person first; and however it ends, it's in the activity log (agent_log.rs).
 pub async fn call(handle: &AppHandle, caller: &Caller, tool: &str, args: &Value) -> Result<Value, String> {
     let args = &numbered(tool, args);
     let keep = handle.state::<App>().settings.lock().unwrap().agent_log;
     let mut entry = crate::agent_log::Entry::new(keep, &caller.who, tool, args);
-    if let Err(e) = unlocked() {
+    if let Err(e) = open_to(tool, args) {
         entry.outcome("locked");
         return Err(e);
     }
@@ -1518,7 +1527,8 @@ async fn reached(connected: impl Future<Output = Result<(), String>>) -> Result<
         () = gone => return Err("the caller hung up before the connection was there, so nothing was run".into()),
         c = tokio::time::timeout(crate::agent_guard::ANSWER, connected) => c.map_err(|_| "not connected after 2 minutes (a question in xtermium may be unanswered), so nothing was run")??,
     }
-    unlocked()
+    // (Its callers need what sealing takes away, so any such tool stands for them.)
+    open_to("sessions", &Value::Null)
 }
 
 /// What a command printed, as `run` on a session and `container` answer it: `output` and `stderr`, each the last `keep`
@@ -1704,7 +1714,7 @@ async fn ssh_run(handle: &AppHandle, args: &Value) -> Result<Value, String> {
 }
 
 async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, String> {
-    unlocked()?;
+    open_to(tool, args)?;
     let app = handle.state::<App>();
     let text = |k: &str| args.get(k).and_then(Value::as_str).ok_or_else(|| format!("missing \"{k}\""));
     let num = |k: &str| args.get(k).and_then(Value::as_i64);
@@ -2174,6 +2184,9 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 if !t.alive() && !matches!(chords.as_slice(), [c] if c.key.eq_ignore_ascii_case("r") && !c.ctrl && !c.alt && !c.meta) {
                     return Err(disconnected(id));
                 }
+                if !t.alive() && crate::seal::needed(&t.session.kind) {
+                    crate::seal::check()?;
+                }
                 from = t.cursor_row();
                 // A tab that was disconnected takes nothing more: its `r` connects it.
                 let alive = t.alive();
@@ -2609,7 +2622,7 @@ pub fn with_handoff(tool: &str, id: &str, server: bool, argv: &mut Vec<String>) 
 fn with_own_server(tool: &str, mut argv: Vec<String>) -> (Vec<String>, Vec<(String, String)>) {
     let Some((port, token)) = endpoint() else { return (argv, vec![]) };
     let url = format!("http://127.0.0.1:{port}/mcp");
-    let env = vec![("XTERMIUM_TOKEN".to_string(), token.open().to_string())];
+    let env = vec![("XTERMIUM_TOKEN".to_string(), token.open().unwrap_or_default().to_string())];
     match tool {
         // Claude reads `${VAR}` in a configuration file.
         "claude" => {
@@ -2897,7 +2910,7 @@ pub(crate) async fn read_request(r: &mut (impl AsyncBufReadExt + Unpin)) -> Opti
 
 /// Whether `given` is the token. Nothing given is no token, also when the one in memory doesn't open.
 fn lets_in(token: &Secret, given: &str) -> bool {
-    !given.is_empty() && same(given.as_bytes(), token.open().as_bytes())
+    !given.is_empty() && token.open().is_ok_and(|t| same(given.as_bytes(), t.as_bytes()))
 }
 
 async fn respond(
@@ -3355,13 +3368,20 @@ mod tests {
         let _one = crate::lock::TESTING.lock().unwrap();
         crate::config::set_key([7; 32]); // the tests' key (ssh.rs `test_home`): the lock saves its settings
         let password = || "correct horse".to_string();
+        let open = || open_to("sessions", &json!({}));
         crate::lock::set(Change::Password { secret: password() }, 0).unwrap();
+        crate::lock::set(Change::Agents { on: false }, 0).unwrap();
         assert!(crate::lock::lock());
-        assert_eq!(unlocked(), Err(LOCKED.to_string()));
+        assert_eq!(open(), Err(LOCKED.to_string()));
         assert!(crate::lock::unlock(Proof::Password { secret: "wrong horse".into() }, 0).is_err());
-        assert_eq!(unlocked(), Err(LOCKED.to_string()), "a wrong password doesn't open it");
+        assert_eq!(open(), Err(LOCKED.to_string()), "a wrong password doesn't open it");
         crate::lock::unlock(Proof::Password { secret: password() }, 0).unwrap();
-        assert_eq!(unlocked(), Ok(()));
+        assert_eq!(open(), Ok(()));
+        // Assistants go on, as a lock set up now has it.
+        crate::lock::set(Change::Agents { on: true }, 0).unwrap();
+        assert!(crate::lock::lock());
+        assert_eq!(open(), Ok(()));
+        crate::lock::unlock(Proof::Password { secret: password() }, 0).unwrap();
         crate::lock::set(Change::Password { secret: String::new() }, 0).unwrap();
     }
 

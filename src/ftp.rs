@@ -437,6 +437,8 @@ pub struct Ftp {
     secret: Secret,
     /// The certificate trusted for this server (its SHA-256), once there is one.
     pin: Mutex<Option<String>>,
+    /// The person agreed to plain FTP here (`agree`): an open tab connects again while xtermium is sealed.
+    agreed: AtomicBool,
     /// The server said the user or password isn't right.
     refused: AtomicBool,
     /// The folder the login began in (`PWD` after it): the working folder moves with every listing.
@@ -521,11 +523,14 @@ impl Ftp {
         if port == 0 {
             return Err("an FTP session needs a port (21, or 990 for TLS from the first byte)".into());
         }
+        // Each connection signs in with it, and an open tab goes on while xtermium is sealed.
+        let secret = secret.lasting();
+        let plain = secret.open()?;
         line_ok(user)
-            .and_then(|()| line_ok(&secret.open()))
+            .and_then(|()| line_ok(&plain))
             .map_err(|_| "a user name or a password with a line break in it can't go to an FTP server".to_string())?;
         let pin = Known::with(|k| k.ftp.get(&format!("{}:{port}", host.to_lowercase())).cloned()).ok().flatten();
-        Ok(Ftp { host: host.into(), port, tls, user: user.into(), secret, pin: Mutex::new(pin), refused: AtomicBool::new(false), home: Default::default(), conn: Default::default() })
+        Ok(Ftp { host: host.into(), port, tls, user: user.into(), secret, pin: Mutex::new(pin), agreed: Default::default(), refused: AtomicBool::new(false), home: Default::default(), conn: Default::default() })
     }
 
     /// The connection. A job queues for it as long as it takes; a listing, a look or an assistant's
@@ -566,6 +571,7 @@ impl Ftp {
         }
         let id = self.id();
         if crate::config::plain_known(&id) {
+            self.agreed.store(true, Relaxed);
             return Ok(());
         }
         let text = format!("This server takes your password unencrypted, and your files too: anyone on the way can read them.\n\n{id}");
@@ -574,6 +580,7 @@ impl Ftp {
             return Err("cancelled".into());
         }
         crate::config::plain_allow(&id).map_err(|e| e.to_string())?;
+        self.agreed.store(true, Relaxed);
         Ok(())
     }
 
@@ -589,7 +596,7 @@ impl Ftp {
 
     async fn connect(&self, ask: Option<&Prompter>) -> Result<Conn, Fail> {
         // What is settled before a byte goes out: plain only where the person agreed.
-        if self.tls == FtpTls::None && !crate::config::plain_known(&self.id()) {
+        if self.tls == FtpTls::None && !self.agreed.load(Relaxed) && !crate::config::plain_known(&self.id()) {
             return Err(Fail::Msg("this server takes your password unencrypted, and that isn't agreed to".into()));
         }
         let seen: Arc<Mutex<Option<String>>> = Default::default();
@@ -699,7 +706,8 @@ impl Ftp {
             })
         });
         s.set_passive_nat_workaround(true);
-        match within(GAP, s.login(self.user.as_str(), self.secret.open().as_str())).await {
+        let secret = self.secret.open().map_err(|e| Fail::Msg(e.into()))?;
+        match within(GAP, s.login(self.user.as_str(), secret.as_str())).await {
             Ok(()) => {}
             Err(Fail::No(530, _)) => {
                 self.refused.store(true, Relaxed);

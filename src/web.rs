@@ -297,7 +297,7 @@ pub async fn web_open(
             vendor.as_deref().unwrap_or_default(),
             &origin,
             &user,
-            &password.open(),
+            &password.open()?,
             &relay,
         ));
     }
@@ -440,6 +440,8 @@ pub async fn web_open(
         // One question at a time: every request of the page meets the same certificate.
         let asking = Arc::new(AtomicBool::new(false));
         let first = home.to_string();
+        // The one trusted here last: an open console goes on while xtermium is sealed, which has the others.
+        let trusted = std::sync::Mutex::new(None);
         let _ = view.with_webview(move |w| {
             let handler = webview2_com::ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -450,7 +452,10 @@ pub async fn web_open(
                     crate::kvm::pem_fingerprint(&webview2_com::take_pwstr(pem))
                 };
                 let Some(fp) = fp else { return Ok(()) };
-                if crate::config::Known::with(|k| k.https.get(&pin) == Some(&fp)).unwrap_or(false) {
+                let mut trusted = trusted.lock().unwrap();
+                let known = crate::config::Known::with(|k| k.https.get(&pin) == Some(&fp));
+                if known.unwrap_or_else(|_| trusted.as_ref() == Some(&fp)) {
+                    *trusted = Some(fp);
                     // SAFETY: as above.
                     unsafe { args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)? };
                 } else if !asking.swap(true, Ordering::Relaxed) {

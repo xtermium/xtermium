@@ -121,7 +121,7 @@ impl Marks<'_> {
 
     /// What was typed stays as it is, sealed already.
     fn put_back(&self, sent: &mut Secret) {
-        if let Some(real) = self.stands_for(&sent.open()) {
+        if let Some(real) = sent.open().ok().and_then(|text| self.stands_for(&text)) {
             *sent = real;
         }
     }
@@ -145,7 +145,7 @@ impl Marks<'_> {
 
     /// A text of the page's with the automation token in its place.
     pub fn with_token(&self, text: &str) -> String {
-        text.replace(TOKEN, &self.settings.automation_token.open())
+        text.replace(TOKEN, &self.settings.automation_token.open().unwrap_or_default())
     }
 }
 
@@ -208,7 +208,7 @@ mod tests {
         marks.store(&mut sent);
         let of = |i: usize| {
             let c = &sent.credentials[i];
-            [c.password.open().to_string(), c.gateway.as_ref().unwrap().password.open().to_string()]
+            [c.password.open().unwrap().to_string(), c.gateway.as_ref().unwrap().password.open().unwrap().to_string()]
         };
         assert_eq!([of(0), of(1), of(2)], [["", "secret-ga"], ["typed", "secret-a"], ["", ""]]);
         assert_eq!(marks.with_token("Bearer {{xtermium-token}}"), "Bearer 5ec2e7");

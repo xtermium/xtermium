@@ -724,12 +724,14 @@ impl Settings {
 
     /// Makes the automation token if there is none yet; true if it did. It's made once and kept
     /// from then on, through restarts and upgrades, until "New token" replaces it.
+    /// It opens while xtermium is sealed too: assistants go on, and the server knows them by it.
     pub fn ensure_token(&mut self) -> bool {
-        if !self.automation_token.is_empty() {
-            return false;
+        let none = self.automation_token.is_empty();
+        if none {
+            self.automation_token = crate::vault::hex(&crate::vault::random::<32>()).into();
         }
-        self.automation_token = crate::vault::hex(&crate::vault::random::<32>()).into();
-        true
+        self.automation_token = self.automation_token.lasting();
+        none
     }
 
     pub fn save(&self) -> anyhow::Result<()> {

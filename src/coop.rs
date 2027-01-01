@@ -3811,6 +3811,11 @@ pub fn locked() {
     driven.into_iter().for_each(|tab| ring.let_go(tab));
 }
 
+/// Whether a ring is on, this computer's or one it joined: it stays so while xtermium is locked or sealed.
+pub fn going_on() -> bool {
+    current().is_some()
+}
+
 /// xtermium is quitting (main.rs `RunEvent::Exit`): a computer standing by goes off the account's
 /// list now, not three minutes on. Two seconds at most: quitting never waits on a server.
 pub fn quitting() {

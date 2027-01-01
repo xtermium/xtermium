@@ -632,7 +632,7 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
     sock.set_read_timeout(Some(Duration::from_secs(780))).ok();
     let req = zeroize::Zeroizing::new(format!(
         "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Session-Id: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        *token.open(),
+        token.open()?.as_str(),
         crate::automation::session_id(crate::automation::COMMAND_LINE),
         body.len()
     ));
@@ -683,8 +683,11 @@ fn server() -> Result<(u16, Secret), String> {
             Ok((s.automation_port, if s.automation { s.automation_token } else { Secret::default() }))
         }
         // No keychain has the key: the running xtermium, once unlocked, says it.
-        crate::config::KeyState::Locked { .. } => crate::instance::automation(&crate::config::dir())
-            .ok_or_else(|| "xtermium's data is locked: unlock it in the app first.".into()),
+        state => crate::instance::automation(&crate::config::dir()).ok_or_else(|| match state {
+            _ if !crate::instance::running(&crate::config::dir()) => "xtermium isn't running.".into(),
+            crate::config::KeyState::Sealed => crate::seal::CLOSED.into(),
+            _ => "xtermium's data is locked: unlock it in the app first.".into(),
+        }),
     }
 }
 

@@ -352,7 +352,7 @@ impl Smb {
             timeout: Duration::from_secs(10),
             username,
             // (The library keeps a copy of its own, to connect again.)
-            password: password.open().to_string(),
+            password: password.open()?.to_string(),
             domain,
             auto_reconnect: true,
             ..Default::default()

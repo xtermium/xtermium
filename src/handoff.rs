@@ -75,6 +75,11 @@ fn with<R>(f: impl FnOnce(&mut Vec<Handoff>) -> Result<R, String>) -> Result<R, 
     Ok(result)
 }
 
+/// xtermium is sealed: the notes leave memory, to be read again once it's open.
+pub fn drop_cache() {
+    *NOTES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 fn find(notes: &mut [Handoff], id: &str) -> Result<usize, String> {
     notes.iter().position(|h| h.id == id).ok_or_else(|| "that handoff note is gone".into())
 }

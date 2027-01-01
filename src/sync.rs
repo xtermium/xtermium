@@ -388,7 +388,7 @@ fn trouble(status: u16, after: u64, body: &[u8]) -> Option<Trouble> {
 async fn post(url: String, token: Option<&Secret>, body: serde_json::Value) -> Result<(u16, Vec<u8>, u64)> {
     let mut req = client()?.post(url).header("Content-Type", "application/json").body(body.to_string());
     if let Some(t) = token {
-        req = req.bearer_auth(t.open().as_str());
+        req = req.bearer_auth(t.open()?.as_str());
     }
     fetch(req).await
 }
@@ -403,7 +403,7 @@ pub async fn call(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value> {
-    let mut req = client()?.request(method, format!("{}{path}", base(url)?)).bearer_auth(token.open().as_str());
+    let mut req = client()?.request(method, format!("{}{path}", base(url)?)).bearer_auth(token.open()?.as_str());
     if let Some(b) = body {
         req = req.header("Content-Type", "application/json").body(b.to_string());
     }
@@ -495,7 +495,7 @@ pub struct Account {
 }
 
 pub async fn account(url: &str, token: &Secret) -> Result<Account> {
-    let req = client()?.get(format!("{}/v1/account", base(url)?)).bearer_auth(token.open().as_str());
+    let req = client()?.get(format!("{}/v1/account", base(url)?)).bearer_auth(token.open()?.as_str());
     let (status, body, after) = fetch(req).await?;
     if let Some(t) = trouble(status, after, &body) {
         return Err(t.into());
@@ -538,7 +538,7 @@ impl Api {
     }
 
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<(u16, Vec<u8>)> {
-        let req = req.bearer_auth(self.token.open().as_str());
+        let req = req.bearer_auth(self.token.open()?.as_str());
         let (status, body, after) = fetch(req).await?;
         if let Some(t) = trouble(status, after, &body) {
             return Err(t.into());

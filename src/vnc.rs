@@ -333,7 +333,10 @@ impl VncTab {
                 }
                 status("reconnecting…", false);
                 // The tab may close meanwhile; what else it's asked waits for the desktop.
-                let wait = tokio::time::sleep(Duration::from_secs(2 * tries));
+                let wait = async {
+                    tokio::time::sleep(Duration::from_secs(2 * tries)).await;
+                    crate::seal::opened().await;
+                };
                 tokio::pin!(wait);
                 let closed = loop {
                     tokio::select! {
@@ -683,7 +686,7 @@ async fn begin(
         let (prompt, asked, stored, who) = (prompt.clone(), asked.clone(), with.password.clone(), who);
         async move {
             if let Some(p) = stored {
-                return Ok(p.open().to_string());
+                return p.open().map(|p| p.to_string()).map_err(|e| vnc::VncError::General(e.into()));
             }
             let answer = prompt.ask("Password", format!("VNC password for {who}:"), true).await;
             let (p, remember) = answer.ok_or(vnc::VncError::General("cancelled".into()))?;
@@ -704,7 +707,7 @@ async fn begin(
         if !with.user.is_empty() {
             connector = connector.set_ard_credentials(
                 with.user.clone(),
-                with.password.as_ref().map(|p| p.open().to_string()).unwrap_or_default(),
+                with.password.as_ref().map(|p| p.open()).transpose()?.map(|p| p.to_string()).unwrap_or_default(),
             );
         }
         encodings(connector, with.jpeg).build()?.try_start().await.and_then(|s| s.finish())

@@ -3,14 +3,20 @@
 //! (a leak, the swap file, a crash dump) needs all of those bytes too, and they are kept out of swap
 //! and dumps where the system allows it. What `open` gives is wiped as soon as it's dropped.
 //!
+//! There are two such blocks. Sealing xtermium (seal.rs) encrypts the first under the data key and wipes
+//! it: from then on nothing under it opens, wherever it is held, until the data key brings the block back.
+//! The second is never sealed. It's for what has to go on meanwhile (`lasting`), and what is made while
+//! the first is away goes under it too.
+//!
 //! It doesn't stop a program that reads all of xtermium's memory as it runs: what opens a secret has
-//! to be there as well.
+//! to be there as well, unless xtermium is sealed.
 
 use crate::vault::{self, Key};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
-use zeroize::Zeroizing;
+use std::collections::VecDeque;
+use std::sync::{LazyLock, Mutex, RwLock};
+use zeroize::{Zeroize, Zeroizing};
 
 /// Whole pages, also where a page is 16 KB (Macs), so that nothing else shares what is locked.
 #[repr(C, align(16384))]
@@ -18,22 +24,63 @@ struct Bytes([u8; Bytes::SIZE]);
 
 impl Bytes {
     const SIZE: usize = 16 * 1024;
-}
 
-static BYTES: OnceLock<Box<Bytes>> = OnceLock::new();
-
-/// The key every `Shielded` is under. Worked out anew each time, so it's nowhere between two uses.
-fn key() -> Key {
-    let bytes = BYTES.get_or_init(|| {
+    fn random() -> Box<Self> {
         let mut b = Box::new(Bytes([0; Bytes::SIZE]));
         keep_in(&mut b.0);
         getrandom::fill(&mut b.0).expect("OS random number generator");
         b
-    });
-    let mut key = Key::default();
-    // By reference: given by value, all of them would be copied to the stack and left there.
-    Sha256::new_with_prefix(&bytes.0[..]).finalize_into((&mut *key).into());
-    key
+    }
+
+    /// The key that what is under this block is encrypted with. Worked out anew each time, so it's nowhere
+    /// between two uses.
+    fn key(&self) -> Key {
+        let mut key = Key::default();
+        // By reference: given by value, all of them would be copied to the stack and left there.
+        Sha256::new_with_prefix(&self.0[..]).finalize_into((&mut *key).into());
+        key
+    }
+}
+
+/// The block that sealing takes away.
+struct Main {
+    bytes: Box<Bytes>,
+    /// Set while it's away: the block under the data key, or nothing at a start that finds xtermium sealed,
+    /// when nothing is under it yet.
+    away: Option<Vec<u8>>,
+}
+
+static MAIN: LazyLock<RwLock<Main>> = LazyLock::new(|| RwLock::new(Main { bytes: Bytes::random(), away: None }));
+static LASTING: LazyLock<Box<Bytes>> = LazyLock::new(Bytes::random);
+
+/// The first block's key; None while it's sealed.
+fn main_key() -> Option<Key> {
+    let main = MAIN.read().unwrap();
+    main.away.is_none().then(|| main.bytes.key())
+}
+
+/// Takes the first block away, to come back with `data_key` alone (`unseal`). At a start there is none to
+/// bring back: None.
+pub fn seal(data_key: Option<&Key>) {
+    let mut main = MAIN.write().unwrap();
+    if main.away.is_none() {
+        main.away = Some(data_key.map_or_else(Vec::new, |k| vault::seal(k, "block", &main.bytes.0)));
+        main.bytes.0.zeroize();
+    }
+}
+
+/// Brings it back, and with it everything that was under it. False when `data_key` isn't the one it went with.
+pub fn unseal(data_key: &Key) -> bool {
+    let mut main = MAIN.write().unwrap();
+    let Some(away) = &main.away else { return true };
+    if away.is_empty() {
+        getrandom::fill(&mut main.bytes.0).expect("OS random number generator");
+    } else {
+        let Ok(bytes) = vault::open(data_key, "block", away).map(Zeroizing::new) else { return false };
+        main.bytes.0.copy_from_slice(&bytes);
+    }
+    main.away = None;
+    true
 }
 
 /// Asks the system to keep `block` out of the swap file and out of crash dumps. A no (a limit on locked
@@ -56,26 +103,86 @@ fn keep_in(block: &mut [u8; Bytes::SIZE]) {
     }
 }
 
-/// A secret at rest in memory.
+/// A secret at rest in memory. Its last byte says which block it is under.
 #[derive(Clone)]
 pub struct Shielded(Vec<u8>);
 
+/// Why a secret doesn't open.
+#[derive(Debug, PartialEq)]
+enum Shut {
+    Sealed,
+    /// Its bytes changed since it was made.
+    Damaged,
+}
+
 impl Shielded {
+    /// Out of reach while xtermium is sealed, unless it is sealed already.
     pub fn new(secret: &[u8]) -> Self {
-        Self(vault::seal(&key(), "memory", secret))
+        main_key().map_or_else(|| Self::lasting(secret), |k| Self::under(&k, false, secret))
     }
 
-    pub fn open(&self) -> Zeroizing<Vec<u8>> {
-        self.read().expect("sealed by this run")
+    /// One that opens while xtermium is sealed too.
+    pub fn lasting(secret: &[u8]) -> Self {
+        Self::under(&LASTING.key(), true, secret)
     }
 
-    fn read(&self) -> Option<Zeroizing<Vec<u8>>> {
-        vault::open(&key(), "memory", &self.0).ok().map(Zeroizing::new)
+    fn under(key: &Key, lasting: bool, secret: &[u8]) -> Self {
+        let mut sealed = vault::seal(key, "memory", secret);
+        sealed.push(lasting.into());
+        Self(sealed)
+    }
+
+    fn read(&self) -> Result<Zeroizing<Vec<u8>>, Shut> {
+        let (lasting, sealed) = self.0.split_last().ok_or(Shut::Damaged)?;
+        let key = if *lasting == 1 { LASTING.key() } else { main_key().ok_or(Shut::Sealed)? };
+        vault::open(&key, "memory", sealed).map(Zeroizing::new).map_err(|_| Shut::Damaged)
+    }
+
+    /// None while xtermium is sealed.
+    pub fn open(&self) -> Option<Zeroizing<Vec<u8>>> {
+        self.read().ok()
     }
 
     /// The secret when it is a key of 32 bytes.
-    pub fn open_key(&self) -> Key {
-        vault::whole(&self.open()).expect("a key was shielded")
+    pub fn open_key(&self) -> Option<Key> {
+        vault::whole(&self.open()?)
+    }
+}
+
+/// What a log would have written while xtermium is sealed: each row by itself, encrypted under the block
+/// that stays, until the log can take it. Gone if xtermium ends before that.
+pub struct Waiting {
+    /// The whole log's text, where sealing found some of it not written yet; the rows come after it.
+    whole: Mutex<Option<Shielded>>,
+    rows: Mutex<VecDeque<Shielded>>,
+}
+
+impl Waiting {
+    pub const fn new() -> Self {
+        Self { whole: Mutex::new(None), rows: Mutex::new(VecDeque::new()) }
+    }
+
+    /// At most `max` rows, the newest.
+    pub fn push(&self, row: &impl Serialize, max: usize) {
+        let text = Zeroizing::new(serde_json::to_vec(row).unwrap_or_default());
+        let mut rows = self.rows.lock().unwrap();
+        rows.push_back(Shielded::lasting(&text));
+        let over = rows.len().saturating_sub(max);
+        rows.drain(..over);
+    }
+
+    pub fn take<T: DeserializeOwned>(&self) -> Vec<T> {
+        let rows = std::mem::take(&mut *self.rows.lock().unwrap());
+        rows.iter().filter_map(|r| serde_json::from_slice(&r.read().ok()?).ok()).collect()
+    }
+
+    pub fn keep(&self, whole: &str) {
+        *self.whole.lock().unwrap() = Some(Shielded::lasting(whole.as_bytes()));
+    }
+
+    pub fn whole(&self) -> Option<String> {
+        let whole = self.whole.lock().unwrap().take()?;
+        String::from_utf8(std::mem::take(&mut *whole.read().ok()?)).ok()
     }
 }
 
@@ -98,31 +205,44 @@ impl Secret {
         self.0.is_none()
     }
 
-    /// The plain text, to be dropped as soon as it's used. "" for one that is damaged: what it opens
-    /// then refuses it, which is better than ending the app.
-    pub fn open(&self) -> Zeroizing<String> {
-        self.plain().unwrap_or_default()
+    /// The plain text, to be dropped as soon as it's used. An error while xtermium is sealed, never "": that
+    /// would be sent as a password, and the saved one forgotten as wrong. "" for one that is damaged: what it
+    /// opens then refuses it, which is better than ending the app.
+    pub fn open(&self) -> Result<Zeroizing<String>, crate::seal::Closed> {
+        match self.plain() {
+            Err(Shut::Sealed) => Err(crate::seal::Closed),
+            plain => Ok(plain.unwrap_or_default()),
+        }
     }
 
-    /// None for one that is damaged.
-    fn plain(&self) -> Option<Zeroizing<String>> {
-        let Some(sealed) = &self.0 else { return Some(Default::default()) };
+    fn plain(&self) -> Result<Zeroizing<String>, Shut> {
+        let Some(sealed) = &self.0 else { return Ok(Default::default()) };
         let mut bytes = sealed.read()?;
-        String::from_utf8(std::mem::take(&mut *bytes)).ok().map(Zeroizing::new)
+        String::from_utf8(std::mem::take(&mut *bytes)).map(Zeroizing::new).map_err(|_| Shut::Damaged)
     }
 
-    /// Takes out the characters `keep` refuses; sealed anew only if there were any.
+    /// The same one under the block that stays, for what goes on while xtermium is sealed. One that doesn't
+    /// open stays as it is.
+    pub fn lasting(&self) -> Self {
+        match self.0.as_ref().map(Shielded::read) {
+            Some(Ok(text)) => Self(Some(Shielded::lasting(&text))),
+            _ => self.clone(),
+        }
+    }
+
+    /// Takes out the characters `keep` refuses; encrypted anew only if there were any.
     pub fn retain(&mut self, keep: impl Fn(char) -> bool) {
-        let mut text = self.open();
+        let Ok(mut text) = self.open() else { return };
         if !text.chars().all(&keep) {
             text.retain(keep);
             *self = text.as_str().into();
         }
     }
 
-    /// `text`, which is to be shown, with "…" wherever it has this in it.
+    /// `text`, which is to be shown, with "…" wherever it has this in it; nothing of it while this can't be
+    /// opened to be looked for.
     pub fn hide_in(&self, text: String) -> String {
-        let secret = self.open();
+        let Ok(secret) = self.open() else { return "…".into() };
         if secret.is_empty() { text } else { text.replace(secret.as_str(), "…") }
     }
 }
@@ -148,7 +268,7 @@ impl PartialEq for Secret {
             (Some(a), Some(b)) => {
                 a.0 == b.0
                     || a.0.len() == b.0.len()
-                        && matches!((self.plain(), other.plain()), (Some(a), Some(b)) if crate::automation::same(a.as_bytes(), b.as_bytes()))
+                        && matches!((self.plain(), other.plain()), (Ok(a), Ok(b)) if crate::automation::same(a.as_bytes(), b.as_bytes()))
             }
             _ => false,
         }
@@ -161,10 +281,15 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// A damaged one is an error: written as "", it would be lost in the file too.
+/// One that doesn't open is an error: written as "", it would be lost in the file too.
 impl Serialize for Secret {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        let text = self.plain().ok_or_else(|| serde::ser::Error::custom("a password in memory is damaged"))?;
+        let text = self.plain().map_err(|why| {
+            serde::ser::Error::custom(match why {
+                Shut::Sealed => crate::seal::CLOSED,
+                Shut::Damaged => "a password in memory is damaged",
+            })
+        })?;
         to.serialize_str(&text)
     }
 }
@@ -185,15 +310,15 @@ mod tests {
         let (a, b) = (Shielded::new(secret), Shielded::new(secret));
         assert!(!a.0.windows(8).any(|w| secret.windows(8).any(|s| s == w)));
         assert_ne!(a.0, b.0, "the same secret twice looks different");
-        assert_eq!((a.open().as_slice(), b.clone().open().as_slice()), (&secret[..], &secret[..]));
-        assert_eq!(*Shielded::new(&[7; 32]).open_key(), [7; 32]);
-        assert!(Shielded::new(b"").open().is_empty());
+        assert_eq!((a.open().unwrap().as_slice(), b.clone().open().unwrap().as_slice()), (&secret[..], &secret[..]));
+        assert_eq!(*Shielded::new(&[7; 32]).open_key().unwrap(), [7; 32]);
+        assert!(Shielded::new(b"").open().unwrap().is_empty());
     }
 
     #[test]
     fn a_secret_is_the_text_it_was_made_of_and_shows_nothing() {
         let (a, b) = (Secret::from("hunter2 \u{e9}"), Secret::from("hunter2 \u{e9}".to_string()));
-        assert_eq!(a.open().as_str(), "hunter2 \u{e9}");
+        assert_eq!(a.open().unwrap().as_str(), "hunter2 \u{e9}");
         assert!(
             a == b && a == a.clone() && a != "hunter3 \u{e9}".into() && a != "hunter".into() && a != Secret::default()
         );
@@ -201,12 +326,12 @@ mod tests {
         assert_eq!(a.hide_in("no hunter2 \u{e9} here".into()), "no … here");
 
         let none = Secret::from("");
-        assert!(none.0.is_none() && none.is_empty() && none == Secret::default() && none.open().is_empty());
+        assert!(none.0.is_none() && none.is_empty() && none == Secret::default() && none.open().unwrap().is_empty());
         assert_eq!(none.hide_in("as it was".into()), "as it was");
 
         let mut c = Secret::from("a\u{7}b");
         c.retain(|c| !c.is_control());
-        assert_eq!(c.open().as_str(), "ab");
+        assert_eq!(c.open().unwrap().as_str(), "ab");
         c.retain(|_| false);
         assert!(c.0.is_none());
     }
@@ -232,7 +357,7 @@ mod tests {
     fn a_damaged_secret_ends_nothing() {
         let mut bad = Secret::from("hunter2");
         bad.0.as_mut().unwrap().0[30] ^= 1;
-        assert!(bad.open().is_empty() && bad != Secret::from("hunter2") && bad == bad.clone());
+        assert!(bad.open().unwrap().is_empty() && bad != Secret::from("hunter2") && bad == bad.clone());
         assert!(serde_json::to_string(&bad).is_err());
     }
 
@@ -255,6 +380,6 @@ mod tests {
         assert!(!b"correct horse battery".windows(6).any(found));
         // (A Secret is that buffer's place and length, and nothing else.)
         assert_eq!(size_of::<Secret>(), size_of::<Vec<u8>>());
-        assert_eq!(c.open().as_str(), "correct horse battery");
+        assert_eq!(c.open().unwrap().as_str(), "correct horse battery");
     }
 }

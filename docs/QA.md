@@ -565,6 +565,18 @@ seen there, except:
 - The translations of the texts it added, which are machine-made.
 - Not run in it: serial ports, BMC consoles, sound and microphone, Windows Hello, 150% scaling with several monitors.
 
+## Seal (2027-01-01)
+
+Crashes and full disks at every step of turning it on and off, of a new data key and of a new password, an older
+version in between, and every writer while sealed are tests (`src/seal.rs`, `sealing_takes_everything_and_gives_it_back`).
+Not run:
+
+- On macOS and Linux: the real credential stores (an entry that asks before it is deleted), and sealing as the computer
+  sleeps.
+- A ring, a send, a BMC console and an FTP or S3 transfer that go on for hours while sealed, and a tunnel and a
+  VNC desktop that drop meanwhile.
+- An older xtermium on a sealed folder (it asks for the recovery passphrase), then this one again.
+
 ## Bug hunt of 2026-12-26
 
 About 60 fixes, most with a test of their own. Seen in the app on Windows: a sync that meets an edit asks, the cloud copy

@@ -266,6 +266,8 @@ pub async fn connect(
     prompt: &Prompter,
     forward_to: Option<(String, u16, Arc<Traffic>)>,
 ) -> Result<Conn> {
+    // Neither the trusted server keys nor a password can be had then.
+    crate::seal::check()?;
     // Once for each of the two servers there may be.
     for _ in 0..2 {
         let e = match connect_once(target, jump, opts, prompt, forward_to.clone()).await {
@@ -749,7 +751,7 @@ async fn password_auth(
     prompt: &Prompter,
 ) -> Result<Took> {
     // (As a String of its own, which russh takes: nothing here holds it while the server thinks.)
-    let taken = match h.authenticate_password(user, pass.open().to_string()).await? {
+    let taken = match h.authenticate_password(user, pass.open()?.to_string()).await? {
         AuthResult::Success => return Ok(Took::In),
         AuthResult::Failure { partial_success, .. } => partial_success,
     };
@@ -799,7 +801,7 @@ async fn interactive(
                     keep = remember.then(|| p.clone());
                     pass = Some(p);
                 }
-                answers.extend(pass.as_ref().map(|p| p.open().to_string()));
+                answers.extend(pass.as_ref().map(|p| p.open()).transpose()?.map(|p| p.to_string()));
                 continue;
             }
             unsure = true;
@@ -1476,7 +1478,7 @@ async fn keep_serving(
 }
 
 /// Connects again after a drop, waiting 1, 2, 4… up to 30 s between tries, for as long as it
-/// takes. A refused login or host key ends it: trying again won't help, and would ask again.
+/// takes, and until xtermium is open if it's sealed. A refused login or host key ends it: trying again won't help, and would ask again.
 async fn reconnect(
     ssh: &Endpoint,
     jump: Option<&Endpoint>,
@@ -1488,6 +1490,10 @@ async fn reconnect(
     loop {
         status(format!("connection lost; connecting again in {wait} s…"));
         tokio::time::sleep(Duration::from_secs(wait)).await;
+        if crate::seal::sealed() {
+            status("connection lost; connecting again once xtermium is unlocked…".into());
+            crate::seal::opened().await;
+        }
         status("connecting again…".into());
         match connect(ssh, jump, &Options::carrier(), prompt, fwd.clone()).await {
             Ok(c) => return Ok(c),
@@ -1743,6 +1749,28 @@ pub(crate) mod tests {
         echo_through(port, &opts(&["aes128-gcm@openssh.com"], true), 1 << 20).await.unwrap();
         assert!(echo_through(port, &opts(&["chacha20-poly1305@openssh.com"], true), 1 << 16).await.is_err());
         assert!(echo_through(port, &opts(&["aes128-gcm@openssh.com"], false), 1 << 16).await.is_err());
+    }
+
+    /// A tunnel whose connection drops while xtermium is sealed waits, and is up again once it's open.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tunnel_waits_while_sealed() {
+        if !crate::seal::tests::alone("ssh::tests::a_tunnel_waits_while_sealed") {
+            return;
+        }
+        test_home();
+        let port = echo_server(russh::Preferred::DEFAULT).await;
+        let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), password: Some("pw".into()), ..Default::default() };
+        let said = Mutex::new(vec![]);
+        let status = |s: String| said.lock().unwrap().push(s);
+        let prompt = yes_prompter();
+        crate::seal::close().unwrap();
+        let again = reconnect(&target, None, &prompt, None, &status);
+        tokio::pin!(again);
+        assert!(tokio::time::timeout(Duration::from_secs(3), &mut again).await.is_err());
+        assert!(said.lock().unwrap().last().unwrap().contains("once xtermium is unlocked"));
+        assert!(crate::shield::unseal(&[7; 32].into()));
+        crate::seal::reopened();
+        assert!(!again.await.unwrap().handle.is_closed());
     }
 
     /// Throughput per cipher, to choose the default order:

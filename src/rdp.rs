@@ -372,6 +372,9 @@ impl RdpTab {
             } else {
                 user
             };
+            if let Err(e) = crate::seal::check() {
+                return status(&e.to_string(), true);
+            }
             let (domain, user) = split_user(&raw_user);
             let login_id = format!("rdp:{raw_user}@{host}:{port}");
             let shared = password.is_some();
@@ -383,6 +386,12 @@ impl RdpTab {
                     Some((p, remember)) => (p.into(), remember),
                     None => return status("cancelled", true),
                 },
+            };
+
+            // (Sealed since the login was looked up.)
+            let plain = match password.open() {
+                Ok(p) => p,
+                Err(e) => return status(&e.to_string(), true),
             };
 
             // Through a gateway, the helper connects to a local port forwarded to the host; the
@@ -422,7 +431,7 @@ impl RdpTab {
                     port: to_port,
                     user,
                     domain,
-                    password: password.open().to_string(),
+                    password: plain.to_string(),
                     width: size[0],
                     height: size[1],
                     quality,

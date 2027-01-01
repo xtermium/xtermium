@@ -3,7 +3,7 @@
 
 use crate::shield::{Secret, Shielded};
 use crate::vault::{self, Key};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -1294,10 +1294,6 @@ const FILES: [&str; 15] = ["sessions", "settings", "known", "tabs", "sync", "log
 
 /// Every encrypted file there can be: `FILES`, and the workspaces' own backgrounds
 /// (`background-<workspace id>`, `Settings::background_of`).
-fn files() -> Vec<String> {
-    files_in(&dir())
-}
-
 fn files_in(dir: &Path) -> Vec<String> {
     let own = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().strip_suffix(".xtm")?.to_string();
@@ -1310,10 +1306,12 @@ fn files_in(dir: &Path) -> Vec<String> {
     });
     FILES.iter().map(|f| f.to_string()).chain(own).collect()
 }
-const RECOVERY: &str = "recovery.key";
+pub const RECOVERY: &str = "recovery.key";
 
 pub enum KeyState {
     Ready,
+    /// The lock's password opens it, or the recovery passphrase (seal.rs).
+    Sealed,
     /// Files are encrypted but the key isn't in the keychain: unlock with the recovery passphrase.
     Locked {
         recoverable: bool,
@@ -1355,23 +1353,29 @@ mod keychain {
 
 /// The tests', which never touch the person's own.
 #[cfg(test)]
-mod keychain {
+pub mod keychain {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     static KEPT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    /// A computer without one.
+    pub static NONE: AtomicBool = AtomicBool::new(false);
+    /// One that lets nothing be deleted.
+    pub static STUCK: AtomicBool = AtomicBool::new(false);
 
     pub fn get(name: &str) -> Option<String> {
-        KEPT.lock().unwrap().get(name).cloned()
+        KEPT.lock().unwrap().get(name).filter(|_| !NONE.load(Relaxed)).cloned()
     }
 
     pub fn set(name: &str, text: &str) -> bool {
-        KEPT.lock().unwrap().insert(name.into(), text.into());
-        true
+        !NONE.load(Relaxed) && KEPT.lock().unwrap().insert(name.into(), text.into()).is_none_or(|_| true)
     }
 
     pub fn delete(name: &str) {
-        KEPT.lock().unwrap().remove(name);
+        if !STUCK.load(Relaxed) {
+            KEPT.lock().unwrap().remove(name);
+        }
     }
 }
 
@@ -1411,10 +1415,32 @@ fn kept(entry: &str) -> Option<Key> {
     vault::whole(&Zeroizing::new(vault::unhex(&text).ok()?))
 }
 
+/// The keys the keychain has for `dir`.
+pub fn stored_keys(dir: &Path) -> Vec<Key> {
+    entries(dir).iter().filter_map(|e| kept(e)).collect()
+}
+
+/// Puts the key in the keychain; whether it reads back from there.
+pub fn put_key(dir: &Path, k: &Key) -> bool {
+    keep_key_in(dir, k) && kept(&entry_of(dir)).as_ref() == Some(k)
+}
+
+/// Takes the key out of the keychain, whichever entries have it; whether none has it any more.
+pub fn take_key_out(dir: &Path, k: &Key) -> bool {
+    let entries = entries(dir);
+    entries.iter().filter(|e| kept(e).as_ref() == Some(k)).for_each(|e| keychain::delete(e));
+    !entries.iter().any(|e| kept(e).as_ref() == Some(k))
+}
+
 /// Puts the key in the keychain, under the folder's path and its id, and notes whether it's kept
 /// by the path (`no_keychain`). An entry that has it already isn't written again: a keychain may ask at each.
 fn keep_key(k: &Key) {
-    UNKEPT.store(!keep_key_in(&dir(), k), std::sync::atomic::Ordering::Relaxed);
+    set_kept(keep_key_in(&dir(), k));
+}
+
+/// Notes whether the next start finds this run's key by itself, or by the lock's password (seal.rs).
+pub fn set_kept(kept: bool) {
+    UNKEPT.store(!kept, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn keep_key_in(dir: &Path, k: &Key) -> bool {
@@ -1440,7 +1466,7 @@ pub fn new_recovery(dir: &Path, passphrase: &str) -> Result<()> {
 
 /// Whether `k` opens any of the encrypted files in `dir`; None when there are none, or not one
 /// of them can be read just now.
-fn opens(dir: &Path, k: &Key) -> Option<bool> {
+pub fn opens(dir: &Path, k: &Key) -> Option<bool> {
     let mut read = false;
     for f in files_in(dir) {
         let Ok(sealed) = std::fs::read(dir.join(format!("{f}.xtm"))) else { continue };
@@ -1450,6 +1476,10 @@ fn opens(dir: &Path, k: &Key) -> Option<bool> {
         read = true;
     }
     read.then_some(false)
+}
+
+pub fn any_files(dir: &Path) -> bool {
+    files_in(dir).iter().any(|f| dir.join(format!("{f}.xtm")).exists())
 }
 
 /// The folder's key among those the keychain has: the one by its path, else the one by its id.
@@ -1467,11 +1497,14 @@ pub fn set_key(k: impl Into<Key>) {
     *KEY.lock().unwrap() = Some(Shielded::new(k.into().as_slice()));
 }
 
+/// Every read and write of the encrypted files needs it, so this is what stops them while xtermium is sealed.
 pub fn key() -> Result<Key> {
-    KEY.lock().unwrap().as_ref().map(Shielded::open_key).ok_or_else(|| anyhow::anyhow!("sessions are locked"))
+    crate::seal::check()?;
+    KEY.lock().unwrap().as_ref().and_then(Shielded::open_key).ok_or_else(|| anyhow::anyhow!("sessions are locked"))
 }
 
-/// The key as it is kept in memory, for what holds on to it (an encrypted log being written).
+/// The key as it is kept in memory, for what holds on to it (an encrypted log being written): it doesn't
+/// open while xtermium is sealed.
 pub fn shielded_key() -> Option<Shielded> {
     KEY.lock().unwrap().clone()
 }
@@ -1493,6 +1526,10 @@ pub fn unkept() -> bool {
 /// Loads the key from the keychain, or makes one on first run.
 pub fn init_key() -> KeyState {
     let dir = dir();
+    // Whatever the keychain has: a crash while Seal was turned on, or an older version, can have left it there.
+    if crate::seal::there(&dir) {
+        return KeyState::Sealed;
+    }
     let by_id = || folder_id(&dir).and_then(|id| kept(&entry_by_id(&id)));
     if let Some(k) = choose(kept(&entry_of(&dir)), by_id, |k| opens(&dir, k)) {
         set_key(k.clone());
@@ -1500,7 +1537,7 @@ pub fn init_key() -> KeyState {
         keep_key_in(&dir, &k);
         return KeyState::Ready;
     }
-    if files().iter().any(|f| path(f).exists()) {
+    if any_files(&dir) {
         return KeyState::Locked { recoverable: has_recovery() };
     }
     let k = Key::new(vault::random());
@@ -1513,10 +1550,15 @@ pub fn has_recovery() -> bool {
     dir().join(RECOVERY).exists()
 }
 
+/// The data key that the recovery passphrase opens.
+pub fn recover(passphrase: &str) -> Result<Key> {
+    let r: vault::Recovery = toml::from_str(&std::fs::read_to_string(dir().join(RECOVERY))?)?;
+    vault::unwrap(passphrase, &r)
+}
+
 /// Brings the key back from the recovery passphrase and puts it in the keychain.
 pub fn unlock(passphrase: &str) -> Result<()> {
-    let r: vault::Recovery = toml::from_str(&std::fs::read_to_string(dir().join(RECOVERY))?)?;
-    let k = vault::unwrap(passphrase, &r)?;
+    let k = recover(passphrase)?;
     set_key(k.clone());
     keep_key(&k);
     Ok(())
@@ -1538,18 +1580,36 @@ pub fn recovery_text() -> Option<String> {
 }
 
 pub fn set_recovery_text(text: &str) -> Result<()> {
-    write_plain(&dir().join(RECOVERY), text.as_bytes())
+    write_plain(&dir().join(RECOVERY), text.as_bytes())?;
+    crate::seal::recovery_written()
 }
 
 /// Makes `new` the data key, encrypting every stored file again under it (joining a synced
-/// account, whose key the other devices use).
+/// account, whose key the other devices use), and `recovery` the recovery key that goes with it.
 ///
 /// ponytail: files are rewritten one by one; a crash halfway leaves some under each key, and
-/// the recovery passphrase only opens the new ones. Write them all aside first if that matters.
-pub fn rekey(new: Key) -> Result<()> {
+/// the recovery passphrase only opens the new ones. Write them all aside first if that matters. (With Seal on,
+/// seal.key has both keys meanwhile, and the next opening finishes it.)
+pub fn rekey(new: Key, recovery: Option<&str>) -> Result<()> {
     let old = key()?;
     let dir = dir();
-    rekey_in(&dir, &old, &new, || set_key(new.clone()))?;
+    let seal = crate::seal::on();
+    if seal {
+        crate::seal::changing(&new, recovery)?;
+    }
+    if let Err(e) = rekey_in(&dir, &old, &new, || set_key(new.clone())) {
+        if seal && key().is_ok_and(|k| k == old) {
+            let _ = crate::seal::unchanged(); // else the next opening makes the change after all
+        }
+        return Err(e);
+    }
+    if seal {
+        // The files have the new key, and seal.key both: what fails here is done at the next opening.
+        if let Err(e) = crate::seal::changed() {
+            eprintln!("the change of the data key isn't finished: {e:#}");
+        }
+        return Ok(());
+    }
     // Kept as soon as the files need it, whatever becomes of the restore points: without it they'd open
     // no more after a restart.
     keep_key(&new);
@@ -1559,7 +1619,25 @@ pub fn rekey(new: Key) -> Result<()> {
     if let Err(e) = keep_old_key(&dir, &old, &new) {
         eprintln!("the earlier data key wasn't kept: {e:#}");
     }
-    Ok(())
+    recovery.map_or(Ok(()), set_recovery_text)
+}
+
+/// Gives the key `new` to everything of `dir` that `old` still opens, its restore points included, and notes
+/// `old` among the earlier ones. Done again, it changes nothing.
+pub fn reseal(dir: &Path, old: &Key, new: &Key) -> Result<()> {
+    for f in files_in(dir) {
+        let file = dir.join(format!("{f}.xtm"));
+        if !file.exists() {
+            continue;
+        }
+        // (A damaged file, which neither opens, stays as it is.)
+        let sealed = std::fs::read(&file).with_context(|| format!("{f}.xtm can't be read"))?;
+        if let Ok(plain) = vault::open(old, &f, &sealed).map(Zeroizing::new) {
+            write_plain(&file, &vault::seal(new, &f, &plain))?;
+        }
+    }
+    crate::snapshot::rekey(old, new);
+    if old_keys_in(dir, new).contains(old) { Ok(()) } else { keep_old_key(dir, old, new) }
 }
 
 /// Seals the files of `dir` under `new`; `switch` runs once all are read, to make it the key in use.
@@ -1622,7 +1700,7 @@ pub fn set_recovery(passphrase: &str, current: &str) -> Result<()> {
         }
     }
     let r = vault::wrap(passphrase, &*key()?)?;
-    write_plain(&dir().join(RECOVERY), toml::to_string_pretty(&r)?.as_bytes())
+    set_recovery_text(&toml::to_string_pretty(&r)?)
 }
 
 /// Puts `<name>.xtm`, which can't be read, out of the way of the next save, beside where it was and
@@ -1632,7 +1710,7 @@ pub fn set_aside(name: &str) -> Result<String> {
 }
 
 /// Renames `file` in `dir` to `<file>.unreadable` (`-2`, `-3`…: none put there before is written over).
-fn aside(dir: &Path, file: &str) -> Result<String> {
+pub fn aside(dir: &Path, file: &str) -> Result<String> {
     let free = |n: &String| !dir.join(n).exists();
     let to = std::iter::once(format!("{file}.unreadable"))
         .chain((2..).map(|i| format!("{file}.unreadable-{i}")))
@@ -1644,10 +1722,10 @@ fn aside(dir: &Path, file: &str) -> Result<String> {
 
 /// What the old key opens, and its passphrase-sealed copy, all kept: a backup of the key or the
 /// passphrase can still open them. `recovery.key` must lose its name, so that the new key is never
-/// paired with the old passphrase.
+/// paired with the old passphrase, and so must `seal.key`, last: until then it says that there is data.
 fn put_all_aside(dir: &Path) -> Result<()> {
     for f in
-        files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.to_string(), format!("{OLD_KEYS}.xtm")])
+        files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.into(), format!("{OLD_KEYS}.xtm"), crate::seal::FILES[0].into()])
     {
         if dir.join(&f).exists() {
             aside(dir, &f)?;
@@ -1658,10 +1736,12 @@ fn put_all_aside(dir: &Path) -> Result<()> {
 
 /// Locked with no way back: set the unreadable files aside and start over with a new key.
 pub fn start_over() -> Result<()> {
-    // It would take the lock away with the rest: the lock screen has no way past it.
-    anyhow::ensure!(!crate::lock::is_locked(), "Unlock xtermium first.");
+    // It would take the lock away with the rest: the lock screen has no way past it. Sealed since the start,
+    // there is nothing behind it: no tab is open, and what is set aside stays as closed as it was.
+    anyhow::ensure!(!crate::lock::is_locked() || crate::seal::at_start(), "Unlock xtermium first.");
     put_all_aside(&dir())?;
     let k = Key::new(vault::random());
+    crate::seal::start_over(&k);
     set_key(k.clone());
     keep_key(&k);
     Ok(())
@@ -1676,11 +1756,24 @@ pub fn write_plain(path: &Path, data: &[u8]) -> Result<()> {
     // a power cut the file system may otherwise keep the rename but not the data, an empty file.
     let tmp = path.with_extension("tmp");
     let mut f = std::fs::File::create(&tmp)?;
+    crate::seal::step(true)?;
     std::io::Write::write_all(&mut f, data)?;
     f.sync_all()?;
     drop(f);
+    crate::seal::step(false)?;
     std::fs::rename(tmp, path)?;
-    Ok(())
+    crate::seal::step(false)
+}
+
+/// Has the disk keep the name `path` just got or lost, before something counts on it. Where the system can't (a
+/// network folder) it is as sure as any other save.
+pub fn flush_name(path: &Path) {
+    #[cfg(unix)]
+    let of = path.parent().and_then(|d| File::open(d).ok());
+    // Windows writes its log of names out with any file it is asked to.
+    #[cfg(windows)]
+    let of = File::options().write(true).open(path).ok();
+    let _ = of.map(|f| f.sync_all());
 }
 
 pub fn missing(name: &str) -> bool {
@@ -1689,7 +1782,9 @@ pub fn missing(name: &str) -> bool {
 
 /// Takes `<name>.xtm` away (a workspace's own background, once it shows nothing).
 pub fn remove(name: &str) {
-    let _ = std::fs::remove_file(path(name));
+    if crate::seal::check().is_ok() {
+        let _ = std::fs::remove_file(path(name));
+    }
 }
 
 pub fn write(name: &str, text: &str) -> Result<()> {
@@ -2236,6 +2331,26 @@ impl Known {
         }
         Ok(r)
     }
+}
+
+/// Writes what an earlier save of the trusted servers or the saved logins couldn't.
+pub fn save_caches() -> Result<()> {
+    let save = |name: &str, text: Zeroizing<String>| {
+        if *Zeroizing::new(read(name)?) == *text { Ok(()) } else { write(name, &text) }
+    };
+    if let Some(known) = KNOWN.lock().unwrap().as_ref() {
+        save("known", Zeroizing::new(toml::to_string(known)?))?;
+    }
+    if let Some(list) = LOGINS.lock().unwrap().as_ref() {
+        save("logins", Zeroizing::new(toml::to_string(&Logins { list: list.clone() })?))?;
+    }
+    Ok(())
+}
+
+/// xtermium is sealed: the trusted servers and the saved logins leave memory, to be read again once it's open.
+pub fn drop_caches() {
+    *KNOWN.lock().unwrap() = None;
+    *LOGINS.lock().unwrap() = None;
 }
 
 // ---- FTP servers the person agreed to send a password to unencrypted ----
@@ -2793,7 +2908,7 @@ key = ""
         // A sync that brings another computer's Known replaces ours; the agreement stays.
         Known::with(|k| *k = Known::default()).unwrap();
         assert!(plain_known("plain-test.example:21"));
-        assert!(files().contains(&"ftp-plain".to_string()), "it is sealed and re-sealed with the other files");
+        assert!(files_in(&dir()).contains(&"ftp-plain".to_string()), "it is sealed and re-sealed with the other files");
         plain_forget("plain-test.example:21").unwrap();
         assert!(!plain_known("plain-test.example:21"));
     }

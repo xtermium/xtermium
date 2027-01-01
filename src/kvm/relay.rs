@@ -42,14 +42,22 @@ pub async fn address(host: &str) -> Option<String> {
             Some(port)
         })
         .await)?;
+    pins(host);
     // Only the console pages xtermium writes know it: other local programs can't use the relay.
     Some(format!("ws://127.0.0.1:{port}/{}", token(host)))
 }
 
-/// The pinned certificate fingerprints of the BMC at `host` (pins are `host:port` of its web interface).
+/// The pinned certificate fingerprints of the BMC at `host` (pins are `host:port` of its web interface). While
+/// xtermium is sealed they can't be read: those of the consoles used before are kept here for that.
 fn pins(host: &str) -> Vec<String> {
-    Known::with(|k| k.https.iter().filter(|(id, _)| id.rsplit_once(':').is_some_and(|(h, _)| h == host)).map(|(_, fp)| fp.clone()).collect())
-        .unwrap_or_default()
+    static USED: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Default::default);
+    let of = |id: &str| id.rsplit_once(':').is_some_and(|(h, _)| h == host);
+    let known = Known::with(|k| k.https.iter().filter(|(id, _)| of(id)).map(|(_, fp)| fp.clone()).collect::<Vec<_>>());
+    let mut used = USED.lock().unwrap();
+    if let Ok(pins) = known {
+        used.insert(host.into(), pins);
+    }
+    used.get(host).cloned().unwrap_or_default()
 }
 
 /// One connection: the request's head names the BMC and port; it goes there with its own path and

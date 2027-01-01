@@ -11,7 +11,8 @@
 //! data folder (config::private), can't open shells here.
 //!
 //! "automation" in place of "show" is answered with the automation server's port and token, for the
-//! command line (cli.rs) on a computer without a keychain: it can't read the settings itself there.
+//! command line (cli.rs) where no keychain has the key, on a computer without one or with Seal on (seal.rs): it
+//! can't read the settings itself there.
 
 use crate::shield::Secret;
 use std::fs::File;
@@ -80,7 +81,7 @@ fn reach(port_file: &Path) -> std::io::Result<(TcpStream, String)> {
 }
 
 /// The port and token of the automation server of the xtermium on `dir` ("" while it is off). None when none
-/// runs there, it is locked, or its key is in a keychain, where the command line finds them by itself.
+/// runs there, it is locked or sealed since it started, or its key is in a keychain, where the command line finds them by itself.
 pub fn automation(dir: &Path) -> Option<(u16, Secret)> {
     let (mut s, secret) = reach(&port_file(dir)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
@@ -132,11 +133,15 @@ pub fn shell_in(dir: &str) -> crate::Session {
 pub fn listen(handle: AppHandle) {
     let app = handle.clone();
     let automation = move || {
-        if !crate::config::no_keychain() || crate::config::key().is_err() {
+        if !crate::config::no_keychain() && !crate::seal::on() {
             return None;
         }
         let app = app.state::<crate::App>();
         let s = app.settings.lock().unwrap();
+        // None until the settings are read, which make one.
+        if s.automation_token.is_empty() {
+            return None;
+        }
         Some((s.automation_port, if s.automation { s.automation_token.clone() } else { Secret::default() }))
     };
     let listening = || crate::automation::ENDPOINT.lock().unwrap().as_ref().map_or(0, |(port, _)| *port);
@@ -178,7 +183,7 @@ pub(crate) fn serve(
             {
                 if rest == b"automation" {
                     if let Some((port, token)) = automation() {
-                        let _ = s.write_all(Zeroizing::new(format!("{port}\n{}", *token.open())).as_bytes());
+                        let _ = s.write_all(Zeroizing::new(format!("{port}\n{}", token.open().unwrap_or_default().as_str())).as_bytes());
                     }
                 } else if rest == b"listening" {
                     let _ = s.write_all(listening().to_string().as_bytes());

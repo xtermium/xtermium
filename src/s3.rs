@@ -414,7 +414,9 @@ impl S3 {
         if key_id.is_empty() || secret.is_empty() {
             return Err("an S3 session needs the access key ID and the secret key".into());
         }
-        if key_id.bytes().chain(secret.open().bytes()).any(|c| !(0x21..0x7f).contains(&c)) {
+        // Every request is signed with it, and an open tab goes on while xtermium is sealed.
+        let secret = secret.lasting();
+        if key_id.bytes().chain(secret.open()?.bytes()).any(|c| !(0x21..0x7f).contains(&c)) {
             return Err("the access key ID or the secret key has a character that can't be in one".into());
         }
         let bucket = bucket.trim();
@@ -504,7 +506,7 @@ impl S3 {
         let mut headers: Vec<(String, String)> = vec![("host".into(), host), ("x-amz-content-sha256".into(), payload.clone()), ("x-amz-date".into(), now.format("%Y%m%dT%H%M%SZ").to_string())];
         headers.extend(extra.iter().map(|(n, v)| (n.to_lowercase(), v.clone())));
         let auth =
-            sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret.open(), &self.region, now);
+            sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret.open()?, &self.region, now);
         let upload = method == "PUT" && !body.is_empty();
         let client = if upload { &self.sender } else { &self.http };
         let mut req = client.request(Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?, url);
