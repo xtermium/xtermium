@@ -2181,5 +2181,6 @@
   "The server found no Remote Desktop licence server.": "لم يعثر الخادم على خادم تراخيص لسطح المكتب البعيد.",
   "The server has no Remote Desktop licence left for this connection.": "لم يبقَ لدى الخادم ترخيص لسطح المكتب البعيد لهذا الاتصال.",
   "The server isn't licensed for remote connections.": "الخادم غير مرخّص للاتصالات البعيدة.",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "ما نُسخ هنا لم يصل إلى سطح المكتب: حافظة VNC لا تقبل إلا نص ASCII بحجم أقصاه 1 ميغابايت. يكتبه Ctrl+Shift+V."
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "ما نُسخ هنا لم يصل إلى سطح المكتب: حافظة VNC لا تقبل إلا نص ASCII بحجم أقصاه 1 ميغابايت. يكتبه Ctrl+Shift+V.",
+  "{host} wants to open a page.": "يريد {host} فتح صفحة."
 }

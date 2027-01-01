@@ -2180,5 +2180,6 @@
   "The server found no Remote Desktop licence server.": "Ο διακομιστής δεν βρήκε διακομιστή αδειών Απομακρυσμένης επιφάνειας εργασίας.",
   "The server has no Remote Desktop licence left for this connection.": "Δεν απομένει άδεια Απομακρυσμένης επιφάνειας εργασίας στον διακομιστή για αυτή τη σύνδεση.",
   "The server isn't licensed for remote connections.": "Ο διακομιστής δεν έχει άδεια για απομακρυσμένες συνδέσεις.",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Αυτό που αντιγράψατε εδώ δεν έφτασε στην επιφάνεια εργασίας: το πρόχειρο του VNC δέχεται μόνο κείμενο ASCII έως 1 MB. Το Ctrl+Shift+V το πληκτρολογεί."
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Αυτό που αντιγράψατε εδώ δεν έφτασε στην επιφάνεια εργασίας: το πρόχειρο του VNC δέχεται μόνο κείμενο ASCII έως 1 MB. Το Ctrl+Shift+V το πληκτρολογεί.",
+  "{host} wants to open a page.": "Το {host} θέλει να ανοίξει μια σελίδα."
 }

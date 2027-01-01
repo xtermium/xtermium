@@ -2181,5 +2181,6 @@
   "The server found no Remote Desktop licence server.": "服务器找不到远程桌面许可证服务器。",
   "The server has no Remote Desktop licence left for this connection.": "服务器上没有可供此连接使用的远程桌面许可证了。",
   "The server isn't licensed for remote connections.": "服务器未获得远程连接许可。",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "此处复制的内容没有到达桌面：VNC 剪贴板只接受不超过 1 MB 的 ASCII 文本。按 Ctrl+Shift+V 可将其键入。"
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "此处复制的内容没有到达桌面：VNC 剪贴板只接受不超过 1 MB 的 ASCII 文本。按 Ctrl+Shift+V 可将其键入。",
+  "{host} wants to open a page.": "{host} 想打开一个页面。"
 }

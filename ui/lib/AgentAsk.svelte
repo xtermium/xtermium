@@ -5,6 +5,7 @@
   import { onDestroy } from "svelte";
   import { AGENT_DOES, type AgentAnswer, type AgentQuestion } from "./api";
   import Modal from "./Modal.svelte";
+  import { calm, questionKey } from "./unasked";
 
   let { q, onanswer }: { q: AgentQuestion; onanswer: (a: AgentAnswer) => void } = $props();
 
@@ -14,29 +15,17 @@
   // Enter may be the end of a command.
   let ready = $state(false);
   let deny = $state<HTMLButtonElement>();
-  let timer = 0;
-  function calm() {
-    ready = false;
-    clearTimeout(timer);
-    timer = setTimeout(() => (ready = true), 1000);
-  }
-  calm();
-  const OURS = ["Tab", "Shift", "Enter", " ", "Escape", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"];
-  function key(e: KeyboardEvent) {
-    if (ready && OURS.includes(e.key)) return;
-    // Copying what it would do is no typing.
-    if (ready && (e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    deny?.focus();
-    calm();
-  }
+  const keys = calm(
+    questionKey,
+    (on) => (ready = on),
+    () => deny?.focus(),
+  );
 
   let left = $state(0);
   const count = () => (left = Math.max(0, Math.round((q.until - Date.now()) / 1000)));
   count();
   const clock = setInterval(count, 1000);
-  onDestroy(() => (clearInterval(clock), clearTimeout(timer)));
+  onDestroy(() => (clearInterval(clock), keys.stop()));
 
   const lines = $derived(q.what.split("\n").length);
 
@@ -51,7 +40,7 @@
   ]);
 </script>
 
-<svelte:window onkeydowncapture={key} />
+<svelte:window onkeydowncapture={keys.key} />
 
 <Modal title={_("Allow this?")} width={610} onclose={() => ready && onanswer("deny")}>
   {#snippet foot()}

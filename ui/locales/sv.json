@@ -2180,5 +2180,6 @@
   "The server found no Remote Desktop licence server.": "Servern hittade ingen licensserver för Fjärrskrivbord.",
   "The server has no Remote Desktop licence left for this connection.": "Servern har ingen ledig licens för Fjärrskrivbord till den här anslutningen.",
   "The server isn't licensed for remote connections.": "Servern saknar licens för fjärranslutningar.",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Det som kopierats här kom inte fram till skrivbordet: VNC:s urklipp tar bara ASCII-text upp till 1 MB. Ctrl+Shift+V skriver den."
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Det som kopierats här kom inte fram till skrivbordet: VNC:s urklipp tar bara ASCII-text upp till 1 MB. Ctrl+Shift+V skriver den.",
+  "{host} wants to open a page.": "{host} vill öppna en sida."
 }

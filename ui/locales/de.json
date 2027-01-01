@@ -2180,5 +2180,6 @@
   "The server found no Remote Desktop licence server.": "Der Server hat keinen Remotedesktop-Lizenzserver gefunden.",
   "The server has no Remote Desktop licence left for this connection.": "Der Server hat keine Remotedesktop-Lizenz mehr für diese Verbindung frei.",
   "The server isn't licensed for remote connections.": "Der Server ist nicht für Remoteverbindungen lizenziert.",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Das hier Kopierte ist nicht beim Desktop angekommen: Die VNC-Zwischenablage nimmt nur ASCII-Text bis 1 MB. Ctrl+Shift+V tippt ihn."
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Das hier Kopierte ist nicht beim Desktop angekommen: Die VNC-Zwischenablage nimmt nur ASCII-Text bis 1 MB. Ctrl+Shift+V tippt ihn.",
+  "{host} wants to open a page.": "{host} möchte eine Seite öffnen."
 }

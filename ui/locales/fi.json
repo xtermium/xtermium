@@ -2180,5 +2180,6 @@
   "The server found no Remote Desktop licence server.": "Palvelin ei löytänyt etätyöpöydän käyttöoikeuspalvelinta.",
   "The server has no Remote Desktop licence left for this connection.": "Palvelimella ei ole enää etätyöpöydän käyttöoikeutta tälle yhteydelle.",
   "The server isn't licensed for remote connections.": "Palvelimella ei ole käyttöoikeutta etäyhteyksiin.",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Tässä kopioitu ei päässyt työpöydälle: VNC:n leikepöytä ottaa vain ASCII-tekstiä enintään 1 Mt. Ctrl+Shift+V kirjoittaa sen."
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Tässä kopioitu ei päässyt työpöydälle: VNC:n leikepöytä ottaa vain ASCII-tekstiä enintään 1 Mt. Ctrl+Shift+V kirjoittaa sen.",
+  "{host} wants to open a page.": "{host} haluaa avata sivun."
 }

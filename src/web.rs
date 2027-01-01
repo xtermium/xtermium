@@ -49,6 +49,27 @@ struct Notice {
 struct Popup {
     id: u32,
     url: String,
+    /// Whether a click asked for it; None where the system's view doesn't tell.
+    click: Option<bool>,
+}
+
+/// WebView2's word on each window a tab's page asked for that `on_new_window` hasn't had yet.
+#[cfg(windows)]
+static CLICKS: Mutex<BTreeMap<u32, Vec<(Url, bool)>>> = Mutex::new(BTreeMap::new());
+
+/// Whether a click asked for the window tab `id` now wants at `url`.
+#[cfg(windows)]
+fn clicked(id: u32, url: &Url) -> Option<bool> {
+    let mut all = CLICKS.lock().unwrap();
+    let asked = all.get_mut(&id).and_then(|l| l.iter().position(|(u, _)| u == url).map(|i| l.remove(i).1));
+    // Nothing heard of it is no click.
+    Some(asked.unwrap_or(false))
+}
+
+/// WebKitGTK refuses a window a script asks for without a click; WKWebView doesn't say.
+#[cfg(not(windows))]
+fn clicked(_: u32, _: &Url) -> Option<bool> {
+    cfg!(target_os = "linux").then_some(true)
 }
 
 fn label(id: u32) -> String {
@@ -182,6 +203,7 @@ pub async fn web_open(
         // Pop-ups and links that open a new window open as a new website tab (App.svelte); a
         // console's (the BMC opens the console itself in one) open in its own tab instead.
         .on_new_window(move |url, _| {
+            let click = clicked(id, &url);
             match url.scheme() {
                 "http" | "https" if kvm => {
                     if let Some(w) = h3.get_webview(&label(id)) {
@@ -189,7 +211,7 @@ pub async fn web_open(
                     }
                 }
                 "http" | "https" => {
-                    let _ = h3.emit("web-popup", Popup { id, url: url.to_string() });
+                    let _ = h3.emit("web-popup", Popup { id, url: url.to_string(), click });
                 }
                 _ => {}
             }
@@ -311,6 +333,7 @@ pub async fn web_open(
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         };
+        use windows::core::{BOOL, PWSTR};
         let (h, h2) = (window.app_handle().clone(), window.app_handle().clone());
         let _ = view.with_webview(move |w| {
             let got = webview2_com::FocusChangedEventHandler::create(Box::new(move |_, _| {
@@ -346,6 +369,31 @@ pub async fn web_open(
             unsafe {
                 let _ = w.controller().add_GotFocus(&got, &mut token);
                 let _ = w.controller().add_AcceleratorKeyPressed(&keys, &mut token);
+            }
+            if kvm {
+                return;
+            }
+            // Runs in the same event as wry's handler, which only queues `on_new_window`: so the
+            // answer is here before that asks for it.
+            let asked = webview2_com::NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let (mut uri, mut click) = (PWSTR::null(), BOOL::default());
+                // SAFETY: the event's arguments, valid during the call; the text is ours to free.
+                let uri = unsafe {
+                    args.Uri(&mut uri)?;
+                    args.IsUserInitiated(&mut click)?;
+                    webview2_com::take_pwstr(uri)
+                };
+                if let Ok(url) = Url::parse(&uri) {
+                    CLICKS.lock().unwrap().entry(id).or_default().push((url, click.as_bool()));
+                }
+                Ok(())
+            }));
+            // SAFETY: as above.
+            unsafe {
+                if let Ok(core) = w.controller().CoreWebView2() {
+                    let _ = core.add_NewWindowRequested(&asked, &mut token);
+                }
             }
         });
     }
@@ -1192,6 +1240,13 @@ impl Drive {
                 let m = modifier(&code);
                 self.modifiers = if down { self.modifiers | m } else { self.modifiers & !m };
                 let (key, vk) = key_of(&code, self.modifiers & 8 != 0);
+                // The page is in the owner's own browser view, so the editing chords would paste the
+                // owner's clipboard into it, or replace it: Ctrl or Meta with C, V or X, Ctrl or
+                // Shift with Insert, Shift with Delete. By virtual key, which is what the view acts on.
+                let (ctrl, shift) = (self.modifiers & 6 != 0, self.modifiers & 8 != 0);
+                if down && (ctrl && matches!(vk, 0x43 | 0x56 | 0x58) || (ctrl || shift) && vk == 0x2D || shift && vk == 0x2E) {
+                    return vec![];
+                }
                 self.keys.retain(|k| *k != code);
                 if down && vk != 0 {
                     self.keys.push(code.clone());
@@ -1305,6 +1360,8 @@ pub async fn site_input(_: &AppHandle, _: u32, _: Input) -> Res<()> {
 #[tauri::command]
 pub async fn web_close(window: Window, id: u32) {
     WORKED_BY.lock().unwrap().remove(&id);
+    #[cfg(windows)]
+    CLICKS.lock().unwrap().remove(&id);
     crate::coop::forget(id);
     let temp = OPEN.lock().unwrap().remove(&id).is_some_and(|o| o.temp);
     if let Ok(w) = web(&window, id) {
@@ -1552,6 +1609,24 @@ mod tests {
         assert_eq!(up(), ["keyUp ShiftLeft", "keyUp KeyB", "mouseReleased left"]);
         assert!(up().is_empty());
         assert_eq!((d.modifiers, d.buttons), (0, 0));
+    }
+
+    /// Nothing a ring member presses in a shared website reaches the owner's clipboard.
+    #[cfg(windows)]
+    #[test]
+    fn ring_keys_leave_the_clipboard_alone() {
+        let key = |code: &str, down| Input::Key { code: code.into(), down };
+        for (held, codes) in [("ControlLeft", &["KeyC", "KeyV", "Keyv", "KeyX", "Insert"][..]), ("MetaRight", &["KeyV"]), ("ShiftLeft", &["Insert", "Delete"])] {
+            let mut d = Drive::default();
+            d.event(key(held, true));
+            for code in codes {
+                assert!(d.event(key(code, true)).is_empty(), "{held} + {code}");
+            }
+        }
+        let mut d = Drive::default();
+        assert!(!d.event(key("KeyV", true)).is_empty() && !d.event(key("Delete", true)).is_empty(), "the keys by themselves");
+        d.event(key("ControlLeft", true));
+        assert!(!d.event(key("KeyA", true)).is_empty(), "other chords");
     }
 
 }

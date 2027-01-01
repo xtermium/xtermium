@@ -2180,5 +2180,6 @@
   "The server found no Remote Desktop licence server.": "सर्वर को कोई Remote Desktop लाइसेंस सर्वर नहीं मिला।",
   "The server has no Remote Desktop licence left for this connection.": "इस कनेक्शन के लिए सर्वर पर कोई Remote Desktop लाइसेंस नहीं बचा है।",
   "The server isn't licensed for remote connections.": "सर्वर के पास रिमोट कनेक्शन का लाइसेंस नहीं है।",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "यहाँ कॉपी की गई चीज़ डेस्कटॉप तक नहीं पहुँची: VNC का क्लिपबोर्ड केवल 1 MB तक का ASCII टेक्स्ट लेता है। Ctrl+Shift+V उसे टाइप करता है।"
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "यहाँ कॉपी की गई चीज़ डेस्कटॉप तक नहीं पहुँची: VNC का क्लिपबोर्ड केवल 1 MB तक का ASCII टेक्स्ट लेता है। Ctrl+Shift+V उसे टाइप करता है।",
+  "{host} wants to open a page.": "{host} एक पेज खोलना चाहता है।"
 }

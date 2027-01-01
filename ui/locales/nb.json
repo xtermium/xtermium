@@ -2180,5 +2180,6 @@
   "The server found no Remote Desktop licence server.": "Serveren fant ingen lisensserver for Eksternt skrivebord.",
   "The server has no Remote Desktop licence left for this connection.": "Serveren har ingen ledig lisens for Eksternt skrivebord til denne tilkoblingen.",
   "The server isn't licensed for remote connections.": "Serveren har ikke lisens for eksterne tilkoblinger.",
-  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Det som er kopiert her nådde ikke skrivebordet: utklippstavlen i VNC tar bare ASCII-tekst på opptil 1 MB. Ctrl+Shift+V skriver det."
+  "What's copied here didn't reach the desktop: VNC's clipboard takes only ASCII text up to 1 MB. Ctrl+Shift+V types it.": "Det som er kopiert her nådde ikke skrivebordet: utklippstavlen i VNC tar bare ASCII-tekst på opptil 1 MB. Ctrl+Shift+V skriver det.",
+  "{host} wants to open a page.": "{host} vil åpne en side."
 }
