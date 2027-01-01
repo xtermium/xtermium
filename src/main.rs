@@ -159,6 +159,7 @@ fn apply_automation(app: &App, handle: &AppHandle) {
     app.automation_error.lock().unwrap().clear();
     // Published by the new server once it listens (`serving`): until then the port may be anyone's.
     *automation::ENDPOINT.lock().unwrap() = None;
+    automation::STARTING.store(want.is_some(), Relaxed);
     if let Some((port, token, network)) = want {
         let (h, error) = (handle.clone(), app.automation_error.clone());
         let t = token.clone();
@@ -169,6 +170,7 @@ fn apply_automation(app: &App, handle: &AppHandle) {
             }
             if let Err(e) = automation::serve(h, port, t, network).await {
                 *automation::ENDPOINT.lock().unwrap() = None;
+                automation::STARTING.store(false, Relaxed);
                 *error.lock().unwrap() = format!("port {port}: {e}");
             }
         });
@@ -181,6 +183,7 @@ fn serving(app: &App, port: u16, token: &str, network: bool) {
     let running = app.automation.lock().unwrap();
     if running.as_ref().is_some_and(|(p, t, n, _)| (*p, t.as_str(), *n) == (port, token, network)) {
         *automation::ENDPOINT.lock().unwrap() = Some((port, token.into()));
+        automation::STARTING.store(false, Relaxed);
     }
 }
 

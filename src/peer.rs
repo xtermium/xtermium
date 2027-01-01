@@ -7,8 +7,20 @@ use std::net::SocketAddr;
 
 /// Whether the program that connected from `client` to `server` runs as this user. No when the
 /// system can't say.
-#[cfg(windows)]
 pub fn ours(client: SocketAddr, server: SocketAddr) -> bool {
+    #[cfg(test)]
+    if STRANGERS.lock().unwrap().contains(&server.port()) {
+        return false;
+    }
+    same_user(client, server)
+}
+
+/// Ports whose callers a test takes for another user's: it can't run a program as one.
+#[cfg(test)]
+pub static STRANGERS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(windows)]
+fn same_user(client: SocketAddr, server: SocketAddr) -> bool {
     owner(client, server).is_some_and(mine)
 }
 
@@ -70,10 +82,9 @@ fn mine(pid: u32) -> bool {
     }
 }
 
-/// Whether the program that connected from `client` to `server` runs as this user. No when the
-/// system can't say. In a Flatpak the web view's processes keep the user's id, so they pass.
+/// In a Flatpak the web view's processes keep the user's id, so they pass.
 #[cfg(target_os = "linux")]
-pub fn ours(client: SocketAddr, server: SocketAddr) -> bool {
+fn same_user(client: SocketAddr, server: SocketAddr) -> bool {
     // SAFETY: no arguments, and it can't fail.
     let own = unsafe { libc::getuid() };
     std::fs::read_to_string("/proc/net/tcp").is_ok_and(|t| uid_of(&t, client, server) == Some(own))
@@ -82,7 +93,7 @@ pub fn ours(client: SocketAddr, server: SocketAddr) -> bool {
 /// ponytail: macOS isn't asked (it would take libproc). It has no gateway websites; another user
 /// there can still use a remote desktop's or a share's gateway port, which asks for its own login.
 #[cfg(not(any(windows, target_os = "linux")))]
-pub fn ours(_: SocketAddr, _: SocketAddr) -> bool {
+fn same_user(_: SocketAddr, _: SocketAddr) -> bool {
     true
 }
 

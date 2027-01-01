@@ -41,6 +41,8 @@ pub fn claim_in(dir: &Path, here: Option<&str>) -> Option<Instance> {
     // More than once: another profile looking whether this one is open (`running`) holds it a moment.
     for _ in 0..5 {
         if lock.try_lock().is_ok() {
+            // The last run's: its port may be another program's by now, and this run writes its own.
+            let _ = std::fs::remove_file(port_file(dir));
             return Some(Instance { _lock: Some(lock) });
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -86,15 +88,15 @@ pub fn automation(dir: &Path) -> Option<(u16, String)> {
 }
 
 /// The port the automation server of the xtermium on `dir` listens on, 0 for none. None from a
-/// version that can't say.
-pub fn listening(dir: &Path) -> Option<u16> {
-    let (mut s, secret) = reach(&port_file(dir)).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-    s.write_all(format!("{secret}\nlistening").as_bytes()).ok()?;
-    s.shutdown(std::net::Shutdown::Write).ok()?;
+/// version that can't say: it closes without an answer. An error when it can't be asked (yet).
+pub fn listening(dir: &Path) -> std::io::Result<Option<u16>> {
+    let (mut s, secret) = reach(&port_file(dir))?;
+    s.set_read_timeout(Some(Duration::from_secs(5)))?;
+    s.write_all(format!("{secret}\nlistening").as_bytes())?;
+    s.shutdown(std::net::Shutdown::Write)?;
     let mut said = String::new();
-    s.take(16).read_to_string(&mut said).ok()?;
-    said.parse().ok()
+    s.take(16).read_to_string(&mut said)?;
+    if said.is_empty() { Ok(None) } else { said.parse().map(Some).map_err(std::io::Error::other) }
 }
 
 /// Asks the running one to show its window (and open a shell in `here`).
@@ -235,7 +237,9 @@ mod tests {
         assert!(wait(&shown), "and again, with a folder");
         assert_eq!(asked.lock().unwrap().as_deref(), Some(r"C:\Users\me\proj"), "the folder came along");
         drop(first);
+        assert!(port_file(&dir).exists());
         assert!(claim_in(&dir, None).is_some(), "once it's gone, the next start runs");
+        assert!(!port_file(&dir).exists(), "the last run's port is nobody to ask");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

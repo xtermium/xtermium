@@ -3078,6 +3078,16 @@ pub(crate) mod tests {
         let mut c = TcpStream::connect(("127.0.0.1", f.port)).await.unwrap();
         c.write_all(b"via gateway").await.unwrap();
         assert_eq!(read(&mut c, 11).await, b"via gateway");
+        // Another user's program gets nothing through it, nor through a website's SOCKS5 port.
+        for dest in [Some(("x".into(), 1)), None] {
+            let f = forward(&target, dest, &p2).await.unwrap();
+            crate::peer::STRANGERS.lock().unwrap().push(f.port);
+            let mut c = TcpStream::connect(("127.0.0.1", f.port)).await.unwrap();
+            let _ = c.write_all(&[5, 1, 0]).await;
+            let got = tokio::time::timeout(Duration::from_secs(5), c.read(&mut [0u8; 3])).await.expect("closed at once");
+            assert!(matches!(got, Ok(0) | Err(_)), "another user's program was served: {got:?}");
+            crate::peer::STRANGERS.lock().unwrap().retain(|p| *p != f.port);
+        }
         let s = forward(&target, None, &p2).await.unwrap();
         let mut c = TcpStream::connect(("127.0.0.1", s.port)).await.unwrap();
         c.write_all(&[5, 1, 0]).await.unwrap();
