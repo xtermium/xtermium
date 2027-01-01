@@ -928,9 +928,9 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   `--quick`: nobody waits for one, and it doesn't blink into place. They fade out as fast.
 
 ### Navigation
-- **Tab strip:** a 34px panel bar. Tabs are rounded tiles with no room round them (the owner's
-  call, 2026-12-20): each fills the strip's height, the first starts at its edge and two touch; corners the window's (8px at
-  most), no fill and `weak` when idle, `raised` under the pointer. The tab in use is the lit
+- **Tab strip:** a 34px panel bar. Tabs are square tiles with no room round them (the owner's
+  call, 2026-12-20): each fills the strip's height, the first starts at its edge and two touch. Square, as round
+  corners left a notch at every joint (2027-01-01); only the strip's own corners are round. No fill and `weak` when idle, `raised` under the pointer. The tab in use is the lit
   one: `hover` ground, a hairline edge and its name in `fg`, with no accent line under it (the
   focused pane's ring says where the keyboard is; the strip says which tab). A tab some pane
   shows has its name in `fg`; one no pane shows keeps `weak` and its icon at half strength. A tab
@@ -941,7 +941,7 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   group reads as a browser's: its name on a chip in the group's colour (a tile like a tab, 21%
   fill, 600, its text held to the theme's lightness as a marked name's, 34% under the pointer),
   then one 2px bar of that colour at the strip's foot under the chip and every tab of the group,
-  across the gaps between them; folded, the bar is under the chip alone and the chip
+  unbroken, every part drawn from the same box (chip and tab both have the 1px edge); folded, the bar is under the chip alone and the chip
   shows how many it holds. A tab held over another's middle, or over a header, lights it (21% fill, a
   2px ring in the group's colour) with a label under it saying what letting go does. Tabs keep their width;
   more than fit scroll sideways (the wheel scrolls it), with no scrollbar. At an end with tabs past
@@ -1554,8 +1554,7 @@ name, `AMBER` in `api.ts` (backdrop.ts keeps the literal: it imports only types 
 without the app); `.seg` was declared twice; two style notes still said Settings pads its page by
 8px.
 
-Left on purpose: a tab's and a group chip's corner is `min(var(--r-window), 8px)`, the window's
-curve but never rounder than a tile 28px high can carry; the breathing broadcast outline's 16px
+Left on purpose: the breathing broadcast outline's 16px
 inner glow; the sound sensitivity slider's 144px.
 
 ## Token audit (2026-12-20)
