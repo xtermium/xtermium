@@ -1121,8 +1121,14 @@ fn localhost() -> String {
 pub fn dir() -> PathBuf {
     if cfg!(test) {
         // Tests never touch the real data folder, not even where XTERMIUM_HOME names it (the Scoop
-        // install sets it for the user); ssh.rs `test_home` uses this one too.
-        return std::env::temp_dir().join(format!("xtermium-test-{}", std::process::id()));
+        // install sets it for the user); ssh.rs `test_home` uses this one too. Emptied first: the system gives a
+        // process the number of one that ended, whose folder, with its lock and its keys, is still there.
+        static OURS: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+            let dir = std::env::temp_dir().join(format!("xtermium-test-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            dir
+        });
+        return OURS.clone();
     }
     crate::profiles::dir()
 }

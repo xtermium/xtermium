@@ -1663,7 +1663,7 @@ pub(crate) mod tests {
     /// The trusted-keys store for SSH tests: one place and one key for all of them, as they run
     /// in parallel in one process.
     pub(crate) fn test_home() -> std::path::PathBuf {
-        let home = std::env::temp_dir().join(format!("xtermium-test-{}", std::process::id()));
+        let home = crate::config::dir();
         // SAFETY: every test sets the same value.
         unsafe { std::env::set_var("XTERMIUM_HOME", &home) };
         config::set_key([7; 32]);

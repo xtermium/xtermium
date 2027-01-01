@@ -939,8 +939,9 @@ export type CoopRing = { id: string; passcode: string | null; passcode_until: nu
 /** A tab shared with you; `id` is its number at the owner (what coop_open_remote and coop_remote_* take as
  *  `ringTab`). "text": a terminal of `cols` × `rows` cells, shown with Terminal.svelte's decoder; "picture":
  *  Rdp.svelte's messages (`w` × `h` pixels; 0 until the picture's own size message arrives), and for a
- *  website the message COOP_MSG_JPEG: `[6]` then a JPEG of the whole page, to draw scaled to fit. */
-export type CoopRemote = { id: number; title: string; kind: "text" | "picture" | "file"; cols: number; rows: number; w: number; h: number; owner_name: string };
+ *  website the message COOP_MSG_JPEG: `[6]` then a JPEG of the whole page, to draw scaled to fit. `site`: a website, where copy and paste
+ *  work with this computer's clipboard (coop_remote_select, coop_remote_paste) while you have control. */
+export type CoopRemote = { id: number; title: string; kind: "text" | "picture" | "file"; cols: number; rows: number; w: number; h: number; owner_name: string; site?: boolean };
 export const COOP_MSG_JPEG = 6;
 /** A shared editor tab's text, whole (src/coop.rs `MSG_TEXT`). */
 export const COOP_MSG_TEXT = 32;

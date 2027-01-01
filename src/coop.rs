@@ -63,10 +63,10 @@ const MAX_CTL: usize = 1 << 20;
 const MAX_FRAME: usize = (1 << 28) + (1 << 16);
 /// How long a frame stream may hold unsent bytes before a slow viewer is resynced instead.
 const BACKLOG: usize = 32 << 20;
-/// The most a viewer may paste into a shared terminal tab, in bytes.
+/// The most a viewer may paste into a shared terminal or website tab, in bytes.
 const MAX_PASTE: usize = 128 << 10;
 /// The most of a selection a viewer's copy takes, in bytes (the rest is cut off, and they're told).
-const MAX_COPY: usize = 512 << 10;
+pub(crate) const MAX_COPY: usize = 512 << 10;
 const TOO_LONG: &str = "That's too long to paste into a shared tab: 128 KB at most.";
 /// The most text one of a viewer's key presses may type on a shared desktop (a character, or an
 /// accent with its letter): longer would be a paste, which shared desktops don't take.
@@ -78,10 +78,11 @@ const GONE_TAB: &str = "That tab isn't shared with you any more.";
 /// shared desktop (`Msg::Control`, `Msg::Ask`), 5 everyone's clicks drawn for the ring
 /// (`Msg::Click`), 6 the proof two computers of one account give each other and their pairing
 /// (`Msg::Proof`, `Msg::Pair`), 7 an editor tab's text shared to read (`Shape::File`; changed by the guest with control, as a desktop is driven), 8 the owner's word on whether
-/// they keep a log of the ring (`Msg::Log`, coop_log.rs). An older app reads
+/// they keep a log of the ring (`Msg::Log`, coop_log.rs), 9 copy and paste in a shared website by the
+/// guest with control (`Msg::Site`). An older app reads
 /// the Hello and ignores the byte, but drops the connection over a message it doesn't know, so
 /// those go only to an app that said 2 (`needs`).
-const WIRE: u8 = 8;
+const WIRE: u8 = 9;
 /// How often a logged ring reads its list while the passcode works (`watch_asks`).
 const ASKS_EVERY: Duration = Duration::from_secs(5);
 /// How long after someone typed or pasted they still count as typing (`Payload::typing`).
@@ -97,6 +98,9 @@ const IDLE_EVERY: Duration = Duration::from_secs(60);
 const WHOLE_EVERY: Duration = Duration::from_millis(250);
 /// The least time one viewer's copies take, each reading a selection under the tab's lock.
 const COPY_PACE: Duration = Duration::from_millis(50);
+/// How long a shared website's page has to say what is selected in it, less than the viewer's app
+/// waits (`coop_remote_select`).
+const SITE_COPY: Duration = Duration::from_secs(8);
 /// How many events for a shared website may wait for its page (`SiteInput`).
 const SITE_WAITING: usize = 512;
 /// The UI hears of changes at most this often (20 Hz): cursors would flood it otherwise.
@@ -209,7 +213,8 @@ pub enum Msg {
     Ended,
     /// A viewer's own selection in a shared text tab, from `a` to `b` (stable row, column, as the
     /// tab's frames number them; `block` and `unit` as `term::Tab::pick` takes them): the owner
-    /// answers with `Selection` number `ask` (`WIRE` 2).
+    /// answers with `Selection` number `ask` (`WIRE` 2). In a website (`Site`) it is what is
+    /// selected in the page, wherever `a` and `b` say, and `unit` 1 cuts it from there.
     Copy {
         ask: u32,
         tab: u32,
@@ -269,8 +274,13 @@ pub enum Msg {
         os: String,
     },
     /// From the owner: whether they keep a log of who joined, what was shared and when people
-    /// typed, never what (coop_log.rs; `WIRE` 8, last again).
+    /// typed, never what (coop_log.rs; `WIRE` 8).
     Log(bool),
+    /// From the owner, after its Share: picture tab `tab` is a website, where the guest with control
+    /// copies (`Copy`) and pastes (`Hands::Paste`) with their own clipboard (`WIRE` 9, last again).
+    Site {
+        tab: u32,
+    },
 }
 
 /// A cell of a shared text tab: stable row, column.
@@ -294,6 +304,7 @@ fn needs(m: &Msg) -> u8 {
         Msg::Share(i) if i.kind == Shape::File => 7,
         Msg::Input { input: Hands::Doc(_), .. } => 7,
         Msg::Log(_) => 8,
+        Msg::Site { .. } => 9,
         _ => 1,
     }
 }
@@ -591,19 +602,19 @@ impl Whole {
 /// time, so a key's release never gets there before its press. None ends it (the share is over).
 #[derive(Default)]
 struct SiteInput {
-    waiting: Mutex<VecDeque<Option<rdp::Input>>>,
+    waiting: Mutex<VecDeque<Option<web::Act>>>,
     wake: Notify,
 }
 
 impl SiteInput {
-    fn push(&self, ev: rdp::Input) {
+    fn push(&self, act: web::Act) {
         let mut waiting = self.waiting.lock().unwrap();
         // The page doesn't keep up: what waits is dropped, and nothing stays held on it.
         if waiting.len() >= SITE_WAITING {
             waiting.clear();
-            waiting.push_back(Some(rdp::Input::Release));
+            waiting.push_back(Some(web::Act::Hands(rdp::Input::Release)));
         } else {
-            waiting.push_back(Some(ev));
+            waiting.push_back(Some(act));
         }
         self.wake.notify_one();
     }
@@ -611,20 +622,20 @@ impl SiteInput {
     /// The viewer lost control: what they did that the page hasn't seen is forgotten, and what
     /// they held is let go.
     fn release(&self) {
-        *self.waiting.lock().unwrap() = [Some(rdp::Input::Release)].into();
+        *self.waiting.lock().unwrap() = [Some(web::Act::Hands(rdp::Input::Release))].into();
         self.wake.notify_one();
     }
 
     fn end(&self) {
-        *self.waiting.lock().unwrap() = [Some(rdp::Input::Release), None].into();
+        *self.waiting.lock().unwrap() = [Some(web::Act::Hands(rdp::Input::Release)), None].into();
         self.wake.notify_one();
     }
 
-    async fn next(&self) -> Option<rdp::Input> {
+    async fn next(&self) -> Option<web::Act> {
         loop {
-            let ev = self.waiting.lock().unwrap().pop_front();
-            if let Some(ev) = ev {
-                return ev;
+            let act = self.waiting.lock().unwrap().pop_front();
+            if let Some(act) = act {
+                return act;
             }
             self.wake.notified().await;
         }
@@ -1048,6 +1059,8 @@ struct RemoteOut {
     w: u32,
     h: u32,
     owner_name: String,
+    /// A website: copy and paste go between it and this computer's clipboard.
+    site: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -1163,6 +1176,8 @@ struct Remote {
     channel: Arc<Mutex<Option<Channel>>>,
     /// Who drives this desktop, as the owner last said (`Msg::Control`); "" the owner.
     controller: String,
+    /// It is a website to copy from and paste into (`Msg::Site`).
+    site: bool,
 }
 
 struct State {
@@ -1410,6 +1425,7 @@ impl Ring {
                     w: r.info.w,
                     h: r.info.h,
                     owner_name: st.host.name.clone(),
+                    site: r.site,
                 })
                 .collect(),
             cursors,
@@ -1731,6 +1747,10 @@ impl Ring {
         for (tab, user_id) in held {
             self.give(&person.id, Msg::Control { tab, user_id });
         }
+        let sites: Vec<u32> = self.st().hosted.iter().filter(|(_, h)| h.site.is_some()).map(|(t, _)| *t).collect();
+        for tab in sites {
+            self.give(&person.id, Msg::Site { tab });
+        }
         if self.reach {
             self.open_all().await;
         }
@@ -1853,7 +1873,7 @@ impl Ring {
     /// console through its page (web.rs), RDP and VNC as the owner's own.
     fn desktop(&self, tab: u32, ev: rdp::Input, site: Option<&SiteInput>) {
         if let Some(site) = site {
-            return site.push(ev);
+            return site.push(web::Act::Hands(ev));
         }
         if web::console(tab) == Some(true) {
             let _ = web::console_input(&self.handle, tab, &[ev]);
@@ -1985,6 +2005,20 @@ impl Ring {
         match m {
             Msg::Input { tab, input } => self.drive(tab, &from.id, input),
             Msg::Ask { tab, want } => self.asked(tab, &from.id, want),
+            // (Always answered: nothing more is read from them before that.)
+            Msg::Copy { ask, tab, a, b, unit, .. } if self.st().hosted.get(&tab).is_some_and(|h| h.site.is_some()) => {
+                let (to, got) = tokio::sync::oneshot::channel();
+                if let Some(site) = self.driven(tab, &from.id) {
+                    site.push(web::Act::Copy { cut: unit == 1, to });
+                }
+                let (ring, user) = (self.clone(), from.id.clone());
+                spawn(async move {
+                    let got = tokio::time::timeout(SITE_COPY, got).await.ok().and_then(Result::ok);
+                    // The page may have taken seconds, and the control may be someone else's by now.
+                    let (text, cut) = clip(got.filter(|_| ring.driven(tab, &user).is_some()).unwrap_or_default());
+                    ring.give(&user, Msg::Selection { ask, a, b, text, cut });
+                });
+            }
             Msg::Copy { ask, tab, a, b, block, unit } => {
                 let ((a, b), text) = self.pick(tab, (a, b), block, unit);
                 let (text, cut) = clip(text.unwrap_or_default());
@@ -2097,6 +2131,19 @@ impl Ring {
         .unwrap_or(none)
     }
 
+    /// Shared website `tab`'s input, if viewer `from` may use it now: theirs is the control
+    /// (`may_drive`, as for its keys), and xtermium isn't locked.
+    fn driven(&self, tab: u32, from: &str) -> Option<Arc<SiteInput>> {
+        if crate::lock::is_locked() {
+            return None;
+        }
+        let st = self.st();
+        let h = st.hosted.get(&tab)?;
+        let watching = !may_take_part(st.peers.contains_key(from), &st.members, from);
+        let drives = may_drive(h.controller.as_deref(), from, &Hands::Desktop(vec![]), watching);
+        h.site.clone().filter(|_| drives)
+    }
+
     /// Viewer `from` types, pastes or clicks in a shared tab: the owner's own paths for it, unless the
     /// owner has locked xtermium, or it is a desktop someone else drives (`may_drive`). Never through
     /// broadcast, never to or from the owner's clipboard, never the owner's selection.
@@ -2130,6 +2177,13 @@ impl Ring {
         if let Hands::Desktop(json) = hands {
             if let Some(ev) = viewers_input(&json) {
                 self.desktop(tab, ev, site.as_deref());
+                self.did(tab, from, what);
+            }
+            return;
+        }
+        if let (Some(_), Hands::Paste(text)) = (&site, &hands) {
+            if let Some(site) = self.driven(tab, from).filter(|_| paste_ok(text).is_ok()) {
+                site.push(web::Act::Paste(text.clone()));
                 self.did(tab, from, what);
             }
             return;
@@ -2229,8 +2283,8 @@ impl Ring {
             let events = site.clone();
             // Not one of `tasks`: it ends by itself, once what was held is let go (`SiteInput::end`).
             spawn(async move {
-                while let Some(ev) = events.next().await {
-                    let _ = web::site_input(&handle, tab, ev).await;
+                while let Some(act) = events.next().await {
+                    let _ = web::site_input(&handle, tab, act).await;
                 }
             });
             site
@@ -2259,6 +2313,12 @@ impl Ring {
         };
         for c in ctls {
             let _ = c.send(Msg::Share(info.clone()));
+        }
+        if feed == Feed::Site {
+            let ids: Vec<String> = self.st().peers.keys().cloned().collect();
+            for id in ids {
+                self.give(&id, Msg::Site { tab });
+            }
         }
         if feed == Feed::Page {
             // The editor's page feeds it (`text_tab_set`): it holds the sink, and gets the text now.
@@ -2595,7 +2655,7 @@ impl Ring {
                         .remote
                         .entry(info.tab)
                         .and_modify(|r| r.info = info.clone())
-                        .or_insert_with(|| Remote { info, channel: Default::default(), controller: String::new() });
+                        .or_insert_with(|| Remote { info, channel: Default::default(), controller: String::new(), site: false });
                     self.notify();
                 }
                 Msg::Unshare { tab } => {
@@ -2668,6 +2728,12 @@ impl Ring {
                     if let Some(tx) = self.st().asks.remove(&ask) {
                         let _ = tx.send(Picked { a, b, text, cut });
                     }
+                }
+                Msg::Site { tab } => {
+                    if let Some(r) = self.st().remote.get_mut(&tab) {
+                        r.site = true;
+                    }
+                    self.notify();
                 }
                 Msg::Log(on) => {
                     self.st().logged = on;
@@ -3379,7 +3445,8 @@ pub struct Picked {
 /// Your own selection in a remote text tab, from `a` to `b` (stable row and column, as its frames
 /// number them; `block`: the rectangle between them), widened to words (`unit` 1) or lines (2) as
 /// a double or triple click widens one. Its ends come back; with `copy` its text lands on your
-/// clipboard, never the owner's. The owner's selection stays as it is.
+/// clipboard, never the owner's. The owner's selection stays as it is. In a website (`Msg::Site`) it
+/// is what is selected in the page, and `unit` 1 cuts it from there.
 #[tauri::command]
 pub async fn coop_remote_select(ring_tab: u32, a: At, b: At, block: bool, unit: u8, copy: bool) -> Res<Picked> {
     let ring = viewer()?;
@@ -3408,9 +3475,13 @@ pub async fn coop_remote_select(ring_tab: u32, a: At, b: At, block: bool, unit: 
 }
 
 /// Your clipboard's text pasted into a remote text tab: the owner's terminal takes it as a paste
-/// (bracketed when the program asked for that), never through their clipboard or broadcast.
+/// (bracketed when the program asked for that), never through their clipboard or broadcast. Into a
+/// website you have control of, it goes where the caret is.
 #[tauri::command]
-pub async fn coop_remote_paste(ring_tab: u32, text: String) -> Res<()> {
+pub async fn coop_remote_paste(ring_tab: u32, text: Option<String>) -> Res<()> {
+    // Read here, not by the page: WebKitGTK (Linux) refuses a page the clipboard.
+    let read = || term::clipboard(|c| c.get_text()).filter(|t| !t.is_empty());
+    let text = text.filter(|t| !t.is_empty()).or_else(read).ok_or("The clipboard holds no text.")?;
     paste_ok(&text)?;
     hands(ring_tab, Hands::Paste(text))
 }
@@ -4429,6 +4500,7 @@ mod tests {
             Msg::Control { tab: 8, user_id: "u2".into() },
             Msg::Ask { tab: 8, want: true },
             Msg::Log(true),
+            Msg::Site { tab: 8 },
         ];
         for m in &msgs {
             let wire = encode(m).unwrap();
@@ -4605,10 +4677,14 @@ mod tests {
         }
     }
 
-    /// The owner's word about the log goes only to an app that reads it, after every older message.
+    /// The owner's word about the log goes only to an app that reads it, after every older message,
+    /// and so does the one that a tab is a website to copy from and paste into.
     #[test]
-    fn the_log_notice_is_last_and_waits_for_an_app_that_knows_it() {
-        assert_eq!((needs(&Msg::Log(true)), WIRE), (8, 8));
+    fn the_newest_notices_are_last_and_wait_for_an_app_that_knows_them() {
+        assert_eq!((needs(&Msg::Site { tab: 1 }), WIRE), (9, 9));
+        assert_eq!(postcard::to_allocvec(&Msg::Site { tab: 1 }).unwrap(), [19, 1]);
+        assert!(matches!(decode(&encode(&Msg::Site { tab: 7 }).unwrap()[4..]), Ok(Msg::Site { tab: 7 })));
+        assert_eq!(needs(&Msg::Log(true)), 8);
         assert_eq!(postcard::to_allocvec(&Msg::Log(true)).unwrap(), [18, 1]);
         assert!(matches!(decode(&encode(&Msg::Log(false)).unwrap()[4..]), Ok(Msg::Log(false))));
     }
@@ -4928,23 +5004,29 @@ mod tests {
     /// leaves nothing behind but the letting go.
     #[tokio::test]
     async fn a_shared_websites_input_keeps_its_order() {
-        let key = |down| rdp::Input::Key { code: "KeyA".into(), down };
+        use crate::web::Act;
+        let key = |down| Act::Hands(rdp::Input::Key { code: "KeyA".into(), down });
+        let released = |a: Option<Act>| matches!(a, Some(Act::Hands(rdp::Input::Release)));
         let site = SiteInput::default();
         site.push(key(true));
         site.push(key(false));
-        assert!(matches!(site.next().await, Some(rdp::Input::Key { down: true, .. })));
-        assert!(matches!(site.next().await, Some(rdp::Input::Key { down: false, .. })));
+        assert!(matches!(site.next().await, Some(Act::Hands(rdp::Input::Key { down: true, .. }))));
+        assert!(matches!(site.next().await, Some(Act::Hands(rdp::Input::Key { down: false, .. }))));
+        // A copy the page never got to is answered with nothing, not left waiting.
+        let (to, got) = tokio::sync::oneshot::channel();
         site.push(key(true));
+        site.push(Act::Copy { cut: true, to });
         site.release();
-        assert!(matches!(site.next().await, Some(rdp::Input::Release)));
+        assert!(got.await.is_err());
+        assert!(released(site.next().await));
         for _ in 0..=SITE_WAITING {
             site.push(key(true));
         }
-        assert!(matches!(site.next().await, Some(rdp::Input::Release)), "too much waiting: all of it let go");
+        assert!(released(site.next().await), "too much waiting: all of it let go");
         assert!(site.waiting.lock().unwrap().is_empty());
         site.push(key(true));
         site.end();
-        assert!(matches!(site.next().await, Some(rdp::Input::Release)));
+        assert!(released(site.next().await));
         assert!(site.next().await.is_none());
     }
 
@@ -5155,6 +5237,57 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(500)).await;
             owners.close(KICKED.into(), b"removed");
             assert!(next_msg(&owners, &mut recv).await.is_none(), "read after the close");
+            for ep in [owner, viewer] {
+                ep.close().await;
+            }
+        });
+    }
+
+    /// A page that answers a copy late answers nobody who lost control, or the right to take part,
+    /// in between: what is selected by then is the owner's.
+    #[test]
+    #[ignore = "opens sockets on this computer"]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
+    fn loopback_a_late_copy_from_a_website_needs_control_still() {
+        use crate::web::Act;
+        let _one = crate::lock::TESTING.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = crate::tests::app();
+        tauri::async_runtime::block_on(async {
+            let owner = bind(SecretKey::generate(), RelayMode::Disabled, Some(ALPN)).await.unwrap();
+            let viewer = bind(SecretKey::generate(), RelayMode::Disabled, None).await.unwrap();
+            let port = owner.bound_sockets().into_iter().find(|s| s.is_ipv4()).unwrap().port();
+            let to = EndpointAddr::new(owner.id()).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], port)));
+            let (conn, _theirs) = tokio::join!(async { owner.accept().await.unwrap().await.unwrap() }, viewer.connect(to, ALPN));
+            let person = |id: &str| Person { id: id.into(), name: id.into(), image: None };
+            let ring = Ring::new(handle, "r".into(), true, false, owner.clone(), person("owner"), person("owner"));
+            let (ctl, mut answers) = unbounded_channel();
+            let (sink, _frames) = unbounded_channel();
+            let site = Arc::new(SiteInput::default());
+            {
+                let mut st = ring.st();
+                st.members = vec![member("u1", "approved", "n")];
+                st.peers.insert("u1".into(), Peer { person: person("u1"), conn, ctl, queues: HashMap::new(), wire: WIRE });
+                let info = ShareInfo { tab: 7, title: String::new(), kind: Shape::Picture, cols: 0, rows: 0, w: 0, h: 0 };
+                let what = coop_log::Tab { id: 7, name: String::new(), kind: String::new(), host: String::new() };
+                st.hosted.insert(7, Hosted { info, sink: sink.downgrade(), force: Default::default(), tasks: vec![], controller: None, whole: Whole::default(), site: Some(site.clone()), what });
+            }
+            let control = |who: Option<&str>| ring.st().hosted.get_mut(&7).unwrap().controller = who.map(Into::into);
+            let watching = |on| ring.st().members[0].view_only = on;
+            for (ask, lose, gets) in [(1, None, "picked"), (2, Some("control"), ""), (3, Some("part"), "")] {
+                control(Some("u1"));
+                watching(false);
+                ring.on_peer(&person("u1"), Msg::Copy { ask, tab: 7, a: (0, 0), b: (0, 0), block: false, unit: 0 });
+                let Some(Act::Copy { to, cut: false }) = site.next().await else { panic!("no copy for the page") };
+                match lose {
+                    Some("control") => control(None),
+                    Some(_) => watching(true),
+                    None => {}
+                }
+                to.send("picked".into()).unwrap();
+                let got = tokio::time::timeout(Duration::from_secs(5), answers.recv()).await.unwrap();
+                let Some(Msg::Selection { ask: of, text, .. }) = got else { panic!("no answer") };
+                assert_eq!((of, text.as_str()), (ask, gets), "{lose:?}");
+            }
             for ep in [owner, viewer] {
                 ep.close().await;
             }
