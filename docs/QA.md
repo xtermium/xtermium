@@ -577,6 +577,10 @@ Not run:
   what it then does is tested). On macOS and Linux nothing listens for it: xtermium seals within 10 seconds of waking, so
   what was written to the disk for the sleep is as it was while open. Settings says so there.
 - A folder on a drive that is taken out while xtermium is locked, and put back (its files gone one by one are tested).
+- Known limit: memory was searched after sealing (Ubuntu and Windows 11, 2027-01-01). A saved password that came from
+  the disk is in none of xtermium's processes. One typed since the last start can still be in the webview's, which wipes
+  nothing it frees, and on Linux in the main process once. Hosts' addresses are found in both. Restarting xtermium
+  clears them.
 - A ring, a send, a BMC console and an FTP or S3 transfer that go on for hours while sealed, and a tunnel and a
   VNC desktop that drop meanwhile.
 - An older xtermium on a sealed folder (it asks for the recovery passphrase), then this one again.
