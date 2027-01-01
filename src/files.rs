@@ -479,11 +479,14 @@ impl Fs {
     }
 
     /// `place`, asking a server too: on a Windows one (`/C:/…`) a `\` separates folders, so a name
-    /// from elsewhere that holds one could lead out of `dir`. On other servers it is a letter.
+    /// from elsewhere that holds one could lead out of `dir`. On other servers it is a letter. A Windows
+    /// server that keeps its people inside one folder shows no drive, so a name that would lead out there
+    /// (`..\x`, `C:\x`) goes to no server at all.
     async fn place_on(&self, dir: &str, name: &str) -> Result<String, String> {
+        let leads_out = || name.split('\\').any(|p| p.trim_end() == "..") || name.get(1..3) == Some(":\\");
         if let Fs::Sftp(s, _) = self
             && name.contains('\\')
-            && s.canonicalize(dir).await.unwrap_or_else(|_| dir.into()).as_bytes().get(2) == Some(&b':')
+            && (leads_out() || s.canonicalize(dir).await.unwrap_or_else(|_| dir.into()).as_bytes().get(2) == Some(&b':'))
         {
             return Err("a Windows server can't hold a name with a \\ in it".into());
         }
@@ -3399,8 +3402,6 @@ mod tests {
         assert_eq!(fs.list("/").await.unwrap().len(), 4);
     }
 
-    /// A server that lists `..\..\x`, `C:\x` or `../x` still writes only inside the new folder,
-    /// and one thing that can't be read doesn't stop the rest.
     /// A name with a `\` in it goes to a server where that is a letter, not to a Windows one.
     #[tokio::test]
     async fn a_backslash_name_stays_off_a_windows_server() {
@@ -3418,10 +3419,16 @@ mod tests {
         assert!(r.from.failed.len() == 1 && r.from.failed[0].contains("Windows server"), "{:?}", r.from.failed);
         assert!(to.list("/C:/in/src").await.unwrap().is_empty());
         assert!(place_top(&to, "/C:/in", r"a\b", Clash::Keep).await.is_err());
+        // (Whatever the server says it is.)
+        for name in [r"..\x", r"a\.. \x", r"C:\x"] {
+            assert!(place_top(&to, "/in", name, Clash::Keep).await.is_err(), "{name}");
+        }
         copy_tree(&from, &to, "/src", "/in/src", false, &quiet).await.unwrap().verdict(String::new()).unwrap();
         assert_eq!(to.list("/in/src").await.unwrap().len(), 1);
     }
 
+    /// A server that lists `..\..\x`, `C:\x` or `../x` still writes only inside the new folder,
+    /// and one thing that can't be read doesn't stop the rest.
     #[tokio::test]
     async fn hostile_names_stay_inside_at_every_level() {
         let mut m = crate::ssh::tests::MemFs::default();
