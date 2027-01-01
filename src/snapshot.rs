@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn restore_points() {
         // The data folder and key of ssh.rs `test_home`: tests run in parallel in one process.
-        let home = std::env::temp_dir().join(format!("xtermium-test-{}", std::process::id()));
+        let home = config::dir();
         // SAFETY: every test sets the same value.
         unsafe { std::env::set_var("XTERMIUM_HOME", &home) };
         config::set_key([7; 32]);
