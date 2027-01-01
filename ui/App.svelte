@@ -381,6 +381,9 @@
   let loaded = false;
   /** The settings as last stored, by this window or another: they are to be shown, not stored again. */
   let taken = "";
+  // "Lock" picked in a menu with no way to unlock set (main.rs `lock_picked`).
+  // Not while the stored data waits for its passphrase: nothing could be saved there.
+  mine("lock-setup", () => app.locked === null && openSettings("security"));
   mine<string>("settings-trouble", ({ payload }) => failed(payload));
   mine<NonNullable<typeof app.settings>>("settings-changed", ({ payload }) => {
     // What was changed here in the last moment, not stored yet, is kept over the other window's.
@@ -1667,7 +1670,7 @@
     // The icons are drawn only for a tray that shows; the list goes either way (automation's too, src/wins.rs).
     const shows = !!app.settings?.keep_running;
     const list = tabs.map((t) => ({ key: t.key, id: t.id, name: titleOf(t), label: t.label, background: !!t.background, look: lookOf(t.session) }));
-    const labels = { open: _("Open"), window: _("New window"), tasks: _("Tasks"), none: _("No tasks"), background: _("background"), exit: _("Exit") };
+    const labels = { open: _("Open"), window: _("New window"), tasks: _("Tasks"), none: _("No tasks"), background: _("background"), lock: _("Lock"), exit: _("Exit") };
     clearTimeout(trayTimer);
     trayTimer = setTimeout(async () => {
       // the icon in its kind's colour, as in the tab strip
@@ -3700,11 +3703,6 @@
   {#if ready && app.locked === null && !lock.locked}
     {@const ws = _("Workspace: {name}", { name: app.workspace || _("Default") })}
     <div class="finder">
-      <!-- Lock, once a way to unlock is set, just before the field: it acts on the whole window, as
-           the field does. The other tools are on the activity bar under the mark. -->
-      {#if lock.info && (lock.info.password || lock.info.pin || lock.info.passkey || lock.info.biometrics)}
-        <button class="flat icon-only bar-tool lock-now" tabindex="-1" onclick={() => run("lock")} title={tip(_("Lock xtermium"), "lock")} aria-label={_("Lock xtermium")}><Icon name="lock-alt" size={18} /></button>
-      {/if}
       <div class="field" class:tinted-field={!!app.store.color} style:--ws={app.store.color || null}>
         <button class="flat where" tabindex="-1" title={tip(_("Command palette"), "palette")} onclick={() => run("palette")}>
           {#if activeTab}
@@ -4141,26 +4139,6 @@
   .layouts {
     display: flex;
     gap: 3px;
-  }
-  /* Lock, flat like the bar's other tools: a 26px square, its 18px glyph centred so the hover's
-     slab sits on it. It hangs 8px before the field's leading edge rather than taking room in the
-     row, so the field stays centred on the window whether or not a lock is set. */
-  .lock-now {
-    position: absolute;
-    inset-inline-end: calc(100% + 8px);
-    width: var(--control);
-    padding-inline: 0;
-    justify-content: center;
-  }
-  /* in amber on dark, the accent's fill (the activity bar's + is that amber as a fill), and in the
-     text's black on light, where the amber is too faint on white; at rest and under the pointer */
-  .lock-now,
-  .lock-now.bar-tool:not(.on, :hover) {
-    color: var(--gold-fill);
-  }
-  :global(:root[data-theme="light"]) .lock-now,
-  :global(:root[data-theme="light"]) .lock-now.bar-tool:not(.on, :hover) {
-    color: var(--fg);
   }
 
   /* ---- tabs and view tools share one strip ---- */

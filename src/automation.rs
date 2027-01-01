@@ -3440,7 +3440,9 @@ mod tests {
     /// What the question shows is all there is: an argument the tool doesn't take ends the call
     /// before anyone is asked, and a shell's folder isn't looked at before the yes.
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn nothing_is_looked_at_or_asked_that_the_question_does_not_show() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         let handle = crate::tests::app();
         // Hung up already: a question, if one were put, ends at once.
         let caller = Caller { who: "test".into(), hung_up: tokio::sync::watch::channel(true).1 };
@@ -3492,7 +3494,9 @@ mod tests {
     /// (`call`) or without them (`one`), nothing is read, written, sent or deleted there.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn tools_reach_the_server_side_only() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         let handle = crate::tests::app();
         let port = crate::ssh::tests::echo_server(russh::Preferred::DEFAULT).await;
         let dir = crate::config::dir().join("tools-files-test");
@@ -3981,7 +3985,9 @@ mod tests {
     /// the rules or without them, and `tabs` doesn't list it. `open` no longer turns Kubernetes away.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn a_places_list_is_no_tab_to_drive() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         use crate::config::Engine;
         let handle = crate::tests::app();
         let state = handle.state::<App>();
@@ -4158,7 +4164,9 @@ mod tests {
     /// file changed and a part of it read.
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
     async fn file_tools_make_folders_hash_and_change_one_part() {
+        let _one = crate::lock::TESTING.lock().unwrap();
         use sha2::Digest;
         let handle = crate::tests::app();
         let port = crate::ssh::tests::echo_server(russh::Preferred::DEFAULT).await;

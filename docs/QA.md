@@ -95,6 +95,7 @@ The macOS build is signed and notarized (since v0.10.0), but nobody has run thes
 - Lock after idle minutes while typing and clicking only inside a website or BMC console tab (it now goes by the input of the whole computer, as on Windows).
 - The fix for the SSH key picker hanging ([issue #40](https://github.com/xtermium/xtermium/issues/40)): native dialogs now open with the calling window as their parent (PR #39). Not confirmed on a Mac.
 - The app's own title bar: the overlay style with its three buttons, dragging.
+- Lock when the computer locks or sleeps, and Lock in the menu bar and the tray (not compiled on Windows).
 - The per-system shortcuts (⌘ in place of Ctrl), as the wiki's shortcut table lists them.
 - Opening the signed, notarized `.dmg` downloaded in a browser: Gatekeeper asks only its usual
   question about an app from the internet, with no Privacy & Security › Open Anyway.
@@ -152,7 +153,7 @@ a command and the login shell's environment read from the host. Not seen yet:
 
 ## Right to left
 
-- The Arabic locale with the title bar (Lock before the field), the activity bar down the
+- The Arabic locale with the title bar, the activity bar down the
   window's edge and the Getting started guide.
 - More tabs than fit in Arabic: the strip scrolls from the right, each arrow points and goes the
   way its end leads, and the All tabs list opens on screen.
