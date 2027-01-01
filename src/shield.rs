@@ -7,6 +7,7 @@
 //! to be there as well.
 
 use crate::vault::{self, Key};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 use zeroize::Zeroizing;
@@ -30,7 +31,8 @@ fn key() -> Key {
         b
     });
     let mut key = Key::default();
-    Sha256::new_with_prefix(bytes.0).finalize_into((&mut *key).into());
+    // By reference: given by value, all of them would be copied to the stack and left there.
+    Sha256::new_with_prefix(&bytes.0[..]).finalize_into((&mut *key).into());
     key
 }
 
@@ -64,12 +66,105 @@ impl Shielded {
     }
 
     pub fn open(&self) -> Zeroizing<Vec<u8>> {
-        Zeroizing::new(vault::open(&key(), "memory", &self.0).expect("sealed by this run"))
+        self.read().expect("sealed by this run")
+    }
+
+    fn read(&self) -> Option<Zeroizing<Vec<u8>>> {
+        vault::open(&key(), "memory", &self.0).ok().map(Zeroizing::new)
     }
 
     /// The secret when it is a key of 32 bytes.
     pub fn open_key(&self) -> Key {
         vault::whole(&self.open()).expect("a key was shielded")
+    }
+}
+
+/// A saved password or token, encrypted for as long as it's kept and opened only to be used. Copying
+/// one, or asking whether there is one, opens nothing. In the files it is the plain text a String
+/// would be (they are encrypted as a whole); the page gets marks instead (shown.rs).
+#[derive(Clone, Default)]
+#[allow(dead_code)] // In use from the next change on.
+pub struct Secret(Option<Shielded>);
+
+#[allow(dead_code)]
+impl Secret {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The plain text, to be dropped as soon as it's used. "" for one that is damaged: what it opens
+    /// then refuses it, which is better than ending the app.
+    pub fn open(&self) -> Zeroizing<String> {
+        self.plain().unwrap_or_default()
+    }
+
+    /// None for one that is damaged.
+    fn plain(&self) -> Option<Zeroizing<String>> {
+        let Some(sealed) = &self.0 else { return Some(Default::default()) };
+        let mut bytes = sealed.read()?;
+        String::from_utf8(std::mem::take(&mut *bytes)).ok().map(Zeroizing::new)
+    }
+
+    /// Takes out the characters `keep` refuses; sealed anew only if there were any.
+    pub fn retain(&mut self, keep: impl Fn(char) -> bool) {
+        let mut text = self.open();
+        if !text.chars().all(&keep) {
+            text.retain(keep);
+            *self = text.as_str().into();
+        }
+    }
+
+    /// `text`, which is to be shown, with "…" wherever it has this in it.
+    pub fn hide_in(&self, text: String) -> String {
+        if self.is_empty() { text } else { text.replace(self.open().as_str(), "…") }
+    }
+}
+
+impl From<&str> for Secret {
+    fn from(text: &str) -> Self {
+        Self((!text.is_empty()).then(|| Shielded::new(text.as_bytes())))
+    }
+}
+
+/// Wipes the text it is given.
+impl From<String> for Secret {
+    fn from(text: String) -> Self {
+        Zeroizing::new(text).as_str().into()
+    }
+}
+
+impl PartialEq for Secret {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            // A copy is the same to the last byte; of two lengths, or damaged, none is the other.
+            (Some(a), Some(b)) => {
+                a.0 == b.0
+                    || a.0.len() == b.0.len()
+                        && matches!((self.plain(), other.plain()), (Some(a), Some(b)) if crate::automation::same(a.as_bytes(), b.as_bytes()))
+            }
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Secret")
+    }
+}
+
+/// A damaged one is an error: written as "", it would be lost in the file too.
+impl Serialize for Secret {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let text = self.plain().ok_or_else(|| serde::ser::Error::custom("a password in memory is damaged"))?;
+        to.serialize_str(&text)
+    }
+}
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        String::deserialize(from).map(Self::from)
     }
 }
 
@@ -86,5 +181,46 @@ mod tests {
         assert_eq!((a.open().as_slice(), b.clone().open().as_slice()), (&secret[..], &secret[..]));
         assert_eq!(*Shielded::new(&[7; 32]).open_key(), [7; 32]);
         assert!(Shielded::new(b"").open().is_empty());
+    }
+
+    #[test]
+    fn a_secret_is_the_text_it_was_made_of_and_shows_nothing() {
+        let (a, b) = (Secret::from("hunter2 \u{e9}"), Secret::from("hunter2 \u{e9}".to_string()));
+        assert_eq!(a.open().as_str(), "hunter2 \u{e9}");
+        assert!(a == b && a == a.clone() && a != "hunter3 \u{e9}".into() && a != "hunter".into() && a != Secret::default());
+        assert_eq!(format!("{a:?} {:?}", Secret::default()), "Secret Secret");
+        assert_eq!(a.hide_in("no hunter2 \u{e9} here".into()), "no … here");
+
+        let none = Secret::from("");
+        assert!(none.0.is_none() && none.is_empty() && none == Secret::default() && none.open().is_empty());
+        assert_eq!(none.hide_in("as it was".into()), "as it was");
+
+        let mut c = Secret::from("a\u{7}b");
+        c.retain(|c| !c.is_control());
+        assert_eq!(c.open().as_str(), "ab");
+        c.retain(|_| false);
+        assert!(c.0.is_none());
+    }
+
+    #[test]
+    fn a_secret_is_written_and_read_as_a_string() {
+        for text in ["", "p", "qu\"ote\\ \u{e9}\n'''"] {
+            let (string, secret) = ([("p", text)], [("p", Secret::from(text))]);
+            let (string, secret): (std::collections::BTreeMap<_, _>, std::collections::BTreeMap<_, _>) = (string.into(), secret.into());
+            let json = serde_json::to_string(&string).unwrap();
+            assert_eq!(serde_json::to_string(&secret).unwrap(), json);
+            assert_eq!(toml::to_string_pretty(&secret).unwrap(), toml::to_string_pretty(&string).unwrap());
+            assert!(serde_json::from_str::<std::collections::BTreeMap<&str, Secret>>(&json).unwrap()["p"] == text.into());
+        }
+        assert!(serde_json::from_str::<Secret>("1").is_err() && serde_json::from_str::<Secret>("null").is_err());
+    }
+
+    /// It opens as nothing, equals nothing else and isn't written over the one in the file.
+    #[test]
+    fn a_damaged_secret_ends_nothing() {
+        let mut bad = Secret::from("hunter2");
+        bad.0.as_mut().unwrap().0[30] ^= 1;
+        assert!(bad.open().is_empty() && bad != Secret::from("hunter2") && bad == bad.clone());
+        assert!(serde_json::to_string(&bad).is_err());
     }
 }
