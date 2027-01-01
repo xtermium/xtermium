@@ -912,7 +912,10 @@ pub(crate) async fn asked(app: &App, handle: &AppHandle, window: Option<&str>, e
 /// Edits `held`, the store in use, and cleans what came of it. `SWITCHING` is held from reading it to putting
 /// it back, so calls made at once, a save, a switch or a pull can't come in between and be lost. `edit`
 /// mustn't take that lock.
-fn edit_held<T>(held: &std::sync::Mutex<crate::config::Store>, edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>) -> Result<T, String> {
+fn edit_held<T>(
+    held: &std::sync::Mutex<crate::config::Store>,
+    edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>,
+) -> Result<T, String> {
     let _switching = crate::SWITCHING.lock().unwrap();
     let mut store = held.lock().unwrap().clone();
     let out = edit(&mut store)?;
@@ -924,7 +927,11 @@ fn edit_held<T>(held: &std::sync::Mutex<crate::config::Store>, edit: impl FnOnce
 }
 
 /// Edits the store in use (`edit_held`), stores it and has the windows show it.
-fn edit_store<T>(app: &App, handle: &AppHandle, edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>) -> Result<T, String> {
+fn edit_store<T>(
+    app: &App,
+    handle: &AppHandle,
+    edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>,
+) -> Result<T, String> {
     let out = edit_held(&app.store, edit)?;
     app.save_store()?;
     let store = app.store.lock().unwrap().clone();
@@ -1855,8 +1862,15 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                     f.tags = t.iter().filter_map(Value::as_str).map(String::from).collect();
                 }
                 // As the sidebar keeps them: only folders with something to remember, or nothing in them.
-                let used = |p: &str| store.sessions.iter().any(|s| s.folder == p || s.folder.starts_with(&format!("{p}/")));
-                let keep: Vec<bool> = store.folders.iter().map(|f| !f.tags.is_empty() || !f.color.is_empty() || !f.icon.is_empty() || f.order > 0 || !used(&f.path)).collect();
+                let used =
+                    |p: &str| store.sessions.iter().any(|s| s.folder == p || s.folder.starts_with(&format!("{p}/")));
+                let keep: Vec<bool> = store
+                    .folders
+                    .iter()
+                    .map(|f| {
+                        !f.tags.is_empty() || !f.color.is_empty() || !f.icon.is_empty() || f.order > 0 || !used(&f.path)
+                    })
+                    .collect();
                 let mut keep = keep.into_iter();
                 store.folders.retain(|_| keep.next().unwrap_or(true));
                 Ok(())
@@ -1928,9 +1942,16 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             let list = |k: &str| -> Vec<&str> { args.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect() };
             let mut moved = 0;
             let w = crate::move_op(&app, text("to")?, |store| {
-                let sessions = list("sessions").into_iter().map(|want| find_session(store, want)).collect::<Result<Vec<_>, _>>()?;
+                let sessions = list("sessions")
+                    .into_iter()
+                    .map(|want| find_session(store, want))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let folders: Vec<String> = list("folders").into_iter().map(crate::clean::folder).collect();
-                if let Some(f) = folders.iter().find(|f| f.is_empty() || !store.sessions.iter().any(|s| s.folder == **f || s.folder.starts_with(&format!("{f}/"))) && !store.folders.iter().any(|d| d.path == **f)) {
+                if let Some(f) = folders.iter().find(|f| {
+                    f.is_empty()
+                        || !store.sessions.iter().any(|s| s.folder == **f || s.folder.starts_with(&format!("{f}/")))
+                            && !store.folders.iter().any(|d| d.path == **f)
+                }) {
                     return Err(format!("no folder named {f}"));
                 }
                 moved = sessions.len() + folders.len();
@@ -2390,7 +2411,11 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                         false
                     }
                     None => {
-                        store.snippets.push(crate::config::Snippet { name: name.into(), text: body.into(), run: run.unwrap_or(true) });
+                        store.snippets.push(crate::config::Snippet {
+                            name: name.into(),
+                            text: body.into(),
+                            run: run.unwrap_or(true),
+                        });
                         true
                     }
                 })
@@ -3019,7 +3044,11 @@ mod tests {
                     super::edit_held(held, |store| {
                         // Long enough that calls not held apart would all read the same store.
                         std::thread::sleep(std::time::Duration::from_millis(20));
-                        store.snippets.push(crate::config::Snippet { name: format!("at-once-{i}"), text: "x".into(), run: false });
+                        store.snippets.push(crate::config::Snippet {
+                            name: format!("at-once-{i}"),
+                            text: "x".into(),
+                            run: false,
+                        });
                         Ok(())
                     })
                     .unwrap();

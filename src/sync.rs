@@ -553,7 +553,8 @@ impl Api {
 
     /// Ok(new revision and the storage left), or Err(current revision) when `base` is out of date.
     async fn put(&self, base: u64, dev: &Device) -> Result<Result<(u64, Option<Quota>), u64>> {
-        let body = json!({ "base": base, "files": seal(dev, base + 1), "recovery": dev.recovery.as_deref().unwrap_or("") });
+        let body =
+            json!({ "base": base, "files": seal(dev, base + 1), "recovery": dev.recovery.as_deref().unwrap_or("") });
         let (status, body) = self
             .send(self.http.put(&self.url).header("Content-Type", "application/json").body(body.to_string()))
             .await?;
@@ -661,12 +662,21 @@ impl Device {
 
     fn synced_at(&mut self, revision: u64) {
         let recovery = Some(sha(self.recovery.as_deref().unwrap_or("")));
-        self.state = State { revision, synced: self.digest(), picked: Some(std::array::from_fn(|i| self.pick.has(i))), recovery };
+        self.state = State {
+            revision,
+            synced: self.digest(),
+            picked: Some(std::array::from_fn(|i| self.pick.has(i))),
+            recovery,
+        };
     }
 
     /// Whether the account's recovery key `theirs` is the one that stands: the side that changed it since the
     /// last sync keeps it, whichever side's data wins. When both did, or that isn't known, it goes with the data.
+    /// A device without one (its file was lost) has none to keep.
     fn takes_recovery(&self, theirs: &str, with_the_data: bool) -> bool {
+        if self.recovery.as_deref().unwrap_or("").is_empty() {
+            return true;
+        }
         match &self.state.recovery {
             Some(then) if *then == sha(self.recovery.as_deref().unwrap_or("")) => true,
             Some(then) if *then == sha(theirs) => false,
@@ -801,7 +811,8 @@ fn doubt(meta: Option<&Meta>, r: &Remote, dev: &Device) -> Option<&'static str> 
     }
     let stale = r.revision < dev.state.revision
         || meta.is_some_and(|m| {
-            m.revision.is_some_and(|n| n != r.revision) || m.files.as_ref().is_some_and(|d| *d != files_digest(&r.files))
+            m.revision.is_some_and(|n| n != r.revision)
+                || m.files.as_ref().is_some_and(|d| *d != files_digest(&r.files))
         });
     stale.then_some("stale")
 }
@@ -1208,6 +1219,22 @@ private = \"-----BEGIN OPENSSH PRIVATE KEY-----\"
         assert_eq!((names(&a), a.recovery.as_deref()), (vec!["a1", "b1", "b2"], Some("third")));
         assert!(push_keys(&mut a, &api, &o.cloud_keys, o.kept_recovery).await);
         assert_eq!(held(&vault).2, "third");
+        // Lost here: that is no change, whichever side is picked.
+        for choice in [Choice::Remote, Choice::Local] {
+            let (api, vault, mut a, mut b) = pair().await;
+            let key = held(&vault).2;
+            add(&mut a, "a2");
+            sync(&mut a, &api, None).await.unwrap();
+            b.recovery = None;
+            add(&mut b, "b1");
+            let o = sync(&mut b, &api, Some(choice)).await.unwrap();
+            assert!(!o.kept_recovery, "{choice:?}");
+            assert_eq!(
+                (b.recovery.as_deref(), held(&vault).2.as_str()),
+                (Some(key.as_str()), key.as_str()),
+                "{choice:?}"
+            );
+        }
     }
 
     #[test]

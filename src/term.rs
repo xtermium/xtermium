@@ -744,7 +744,9 @@ fn seal_piece(file: &mut impl Write, key: &[u8; 32], held: &mut Vec<u8>, n: &mut
 /// before it (`config::keys`); a log added to after the key changed has pieces under each.
 pub fn unsealed(keys: &[crate::vault::Key], data: &[u8]) -> Result<Vec<u8>, String> {
     let open = |name: &str, sealed: &[u8]| {
-        keys.iter().find_map(|k| crate::vault::open(k, name, sealed).ok()).ok_or_else(|| "wrong key or damaged data".to_string())
+        keys.iter()
+            .find_map(|k| crate::vault::open(k, name, sealed).ok())
+            .ok_or_else(|| "wrong key or damaged data".to_string())
     };
     let Some(mut rest) = data.strip_prefix(SEALED_LOG) else {
         return open(SHOT, data);
