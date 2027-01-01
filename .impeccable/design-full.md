@@ -736,7 +736,10 @@ still outgrow a page (trusted keys, SSH keys, paired computers, workspaces) get 
 and a search field once they pass a page.
 
 Security and Account and sync follow the same recipe: the lock's ways in (password, PIN, passkey,
-Windows Hello, the idle time, Lock now) are one paired grid, an action that belongs to a field
+Windows Hello, the idle time, Lock now) are one paired grid (under it, what locking does: two radio
+buttons, Lock and Seal, each with its effect in `weak` on the line below; picking Seal opens a
+password field with its button in a row, and where Seal can't be had one `weak` line says what it
+needs, with a link there), an action that belongs to a field
 stands in its row (Generate beside the passphrase), and what only explains a control is its
 tooltip. What warns stays on the page in words: no recovery passphrase, a failed sync, what
 deleting a workspace takes with it, what a trusted authority can vouch for.
@@ -1090,7 +1093,12 @@ Quiet and exact: small, flat faces that brighten a step under the pointer.
   everything but the title bar, dialogs included) that fades in over 0.16s. A centred 377px column, 13px between
   parts: a 34px lock icon in amber, a 600 title at `--t-xl`, a password or PIN well with the
   primary Unlock beside it (Password / PIN switch as flat buttons, the picked one amber), then
-  passkey and Windows Hello as plain buttons, and "Your sessions keep running." in `weak`.
+  passkey and Windows Hello as plain buttons, and "Your sessions keep running." in `weak`, with
+  whether AI assistants go on. Sealed, it is the same screen: the title says "xtermium is sealed",
+  only the password well is there, and a quiet link under the words swaps it for the recovery
+  passphrase and back. Sealed since the start, the words leave the sessions out, and under the
+  passphrase a closed "I have neither" holds Start over, a plain button with what it does above it.
+  A small window scrolls it.
 - **Session editor:** 610 wide whatever it holds. The thirteen types in five equal columns (a name
   that doesn't fit ends in `…`, the whole one in its tooltip), then where it connects (one
   "Host / port" row for every type that has a host), then the login, then Name and Folder; Advanced and "Icon, colour and notes"

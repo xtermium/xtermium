@@ -576,6 +576,14 @@ Not run:
 - A ring, a send, a BMC console and an FTP or S3 transfer that go on for hours while sealed, and a tunnel and a
   VNC desktop that drop meanwhile.
 - An older xtermium on a sealed folder (it asks for the recovery passphrase), then this one again.
+- Turning Seal off on a computer without a credential store, where Settings then asks for the recovery passphrase.
+- An SSH connection that drops while sealed and comes back after (a telnet one was), and a sync that sealing ended.
+- The translations of its texts, which are machine-made, and the lock screen read by a screen reader.
+
+Seen in the running app on Windows, in a folder of its own: turning Seal on and off in Settings, a wrong password, the lock
+screen locked, sealed and sealed at the start, opening with the password and with the passphrase, starting over, two windows
+and a tab in its own window, a half-filled session form that is still there after, a setting changed in the moment it
+locked, a dropped telnet tab that waited, and the command line meanwhile (a local shell opened, a saved session refused).
 
 ## Bug hunt of 2026-12-26
 

@@ -245,7 +245,7 @@
       N_("Sync now"),
       N_("Delete the cloud copy"),
     ],
-    security: [N_("Encryption"), N_("Recovery passphrase"), N_("Lock"), N_("PIN"), N_("Passkey"), N_("Windows Hello"), N_("Lock now"), N_("Trusted server keys"), N_("Certificate authorities for SSH servers")],
+    security: [N_("Encryption"), N_("Recovery passphrase"), N_("Lock"), N_("PIN"), N_("Passkey"), N_("Windows Hello"), N_("Seal"), N_("AI assistants and the command line keep working while it's locked"), N_("Lock now"), N_("Trusted server keys"), N_("Certificate authorities for SSH servers")],
     automation: [N_("Let AI assistants and scripts control xtermium"), N_("Listen on"), N_("Port"), N_("Token"), N_("AI assistants (MCP)"), N_("Run"), N_("Command line")],
     permissions: [N_("What assistants and scripts may do"), N_("Sessions with a rule of their own"), N_("Always allowed")],
     activity: [N_("Keep a record of what AI assistants and scripts do through xtermium")],
@@ -725,6 +725,7 @@
   let lockForm = $state({ password: "", pin: "", busy: false, error: "", done: "" });
   $effect(() => {
     if (page === "security") loadLock();
+    else sealing = null;
   });
   /** The times the list offers, with a saved one that isn't among them in its place. */
   const lockTimes = (after: string) => [...new Set([1, 5, 15, 30, 60, 240, Number(after) || 1])].sort((a, b) => a - b);
@@ -742,9 +743,37 @@
     } catch (e) {
       lockForm.error = e instanceof Error ? e.message : String(e);
     }
+    await loadLock();
     lockForm.busy = false;
-    loadLock();
   }
+  /** Sets or removes the password. A first one turns Seal on where it can be, and removing it turns Seal off. */
+  async function lockPassword(secret: string) {
+    const was = lock.info?.seal;
+    await lockSet({ set: "password", secret }, secret ? _("The password is saved.") : _("The password is removed."));
+    if (lockForm.error || was === lock.info?.seal) return;
+    lockForm.done = was ? _("The password is removed, and Seal is off.") : _("The password is saved, and Seal is on.");
+  }
+  /** Lock or Seal was picked and isn't done yet: `ask`, it needs the lock's password (on), or the recovery
+   *  passphrase (off, where the computer has nowhere else to keep the key: src/seal.rs `turn_off` says so). */
+  let sealing = $state<{ on: boolean; ask: boolean; secret: string } | null>(null);
+  function sealPick(on: boolean) {
+    if (on === lock.info?.seal) return void (sealing = null);
+    sealing = { on, ask: on, secret: "" };
+    if (!on) sealSet();
+  }
+  async function sealSet() {
+    const { on, secret } = sealing!;
+    try {
+      // The password it needs also says that it's you.
+      if (on && !lock.info?.confirmed) await invoke("lock_unlock", { proof: { with: "password", secret } }).then(loadLock);
+    } catch (e) {
+      return void Object.assign(lockForm, { error: String(e), done: "" });
+    }
+    await lockSet({ set: "seal", on, secret }, on ? _("Seal is on.") : _("Seal is off."));
+    if (on !== lock.info?.seal && (on || lockForm.error.includes("recovery passphrase"))) sealing = { on, ask: true, secret: "" };
+    else sealing = null;
+  }
+  let recoveryField = $state<HTMLInputElement>();
   const pinOk = $derived(/^\d{4,12}$/.test(lockForm.pin));
 
   // ---- highlight rules: patterns checked by the backend, which uses Rust's regex syntax ----
@@ -1158,7 +1187,7 @@
         {_("Anything that has the token can open your sessions, type into your terminals and start tunnels, as you. xtermium only listens on this computer (127.0.0.1), and refuses web pages.")}
       {/if}
     </p>
-    <p class="weak"><button class="link quiet" onclick={() => (page = "security")}>{_("Locking xtermium (Settings › Security) also locks the MCP server and the command line until you unlock it.")}</button></p>
+    <p class="weak"><button class="link quiet" onclick={() => (page = "security")}>{lock.info?.agents ? _("AI assistants and the command line keep working while xtermium is locked. You can change that in Settings › Security.") : _("Locking xtermium (Settings › Security) also locks the MCP server and the command line until you unlock it.")}</button></p>
     {#if s.automation}
       <div class="form">
         <span>{_("Listen on")}</span>
@@ -1977,12 +2006,14 @@ xtermium close 3`}</pre>
   {:else if page === "security"}
     <h3>{_("Encryption")}</h3>
     <p class="weak">
-      {_("Everything xtermium stores (sessions, folders, tunnels, settings and trusted server keys) is encrypted on this computer. The key is random and kept in your system's keychain. (XChaCha20-Poly1305 with a 256-bit key, which stays safe even against quantum computers.)")}
+      {lock.info?.seal
+        ? _("Everything xtermium stores (sessions, folders, tunnels, settings and trusted server keys) is encrypted on this computer. The key is random, and with Seal on it isn't in your system's keychain: only the lock's password or the recovery passphrase unlocks it. (XChaCha20-Poly1305 with a 256-bit key, which stays safe even against quantum computers.)")
+        : _("Everything xtermium stores (sessions, folders, tunnels, settings and trusted server keys) is encrypted on this computer. The key is random and kept in your system's keychain. (XChaCha20-Poly1305 with a 256-bit key, which stays safe even against quantum computers.)")}
     </p>
     <h3>{_("Recovery passphrase")}</h3>
     <p class="row">
       {#if app.recovery}
-        <Icon name="check-circle" color="var(--ok)" />{_("Set. It unlocks your sessions on a new computer or after a reinstall.")}
+        <Icon name="check-circle" color="var(--ok)" />{lock.info?.seal ? _("Set. It opens your sessions on a new computer, and here if you forget the lock's password.") : _("Set. It unlocks your sessions on a new computer or after a reinstall.")}
       {:else}
         <Icon name="error" color="var(--warn)" /><span class="warn">{_("Not set. If your system's keychain loses the key, your sessions can't be opened.")}</span>
       {/if}
@@ -1994,7 +2025,7 @@ xtermium close 3`}</pre>
       {/if}
       <span>{app.recovery ? _("New passphrase") : _("Passphrase")}</span>
       <div class="row">
-        <input class="grow" type={rec.show ? "text" : "password"} bind:value={rec.pass} autocomplete="new-password" />
+        <input class="grow" type={rec.show ? "text" : "password"} bind:this={recoveryField} bind:value={rec.pass} autocomplete="new-password" />
         <button class="flat icon-only" title={rec.show ? _("Hide") : _("Show")} aria-label={rec.show ? _("Hide passphrase") : _("Show passphrase")} onclick={() => (rec.show = !rec.show)}
           ><Icon name={rec.show ? "hide" : "show"} /></button
         >
@@ -2014,7 +2045,6 @@ xtermium close 3`}</pre>
     <h3>{_("Lock")}</h3>
     <p class="weak">
       <Keys text={_("The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.", { keys: shortcut("lock") || _("its shortcut") })} />
-      <button class="link quiet" onclick={() => (page = "automation")}>{_("The MCP server and the command line lock with it.")}</button>
     </p>
     {#if lock.info}
       {@const i = lock.info}
@@ -2028,10 +2058,10 @@ xtermium close 3`}</pre>
             placeholder={i.password ? _("Set. Type a new one to change it") : _("At least 8 characters")}
             autocomplete="new-password"
             aria-label={_("Lock password")}
-            onkeydown={(e) => e.key === "Enter" && lockForm.password.length >= 8 && lockSet({ set: "password", secret: lockForm.password }, _("The password is saved."))}
+            onkeydown={(e) => e.key === "Enter" && lockForm.password.length >= 8 && lockPassword(lockForm.password)}
           />
-          <button disabled={lockForm.password.length < 8 || lockForm.busy} onclick={() => lockSet({ set: "password", secret: lockForm.password }, _("The password is saved."))}>{i.password ? _("Change") : _("Set")}</button>
-          {#if i.password}<button class="flat icon-only" title={_("Remove")} aria-label={_("Remove the password")} onclick={() => lockSet({ set: "password", secret: "" }, _("The password is removed."))}><Icon name="trash" /></button>{/if}
+          <button disabled={lockForm.password.length < 8 || lockForm.busy} onclick={() => lockPassword(lockForm.password)}>{i.password ? _("Change") : _("Set")}</button>
+          {#if i.password}<button class="flat icon-only" title={_("Remove")} aria-label={_("Remove the password")} onclick={() => lockPassword("")}><Icon name="trash" /></button>{/if}
         </div>
         <span>{_("PIN")}</span>
         <div class="row">
@@ -2091,7 +2121,7 @@ xtermium close 3`}</pre>
           {/each}
           {#if i.system || i.after === "system"}<option value="system">{_("When the computer locks or sleeps")}</option>{/if}
           <option value="restart">{_("Only when xtermium restarts")}</option>
-          <option value="never">{_("Never")}</option>
+          <option value="never" disabled={i.seal}>{_("Never")}</option>
         </select>
         {#if lockOn}
           <span></span>
@@ -2110,6 +2140,68 @@ xtermium close 3`}</pre>
         <span></span>
         <div class="row"><button disabled={!lockOn} onclick={() => invoke("lock_now")}><Icon name="lock-alt" />{_("Lock now")}</button></div>
       </div>
+      {@const sealable = i.password && app.recovery && i.after !== "never"}
+      {@const seals = sealing ? sealing.on : i.seal}
+      <fieldset>
+        <legend class="weak">{_("When it locks")}</legend>
+        <label class="check"
+          ><input type="radio" name="seal" checked={!seals} disabled={!lockOn || lockForm.busy} onchange={() => sealPick(false)} /><span
+            >{_("Lock")} <span class="weak">{_("Your windows are hidden. Any of the ways above unlocks them.")}</span></span
+          ></label
+        >
+        <label class="check"
+          ><input type="radio" name="seal" checked={seals} disabled={(!sealable && !i.seal) || lockForm.busy} onchange={() => sealPick(true)} /><span
+            >{_("Seal")} <span class="weak">{_("Your sessions, saved passwords and the key to them are put out of reach too. Only the password or the recovery passphrase opens them.")}</span></span
+          ></label
+        >
+      </fieldset>
+      {#if sealing?.ask}
+        {@const ask = sealing}
+        {@const what = ask.on ? _("Lock password") : _("Recovery passphrase")}
+        <div class="row">
+          <input
+            type="password"
+            bind:value={ask.secret}
+            placeholder={what}
+            aria-label={what}
+            autocomplete="current-password"
+            disabled={lockForm.busy}
+            {@attach (el) => el.focus()}
+            onkeydown={(e) => e.key === "Enter" && ask.secret && sealSet()}
+          />
+          <button class="primary" disabled={!ask.secret || lockForm.busy} onclick={sealSet}>{#if lockForm.busy}<Icon name="loader-alt" spin />{/if}{ask.on ? _("Turn on Seal") : _("Turn off Seal")}</button>
+          <button class="flat" disabled={lockForm.busy} onclick={() => (sealing = null)}>{_("Cancel")}</button>
+        </div>
+      {:else if !i.seal && !sealable}
+        <p class="weak">
+          {#if !app.recovery}
+            {_("Seal needs a recovery passphrase, in case you forget the password.")}
+            <button class="link quiet" onclick={() => recoveryField?.focus()}>{_("Set one")}</button>
+          {:else if !i.password}
+            {_("Seal needs a password. A PIN, a passkey or Windows Hello can't open what is sealed.")}
+          {:else}
+            {_("Seal doesn't go with \"Never\": sealed, xtermium asks for the password each time it starts.")}
+          {/if}
+        </p>
+      {/if}
+      {#if lockOn}
+        <label class="check"
+          ><input
+            type="checkbox"
+            checked={i.agents}
+            disabled={lockForm.busy}
+            onchange={(e) => {
+              const on = e.currentTarget.checked;
+              e.currentTarget.checked = !on; // the answer comes back with lock.info
+              lockSet({ set: "agents", on }, _("Saved."));
+            }}
+          />{_("AI assistants and the command line keep working while it's locked")}</label
+        >
+        <p class="weak">
+          {i.seal ? _("While it's sealed they can use the tabs that are open and start local shells, but nothing you saved.") : ""}
+          {_("Anything that has to ask you first is refused until you unlock it.")}
+        </p>
+      {/if}
       {#if lockOn && !i.confirmed}<p class="weak">{_("Changing these asks you to unlock first.")}</p>{/if}
       {#if lockForm.error}<p class="error">{lockForm.error}</p>{:else if lockForm.done}<p class="ok">{lockForm.done}</p>{/if}
     {/if}
@@ -2327,6 +2419,26 @@ xtermium close 3`}</pre>
   /* the edge is on the leading side: mirror it right to left */
   :global([dir="rtl"]) .pages button.current {
     box-shadow: inset -2px 0 var(--gold);
+  }
+  /* two choices, each with what it does after its name */
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    max-width: 70ch;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    padding: 0;
+    margin-block-end: 5px;
+  }
+  fieldset .check {
+    align-items: flex-start;
+  }
+  fieldset .check .weak {
+    display: block;
   }
   h3 {
     margin-top: 5px;
