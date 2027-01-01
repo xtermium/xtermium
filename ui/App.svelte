@@ -4271,8 +4271,8 @@
       transparent calc(100% - var(--hide-end))
     );
   }
-  /* A tab is a rounded chip, a little apart from the next: its corners follow the panes' (Settings ›
-     Appearance, never rounder than a control's room allows). The focused one is filled; one shown in
+  /* A tab is a tile that fills the strip's height and touches the next, so its corners are square: round
+     ones leave a notch at every joint. The focused one is filled; one shown in
      a pane is in `fg`, the rest step back. No accent line: a group's colour is the only line here. */
   .tab {
     position: relative;
@@ -4280,7 +4280,6 @@
     align-items: center;
     padding: 0 3px;
     border: 1px solid transparent;
-    border-radius: min(var(--r-window), 8px);
     color: var(--weak);
     flex: none;
   }
@@ -4404,16 +4403,16 @@
     opacity: var(--dim);
   }
   /* A tab group, as browsers draw one: its name on a chip in the group's colour, then one bar of
-     that colour under the chip and every tab of the group, across the gaps between them (`.end` is
-     the group's last). Folded, the bar is under the chip alone. */
+     that colour under the chip and every tab of the group (`.end` is the group's last). Folded, the bar is
+     under the chip alone. The chip has a tab's edge, so both draw their part of the bar from the same box. */
   .tab-group {
     position: relative;
     flex: none;
     gap: 5px;
     height: auto;
     padding: 0 8px;
-    border: 0;
-    border-radius: min(var(--r-window), 8px);
+    border: 1px solid transparent;
+    border-radius: 0;
     background: color-mix(in srgb, var(--g) 21%, transparent);
     color: oklab(from var(--g) clamp(var(--tint-lo), l, var(--tint-hi)) a b);
     font-weight: 600;
@@ -4447,7 +4446,8 @@
   .tab.grouped::before {
     content: "";
     position: absolute;
-    inset-inline: -1px;
+    /* a little under the next tab, as a joint can fall between two of the screen's pixels */
+    inset-inline: -1px -2px;
     /* at the strip's foot, on the tab's own edge */
     bottom: -1px;
     height: 2px;
