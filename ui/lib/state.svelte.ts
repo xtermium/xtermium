@@ -586,8 +586,10 @@ export async function boot() {
 // ---- the lock (src/lock.rs): a lock screen over every window until it's you ----
 
 /** The ways to unlock that are set (never their secrets), and the lock's state. `passkey`: its
- *  credential id and relying party. */
-export type LockInfo = { password: boolean; pin: boolean; passkey: [string, string] | null; biometrics: boolean; after: string; system: boolean; locked: boolean; confirmed: boolean; hello: boolean };
+ *  credential id and relying party. `seal`: locking seals, and `sealed`: it is now, when only the password or the
+ *  recovery passphrase opens it. `recovery`: there is one, which Seal needs. `agents`: AI assistants go on while
+ *  locked. */
+export type LockInfo = { password: boolean; pin: boolean; passkey: [string, string] | null; biometrics: boolean; seal: boolean; sealed: boolean; recovery: boolean; agents: boolean; after: string; system: boolean; locked: boolean; confirmed: boolean; hello: boolean };
 export const lock = $state({
   /** The lock screen covers this window: from boot, then the `lock` event. */
   locked: false,

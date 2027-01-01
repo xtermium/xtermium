@@ -477,6 +477,10 @@ export type Boot = {
   locked: boolean | null;
   /** The lock (src/lock.rs) is on: the lock screen comes first. */
   lock: boolean;
+  /** xtermium is sealed (see `SealEvent`): nothing else here is real but `lock`, `recovery`, `version` and `os`.
+   *  Call `boot` again once the `seal` event says "open". Until then this page may do no more than it may while
+   *  sealed, so the nothing it shows is never saved over the data. */
+  sealed: boolean;
   recovery: boolean;
   /** Nothing keeps the data key and there is no recovery passphrase: what is saved now is lost at the next start. */
   unkept: boolean;
@@ -499,6 +503,40 @@ export type Boot = {
   version: string;
   os: string;
 };
+
+// ---- the lock and Seal (src/lock.rs, src/seal.rs, src/main.rs `seal_now` and `open_sealed`) ----
+//
+//   lock_info() → LockInfo · lock_now() · lock_set({ change: LockChange }) · lock_unlock({ proof }): while sealed only
+//   { with: "password", secret } opens it · unlock({ passphrase }): the recovery
+//   passphrase, which opens a sealed one as well · start_over(): allowed from the lock screen only while xtermium
+//   hasn't been opened since it started · seal_ready() (see "sealing").
+//
+// While sealed every other command that needs what is out of reach refuses with "xtermium is sealed. Unlock it on
+// this computer first." (main.rs `WHILE_SEALED` has those that work). `open_term` does, too, but for a local shell;
+// `save_tabs` keeps the list and writes it once open. Commands of tabs that are open go on working.
+//
+// As it opens, in this order: `workspaces` and `settings-changed`, `seal` "open", `lock` false.
+
+/** The `seal` event, in every window. "sealing": send the saves that are held back, then call `seal_ready`; it goes
+ *  on after 2 s without, and may not come to it (unlocked meanwhile, or the disk is full: then it's only locked).
+ *  "sealed": the page lets go of the sessions, and of whatever lists hosts beside the open tabs; a store without
+ *  an `id` is never saved. "open": the data is back; what waited (a reconnect, a sync) goes on, and a page that
+ *  booted sealed boots again. `notice`: what went wrong as the data was read, or "". */
+export type SealEvent = { state: "sealing" | "sealed" | "open"; notice: string };
+
+/** What `lock_set` changes (src/lock.rs `Change`), within five minutes of an unlock. An empty secret removes that way
+ *  to unlock; the password's turns Seal off first.
+ *  `seal`: `secret` is the lock's password to turn it on. To turn it off, "": only where the computer has no
+ *  credential store it is refused with a sentence that asks for the recovery passphrase, then given here. It
+ *  needs a password and a recovery passphrase, and doesn't go with `after` "never".
+ *  A first password also sets `after` to "system" ("15" where the system doesn't say), `agents`, and `seal` if there
+ *  is a recovery passphrase. */
+export type LockChange =
+  | { set: "password" | "pin"; secret: string }
+  | { set: "passkey"; passkey: unknown }
+  | { set: "biometrics" | "agents"; on: boolean }
+  | { set: "after"; after: string }
+  | { set: "seal"; on: boolean; secret: string };
 
 /** Tab state from the backend's frames. */
 export type Meta = {
