@@ -3,12 +3,12 @@
 /** The keys a question's own buttons take; any other key is somebody still typing. Copying what
  *  it says is no typing either. */
 const OURS = ["Tab", "Shift", "Enter", " ", "Escape", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"];
-export const questionKey = (e: KeyboardEvent) => OURS.includes(e.key) || e.ctrlKey || e.metaKey;
+const questionKey = (e: KeyboardEvent) => OURS.includes(e.key) || e.ctrlKey || e.metaKey;
 
 /** For a question that may come up under someone's typing: `key`, a capturing keydown listener,
  *  takes every key until a second has passed without one, and again from any key that isn't
- *  `ours`. So the Enter or Space that ends what was being typed answers nothing. */
-export function calm(ours: (e: KeyboardEvent) => boolean, listening: (on: boolean) => void = () => {}, swallowed: () => void = () => {}) {
+ *  the question's. So the Enter or Space that ends what was being typed answers nothing. */
+export function calm(listening: (on: boolean) => void = () => {}, swallowed: () => void = () => {}) {
   let ready = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const wait = () => {
@@ -19,7 +19,7 @@ export function calm(ours: (e: KeyboardEvent) => boolean, listening: (on: boolea
   wait();
   return {
     key(e: KeyboardEvent) {
-      if (ready && ours(e)) return;
+      if (ready && questionKey(e)) return;
       e.preventDefault();
       e.stopPropagation();
       swallowed();
@@ -27,6 +27,16 @@ export function calm(ours: (e: KeyboardEvent) => boolean, listening: (on: boolea
     },
     stop: () => clearTimeout(timer),
   };
+}
+
+/** A question of the backend's can come up on its own (a tunnel reconnecting to a changed key) under
+ *  someone's typing, and waits as an assistant's does, until the returned function is called. One
+ *  with a field (`input` not null: a password) takes every key at once. */
+export function hush(input: boolean | null) {
+  if (input !== null) return;
+  const keys = calm();
+  addEventListener("keydown", keys.key, true);
+  return () => (keys.stop(), removeEventListener("keydown", keys.key, true));
 }
 
 /** Whether a website's pop-up opens as a tab at once, taking the keyboard: a click asked for it,

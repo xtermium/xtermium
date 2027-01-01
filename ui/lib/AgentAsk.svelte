@@ -5,7 +5,7 @@
   import { onDestroy } from "svelte";
   import { AGENT_DOES, type AgentAnswer, type AgentQuestion } from "./api";
   import Modal from "./Modal.svelte";
-  import { calm, questionKey } from "./unasked";
+  import { calm } from "./unasked";
 
   let { q, onanswer }: { q: AgentQuestion; onanswer: (a: AgentAnswer) => void } = $props();
 
@@ -16,7 +16,6 @@
   let ready = $state(false);
   let deny = $state<HTMLButtonElement>();
   const keys = calm(
-    questionKey,
     (on) => (ready = on),
     () => deny?.focus(),
   );

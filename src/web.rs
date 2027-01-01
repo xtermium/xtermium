@@ -49,7 +49,8 @@ struct Notice {
 struct Popup {
     id: u32,
     url: String,
-    /// Whether a click asked for it; None where the system's view doesn't tell.
+    /// Whether a click asked for it, the person's or an assistant's; None where the system's view
+    /// doesn't tell.
     click: Option<bool>,
 }
 
@@ -57,9 +58,32 @@ struct Popup {
 #[cfg(windows)]
 static CLICKS: Mutex<BTreeMap<u32, Vec<(Url, bool)>>> = Mutex::new(BTreeMap::new());
 
-/// Whether a click asked for the window tab `id` now wants at `url`.
-#[cfg(windows)]
+/// Whether a click asked for the window tab `id` now wants at `url`. An assistant's counts like the
+/// person's: it goes on with the tab that opens, with nobody there to take an offer.
 fn clicked(id: u32, url: &Url) -> Option<bool> {
+    // (Asked of the view in any case, which forgets its word with that.)
+    let told = told(id, url);
+    if OPEN.lock().unwrap().get(&id).and_then(|o| o.acted).is_some_and(|t| t.elapsed() < ACTED) {
+        Some(true)
+    } else {
+        told
+    }
+}
+
+/// How long a window the page asks for is still put down to an assistant's click: as long as
+/// Chromium takes one for a person's (a page may ask its server first).
+const ACTED: Duration = Duration::from_secs(5);
+
+/// An assistant's click or form is about to go to tab `id`'s page (`clicked`).
+fn acting(id: u32) {
+    if let Some(o) = OPEN.lock().unwrap().get_mut(&id) {
+        o.acted = Some(std::time::Instant::now());
+    }
+}
+
+/// What the system's view says of it.
+#[cfg(windows)]
+fn told(id: u32, url: &Url) -> Option<bool> {
     let mut all = CLICKS.lock().unwrap();
     let asked = all.get_mut(&id).and_then(|l| l.iter().position(|(u, _)| u == url).map(|i| l.remove(i).1));
     // Nothing heard of it is no click.
@@ -68,7 +92,7 @@ fn clicked(id: u32, url: &Url) -> Option<bool> {
 
 /// WebKitGTK refuses a window a script asks for without a click; WKWebView doesn't say.
 #[cfg(not(windows))]
-fn clicked(_: u32, _: &Url) -> Option<bool> {
+fn told(_: u32, _: &Url) -> Option<bool> {
     cfg!(target_os = "linux").then_some(true)
 }
 
@@ -122,6 +146,8 @@ struct Opened {
     loading: bool,
     /// The view is on screen (`web_place`); a hidden one doesn't draw.
     shown: bool,
+    /// When an assistant last clicked or sent a form in it (`clicked`).
+    acted: Option<std::time::Instant>,
 }
 static OPEN: Mutex<BTreeMap<u32, Opened>> = Mutex::new(BTreeMap::new());
 
@@ -324,7 +350,7 @@ pub async fn web_open(
         heard(&w.inner());
     });
     let profile = if shared { profile } else { String::new() };
-    OPEN.lock().unwrap().insert(id, Opened { name: session.name.clone(), session, kvm, title: String::new(), profile, proxied, temp, loading: true, shown: false });
+    OPEN.lock().unwrap().insert(id, Opened { name: session.name.clone(), session, kvm, title: String::new(), profile, proxied, temp, loading: true, shown: false, acted: None });
     // Clicks in the page never reach xtermium's own page, so the view says when it gets the
     // keyboard: its pane becomes the focused one (Web.svelte). And xtermium's shortcuts, which
     // the page would otherwise take (Alt+arrows: back and forward), go to xtermium.
@@ -928,6 +954,7 @@ pub async fn page_click(handle: &AppHandle, id: u32, target: &Target) -> Res<ser
 async fn go(handle: &AppHandle, id: u32) -> Res<()> {
     let view = site_view(handle, id)?;
     let act = "(() => { const s = window.__xtermium, go = s && s.go; if (go) { delete s.go; go(); } return ''; })()";
+    acting(id);
     // (No answer is what a page that left gives.)
     let _ = tokio::time::timeout(Duration::from_secs(5), eval(&view, act.into())).await;
     // Another page starts loading a moment later.
@@ -1242,9 +1269,11 @@ impl Drive {
                 let (key, vk) = key_of(&code, self.modifiers & 8 != 0);
                 // The page is in the owner's own browser view, so the editing chords would paste the
                 // owner's clipboard into it, or replace it: Ctrl or Meta with C, V or X, Ctrl or
-                // Shift with Insert, Shift with Delete. By virtual key, which is what the view acts on.
+                // Shift with Insert, Shift with Delete. The view goes by the virtual key, and by the
+                // name of the keys that do just that.
                 let (ctrl, shift) = (self.modifiers & 6 != 0, self.modifiers & 8 != 0);
-                if down && (ctrl && matches!(vk, 0x43 | 0x56 | 0x58) || (ctrl || shift) && vk == 0x2D || shift && vk == 0x2E) {
+                let chord = ctrl && matches!(vk, 0x43 | 0x56 | 0x58) || (ctrl || shift) && vk == 0x2D || shift && vk == 0x2E;
+                if down && (chord || matches!(key.as_str(), "Copy" | "Cut" | "Paste")) {
                     return vec![];
                 }
                 self.keys.retain(|k| *k != code);
@@ -1624,9 +1653,32 @@ mod tests {
             }
         }
         let mut d = Drive::default();
+        for code in ["Copy", "Cut", "Paste"] {
+            assert!(d.event(key(code, true)).is_empty(), "{code}");
+        }
         assert!(!d.event(key("KeyV", true)).is_empty() && !d.event(key("Delete", true)).is_empty(), "the keys by themselves");
         d.event(key("ControlLeft", true));
         assert!(!d.event(key("KeyA", true)).is_empty(), "other chords");
+    }
+
+    /// A window the page asks for after an assistant's click opens as after a person's, for a
+    /// moment and from that tab only.
+    #[test]
+    fn an_assistants_click_opens_its_window() {
+        let session: Session = serde_json::from_value(serde_json::json!({ "name": "site", "kind": { "type": "browser", "url": "https://a.test" } })).unwrap();
+        let (id, other) = (u32::MAX, u32::MAX - 1);
+        for id in [id, other] {
+            let session = session.clone();
+            OPEN.lock().unwrap().insert(id, Opened { name: String::new(), session, kvm: false, title: String::new(), profile: String::new(), proxied: false, temp: false, loading: false, shown: false, acted: None });
+        }
+        let url = Url::parse("https://a.test/new").unwrap();
+        let unasked = told(id, &url);
+        assert_eq!(clicked(id, &url), unasked);
+        acting(id);
+        assert_eq!((clicked(id, &url), clicked(other, &url)), (Some(true), unasked));
+        OPEN.lock().unwrap().get_mut(&id).unwrap().acted = std::time::Instant::now().checked_sub(ACTED);
+        assert_eq!(clicked(id, &url), unasked, "long after it");
+        OPEN.lock().unwrap().retain(|i, _| *i != id && *i != other);
     }
 
 }

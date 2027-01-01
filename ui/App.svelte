@@ -12,7 +12,7 @@
   import Logo from "./lib/Logo.svelte";
   import Account from "./lib/Account.svelte";
   import AgentAsk from "./lib/AgentAsk.svelte";
-  import { calm, popupOpens, questionKey } from "./lib/unasked";
+  import { hush, popupOpens } from "./lib/unasked";
   import { backgroundOf } from "./lib/backdrop";
   import Coop from "./lib/Coop.svelte";
   import Send from "./lib/Send.svelte";
@@ -1873,19 +1873,6 @@
   const createSession = () => (editor = { session: newSession(), index: null });
   const localShell = () => open(newSession("shell", "", "local"));
 
-  /** When a key last went into a terminal, a desktop or another pane. */
-  let typedAt = 0;
-  addEventListener("keydown", (e) => void ((e.target as Element).closest?.(".view") && (typedAt = Date.now())), true);
-  /** A question of the backend's can come up on its own (a tunnel reconnecting to a changed key)
-   *  under someone's typing: it waits as an assistant's does (unasked.ts). One with a field is
-   *  mostly typed into at once, so it waits only when a pane was being typed into. */
-  function hush(field: boolean) {
-    if (field && Date.now() - typedAt > 1000) return;
-    const keys = calm(field ? () => true : questionKey);
-    addEventListener("keydown", keys.key, true);
-    return () => (keys.stop(), removeEventListener("keydown", keys.key, true));
-  }
-
   function answer(ok: boolean) {
     const p = prompts.shift()!;
     invoke("prompt_reply", { id: p.id, answer: ok ? [p.answer, p.remember] : null });
@@ -3684,7 +3671,7 @@
       {#key p.id}
       <!-- A fingerprint is compared character by character: in the mono, on a line of its own. -->
       {@const lines = p.text.split("\n")}
-      <div class="prompt" {@attach () => untrack(() => hush(p.input !== null))}>
+      <div class="prompt" {@attach () => untrack(() => hush(p.input))}>
         {#each lines as line, i (i)}<div>{#if line.startsWith("SHA256:") || lines[i - 1]?.endsWith("SHA256:")}<code>{line}</code>{:else}{line || " "}{/if}</div>{/each}
       </div>
       {#if p.input !== null}
