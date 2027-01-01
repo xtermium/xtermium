@@ -1126,7 +1126,10 @@ fn open_to(tool: &str, args: &Value) -> Result<(), String> {
 
 /// Sealed, xtermium isn't shut to an assistant: it says what is left to it.
 fn while_sealed() -> String {
-    format!("{} Until then you can use the tabs that are open (`tabs` lists them) and open a local shell (`open` with `shell`).", crate::seal::CLOSED)
+    format!(
+        "{} Until then you can use the tabs that are open (`tabs` lists them) and open a local shell (`open` with `shell`).",
+        crate::seal::CLOSED
+    )
 }
 
 /// Runs a tool for `caller`: every call, from an assistant, a script or the command line, comes
@@ -3275,7 +3278,11 @@ mod tests {
         drop(other);
         set(false);
         set(true);
-        assert_eq!(with_own_server("claude", vec!["claude".into()]).1.len(), 1, "a tab opened while the server starts waits for it");
+        assert_eq!(
+            with_own_server("claude", vec!["claude".into()]).1.len(),
+            1,
+            "a tab opened while the server starts waits for it"
+        );
         set(false);
         assert!(ENDPOINT.lock().unwrap().is_none());
         // On the network too, nobody else can have loopback's port, and this computer's callers are answered there.
@@ -3284,10 +3291,17 @@ mod tests {
         app.settings.lock().unwrap().automation_network = true;
         set(true);
         wait(&|| ENDPOINT.lock().unwrap().is_some());
-        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err(), "loopback's port is held while the server runs");
+        assert!(
+            std::net::TcpListener::bind(("127.0.0.1", port)).is_err(),
+            "loopback's port is held while the server runs"
+        );
         let mut caller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         caller.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        std::io::Write::write_all(&mut caller, format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        std::io::Write::write_all(
+            &mut caller,
+            format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
         let mut said = [0u8; 8];
         std::io::Read::read_exact(&mut caller, &mut said).unwrap();
         assert_eq!(&said, b"HTTP/1.1");

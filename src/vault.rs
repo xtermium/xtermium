@@ -107,8 +107,14 @@ pub fn wrap(passphrase: &str, key: &[u8; 32]) -> Result<Recovery> {
     let salt = random::<16>();
     let kek = derive(passphrase, &salt, M_COST, T_COST)?;
     let (nonce, ct) = seal_raw(&kek, b"recovery", key);
-    let mut r =
-        Recovery { salt: hex(&salt), m_cost: M_COST, t_cost: T_COST, nonce: hex(&nonce), sealed_key: hex(&ct), proof: None };
+    let mut r = Recovery {
+        salt: hex(&salt),
+        m_cost: M_COST,
+        t_cost: T_COST,
+        nonce: hex(&nonce),
+        sealed_key: hex(&ct),
+        proof: None,
+    };
     r.proof = Some(hex(&seal(key, &r.rest(), b"")));
     Ok(r)
 }

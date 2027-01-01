@@ -1503,15 +1503,7 @@ impl Tab {
                         Ok(p) => p.to_string(),
                         Err(e) => return done(Err(e.into())),
                     };
-                    let r = run_argv(
-                        argv,
-                        vec![(WINRM_PASSWORD.into(), plain)],
-                        "",
-                        &style_term,
-                        size,
-                        rx,
-                        feed,
-                    );
+                    let r = run_argv(argv, vec![(WINRM_PASSWORD.into(), plain)], "", &style_term, size, rx, feed);
                     // A saved password the host refuses is forgotten: the next try asks again.
                     if saved && r.as_ref().err().and_then(|e| e.downcast_ref::<Exited>()).is_some_and(|e| e.0 == WINRM_REFUSED) {
                         crate::config::forget(&id);
@@ -5506,7 +5498,9 @@ mod tests {
             file.write_all(SEALED_LOG).unwrap();
             writer(std::io::BufWriter::new(file), crate::config::shielded_key(), 0, None)
         };
-        let read = || String::from_utf8(unsealed(std::slice::from_ref(&key), &std::fs::read(&path).unwrap()).unwrap()).unwrap();
+        let read = || {
+            String::from_utf8(unsealed(std::slice::from_ref(&key), &std::fs::read(&path).unwrap()).unwrap()).unwrap()
+        };
         let becomes = |want: &str| {
             for _ in 0..100 {
                 if read() == want {

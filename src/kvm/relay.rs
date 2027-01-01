@@ -22,7 +22,12 @@ static RELAY: OnceCell<Option<u16>> = OnceCell::const_new();
 static TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
 fn token(host: &str) -> String {
-    TOKENS.lock().unwrap().entry(host.into()).or_insert_with(|| crate::vault::hex(&crate::vault::random::<16>())).clone()
+    TOKENS
+        .lock()
+        .unwrap()
+        .entry(host.into())
+        .or_insert_with(|| crate::vault::hex(&crate::vault::random::<16>()))
+        .clone()
 }
 
 /// The relay's address for the console of the BMC at `host`, `ws://127.0.0.1:<port>/<token>`,
@@ -73,7 +78,8 @@ async fn relay(mut page: TcpStream) -> anyhow::Result<()> {
     let text = String::from_utf8_lossy(&head).into_owned();
     let (head_text, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
     let (request, headers) = head_text.split_once("\r\n").unwrap_or((head_text, ""));
-    let (host, port, request) = target(request, &TOKENS.lock().unwrap()).ok_or_else(|| anyhow::anyhow!("not a console connection"))?;
+    let (host, port, request) =
+        target(request, &TOKENS.lock().unwrap()).ok_or_else(|| anyhow::anyhow!("not a console connection"))?;
     let pinned = pins(&host);
     anyhow::ensure!(!pinned.is_empty(), "{host} has no trusted certificate");
     let headers: Vec<String> = headers
@@ -153,12 +159,16 @@ mod tests {
 
     #[test]
     fn requests_name_their_bmc_and_need_its_token() {
-        let tokens: HashMap<String, String> = [("192.0.2.15", "tok"), ("bmc", "other")].map(|(h, t)| (h.into(), t.into())).into();
+        let tokens: HashMap<String, String> =
+            [("192.0.2.15", "tok"), ("bmc", "other")].map(|(h, t)| (h.into(), t.into())).into();
         assert_eq!(
             target("GET /tok/192.0.2.15/5900/ws?a=1 HTTP/1.1", &tokens),
             Some(("192.0.2.15".into(), 5900, "GET /ws?a=1 HTTP/1.1".into()))
         );
-        assert_eq!(target("GET /other/bmc/5900 HTTP/1.1", &tokens), Some(("bmc".into(), 5900, "GET / HTTP/1.1".into())));
+        assert_eq!(
+            target("GET /other/bmc/5900 HTTP/1.1", &tokens),
+            Some(("bmc".into(), 5900, "GET / HTTP/1.1".into()))
+        );
         // One console's token opens nothing at another host, and an unknown one nothing at all.
         assert_eq!(target("GET /tok/bmc/5900/ HTTP/1.1", &tokens), None);
         assert_eq!(target("GET /nope/bmc/5900/ HTTP/1.1", &tokens), None);

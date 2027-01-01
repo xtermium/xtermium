@@ -355,7 +355,21 @@ pub async fn web_open(
         heard(&w.inner());
     });
     let profile = if shared { profile } else { String::new() };
-    OPEN.lock().unwrap().insert(id, Opened { name: session.name.clone(), session, kvm, title: String::new(), profile, proxied, temp, loading: true, shown: false, acted: None });
+    OPEN.lock().unwrap().insert(
+        id,
+        Opened {
+            name: session.name.clone(),
+            session,
+            kvm,
+            title: String::new(),
+            profile,
+            proxied,
+            temp,
+            loading: true,
+            shown: false,
+            acted: None,
+        },
+    );
     // Clicks in the page never reach xtermium's own page, so the view says when it gets the
     // keyboard: its pane becomes the focused one (Web.svelte). And xtermium's shortcuts, which
     // the page would otherwise take (Alt+arrows: back and forward), go to xtermium.
@@ -1655,7 +1669,11 @@ mod tests {
     #[test]
     fn ring_keys_leave_the_clipboard_alone() {
         let key = |code: &str, down| Input::Key { code: code.into(), down };
-        for (held, codes) in [("ControlLeft", &["KeyC", "KeyV", "Keyv", "KeyX", "Insert"][..]), ("MetaRight", &["KeyV"]), ("ShiftLeft", &["Insert", "Delete"])] {
+        for (held, codes) in [
+            ("ControlLeft", &["KeyC", "KeyV", "Keyv", "KeyX", "Insert"][..]),
+            ("MetaRight", &["KeyV"]),
+            ("ShiftLeft", &["Insert", "Delete"]),
+        ] {
             let mut d = Drive::default();
             d.event(key(held, true));
             for code in codes {
@@ -1666,7 +1684,10 @@ mod tests {
         for code in ["Copy", "Cut", "Paste"] {
             assert!(d.event(key(code, true)).is_empty(), "{code}");
         }
-        assert!(!d.event(key("KeyV", true)).is_empty() && !d.event(key("Delete", true)).is_empty(), "the keys by themselves");
+        assert!(
+            !d.event(key("KeyV", true)).is_empty() && !d.event(key("Delete", true)).is_empty(),
+            "the keys by themselves"
+        );
         d.event(key("ControlLeft", true));
         assert!(!d.event(key("KeyA", true)).is_empty(), "other chords");
     }
@@ -1675,11 +1696,28 @@ mod tests {
     /// moment and from that tab only.
     #[test]
     fn an_assistants_click_opens_its_window() {
-        let session: Session = serde_json::from_value(serde_json::json!({ "name": "site", "kind": { "type": "browser", "url": "https://a.test" } })).unwrap();
+        let session: Session = serde_json::from_value(
+            serde_json::json!({ "name": "site", "kind": { "type": "browser", "url": "https://a.test" } }),
+        )
+        .unwrap();
         let (id, other) = (u32::MAX, u32::MAX - 1);
         for id in [id, other] {
             let session = session.clone();
-            OPEN.lock().unwrap().insert(id, Opened { name: String::new(), session, kvm: false, title: String::new(), profile: String::new(), proxied: false, temp: false, loading: false, shown: false, acted: None });
+            OPEN.lock().unwrap().insert(
+                id,
+                Opened {
+                    name: String::new(),
+                    session,
+                    kvm: false,
+                    title: String::new(),
+                    profile: String::new(),
+                    proxied: false,
+                    temp: false,
+                    loading: false,
+                    shown: false,
+                    acted: None,
+                },
+            );
         }
         let url = Url::parse("https://a.test/new").unwrap();
         let unasked = told(id, &url);
@@ -1690,5 +1728,4 @@ mod tests {
         assert_eq!(clicked(id, &url), unasked, "long after it");
         OPEN.lock().unwrap().retain(|i, _| *i != id && *i != other);
     }
-
 }

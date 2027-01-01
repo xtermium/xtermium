@@ -183,7 +183,9 @@ pub(crate) fn serve(
             {
                 if rest == b"automation" {
                     if let Some((port, token)) = automation() {
-                        let _ = s.write_all(Zeroizing::new(format!("{port}\n{}", token.open().unwrap_or_default().as_str())).as_bytes());
+                        let _ = s.write_all(
+                            Zeroizing::new(format!("{port}\n{}", token.open().unwrap_or_default().as_str())).as_bytes(),
+                        );
                     }
                 } else if rest == b"listening" {
                     let _ = s.write_all(listening().to_string().as_bytes());

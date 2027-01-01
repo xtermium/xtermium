@@ -202,8 +202,35 @@ fn far_end(t: &Tunnel) -> Option<Place> {
 /// Tools that work while xtermium is sealed (seal.rs): those that act on an open tab, and need nothing that
 /// was stored. `open` of a local shell does as well (`sealed_too`).
 const SEALED_TOO: &[&str] = &[
-    "tabs", "read", "wait_for", "run", "type", "key", "close", "focus", "detach", "attach", "screenshot", "click", "move", "drag", "scroll", "web_read",
-    "web_click", "web_fill", "web_go", "web_eval", "files", "upload", "download", "file_read", "file_write", "file_manage", "tab_edit", "panes", "note",
+    "tabs",
+    "read",
+    "wait_for",
+    "run",
+    "type",
+    "key",
+    "close",
+    "focus",
+    "detach",
+    "attach",
+    "screenshot",
+    "click",
+    "move",
+    "drag",
+    "scroll",
+    "web_read",
+    "web_click",
+    "web_fill",
+    "web_go",
+    "web_eval",
+    "files",
+    "upload",
+    "download",
+    "file_read",
+    "file_write",
+    "file_manage",
+    "tab_edit",
+    "panes",
+    "note",
 ];
 
 /// Whether a call can do its work while xtermium is sealed.
@@ -212,7 +239,11 @@ pub fn sealed_too(tool: &str, args: &Value) -> bool {
     match tool {
         // Without a tab, it is on a saved session.
         "run" => exec_on(tool, args).is_none() && !matches!(fan(tool, args), Some(Fan::Sessions(_))),
-        "open" => args.get("shell").is_some_and(Value::is_string) && args.get("session").is_none() && args.get("sessions").is_none(),
+        "open" => {
+            args.get("shell").is_some_and(Value::is_string)
+                && args.get("session").is_none()
+                && args.get("sessions").is_none()
+        }
         t => SEALED_TOO.contains(&t),
     }
 }
@@ -249,7 +280,8 @@ pub fn sealing(app: &crate::App, tabs: &Tabs) {
     let default = app.settings.lock().unwrap().agent_rule;
     let kept = {
         let (store, rest) = (app.store.lock().unwrap(), app.rest.lock().unwrap());
-        let world = World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs, kept: None };
+        let world =
+            World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs, kept: None };
         world.keep()
     };
     app.settings.lock().unwrap().agent_grants.retain(|g| {
@@ -285,7 +317,11 @@ impl World<'_> {
         let default = self.rule(None, &[]);
         Kept {
             tabs: self.tabs.keys().filter_map(|id| of(*id)).collect(),
-            elsewhere: self.saved().map(|s| s.agent_rule).filter(|r| *r != AgentRule::Default).fold(default, AgentRule::max),
+            elsewhere: self
+                .saved()
+                .map(|s| s.agent_rule)
+                .filter(|r| *r != AgentRule::Default)
+                .fold(default, AgentRule::max),
         }
     }
 
@@ -415,7 +451,15 @@ impl World<'_> {
         if let Some(k) = self.kept.filter(|_| !places.is_empty()) {
             rule = rule.max(k.elsewhere);
         }
-        Target { name: full_name(s), host: self.address(&s.kind), rule, tab: None, floor: false, id: s.id.clone(), brings: String::new() }
+        Target {
+            name: full_name(s),
+            host: self.address(&s.kind),
+            rule,
+            tab: None,
+            floor: false,
+            id: s.id.clone(),
+            brings: String::new(),
+        }
     }
 
     fn tab(&self, tool: &str, id: Option<&Value>) -> Result<Target, String> {
@@ -1014,7 +1058,8 @@ fn look(handle: &AppHandle, tool: &str, args: &Value) -> Result<(Vec<Target>, Ve
     let kept = crate::seal::sealed().then(|| kept.as_ref().unwrap_or(&UNKNOWN_TABS));
     let store = app.store.lock().unwrap();
     let rest = app.rest.lock().unwrap();
-    let on = World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs: &tabs, kept }.targets(tool, args)?;
+    let on = World { store: &store, workspace: &crate::config::workspace(), rest: &rest, default, tabs: &tabs, kept }
+        .targets(tool, args)?;
     let on = let_through(on, &grants, tool, args);
     let v = verdict(acts(tool, args), &on);
     Ok((on, v))
@@ -1154,7 +1199,9 @@ mod tests {
 
     /// The strictest rule a call meets.
     fn met(store: &Store, rest: &Store, default: AgentRule, tabs: &Tabs, tool: &str, args: Value) -> AgentRule {
-        let on = World { store, workspace: "", rest, default, tabs, kept: None }.targets(tool, &args).unwrap_or_else(|e| panic!("{tool} {args}: {e}"));
+        let on = World { store, workspace: "", rest, default, tabs, kept: None }
+            .targets(tool, &args)
+            .unwrap_or_else(|e| panic!("{tool} {args}: {e}"));
         on.iter().map(|t| t.rule).max().unwrap()
     }
 
@@ -1763,7 +1810,9 @@ mod tests {
         let (rest, none) = (Store::default(), Tabs::new());
         let store = Store { sessions: vec![saved_place("web", "", One("podman".into())), named("db1", ssh("db1.example", 22), Allow), named("sh", Kind::Shell { program: One("bash".into()), dir: Default::default() }, Allow)], ..Default::default() };
         let say = |args: Value| {
-            let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None }.targets("session_save", &args).unwrap();
+            let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None }
+                .targets("session_save", &args)
+                .unwrap();
             question_text("session_save", &args, &on)
         };
         let sentence = "listing it runs this program";
@@ -1789,7 +1838,9 @@ mod tests {
         let lab = Store { sessions: vec![saved_place("web", "", One("sudo podman".into()))], ..Default::default() };
         let rest = Store { workspaces: vec![crate::config::Workspace { name: "Lab".into(), data: lab }], ..Default::default() };
         let args = json!({ "from": "Lab", "to": "" });
-        let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None }.targets("workspace_sync", &args).unwrap();
+        let on = World { store: &store, workspace: "", rest: &rest, default: Ask, tabs: &none, kept: None }
+            .targets("workspace_sync", &args)
+            .unwrap();
         let said = question_text("workspace_sync", &args, &on);
         assert!(said.lines().any(|l| l == "web: program \"sudo podman\""), "{said}");
         assert!(on.iter().any(|t| t.floor));
@@ -2109,7 +2160,8 @@ mod tests {
     #[test]
     fn a_tab_keeps_its_rule_while_sealed() {
         let web = |url: &str| Kind::Browser { url: url.into(), credential: String::new(), profile: String::new() };
-        let vnc = |host: &str| serde_json::from_value::<Kind>(json!({ "type": "vnc", "host": host, "port": 5900 })).unwrap();
+        let vnc =
+            |host: &str| serde_json::from_value::<Kind>(json!({ "type": "vnc", "host": host, "port": 5900 })).unwrap();
         let shell = || Kind::Shell { program: Default::default(), dir: Default::default() };
         let loosened = named("db1", ssh("db1.example", 22), Same);
         let store = Store {
@@ -2152,7 +2204,10 @@ mod tests {
         let of = |tool: &str, args: Value| strict(&rule(&kept, &tabs, tool, args));
         assert!(of("run", json!({ "tab": 1 })) < Ask, "the session allows since");
         assert_eq!(of("run", json!({ "tab": 2 })), Read, "a stricter session's host");
-        assert!(of("click", json!({ "tab": 3 })) < Ask && of("file_write", json!({ "tab": 3 })) == Ask, "its files go over SSH");
+        assert!(
+            of("click", json!({ "tab": 3 })) < Ask && of("file_write", json!({ "tab": 3 })) == Ask,
+            "its files go over SSH"
+        );
         assert!(of("web_click", json!({ "tab": 4 })) < Ask && of("run", json!({ "tab": 6 })) < Ask);
         assert_eq!((of("run", json!({ "tab": 7 })), of("web_click", json!({ "tab": 8 }))), (Read, Read));
         assert_eq!(of("web_go", json!({ "tab": 4, "to": "https://db1.example" })), Read, "nobody knows what is there");

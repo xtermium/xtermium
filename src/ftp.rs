@@ -530,7 +530,18 @@ impl Ftp {
             .and_then(|()| line_ok(&plain))
             .map_err(|_| "a user name or a password with a line break in it can't go to an FTP server".to_string())?;
         let pin = Known::with(|k| k.ftp.get(&format!("{}:{port}", host.to_lowercase())).cloned()).ok().flatten();
-        Ok(Ftp { host: host.into(), port, tls, user: user.into(), secret, pin: Mutex::new(pin), agreed: Default::default(), refused: AtomicBool::new(false), home: Default::default(), conn: Default::default() })
+        Ok(Ftp {
+            host: host.into(),
+            port,
+            tls,
+            user: user.into(),
+            secret,
+            pin: Mutex::new(pin),
+            agreed: Default::default(),
+            refused: AtomicBool::new(false),
+            home: Default::default(),
+            conn: Default::default(),
+        })
     }
 
     /// The connection. A job queues for it as long as it takes; a listing, a look or an assistant's

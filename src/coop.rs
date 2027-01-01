@@ -3050,7 +3050,12 @@ async fn decide(user: &str, state: &str, view_only: Option<bool>) -> Res<Payload
         let mut st = ring.st();
         st.decided.of.remove(user);
         if state == "approved" {
-            let node = st.members.iter().find(|m| m.id == user && m.state == "approved").and_then(|m| m.node.as_ref()).map(|n| n.id.clone());
+            let node = st
+                .members
+                .iter()
+                .find(|m| m.id == user && m.state == "approved")
+                .and_then(|m| m.node.as_ref())
+                .map(|n| n.id.clone());
             st.decided.approve(user, view_only == Some(true), node);
         }
     }
@@ -4888,7 +4893,10 @@ mod tests {
         assert!(d.listed(early, &mut [member("u1", "pending", "node-a")]));
         let m = listed(&mut d, vec![member("u1", "approved", "node-a")]);
         assert!(admit(&m, "node-a", "u1").unwrap().view_only, "to watch, whatever the server says");
-        assert!(admit(&listed(&mut d, vec![member("u1", "approved", "node-b")]), "node-b", "u1").is_err(), "another address");
+        assert!(
+            admit(&listed(&mut d, vec![member("u1", "approved", "node-b")]), "node-b", "u1").is_err(),
+            "another address"
+        );
         assert!(admit(&listed(&mut d, vec![member("u1", "approved", "node-a")]), "node-a", "u1").is_ok());
         // Asking anew ends the yes.
         listed(&mut d, vec![member("u1", "pending", "node-a")]);

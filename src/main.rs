@@ -278,7 +278,9 @@ impl App {
     /// Stores the settings, unless the stored ones couldn't be read and are still there.
     fn keep_settings(&self, settings: &Settings) -> Res<()> {
         if self.unread_settings.load(Relaxed) {
-            return Err("Your settings couldn't be read, so nothing is saved over them. Restart xtermium to try again.".into());
+            return Err(
+                "Your settings couldn't be read, so nothing is saved over them. Restart xtermium to try again.".into(),
+            );
         }
         settings.save().map_err(|e| format!("settings: {e:#}"))
     }
@@ -522,7 +524,11 @@ fn boot(app: State<App>, window: tauri::Window) -> Boot {
     let sealed = seal::sealed();
     {
         let (mut empty, label) = (EMPTY_PAGES.lock().unwrap(), window.label().to_string());
-        if sealed { empty.insert(label) } else { empty.remove(&label) };
+        if sealed {
+            empty.insert(label)
+        } else {
+            empty.remove(&label)
+        };
     }
     let first = first && !sealed;
     let mut tabs = if first && settings.restore_tabs { config::Tabs::load() } else { config::Tabs::default() };
@@ -578,7 +584,11 @@ async fn save_store(
         let in_use = workspace == config::workspace();
         // A page whose store has no id, where there is one, still shows the nothing it was left with while xtermium
         // was sealed: saved, that would be all there is.
-        let held = if in_use { Some(app.store.lock().unwrap().id.clone()) } else { app.rest.lock().unwrap().data(&workspace).map(|d| d.id) };
+        let held = if in_use {
+            Some(app.store.lock().unwrap().id.clone())
+        } else {
+            app.rest.lock().unwrap().data(&workspace).map(|d| d.id)
+        };
         if store.id.is_empty() && held.is_some_and(|id| !id.is_empty()) {
             return Err("Your sessions weren't loaded yet, so this wasn't saved. Try again.".into());
         }
@@ -1048,7 +1058,8 @@ fn save_tabs(app: State<App>, window: tauri::Window, tabs: Vec<Session>, labels:
     if EMPTY_PAGES.lock().unwrap().contains(window.label()) {
         return Ok(()); // the tabs to reopen haven't been read yet: these aren't they
     }
-    let text = toml::to_string(&config::Tabs { tabs, labels, workspaces, grouped, groups }).map_err(|e| e.to_string())?;
+    let text =
+        toml::to_string(&config::Tabs { tabs, labels, workspaces, grouped, groups }).map_err(|e| e.to_string())?;
     app.open_tabs.lock().unwrap().insert(window.label().into(), shield::Shielded::lasting(text.as_bytes()));
     if seal::sealed() { Ok(()) } else { write_tabs(&app) }
 }
@@ -1909,7 +1920,10 @@ fn change_lock(change: lock::Change, hwnd: isize) -> anyhow::Result<()> {
 #[tauri::command]
 async fn lock_set(handle: AppHandle, window: tauri::Window, change: lock::Change) -> Res<()> {
     let hwnd = hwnd(&window);
-    tauri::async_runtime::spawn_blocking(move || change_lock(change, hwnd)).await.map_err(|e| e.to_string())?.map_err(fail)?;
+    tauri::async_runtime::spawn_blocking(move || change_lock(change, hwnd))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(fail)?;
     let _ = handle.emit("lock", lock::is_locked());
     Ok(())
 }
@@ -2647,7 +2661,13 @@ fn set_explorer_menu(on: bool, label: String) -> Res<()> {
 /// `assistant`: the tab is one an assistant or a script asked for, so the session's remembered ports
 /// stay closed (nothing it calls opens one).
 #[tauri::command]
-fn open_term(app: State<App>, handle: AppHandle, mut session: Session, out: Channel, assistant: Option<bool>) -> Res<u32> {
+fn open_term(
+    app: State<App>,
+    handle: AppHandle,
+    mut session: Session,
+    out: Channel,
+    assistant: Option<bool>,
+) -> Res<u32> {
     if seal::needed(&session.kind) {
         seal::check()?;
     }
@@ -4125,7 +4145,32 @@ pub(crate) mod tests {
         for c in super::WHILE_SEALED {
             assert!(all.contains(c), "{c}");
         }
-        for c in ["save_store", "save_settings", "workspace", "saved_logins", "secret_copy", "sync_now", "backup_save", "export_sessions", "open_rdp", "web_open", "tunnel_start", "known_keys", "handoffs", "agent_log", "coop_log", "lock_set", "set_recovery", "unseal_file", "restore_points", "send_start", "coop_create", "reach_open", "files_tab", "containers_tab"] {
+        for c in [
+            "save_store",
+            "save_settings",
+            "workspace",
+            "saved_logins",
+            "secret_copy",
+            "sync_now",
+            "backup_save",
+            "export_sessions",
+            "open_rdp",
+            "web_open",
+            "tunnel_start",
+            "known_keys",
+            "handoffs",
+            "agent_log",
+            "coop_log",
+            "lock_set",
+            "set_recovery",
+            "unseal_file",
+            "restore_points",
+            "send_start",
+            "coop_create",
+            "reach_open",
+            "files_tab",
+            "containers_tab",
+        ] {
             assert!(all.contains(&c) && !super::WHILE_SEALED.contains(&c), "{c}");
         }
     }
@@ -4162,8 +4207,17 @@ pub(crate) mod tests {
 
         // A store with a login, a session of another workspace, settings with secrets, and the rest.
         let server = |name: &str, rule| {
-            let target = config::Endpoint { host: "127.0.0.1".into(), port, credential: "files-test".into(), ..Default::default() };
-            Session { id: format!("id-{name}"), agent_rule: rule, ..Session::new(name, "", Kind::Ssh(config::Ssh { target, ..Default::default() })) }
+            let target = config::Endpoint {
+                host: "127.0.0.1".into(),
+                port,
+                credential: "files-test".into(),
+                ..Default::default()
+            };
+            Session {
+                id: format!("id-{name}"),
+                agent_rule: rule,
+                ..Session::new(name, "", Kind::Ssh(config::Ssh { target, ..Default::default() }))
+            }
         };
         let mut store = app.all();
         store.sessions = vec![server("db1", AgentRule::Default)];
@@ -4173,7 +4227,15 @@ pub(crate) mod tests {
         app.set_all(store);
         app.save_store().unwrap();
         let open_in = [("a".repeat(32), vec!["Prod/Customer".to_string()])].into();
-        let mut settings = Settings { open_in, ssh_password: "default-pw".into(), sync_token: "sync-token".into(), automation: false, agent_rule: AgentRule::Allow, agent_log: true, ..Default::default() };
+        let mut settings = Settings {
+            open_in,
+            ssh_password: "default-pw".into(),
+            sync_token: "sync-token".into(),
+            automation: false,
+            agent_rule: AgentRule::Allow,
+            agent_log: true,
+            ..Default::default()
+        };
         settings.ensure_token();
         settings.save().unwrap();
         *app.settings.lock().unwrap() = settings.clone();
@@ -4223,7 +4285,9 @@ pub(crate) mod tests {
         assert!(toml::to_string(&store).is_err(), "nor is one written as nothing");
 
         // Nobody saves, nobody reads, and nobody takes what isn't there for none.
-        let refused = |what: &str, r: Result<(), String>| assert!(r.as_ref().is_err_and(|e| e.contains(seal::CLOSED)), "{what}: {r:?}");
+        let refused = |what: &str, r: Result<(), String>| {
+            assert!(r.as_ref().is_err_and(|e| e.contains(seal::CLOSED)), "{what}: {r:?}")
+        };
         let any = |r: anyhow::Result<()>| r.map_err(fail);
         refused("store", app.save_store());
         refused("a store", any(Store::default().save()));
@@ -4242,10 +4306,14 @@ pub(crate) mod tests {
         refused("the lock", any(lock::set(lock::Change::Agents { on: false }, 0)));
         refused("where sync stands", any(sync::State::default().save()));
         refused("a sync", rt.block_on(sync_now(handle.clone(), None, None)).map(drop));
-        refused("an SSH session", rt.block_on(async {
-            let target = config::Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), ..Default::default() };
-            any(ssh::connect(&target, None, &ssh::Options::of(None), &app.prompter, None).await.map(drop))
-        }));
+        refused(
+            "an SSH session",
+            rt.block_on(async {
+                let target =
+                    config::Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), ..Default::default() };
+                any(ssh::connect(&target, None, &ssh::Options::of(None), &app.prompter, None).await.map(drop))
+            }),
+        );
         assert_eq!(config::login("root@db1:22"), Err(seal::Closed), "not that there is none");
         config::forget("root@db1:22");
         config::remove("sessions");
@@ -4260,10 +4328,19 @@ pub(crate) mod tests {
             }
         }
         assert!(tool("sessions", json!({})).unwrap_err().contains("use the tabs that are open"));
-        for (name, args) in [("open", json!({ "session": "db1" })), ("open", json!({ "address": "root@db1" })), ("open", json!({ "url": "https://a.example" })), ("run", json!({ "session": "db1", "command": "ls" })), ("run", json!({ "sessions": ["db1"], "command": "ls" })), ("reconnect", json!({ "tab": free }))] {
+        for (name, args) in [
+            ("open", json!({ "session": "db1" })),
+            ("open", json!({ "address": "root@db1" })),
+            ("open", json!({ "url": "https://a.example" })),
+            ("run", json!({ "session": "db1", "command": "ls" })),
+            ("run", json!({ "sessions": ["db1"], "command": "ls" })),
+            ("reconnect", json!({ "tab": free })),
+        ] {
             refused(name, tool(name, args).map(drop));
         }
-        assert!(sealed_too("open", &json!({ "shell": "" })) && sealed_too("run", &json!({ "tab": 1, "command": "ls" })));
+        assert!(
+            sealed_too("open", &json!({ "shell": "" })) && sealed_too("run", &json!({ "tab": 1, "command": "ls" }))
+        );
         assert_eq!(tool("tabs", json!({})).unwrap()["tabs"].as_array().unwrap().len(), 3);
         tool("file_write", json!({ "tab": free, "remote": "/while.txt", "text": "two" })).unwrap();
         for tab in [asks, reads] {
@@ -4275,7 +4352,10 @@ pub(crate) mod tests {
         // A ring's log, and the tabs as a window has them now.
         coop_log::add("ring", coop_log::Row::new(coop_log::Event::Started));
         let tabs = config::Tabs { tabs: vec![server("now", AgentRule::Default)], ..Default::default() };
-        app.open_tabs.lock().unwrap().insert("main".into(), shield::Shielded::lasting(toml::to_string(&tabs).unwrap().as_bytes()));
+        app.open_tabs
+            .lock()
+            .unwrap()
+            .insert("main".into(), shield::Shielded::lasting(toml::to_string(&tabs).unwrap().as_bytes()));
         agent_log::flush();
         coop_log::flush();
         assert!(seal::tests::files() == before, "no file changed");
@@ -4287,7 +4367,10 @@ pub(crate) mod tests {
         assert!(before.iter().all(|(n, b)| seal::tests::files()[n] == *b));
         let all_back = || {
             assert!(!seal::sealed() && !lock::is_locked() && lock::confirmed());
-            assert_eq!((text(&app.store.lock().unwrap()), text(&app.rest.lock().unwrap())), (store_text.clone(), rest_text.clone()));
+            assert_eq!(
+                (text(&app.store.lock().unwrap()), text(&app.rest.lock().unwrap())),
+                (store_text.clone(), rest_text.clone())
+            );
             assert_eq!(held.open().unwrap().as_str(), "pw");
             assert_eq!(mine.ssh_password.open().unwrap().as_str(), "default-pw");
             assert!(*app.settings.lock().unwrap() == settings);

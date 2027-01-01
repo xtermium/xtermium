@@ -91,7 +91,11 @@ pub async fn opened() {
 pub fn needed(kind: &Kind) -> bool {
     !matches!(
         kind,
-        Kind::Shell { .. } | Kind::Serial { .. } | Kind::Telnet { .. } | Kind::Agent { .. } | Kind::Containers { via: None, .. }
+        Kind::Shell { .. }
+            | Kind::Serial { .. }
+            | Kind::Telnet { .. }
+            | Kind::Agent { .. }
+            | Kind::Containers { via: None, .. }
     )
 }
 
@@ -195,7 +199,9 @@ pub fn left_over(dir: &Path) -> bool {
     }
     let keys = match Keys::read(dir) {
         // Not now: what it says may matter.
-        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() != std::io::ErrorKind::InvalidData) => return false,
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() != std::io::ErrorKind::InvalidData) => {
+            return false;
+        }
         keys => keys.ok(),
     };
     let theirs = |k: &Key| config::opens(dir, k) == Some(true) && keys.as_ref().and_then(|s| s.own_by(k)).is_none();
@@ -212,9 +218,15 @@ pub fn turn_on(password: &str, passphrase: &str) -> Result<()> {
     let (dir, data) = (config::dir(), config::key()?);
     ensure!(!on(), "Seal is on already.");
     // With the key out of the credential store, a forgotten password would lose everything.
-    ensure!(config::has_recovery(), "Seal needs a recovery passphrase first: it opens your data if you forget your password.");
+    ensure!(
+        config::has_recovery(),
+        "Seal needs a recovery passphrase first: it opens your data if you forget your password."
+    );
     if !config::recovery_proved(&data) {
-        ensure!(!passphrase.is_empty(), "Enter your recovery passphrase too: Seal has to know that it opens your data.");
+        ensure!(
+            !passphrase.is_empty(),
+            "Enter your recovery passphrase too: Seal has to know that it opens your data."
+        );
         ensure!(
             config::recover(passphrase)? == data,
             "That recovery passphrase opens a key your data doesn't have any more. Set a new passphrase first."
@@ -229,7 +241,8 @@ pub fn turn_on(password: &str, passphrase: &str) -> Result<()> {
     let proved = made.write(&dir).and_then(|()| {
         step(false)?;
         let back = Keys::read(&dir)?;
-        let opens = back.keys(&back.own(password)?)?.first() == Some(&data) && back.own_by(&data).as_ref() == Some(&own);
+        let opens =
+            back.keys(&back.own(password)?)?.first() == Some(&data) && back.own_by(&data).as_ref() == Some(&own);
         ensure!(opens, "seal.key doesn't open what it should");
         step(false)
     });
@@ -419,7 +432,9 @@ pub fn open(with: &With) -> Result<Option<String>> {
         // An older xtermium doesn't know seal.key: given the recovery passphrase it put the key in the credential
         // store, and may have changed it since (joining an account).
         let theirs = config::stored_keys(&dir).into_iter().find(|k| config::opens(&dir, k) == Some(true));
-        data = theirs.context("Your password is right, but an older xtermium gave your data another key. Use the recovery passphrase.")?;
+        data = theirs.context(
+            "Your password is right, but an older xtermium gave your data another key. Use the recovery passphrase.",
+        )?;
         Keys { recovery: None, password: keys.password, data: vec![Pair::new(&data, &own)] }.write(&dir)?;
     }
     // (In the middle of a change, the one in memory can be either.)
@@ -619,7 +634,12 @@ pub(crate) mod tests {
     fn folder() -> BTreeMap<String, Vec<u8>> {
         put(&BTreeMap::new(), None);
         config::set_key(one());
-        for (name, text) in [("sessions", "the sessions"), ("settings", "the settings"), ("lock", ""), ("send-0123456789abcdef", "a list")] {
+        for (name, text) in [
+            ("sessions", "the sessions"),
+            ("settings", "the settings"),
+            ("lock", ""),
+            ("send-0123456789abcdef", "a list"),
+        ] {
             config::write(name, text).unwrap();
         }
         config::set_recovery(PASSPHRASE, "").unwrap();
@@ -628,7 +648,9 @@ pub(crate) mod tests {
     }
 
     fn all_there() {
-        for (name, text) in [("sessions", "the sessions"), ("settings", "the settings"), ("send-0123456789abcdef", "a list")] {
+        for (name, text) in
+            [("sessions", "the sessions"), ("settings", "the settings"), ("send-0123456789abcdef", "a list")]
+        {
             assert_eq!(config::read(name).unwrap(), text, "{name}");
         }
     }
@@ -696,7 +718,8 @@ pub(crate) mod tests {
         }
         let before = folder();
         assert!(with_trouble(Trouble::Full, 0, || turn_on(PASSWORD, "")).is_none());
-        let as_it_was = || files().into_iter().filter(|(n, _)| !n.ends_with(".tmp")).collect::<BTreeMap<_, _>>() == before;
+        let as_it_was =
+            || files().into_iter().filter(|(n, _)| !n.ends_with(".tmp")).collect::<BTreeMap<_, _>>() == before;
         assert!(as_it_was() && in_store() && !on());
 
         config::keychain::STUCK.store(true, Relaxed);
@@ -827,7 +850,8 @@ pub(crate) mod tests {
         restart();
         crate::lock::start_sealed();
         assert!(crate::lock::is_locked());
-        let wrong = || crate::lock::guess(|| open(&With::Password("wrong horse".to_string().into()))).unwrap_err().to_string();
+        let wrong =
+            || crate::lock::guess(|| open(&With::Password("wrong horse".to_string().into()))).unwrap_err().to_string();
         for _ in 0..5 {
             assert_eq!(wrong(), "Wrong password.");
             assert!(sealed.iter().all(|(n, b)| files()[n] == *b) && config::key().is_err());
@@ -922,8 +946,17 @@ pub(crate) mod tests {
         assert!(open_up(&password()).unwrap() == one() && !in_store());
 
         // It joined an account, too.
-        for (name, text) in [("sessions", "the sessions"), ("settings", "the settings"), ("lock", ""), ("send-0123456789abcdef", "a list")] {
-            config::write_plain(&config::dir().join(format!("{name}.xtm")), &vault::seal(&two(), name, text.as_bytes())).unwrap();
+        for (name, text) in [
+            ("sessions", "the sessions"),
+            ("settings", "the settings"),
+            ("lock", ""),
+            ("send-0123456789abcdef", "a list"),
+        ] {
+            config::write_plain(
+                &config::dir().join(format!("{name}.xtm")),
+                &vault::seal(&two(), name, text.as_bytes()),
+            )
+            .unwrap();
         }
         let theirs = toml::to_string(&vault::wrap(PASSPHRASE, &two()).unwrap()).unwrap();
         config::write_plain(&config::dir().join(config::RECOVERY), theirs.as_bytes()).unwrap();
@@ -959,7 +992,12 @@ pub(crate) mod tests {
         assert!(config::put_key(&dir, &one()));
         assert!(matches!(restart(), KeyState::Sealed) && there(&dir));
 
-        for (name, text) in [("sessions", "the sessions"), ("settings", "the settings"), ("lock", ""), ("send-0123456789abcdef", "a list")] {
+        for (name, text) in [
+            ("sessions", "the sessions"),
+            ("settings", "the settings"),
+            ("lock", ""),
+            ("send-0123456789abcdef", "a list"),
+        ] {
             config::write_plain(&dir.join(format!("{name}.xtm")), &vault::seal(&two(), name, text.as_bytes())).unwrap();
         }
         for file in [sealed, b"junk".to_vec()] {
@@ -1056,7 +1094,10 @@ pub(crate) mod tests {
         unlock(PASSWORD).unwrap();
         set("").unwrap();
         assert!(!on() && in_store());
-        assert!(crate::lock::set(Change::Seal { on: true, secret: PASSWORD.into(), passphrase: String::new() }, 0).is_err(), "no password");
+        assert!(
+            crate::lock::set(Change::Seal { on: true, secret: PASSWORD.into(), passphrase: String::new() }, 0).is_err(),
+            "no password"
+        );
         assert!(matches!(restart(), KeyState::Ready));
         all_there();
     }

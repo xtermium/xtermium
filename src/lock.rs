@@ -172,7 +172,9 @@ pub fn start() -> Option<String> {
                 ),
                 Err(_) => {
                     unread = true;
-                    format!("The lock settings couldn't be read ({e:#}), so xtermium doesn't lock by itself now. Restart it to try again.")
+                    format!(
+                        "The lock settings couldn't be read ({e:#}), so xtermium doesn't lock by itself now. Restart it to try again."
+                    )
                 }
             }),
         ),
@@ -389,10 +391,15 @@ pub fn before_sleep(f: impl Fn() + Send + Sync + 'static) {
         return;
     }
     // For as long as xtermium runs, both of them.
-    let to = Box::leak(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback: Some(told), Context: std::ptr::null_mut() }));
+    let to =
+        Box::leak(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback: Some(told), Context: std::ptr::null_mut() }));
     let mut registered = std::ptr::null_mut();
     let _ = unsafe {
-        PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, HANDLE(std::ptr::from_mut(to).cast()), &mut registered)
+        PowerRegisterSuspendResumeNotification(
+            DEVICE_NOTIFY_CALLBACK,
+            HANDLE(std::ptr::from_mut(to).cast()),
+            &mut registered,
+        )
     };
 }
 
@@ -723,7 +730,8 @@ pub fn set(change: Change, hwnd: isize) -> Result<()> {
 }
 
 /// Without asking at start, nothing would open what is sealed.
-const NOT_NEVER: &str = "With Seal, xtermium asks for your password when it starts: \"Never\" and Seal don't go together.";
+const NOT_NEVER: &str =
+    "With Seal, xtermium asks for your password when it starts: \"Never\" and Seal don't go together.";
 
 /// Checks a passkey's answer (WebAuthn assertion): the client data asked for this challenge
 /// from this origin, the authenticator data is for this relying party with the user present and
@@ -992,7 +1000,13 @@ mod tests {
             }
             let first = matches!(change, Change::Password { .. });
             set(change, 0).unwrap();
-            let after = if !first { "restart" } else if screen_locked().is_some() { "system" } else { "15" };
+            let after = if !first {
+                "restart"
+            } else if screen_locked().is_some() {
+                "system"
+            } else {
+                "15"
+            };
             assert_eq!(now(), (after.into(), expect, true));
         }
     }

@@ -1433,7 +1433,10 @@ pub async fn tunnel(
     let listener = TcpListener::bind((t.bind.as_str(), t.listen_port)).await?;
     let dest = (t.kind != TunnelKind::Dynamic).then_some((t.dest_host, t.dest_port));
     let up = format!("listening on {}:{}", t.bind, t.listen_port);
-    keep_serving(listener, (&t.ssh, jump), conn, &prompt, (dest, false), traffic, |s| status(s.unwrap_or_else(|| up.clone()))).await
+    keep_serving(listener, (&t.ssh, jump), conn, &prompt, (dest, false), traffic, |s| {
+        status(s.unwrap_or_else(|| up.clone()))
+    })
+    .await
 }
 
 /// A local port that reaches a session's host through an SSH gateway (a shared login's).
@@ -1513,7 +1516,12 @@ pub fn refused(e: &anyhow::Error) -> bool {
 /// Sends each connection to `listener` over `conn`: to `dest`, or with None, where its SOCKS5
 /// request asks. Returns once `conn` has closed. `own_only`: a port nobody asked for by name
 /// (`forward`), so only this user's programs may use it; a tunnel the person set up is theirs to share.
-async fn serve(listener: &TcpListener, conn: Arc<Conn>, (dest, own_only): (Option<(String, u16)>, bool), traffic: Arc<Traffic>) -> Result<()> {
+async fn serve(
+    listener: &TcpListener,
+    conn: Arc<Conn>,
+    (dest, own_only): (Option<(String, u16)>, bool),
+    traffic: Arc<Traffic>,
+) -> Result<()> {
     loop {
         // Wakes every second to notice a closed connection without waiting for a client.
         let (mut tcp, peer) = tokio::select! {
@@ -1759,7 +1767,13 @@ pub(crate) mod tests {
         }
         test_home();
         let port = echo_server(russh::Preferred::DEFAULT).await;
-        let target = Endpoint { host: "127.0.0.1".into(), port, user: "tester".into(), password: Some("pw".into()), ..Default::default() };
+        let target = Endpoint {
+            host: "127.0.0.1".into(),
+            port,
+            user: "tester".into(),
+            password: Some("pw".into()),
+            ..Default::default()
+        };
         let said = Mutex::new(vec![]);
         let status = |s: String| said.lock().unwrap().push(s);
         let prompt = yes_prompter();
@@ -3006,7 +3020,7 @@ pub(crate) mod tests {
     /// (wrong first, then right), shell echo, and a local tunnel.
     #[tokio::test(flavor = "multi_thread")]
     async fn shell_and_tunnel_against_local_server() {
-        let home = test_home();
+        test_home();
         let port = echo_server(russh::Preferred::DEFAULT).await;
 
         let (prompter, rx) = Prompter::new();
@@ -3129,7 +3143,8 @@ pub(crate) mod tests {
             crate::peer::STRANGERS.lock().unwrap().push(f.port);
             let mut c = TcpStream::connect(("127.0.0.1", f.port)).await.unwrap();
             let _ = c.write_all(&[5, 1, 0]).await;
-            let got = tokio::time::timeout(Duration::from_secs(5), c.read(&mut [0u8; 3])).await.expect("closed at once");
+            let got =
+                tokio::time::timeout(Duration::from_secs(5), c.read(&mut [0u8; 3])).await.expect("closed at once");
             assert!(matches!(got, Ok(0) | Err(_)), "another user's program was served: {got:?}");
             crate::peer::STRANGERS.lock().unwrap().retain(|p| *p != f.port);
         }
@@ -3194,6 +3209,5 @@ pub(crate) mod tests {
         }
         assert!(back, "the gateway didn't come back after its link dropped");
         assert_eq!(links.lock().unwrap().len(), 1, "one new connection");
-        let _ = std::fs::remove_dir_all(home);
     }
 }

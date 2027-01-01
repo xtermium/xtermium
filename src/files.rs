@@ -4102,7 +4102,9 @@ mod tests {
             })
             .expect("no saved RDP session named or addressed like XT_SMB_HOST");
         let user = if user.is_empty() { "Administrator".to_string() } else { user };
-        let password = crate::config::login(&format!("rdp:{user}@{addr}:{port}")).unwrap().expect("no saved password for that login");
+        let password = crate::config::login(&format!("rdp:{user}@{addr}:{port}"))
+            .unwrap()
+            .expect("no saved password for that login");
         println!("login: {user}@{host} (saved password)");
         let fs = Fs::Smb(Box::new(Smb::connect(&host, &user, &password, None).await.unwrap()));
         let shares = fs.list("/").await.unwrap();

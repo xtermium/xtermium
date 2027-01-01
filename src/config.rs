@@ -1381,7 +1381,9 @@ pub mod keychain {
     }
 
     pub fn set(name: &str, text: &str) -> bool {
-        !NONE.load(Relaxed) && !LOCKED.load(Relaxed) && KEPT.lock().unwrap().insert(name.into(), text.into()).is_none_or(|_| true)
+        !NONE.load(Relaxed)
+            && !LOCKED.load(Relaxed)
+            && KEPT.lock().unwrap().insert(name.into(), text.into()).is_none_or(|_| true)
     }
 
     pub fn delete(name: &str) {
@@ -1755,9 +1757,11 @@ pub fn aside(dir: &Path, file: &str) -> Result<String> {
 /// passphrase can still open them. `recovery.key` must lose its name, so that the new key is never
 /// paired with the old passphrase, and so must `seal.key`, last: until then it says that there is data.
 fn put_all_aside(dir: &Path) -> Result<()> {
-    for f in
-        files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([RECOVERY.into(), format!("{OLD_KEYS}.xtm"), crate::seal::FILES[0].into()])
-    {
+    for f in files_in(dir).into_iter().map(|f| format!("{f}.xtm")).chain([
+        RECOVERY.into(),
+        format!("{OLD_KEYS}.xtm"),
+        crate::seal::FILES[0].into(),
+    ]) {
         if dir.join(&f).exists() {
             aside(dir, &f)?;
         }

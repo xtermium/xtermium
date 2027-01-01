@@ -27,14 +27,18 @@ fn same_user(client: SocketAddr, server: SocketAddr) -> bool {
 /// The process id of the connection's `client` end.
 #[cfg(windows)]
 fn owner(client: SocketAddr, server: SocketAddr) -> Option<u32> {
-    use windows::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS,
+    };
     let (SocketAddr::V4(client), SocketAddr::V4(server)) = (client, server) else { return None };
     let (mut buf, mut size) = (Vec::<u32>::new(), 0u32);
     // The table may grow between the call that says its size and the one that reads it.
     for _ in 0..5 {
         let at = (!buf.is_empty()).then(|| buf.as_mut_ptr().cast());
         // SAFETY: `buf` holds at least `size` bytes, or is absent.
-        let said = unsafe { GetExtendedTcpTable(at, &mut size, false, 2 /* AF_INET */, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) };
+        let said = unsafe {
+            GetExtendedTcpTable(at, &mut size, false, 2 /* AF_INET */, TCP_TABLE_OWNER_PID_CONNECTIONS, 0)
+        };
         if said == 0 && !buf.is_empty() {
             // SAFETY: the system filled `buf` with a table of `dwNumEntries` rows.
             let rows: &[MIB_TCPROW_OWNER_PID] = unsafe {
@@ -42,8 +46,17 @@ fn owner(client: SocketAddr, server: SocketAddr) -> Option<u32> {
                 std::slice::from_raw_parts((&raw const (*table).table).cast(), (*table).dwNumEntries as usize)
             };
             // Addresses and ports are in network order.
-            let is = |addr: u32, port: u32, a: std::net::SocketAddrV4| addr.to_ne_bytes() == a.ip().octets() && u16::from_be(port as u16) == a.port();
-            return rows.iter().find(|r| r.dwOwningPid != 0 && is(r.dwLocalAddr, r.dwLocalPort, client) && is(r.dwRemoteAddr, r.dwRemotePort, server)).map(|r| r.dwOwningPid);
+            let is = |addr: u32, port: u32, a: std::net::SocketAddrV4| {
+                addr.to_ne_bytes() == a.ip().octets() && u16::from_be(port as u16) == a.port()
+            };
+            return rows
+                .iter()
+                .find(|r| {
+                    r.dwOwningPid != 0
+                        && is(r.dwLocalAddr, r.dwLocalPort, client)
+                        && is(r.dwRemoteAddr, r.dwRemotePort, server)
+                })
+                .map(|r| r.dwOwningPid);
         }
         buf = vec![0; (size as usize).div_ceil(4) + 256];
         size = (buf.len() * 4) as u32;
@@ -56,7 +69,9 @@ fn owner(client: SocketAddr, server: SocketAddr) -> Option<u32> {
 fn mine(pid: u32) -> bool {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     // The TOKEN_USER of a process, in a buffer aligned for it. On the heap: the SID pointer in it
     // points into the buffer, which has to stay where it is.
     fn user(process: HANDLE) -> Option<Box<[u64; 32]>> {
@@ -65,7 +80,13 @@ fn mine(pid: u32) -> bool {
         // SAFETY: `process` is open, `buf` is as long as said, and the token is closed once read.
         unsafe {
             OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
-            let read = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), size_of_val(&*buf) as u32, &mut len);
+            let read = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast()),
+                size_of_val(&*buf) as u32,
+                &mut len,
+            );
             let _ = CloseHandle(token);
             read.ok()?;
         }
@@ -134,7 +155,9 @@ mod tests {
     #[test]
     fn linux_says_whose_connection_it_is() {
         let (client, server) = (SocketAddr::from(([127, 0, 0, 1], 40000)), SocketAddr::from(([127, 0, 0, 1], 1080)));
-        let at = |a: SocketAddr, p: u16| format!("{:08X}:{p:04X}", u32::from_ne_bytes([127, 0, 0, 1]), p = if p == 0 { a.port() } else { p });
+        let at = |a: SocketAddr, p: u16| {
+            format!("{:08X}:{p:04X}", u32::from_ne_bytes([127, 0, 0, 1]), p = if p == 0 { a.port() } else { p })
+        };
         // The listener's end of the same connection is another row, with the listener's user.
         let table = format!(
             "  sl  local_address rem_address st tx rx tr tm retrnsmt uid\n 0: {s} {c} 01 0:0 00:0 0 1000 0 1\n 1: {c} {s} 01 0:0 00:0 0 1001 0 2\n",
