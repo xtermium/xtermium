@@ -956,7 +956,10 @@ impl Log {
         }
         let when = now.format("%Y-%m-%d %H:%M:%S (UTC%:z)");
         let tx = writer(std::io::BufWriter::with_capacity(1 << 16, file), key, pieces_before, held);
-        tx.send(format!("xtermium log of {} ({}), started {when}\n\n", session.name, target(&session.kind))).ok()?;
+        // A custom shell's or agent's command line can carry a key: left out as in the rows.
+        let mut head = format!("xtermium log of {} ({}), started {when}", session.name, target(&session.kind));
+        redact(&mut head, &mut false, &to.leave_out);
+        tx.send(head + "\n\n").ok()?;
         Some(Log { leave_out: to.leave_out.clone(), ..Log::new(tx) })
     }
 }
@@ -2727,7 +2730,8 @@ pub fn palette(s: &Style, base: ColorPalette) -> ColorPalette {
 /// The `code` command's arguments that open a terminal's folder in VS Code. An SSH session's
 /// `cwd` (absolute, on the host) opens there through the Remote-SSH extension, as the session's
 /// user, else `user` (Settings › Defaults). A local tab's opens as it is, or when the shell doesn't
-/// say (or names a folder that isn't here), the tab's starting folder or your home.
+/// say (or names a folder that isn't here, or on Windows a network one), the tab's starting folder
+/// or your home.
 pub fn code_args(kind: &Kind, cwd: &str, user: &str) -> Result<Vec<String>, String> {
     match kind {
         Kind::Ssh(s) => {
@@ -2744,6 +2748,9 @@ pub fn code_args(kind: &Kind, cwd: &str, user: &str) -> Result<Vec<String>, Stri
             let cwd = cwd.strip_prefix('/').filter(|p| cfg!(windows) && p.get(1..2) == Some(":")).unwrap_or(cwd);
             let home = directories::UserDirs::new().map(|d| d.home_dir().display().to_string()).unwrap_or_default();
             let dir = crate::paths::expand(dir.here()).display().to_string();
+            // Output names the shell's folder, and only looking at a network one signs this computer
+            // in to whoever it names. The tab's own starting folder is the person's.
+            let cwd = if cfg!(windows) && crate::paths::is_network(cwd) { "" } else { cwd };
             let folder = [cwd, &dir, &home].into_iter().find(|d| !d.is_empty() && std::path::Path::new(d).is_dir());
             Ok(vec![folder.ok_or("No folder to open.")?.to_string()])
         }
@@ -3319,6 +3326,46 @@ mod tests {
             format!("vscode-remote://ssh-remote+{hex}/srv/my%20app%231")
         );
         assert!(code_args(&Kind::Telnet { host: "h".into(), port: 23 }, "/", "").is_err());
+    }
+
+    /// A folder the shell names is not looked at when it is spelled as a network one. (The folder
+    /// here is a real one spelled so, which needs no server.)
+    #[cfg(windows)]
+    #[test]
+    fn a_network_folder_from_output_is_not_opened() {
+        let start = crate::config::dir().join("unc-test");
+        std::fs::create_dir_all(&start).unwrap();
+        let named = format!(r"\\?\{}", dunce::canonicalize(&start).unwrap().display());
+        assert!(std::path::Path::new(&named).is_dir());
+        let shell = Kind::Shell { program: Default::default(), dir: Default::default() };
+        for cwd in [named.clone(), named.replace('\\', "/")] {
+            assert_ne!(code_args(&shell, &cwd, "").unwrap(), [cwd]);
+        }
+    }
+
+    /// A log's first line names the command line, and leaves out of it what the rows would.
+    #[test]
+    fn a_logs_header_leaves_secrets_out() {
+        let key = format!("sk-{}-{}", "ant", "q".repeat(30));
+        let own = "ACME-1234";
+        let session: Session = serde_json::from_value(serde_json::json!({
+            "name": "head",
+            "kind": { "type": "agent", "tool": "custom", "args": format!("tool --api-key={key} {own}") },
+        }))
+        .unwrap();
+        let path = logs_dir().join("header-test.log.txt");
+        let leave_out = Arc::new(vec![regex::Regex::new("ACME-[0-9]{4}").unwrap()]);
+        drop(Log::open(&session, &LogTo { path: path.display().to_string(), leave_out, ..Default::default() }).unwrap());
+        let mut said = String::new();
+        for _ in 0..500 {
+            said = std::fs::read_to_string(&path).unwrap_or_default();
+            if said.ends_with("\n\n") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(said.contains("--api-key=") && said.contains("[left out]"), "{said:?}");
+        assert!(!said.contains(&key) && !said.contains(own), "{said:?}");
     }
 
     /// Closing the tab ends a local program that's busy and never reads its input.
