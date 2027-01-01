@@ -14,9 +14,41 @@
 use crate::vault::{self, Key};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex, RwLock};
 use zeroize::{Zeroize, Zeroizing};
+
+/// The program's allocator: what is freed is zeroed first. On its way to a `Secret` a password goes through
+/// buffers nobody here holds (a file's decrypted text, the page's message, the parsers' own copies), and freed
+/// memory keeps its content until something else is written there. It reaches what Rust allocates, not what the
+/// webview and the system's libraries do.
+pub struct Wiping<A = System>(pub A);
+
+#[global_allocator]
+static MEMORY: Wiping = Wiping(System);
+
+// Safety: every call goes on to the allocator inside, and `dealloc` writes only to the block it is given, which
+// its owner has let go of. `realloc` is the trait's own (a new block, a copy, `dealloc`): the system's could move
+// the block and leave the old one as it was.
+unsafe impl<A: GlobalAlloc> GlobalAlloc for Wiping<A> {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        unsafe { self.0.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        unsafe { self.0.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+        unsafe {
+            at.write_bytes(0, layout.size());
+            // So that the compiler doesn't drop zeros that nobody reads.
+            std::hint::black_box(at);
+            self.0.dealloc(at, layout)
+        }
+    }
+}
 
 /// Whole pages, also where a page is 16 KB (Macs), so that nothing else shares what is locked.
 #[repr(C, align(16384))]
@@ -303,6 +335,32 @@ impl<'de> Deserialize<'de> for Secret {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the allocator underneath gets back, also from a buffer that grew, has nothing of what it held.
+    #[test]
+    fn freed_memory_is_empty() {
+        struct Looks(Mutex<Vec<u8>>);
+        unsafe impl GlobalAlloc for Looks {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                unsafe { System.alloc_zeroed(layout) }
+            }
+            unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+                unsafe {
+                    self.0.lock().unwrap().extend(std::slice::from_raw_parts(at, layout.size()));
+                    System.dealloc(at, layout)
+                }
+            }
+        }
+        let (memory, small) = (Wiping(Looks(Mutex::default())), Layout::array::<u8>(64).unwrap());
+        unsafe {
+            let at = memory.alloc(small);
+            at.write_bytes(7, 64);
+            let grown = memory.realloc(at, small, 4096);
+            assert_eq!(*grown.add(63), 7, "what it held came along");
+            memory.dealloc(grown, Layout::array::<u8>(4096).unwrap());
+        }
+        assert_eq!(*memory.0.0.lock().unwrap(), vec![0; 64 + 4096]);
+    }
 
     #[test]
     fn a_shielded_secret_shows_nothing_and_comes_back() {
