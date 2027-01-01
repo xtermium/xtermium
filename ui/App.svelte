@@ -382,7 +382,8 @@
   /** The settings as last stored, by this window or another: they are to be shown, not stored again. */
   let taken = "";
   // "Lock" picked in a menu with no way to unlock set (main.rs `lock_picked`).
-  mine("lock-setup", () => openSettings("security"));
+  // Not while the stored data waits for its passphrase: nothing could be saved there.
+  mine("lock-setup", () => app.locked === null && openSettings("security"));
   mine<string>("settings-trouble", ({ payload }) => failed(payload));
   mine<NonNullable<typeof app.settings>>("settings-changed", ({ payload }) => {
     // What was changed here in the last moment, not stored yet, is kept over the other window's.

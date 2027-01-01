@@ -101,11 +101,15 @@ impl Config {
         self.any() && !self.never
     }
 
-    /// Whether it locks by itself now: `idle` is the time without input, `left` that the computer
-    /// was just locked or has slept.
-    fn due(&self, idle: Option<Duration>, left: bool) -> bool {
+    /// Whether it locks by itself now: `idle` is the time without input, `slept` how long the
+    /// computer has just slept (zero if it hasn't), `left` that it was just locked.
+    fn due(&self, idle: Option<Duration>, slept: Duration, left: bool) -> bool {
         let after = Duration::from_secs(u64::from(self.idle) * 60);
-        self.any() && (self.system && left || self.idle > 0 && idle.is_some_and(|i| i >= after))
+        // Sleep counts toward a time by itself: the idle clock stands still in it (Linux), or the
+        // key that woke the computer has already reset it.
+        self.any()
+            && (self.system && (left || !slept.is_zero())
+                || self.idle > 0 && (slept >= after || idle.is_some_and(|i| i >= after)))
     }
 }
 
@@ -245,25 +249,26 @@ pub struct Watch {
     away: bool,
 }
 
-/// Whether the computer slept between two readings of the wall clock and of a clock that stands
-/// still in sleep. The slack is for a clock that is being set right.
-fn slept(before: (SystemTime, Duration), now: (SystemTime, Duration)) -> bool {
+/// How long the computer slept between two readings of the wall clock and of a clock that stands
+/// still in sleep; zero if it didn't. The slack is for a clock that is being set right.
+fn slept(before: (SystemTime, Duration), now: (SystemTime, Duration)) -> Duration {
     let wall = now.0.duration_since(before.0).unwrap_or_default();
-    wall.saturating_sub(now.1.saturating_sub(before.1)) > Duration::from_secs(15)
+    let gap = wall.saturating_sub(now.1.saturating_sub(before.1));
+    if gap > Duration::from_secs(15) { gap } else { Duration::ZERO }
 }
 
 /// One turn of the loop: locks when the choice in Settings says so; true when this locked it.
 pub fn idle_check(watch: &mut Watch) -> bool {
     let now = (SystemTime::now(), awake());
-    let slept = watch.at.replace(now).is_some_and(|before| slept(before, now));
+    let slept = watch.at.replace(now).map_or(Duration::ZERO, |before| slept(before, now));
     // The system is asked only for the choice that needs it. Only the moment it locks counts: a
     // desktop that goes on saying "locked" doesn't lock xtermium again after each unlock.
     let away = with(|s| s.config.any() && s.config.system) && screen_locked() == Some(true);
-    let left = slept || (away && !watch.away);
+    let left = away && !watch.away;
     watch.away = away;
     let idle = os_idle().or_else(|| with(|s| s.active.map(|a| a.elapsed())));
     with(|s| {
-        let due = !s.locked && s.config.due(idle, left);
+        let due = !s.locked && s.config.due(idle, slept, left);
         if due {
             (s.locked, s.confirmed) = (true, None);
         }
@@ -342,17 +347,17 @@ fn screen_locked() -> Option<bool> {
     let hint = ("org.freedesktop.login1.Session", "LockedHint").to_variant();
     let logind = ask(gio::BusType::System, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.DBus.Properties", "Get", Some(&hint))
         .and_then(|v| v.as_variant()?.get::<bool>());
+    // A false hint is no answer: logind has one even where no lock program ever sets it.
     if logind == Some(true) {
         return logind;
     }
-    ["freedesktop", "gnome", "cinnamon", "xfce"]
+    ["freedesktop", "gnome", "cinnamon", "mate", "xfce"]
         .iter()
         .find_map(|desktop| {
             let name = format!("org.{desktop}.ScreenSaver");
             let path = format!("/org/{desktop}/ScreenSaver");
             ask(gio::BusType::Session, &name, &path, &name, "GetActive", None)?.get::<bool>()
         })
-        .or(logind)
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
@@ -653,26 +658,28 @@ mod tests {
         assert_eq!((old.after().as_str(), old.at_start()), ("restart", true), "what was \"Never\" locked at start");
         assert_eq!(read("pin = \"x\"\nidle = 10\n").after(), "10", "a number off the list stays");
 
-        let (hour, long) = (Duration::from_secs(3600), Some(Duration::from_secs(3600)));
+        let (hour, long, none) = (Duration::from_secs(3600), Some(Duration::from_secs(3600)), Duration::ZERO);
         for (choice, start, idle, system) in [("5", true, true, false), ("240", true, false, false), ("system", true, false, true), ("restart", true, false, false), ("never", false, false, false)] {
             let mut c = Config { pin: "x".into(), ..Default::default() };
             c.set_after(choice).unwrap();
             let c = read(&toml::to_string(&c).unwrap());
             assert_eq!(c.after(), choice);
-            assert_eq!((c.at_start(), c.due(long, false), c.due(None, true)), (start, idle, system), "{choice}");
-            assert_eq!(c.due(Some(hour * 4), false), c.idle > 0, "{choice}");
+            assert_eq!((c.at_start(), c.due(long, none, false), c.due(None, none, true)), (start, idle, system), "{choice}");
+            assert_eq!(c.due(Some(hour * 4), none, false), c.idle > 0, "{choice}");
+            // Ten minutes asleep, and the key that woke it: a shorter time has passed, a longer one hasn't.
+            assert_eq!(c.due(Some(none), hour / 6, false), choice == "5" || system, "{choice}");
         }
         assert!(Config::default().set_after("soon").is_err());
-        assert!(!Config { system: true, ..Default::default() }.due(None, true), "nothing to unlock with");
+        assert!(!Config { system: true, ..Default::default() }.due(None, hour, true), "nothing to unlock with");
     }
 
     #[test]
     fn sleep_shows_as_the_wall_clock_running_ahead() {
         let at = |wall: u64, awake: u64| (std::time::UNIX_EPOCH + Duration::from_secs(wall), Duration::from_secs(awake));
-        assert!(!slept(at(100, 50), at(110, 60)), "an ordinary turn");
-        assert!(!slept(at(100, 50), at(400, 350)), "a loop held up");
-        assert!(slept(at(100, 50), at(700, 61)), "ten minutes asleep");
-        assert!(!slept(at(700, 50), at(100, 60)), "the clock set back");
+        assert!(slept(at(100, 50), at(110, 60)).is_zero(), "an ordinary turn");
+        assert!(slept(at(100, 50), at(400, 350)).is_zero(), "a loop held up");
+        assert_eq!(slept(at(100, 50), at(700, 61)), Duration::from_secs(589), "ten minutes asleep");
+        assert!(slept(at(700, 50), at(100, 60)).is_zero(), "the clock set back");
     }
 
     /// Starting over would take lock.xtm away with the rest, so not past the lock screen.
