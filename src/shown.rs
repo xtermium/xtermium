@@ -231,7 +231,9 @@ mod tests {
             for line in text.lines().map(str::trim) {
                 if line.starts_with("#[derive(") {
                     serialized = line.contains("Serialize");
-                } else if let Some((_, name)) = line.split_once("struct ").or_else(|| line.split_once("enum ")).filter(|_| line.ends_with('{')) {
+                } else if let Some((_, name)) =
+                    line.split_once("struct ").or_else(|| line.split_once("enum ")).filter(|_| line.ends_with('{'))
+                {
                     item = name.trim_end_matches(" {");
                 } else if line == "#[serde(skip)]" {
                     skipped = true;
@@ -263,13 +265,14 @@ mod tests {
             for command in text.split("#[tauri::command]").skip(1) {
                 let head = command.split('{').next().unwrap_or_default();
                 let gives = head.rsplit_once("->").map_or("", |(_, r)| r);
-                let bare = ["Store", "Settings", "Login", "Credential", "Gateway", "Workspace", "Secret"].iter().any(|t| {
-                    gives
-                        .replace(&format!("Page<{t}>"), "")
-                        .replace("Page<Vec<config::Login>>", "")
-                        .split(|c: char| !c.is_alphanumeric())
-                        .any(|w| w == *t)
-                });
+                let bare =
+                    ["Store", "Settings", "Login", "Credential", "Gateway", "Workspace", "Secret"].iter().any(|t| {
+                        gives
+                            .replace(&format!("Page<{t}>"), "")
+                            .replace("Page<Vec<config::Login>>", "")
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|w| w == *t)
+                    });
                 assert!(!bare, "{file}: {head}");
             }
         }

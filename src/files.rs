@@ -2065,7 +2065,7 @@ impl Browser {
                         }
                     }
                 };
-                let s3 = S3::new(&endpoint, &region, &bucket, path_style, user.clone(), secret.open().to_string())?;
+                let s3 = S3::new(&endpoint, &region, &bucket, path_style, user.clone(), secret.clone())?;
                 match s3.check().await {
                     Ok(()) => {
                         if remember {
@@ -2101,7 +2101,7 @@ impl Browser {
         let fs = async move {
             let place = format!("{}:{}", target.host.trim().to_lowercase(), target.port);
             // Said, and asked, before anything is: a session that can't open says so here.
-            Ftp::new(&target.host, target.port, tls, "u", String::new())?.agree(&prompt).await?;
+            Ftp::new(&target.host, target.port, tls, "u", Secret::default())?.agree(&prompt).await?;
             // No user is not anonymous: the person says so, as the account, with any password.
             let user = match target.user.trim() {
                 "" => prompt.ask("FTP user", format!("User name at {place}:"), false).await.map(|(u, _)| u.trim().to_string()).filter(|u| !u.is_empty()).ok_or("cancelled")?,
@@ -2121,7 +2121,7 @@ impl Browser {
                         None => return Err("cancelled".to_string()),
                     },
                 };
-                let ftp = Ftp::new(&target.host, target.port, tls, &user, secret.open().to_string())?;
+                let ftp = Ftp::new(&target.host, target.port, tls, &user, secret.clone())?;
                 match ftp.start(&prompt).await {
                     Ok(()) => {
                         if remember {
@@ -4732,7 +4732,7 @@ mod ftp_tests {
 
     #[test]
     fn ftp_has_no_modes_or_links_and_refuses_odd_names() {
-        let f = Fs::Ftp(Box::new(Ftp::new("h", 21, FtpTls::Explicit, "u", String::new()).unwrap()));
+        let f = Fs::Ftp(Box::new(Ftp::new("h", 21, FtpTls::Explicit, "u", "".into()).unwrap()));
         assert!(!f.can(Can::Modes) && !f.can(Can::Links) && f.can(Can::Rename) && f.can(Can::EmptyFolders));
         assert_eq!(f.cannot(), [Can::Links, Can::Modes]);
         assert_eq!(f.place("/a", "x y").unwrap(), "/a/x y");
@@ -4899,7 +4899,7 @@ mod ftp_tests {
     /// ignores case: read and written at once, it would be lost.
     #[tokio::test]
     async fn ftp_one_server_that_ignores_case_has_one_file_under_two_cases() {
-        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, String::new()).unwrap())));
+        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())));
         let (a, b) = (one("x"), one("y"));
         let e = Entry { name: "File.txt".into(), size: 5, ..Default::default() };
         let like = |name: &str| Entry { name: name.into(), size: 5, ..Default::default() };
@@ -4914,7 +4914,7 @@ mod ftp_tests {
         // Other folders or names stay other files.
         assert!(!same_file(&a, &a, "/a/File.txt", &e, "/b/file.txt", &like("File.txt")).await);
         // Another server: size and time decide (unknown time tells nothing).
-        let other = Arc::new(Fs::Ftp(Box::new(Ftp::new("Other.example", 21, FtpTls::Explicit, "x", String::new()).unwrap())));
+        let other = Arc::new(Fs::Ftp(Box::new(Ftp::new("Other.example", 21, FtpTls::Explicit, "x", "".into()).unwrap())));
         assert!(!same_file(&a, &other, "/a/File.txt", &e, "/a/file.txt", &like("File.txt")).await);
     }
 
@@ -4933,7 +4933,7 @@ mod ftp_tests {
 
     #[test]
     fn two_columns_on_one_ftp_server_are_told_by_their_path() {
-        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, String::new()).unwrap())));
+        let one = |user: &str| Arc::new(Fs::Ftp(Box::new(Ftp::new("Same.example", 21, FtpTls::Explicit, user, "".into()).unwrap())));
         let (a, b) = (one("x"), one("y"));
         let e = Entry { name: "f".into(), size: 5, ..Default::default() };
         let there = Entry { name: "f".into(), size: 5, ..Default::default() };

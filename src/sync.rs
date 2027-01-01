@@ -18,6 +18,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 /// What a device has, decrypted.
 #[derive(Clone)]
@@ -731,7 +732,7 @@ impl Device {
 }
 
 fn seal(dev: &Device, revision: u64) -> Files {
-    let file = |name, text: String| B64.encode(vault::seal(&dev.key, name, text.as_bytes()));
+    let file = |name, text: String| B64.encode(vault::seal(&dev.key, name, Zeroizing::new(text).as_bytes()));
     let (device, os) = this_device();
     let x = dev.wanted();
     let mut files = Files {
@@ -769,7 +770,7 @@ struct Opened {
 fn open(key: &Key, r: &Remote) -> Result<Opened> {
     let file =
         |name, b64: &str| -> Result<String> { Ok(String::from_utf8(vault::open(key, name, &B64.decode(b64)?)?)?) };
-    let store: Store = toml::from_str(&file("sessions", &r.files.sessions)?)?;
+    let store: Store = toml::from_str(&Zeroizing::new(file("sessions", &r.files.sessions)?))?;
     let known: Known = toml::from_str(&file("known", &r.files.known)?)?;
     let meta: Option<Meta> = file("meta", &r.files.meta).ok().and_then(|t| toml::from_str(&t).ok());
     let extra = |name, b64: &Option<String>| b64.as_deref().and_then(|b| file(name, b).ok());

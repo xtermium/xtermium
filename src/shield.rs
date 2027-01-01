@@ -111,6 +111,12 @@ impl Secret {
             *self = text.as_str().into();
         }
     }
+
+    /// `text`, which is to be shown, with "…" wherever it has this in it.
+    pub fn hide_in(&self, text: String) -> String {
+        let secret = self.open();
+        if secret.is_empty() { text } else { text.replace(secret.as_str(), "…") }
+    }
 }
 
 impl From<&str> for Secret {
@@ -180,11 +186,15 @@ mod tests {
     fn a_secret_is_the_text_it_was_made_of_and_shows_nothing() {
         let (a, b) = (Secret::from("hunter2 \u{e9}"), Secret::from("hunter2 \u{e9}".to_string()));
         assert_eq!(a.open().as_str(), "hunter2 \u{e9}");
-        assert!(a == b && a == a.clone() && a != "hunter3 \u{e9}".into() && a != "hunter".into() && a != Secret::default());
+        assert!(
+            a == b && a == a.clone() && a != "hunter3 \u{e9}".into() && a != "hunter".into() && a != Secret::default()
+        );
         assert_eq!(format!("{a:?} {:?}", Secret::default()), "Secret Secret");
+        assert_eq!(a.hide_in("no hunter2 \u{e9} here".into()), "no … here");
 
         let none = Secret::from("");
         assert!(none.0.is_none() && none.is_empty() && none == Secret::default() && none.open().is_empty());
+        assert_eq!(none.hide_in("as it was".into()), "as it was");
 
         let mut c = Secret::from("a\u{7}b");
         c.retain(|c| !c.is_control());
@@ -197,11 +207,14 @@ mod tests {
     fn a_secret_is_written_and_read_as_a_string() {
         for text in ["", "p", "qu\"ote\\ \u{e9}\n'''"] {
             let (string, secret) = ([("p", text)], [("p", Secret::from(text))]);
-            let (string, secret): (std::collections::BTreeMap<_, _>, std::collections::BTreeMap<_, _>) = (string.into(), secret.into());
+            let (string, secret): (std::collections::BTreeMap<_, _>, std::collections::BTreeMap<_, _>) =
+                (string.into(), secret.into());
             let json = serde_json::to_string(&string).unwrap();
             assert_eq!(serde_json::to_string(&secret).unwrap(), json);
             assert_eq!(toml::to_string_pretty(&secret).unwrap(), toml::to_string_pretty(&string).unwrap());
-            assert!(serde_json::from_str::<std::collections::BTreeMap<&str, Secret>>(&json).unwrap()["p"] == text.into());
+            assert!(
+                serde_json::from_str::<std::collections::BTreeMap<&str, Secret>>(&json).unwrap()["p"] == text.into()
+            );
         }
         assert!(serde_json::from_str::<Secret>("1").is_err() && serde_json::from_str::<Secret>("null").is_err());
     }
@@ -220,7 +233,8 @@ mod tests {
     #[test]
     fn a_password_in_a_store_is_nowhere_as_it_is() {
         use crate::config::{Endpoint, Store};
-        let text = "[[credential]]\nid = \"c1\"\nname = \"n\"\nuser = \"some-admin\"\npassword = \"correct horse battery\"";
+        let text =
+            "[[credential]]\nid = \"c1\"\nname = \"n\"\nuser = \"some-admin\"\npassword = \"correct horse battery\"";
         let store: Store = toml::from_str(text).unwrap();
         let copy = store.clone();
         let mut ep = Endpoint { credential: "c1".into(), ..Default::default() };

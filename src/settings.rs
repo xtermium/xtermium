@@ -707,7 +707,7 @@ impl Settings {
 
     /// The stored settings, the defaults when there are none yet; an error when they can't be read.
     pub fn read() -> anyhow::Result<Self> {
-        let text = crate::config::read("settings")?;
+        let text = zeroize::Zeroizing::new(crate::config::read("settings")?);
         Self::parse(&text).map(Option::unwrap_or_default)
     }
 

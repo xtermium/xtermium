@@ -2548,7 +2548,7 @@ fn files_tab(app: State<App>, handle: AppHandle, mut session: Session) -> Res<Fi
 fn files_ready(kind: &Kind) -> Res<()> {
     match kind {
         Kind::Files { how: config::FilesHow::S3, endpoint, region, bucket, .. } => s3::S3::new(endpoint, region, bucket, true, "k".into(), "s".into()).map(drop),
-        Kind::Files { how: config::FilesHow::Ftp, target, tls, .. } => ftp::Ftp::new(&target.host, target.port, *tls, "u", String::new()).map(drop),
+        Kind::Files { how: config::FilesHow::Ftp, target, tls, .. } => ftp::Ftp::new(&target.host, target.port, *tls, "u", Secret::default()).map(drop),
         _ => Ok(()),
     }
 }

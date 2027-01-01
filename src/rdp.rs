@@ -417,7 +417,7 @@ impl RdpTab {
             // to the helper ahead of this.
             let mut to_helper = c.stdin.take().map(BufWriter::new);
             if let Some(w) = to_helper.as_mut() {
-                let connect = ToHelper::Connect {
+                let mut connect = ToHelper::Connect {
                     host: to_host,
                     port: to_port,
                     user,
@@ -434,6 +434,9 @@ impl RdpTab {
                     gateway: rd_gateway.clone(),
                 };
                 let _ = connect.write(w);
+                if let ToHelper::Connect { password, .. } = &mut connect {
+                    zeroize::Zeroize::zeroize(password);
+                }
             }
             {
                 // Closed while the helper started: `drop` found none to end, so it ends here. (It says

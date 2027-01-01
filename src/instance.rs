@@ -53,7 +53,10 @@ pub fn claim_in(dir: &Path, here: Option<&str>) -> Option<Instance> {
 
 /// Whether an xtermium runs on this data folder. Makes nothing there.
 pub fn running(dir: &Path) -> bool {
-    File::options().write(true).open(dir.join("instance.lock")).is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    File::options()
+        .write(true)
+        .open(dir.join("instance.lock"))
+        .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 /// Brings the window of the xtermium on `dir` forward, if one runs there. By an empty folder to open:
@@ -184,10 +187,14 @@ mod tests {
         let (s2, a2) = (shown.clone(), asked.clone());
         let server = Arc::new(std::sync::Mutex::new(None));
         let s3 = server.clone();
-        serve(&dir, move || s3.lock().unwrap().clone(), move |here| {
-            *a2.lock().unwrap() = here;
-            s2.store(true, Relaxed);
-        });
+        serve(
+            &dir,
+            move || s3.lock().unwrap().clone(),
+            move |here| {
+                *a2.lock().unwrap() = here;
+                s2.store(true, Relaxed);
+            },
+        );
         let wait = |shown: &AtomicBool| {
             for _ in 0..50 {
                 if shown.load(Relaxed) {

@@ -23,6 +23,7 @@
 
 use crate::config::{FtpTls, Known};
 use crate::prompt::Prompter;
+use crate::shield::Secret;
 use regex::Regex;
 use rustls::DigitallySignedStruct;
 use rustls::SignatureScheme;
@@ -433,7 +434,7 @@ pub struct Ftp {
     port: u16,
     tls: FtpTls,
     user: String,
-    secret: String,
+    secret: Secret,
     /// The certificate trusted for this server (its SHA-256), once there is one.
     pin: Mutex<Option<String>>,
     /// The server said the user or password isn't right.
@@ -512,7 +513,7 @@ tokio::task_local! {
 pub const BUSY_SAYS: &str = "this server is busy with a transfer; try again when it has finished";
 
 impl Ftp {
-    pub fn new(host: &str, port: u16, tls: FtpTls, user: &str, secret: String) -> Result<Ftp, String> {
+    pub fn new(host: &str, port: u16, tls: FtpTls, user: &str, secret: Secret) -> Result<Ftp, String> {
         let host = host.trim();
         if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace() || c == '/') {
             return Err("an FTP session needs the server's name or address".into());
@@ -520,7 +521,7 @@ impl Ftp {
         if port == 0 {
             return Err("an FTP session needs a port (21, or 990 for TLS from the first byte)".into());
         }
-        line_ok(user).and_then(|()| line_ok(&secret)).map_err(|_| "a user name or a password with a line break in it can't go to an FTP server".to_string())?;
+        line_ok(user).and_then(|()| line_ok(&secret.open())).map_err(|_| "a user name or a password with a line break in it can't go to an FTP server".to_string())?;
         let pin = Known::with(|k| k.ftp.get(&format!("{}:{port}", host.to_lowercase())).cloned()).ok().flatten();
         Ok(Ftp { host: host.into(), port, tls, user: user.into(), secret, pin: Mutex::new(pin), refused: AtomicBool::new(false), home: Default::default(), conn: Default::default() })
     }
@@ -552,7 +553,7 @@ impl Ftp {
 
     /// What goes out has the password taken out.
     fn clean(&self, s: String) -> String {
-        if self.secret.is_empty() { s } else { s.replace(&self.secret, "…") }
+        self.secret.hide_in(s)
     }
 
     /// Plain FTP asks once per server, before anything is sent: the answer is kept in
@@ -696,7 +697,7 @@ impl Ftp {
             })
         });
         s.set_passive_nat_workaround(true);
-        match within(GAP, s.login(self.user.as_str(), self.secret.as_str())).await {
+        match within(GAP, s.login(self.user.as_str(), self.secret.open().as_str())).await {
             Ok(()) => {}
             Err(Fail::No(530, _)) => {
                 self.refused.store(true, Relaxed);

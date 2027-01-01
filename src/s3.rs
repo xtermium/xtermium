@@ -7,6 +7,7 @@
 //! it (and the signature that carries it) taken out. A redirect is never followed, since the
 //! request is signed for the host it was made to.
 
+use crate::shield::Secret;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use reqwest::{Method, Response, header::HeaderMap};
 use ring::{digest, hmac};
@@ -141,7 +142,7 @@ pub struct Body {
     resp: Response,
     size: Option<u64>,
     got: u64,
-    secret: String,
+    secret: Secret,
 }
 
 impl Body {
@@ -172,7 +173,7 @@ pub struct S3 {
     bucket: String,
     path_style: bool,
     key_id: String,
-    secret: String,
+    secret: Secret,
     /// Whether an answer said the key or its secret isn't right (a secret remembered is then forgotten).
     refused: Arc<Mutex<bool>>,
 }
@@ -261,7 +262,7 @@ pub fn sign(method: &str, path: &str, query: &str, headers: &[(String, String)],
     let (day, stamp) = (when.format("%Y%m%d").to_string(), when.format("%Y%m%dT%H%M%SZ").to_string());
     let scope = format!("{day}/{region}/s3/aws4_request");
     let to_sign = format!("AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}", sha256_hex(request.as_bytes()));
-    let mut key = mac(format!("AWS4{secret}").as_bytes(), day.as_bytes());
+    let mut key = mac(zeroize::Zeroizing::new(format!("AWS4{secret}")).as_bytes(), day.as_bytes());
     for part in [region, "s3", "aws4_request"] {
         key = mac(key.as_ref(), part.as_bytes());
     }
@@ -292,7 +293,7 @@ fn child(n: roxmltree::Node, tag: &str) -> Option<String> {
 }
 
 /// A request that failed on the way, without the address (and anything else a message could carry).
-fn net(e: &reqwest::Error, secret: &str) -> String {
+fn net(e: &reqwest::Error, secret: &Secret) -> String {
     // (Only its causes are read: the error's own text has the address in it.)
     let mut why = if e.is_connect() {
         "couldn't connect to the server".to_string()
@@ -310,7 +311,7 @@ fn net(e: &reqwest::Error, secret: &str) -> String {
     if let Some(l) = last {
         why += &format!(": {l}");
     }
-    why.replace(secret, "…")
+    secret.hide_in(why)
 }
 
 /// A key as S3 takes it from here: no way up or down in it, nothing the XML of a list can't carry.
@@ -394,7 +395,7 @@ impl S3 {
     /// `endpoint` empty: Amazon S3 in `region` (`us-east-1` when empty). `bucket` empty: every
     /// bucket the key sees, and the first part of a path names one. `path_style`: the bucket goes
     /// in the path, not in front of the host (MinIO, Garage).
-    pub fn new(endpoint: &str, region: &str, bucket: &str, path_style: bool, key_id: String, secret: String) -> Result<S3, String> {
+    pub fn new(endpoint: &str, region: &str, bucket: &str, path_style: bool, key_id: String, secret: Secret) -> Result<S3, String> {
         let region = if region.trim().is_empty() { "us-east-1" } else { region.trim() };
         if !region.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
             return Err("the region is a name like us-east-1 or eu-west-1".into());
@@ -406,7 +407,7 @@ impl S3 {
         if key_id.is_empty() || secret.is_empty() {
             return Err("an S3 session needs the access key ID and the secret key".into());
         }
-        if key_id.bytes().chain(secret.bytes()).any(|c| !(0x21..0x7f).contains(&c)) {
+        if key_id.bytes().chain(secret.open().bytes()).any(|c| !(0x21..0x7f).contains(&c)) {
             return Err("the access key ID or the secret key has a character that can't be in one".into());
         }
         let bucket = bucket.trim();
@@ -482,7 +483,7 @@ impl S3 {
 
     /// What goes out has the secret taken out.
     fn clean(&self, s: &str) -> String {
-        let s = s.replace(&self.secret, "…").replace(&self.key_id, "…");
+        let s = self.secret.hide_in(s.into()).replace(&self.key_id, "…");
         s.chars().filter(|c| !c.is_control()).take(300).collect()
     }
 
@@ -495,7 +496,7 @@ impl S3 {
         let now = Utc::now();
         let mut headers: Vec<(String, String)> = vec![("host".into(), host), ("x-amz-content-sha256".into(), payload.clone()), ("x-amz-date".into(), now.format("%Y%m%dT%H%M%SZ").to_string())];
         headers.extend(extra.iter().map(|(n, v)| (n.to_lowercase(), v.clone())));
-        let auth = sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret, &self.region, now);
+        let auth = sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret.open(), &self.region, now);
         let upload = method == "PUT" && !body.is_empty();
         let client = if upload { &self.sender } else { &self.http };
         let mut req = client.request(Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?, url);
