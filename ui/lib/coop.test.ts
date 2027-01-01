@@ -1,7 +1,7 @@
 // Run with `npm test`: node runs TypeScript directly.
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { clock, memberColor, pace, passcode, PASSCODE_ALPHABET, rate, remoteView, selectionRows, shareBlock, sharesAgain, throttle, traffic } from "./coop.ts";
+import { clipboardKey, clock, memberColor, pace, passcode, PASSCODE_ALPHABET, rate, remoteView, selectionRows, shareBlock, sharesAgain, throttle, traffic } from "./coop.ts";
 
 test("a passcode is upper case, from the alphabet, and 8 characters at most", () => {
   assert.equal(passcode("a7k2m9qx"), "A7K2M9QX");
@@ -13,6 +13,14 @@ test("a passcode is upper case, from the alphabet, and 8 characters at most", ()
   assert.equal(passcode("é€ßﬆ"), ""); // ß and the "st" ligature upper-case to two letters each
   assert.equal(passcode(""), "");
   assert.equal(passcode(PASSCODE_ALPHABET), PASSCODE_ALPHABET.slice(0, 8));
+});
+
+test("a key press in a shared website is a copy, a cut, a paste or none of them", () => {
+  const press = (held: string, code: string, key = "") => clipboardKey({ key, code, ctrlKey: held.includes("C"), metaKey: held.includes("M"), shiftKey: held.includes("S"), altKey: held.includes("A") });
+  assert.deepEqual([press("C", "KeyC"), press("M", "KeyC"), press("C", "Insert"), press("", "", "Copy")], ["copy", "copy", "copy", "copy"]);
+  assert.deepEqual([press("C", "KeyX"), press("M", "KeyX"), press("S", "Delete"), press("", "", "Cut")], ["cut", "cut", "cut", "cut"]);
+  assert.deepEqual([press("C", "KeyV"), press("M", "KeyV"), press("CS", "KeyV"), press("S", "Insert"), press("", "", "Paste")], ["paste", "paste", "paste", "paste", "paste"]);
+  for (const [held, code] of [["", "KeyC"], ["S", "KeyV"], ["CA", "KeyV"], ["C", "KeyA"], ["", "Insert"], ["", "Delete"], ["C", "Delete"]]) assert.equal(press(held, code), "", held + code);
 });
 
 test("a countdown reads minutes and seconds", () => {

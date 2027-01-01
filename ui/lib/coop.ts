@@ -96,6 +96,16 @@ export function selectionRows(s: RingSelection, top: number, cols: number, rows:
   return out;
 }
 
+/** What a key press in a shared website means for the clipboard, "" nothing: Ctrl or, on macOS, ⌘ with C, X
+ *  or V, Ctrl+Insert, Shift+Delete, Shift+Insert, and the keys made for it. By the key's place, as the
+ *  owner's app reads the press itself (src/web.rs `Drive`). */
+export function clipboardKey(e: { key: string; code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): "copy" | "cut" | "paste" | "" {
+  const own = ({ Copy: "copy", Cut: "cut", Paste: "paste" } as const)[e.key];
+  if (own || e.altKey) return own ?? "";
+  if (e.ctrlKey || e.metaKey) return ({ KeyC: "copy", Insert: "copy", KeyX: "cut", KeyV: "paste" } as const)[e.code] ?? "";
+  return (e.shiftKey && ({ Insert: "paste", Delete: "cut" } as const)[e.code]) || "";
+}
+
 const hash = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 /** Which of `n` colours a ring member keeps, the same on every computer, so everyone knows who is

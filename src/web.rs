@@ -301,6 +301,10 @@ pub async fn web_open(
             &relay,
         ));
     }
+    // (Websites are shared with a ring, and so driven by a guest, on Windows only.)
+    if !kvm && cfg!(windows) {
+        builder = builder.initialization_script_for_all_frames(GUEST);
+    }
     builder = builder.initialization_script_for_all_frames(AWAKE);
     // Where the view keeps its data: the session's own profile; or, when that's open already in a
     // browser started differently (a proxy is a browser-wide setting, and WebView2 refuses a second
@@ -1223,20 +1227,53 @@ pub fn web_marks(window: Window, id: u32, marks: Vec<Mark>) -> Res<()> {
     web(&window, id)?.eval(format!("window.__xtmMarks?.({json}, {console})")).map_err(|e| e.to_string())
 }
 
+/// What the ring member with control does in a shared website (coop.rs `SiteInput`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Act {
+    Hands(Input),
+    /// Their own clipboard's text, for where the caret is.
+    Paste(String),
+    /// What is selected, for their clipboard; cut, it goes from the page. Dropped unanswered: nothing.
+    Copy { cut: bool, to: tokio::sync::oneshot::Sender<String> },
+}
+
 /// A ring member's keys, text, pointer and wheel for a shared website tab (coop.rs `drive`): through
 /// the view's DevTools input domain, picture pixels (device pixels of the page) turned into the
 /// page's CSS pixels. Modifier keys count as held for the events after them; the page's own
-/// listeners see ordinary events. WebView2 only.
+/// listeners see ordinary events. Their copy, cut and paste follow the key that means it, and are
+/// the page's own work (`GUEST`): the owner's clipboard has no part in them. WebView2 only.
 #[cfg(windows)]
-pub async fn site_input(handle: &AppHandle, id: u32, ev: Input) -> Res<()> {
+pub async fn site_input(handle: &AppHandle, id: u32, act: Act) -> Res<()> {
     let view = site_view(handle, id)?;
+    let ev = match act {
+        Act::Hands(ev) => ev,
+        Act::Paste(text) => {
+            let json = serde_json::to_string(&text).map_err(|e| e.to_string())?;
+            let did: Option<String> = serde_json::from_str(&eval(&view, format!("window.__xtmGuest?.('paste', {json})")).await?).unwrap_or_default();
+            // The caret is in a frame of another site, which no script from here reaches: it is typed.
+            if did.is_none() {
+                devtools(&view, "Input.insertText", serde_json::json!({ "text": text }).to_string()).await?;
+            }
+            return Ok(());
+        }
+        Act::Copy { cut, to } => {
+            let (what, most) = (if cut { "cut" } else { "copy" }, crate::coop::MAX_COPY);
+            let got: Option<String> = serde_json::from_str(&eval(&view, format!("window.__xtmGuest?.('{what}', '', {most})")).await?).unwrap_or_default();
+            let _ = to.send(got.unwrap_or_default());
+            return Ok(());
+        }
+    };
+    // Before each press the page hears that a guest's is coming (`GUEST`), and now and then while
+    // the pointer moves, so that frames of other sites have heard by the time of one.
     // (Letting go says nothing about where: it isn't held up, or lost, over the page's answer.)
-    let stale = !matches!(ev, Input::Release) && DRIVE.lock().unwrap().get(&id).is_none_or(|d| d.measured.elapsed() > Duration::from_secs(2));
+    let press = matches!(ev, Input::Key { down: true, .. } | Input::Button { .. });
+    let stale = !matches!(ev, Input::Release) && (press || DRIVE.lock().unwrap().get(&id).is_none_or(|d| d.measured.elapsed() > Duration::from_secs(2)));
     if stale {
-        let dpr: f64 = serde_json::from_str(&eval(&view, "devicePixelRatio".into()).await?).unwrap_or(1.0);
+        let said = eval(&view, "[devicePixelRatio, window.__xtmGuest?.() ?? false]".into()).await?;
+        let (dpr, safe): (f64, bool) = serde_json::from_str(&said).unwrap_or((1.0, false));
         let mut all = DRIVE.lock().unwrap();
         let d = all.entry(id).or_default();
-        (d.dpr, d.measured) = (dpr.max(0.1), std::time::Instant::now());
+        (d.dpr, d.safe, d.measured) = (dpr.max(0.1), safe, std::time::Instant::now());
     }
     let calls = DRIVE.lock().unwrap().entry(id).or_default().event(ev);
     let mut done = Ok(());
@@ -1247,7 +1284,8 @@ pub async fn site_input(handle: &AppHandle, id: u32, ev: Input) -> Res<()> {
 }
 
 /// What a shared website's page has from the ring's input so far: the modifiers, buttons and keys held,
-/// where the pointer is (CSS pixels), and the page's device pixel ratio as last measured.
+/// where the pointer is (CSS pixels), and the page's device pixel ratio as last measured, with
+/// whether what has the keyboard leaves the clipboard to us (`GUEST`).
 #[cfg(windows)]
 struct Drive {
     modifiers: u32,
@@ -1257,13 +1295,14 @@ struct Drive {
     x: f64,
     y: f64,
     dpr: f64,
+    safe: bool,
     measured: std::time::Instant,
 }
 
 #[cfg(windows)]
 impl Default for Drive {
     fn default() -> Self {
-        Drive { modifiers: 0, buttons: 0, keys: vec![], x: 0.0, y: 0.0, dpr: 1.0, measured: std::time::Instant::now() - Duration::from_secs(60) }
+        Drive { modifiers: 0, buttons: 0, keys: vec![], x: 0.0, y: 0.0, dpr: 1.0, safe: false, measured: std::time::Instant::now() - Duration::from_secs(60) }
     }
 }
 
@@ -1297,20 +1336,27 @@ impl Drive {
                 let m = modifier(&code);
                 self.modifiers = if down { self.modifiers | m } else { self.modifiers & !m };
                 let (key, vk) = key_of(&code, self.modifiers & 8 != 0);
-                // The page is in the owner's own browser view, so the editing chords would paste the
+                // The page is in the owner's own browser view, whose editing chords would paste the
                 // owner's clipboard into it, or replace it: Ctrl or Meta with C, V or X, Ctrl or
                 // Shift with Insert, Shift with Delete. The view goes by the virtual key, and by the
                 // name of the keys that do just that.
                 let (ctrl, shift) = (self.modifiers & 6 != 0, self.modifiers & 8 != 0);
                 let chord = ctrl && matches!(vk, 0x43 | 0x56 | 0x58) || (ctrl || shift) && vk == 0x2D || shift && vk == 0x2E;
-                if down && (chord || matches!(key.as_str(), "Copy" | "Cut" | "Paste")) {
+                let clip = down && (chord || matches!(key.as_str(), "Copy" | "Cut" | "Paste"));
+                if clip && !self.safe {
                     return vec![];
                 }
                 self.keys.retain(|k| *k != code);
                 if down && vk != 0 {
                     self.keys.push(code.clone());
                 }
-                vec![("Input.dispatchKeyEvent", json!({ "type": if down { "keyDown" } else { "keyUp" }, "code": code, "key": key, "windowsVirtualKeyCode": vk, "modifiers": self.modifiers }).to_string())]
+                let mut press = json!({ "type": if down { "keyDown" } else { "keyUp" }, "code": code, "key": key, "windowsVirtualKeyCode": vk, "modifiers": self.modifiers });
+                // The page gets the press, and the view does this instead of its own editing
+                // command: a command that is always allowed and, with no value, changes nothing.
+                if clip {
+                    press["commands"] = json!(["defaultParagraphSeparator"]);
+                }
+                vec![("Input.dispatchKeyEvent", press.to_string())]
             }
             Input::Text { text, .. } => vec![("Input.insertText", json!({ "text": text }).to_string())],
             Input::Release => {
@@ -1409,7 +1455,7 @@ fn key_of(code: &str, shift: bool) -> (String, u32) {
 }
 
 #[cfg(not(windows))]
-pub async fn site_input(_: &AppHandle, _: u32, _: Input) -> Res<()> {
+pub async fn site_input(_: &AppHandle, _: u32, _: Act) -> Res<()> {
     Err("Websites shared in a ring can be driven on Windows only.".into())
 }
 
@@ -1582,6 +1628,117 @@ const AWAKE: &str = r##"(() => {
   };
 })();"##;
 
+/// A website's side of a guest's copy and paste (`site_input`), in every frame and before the page's
+/// own scripts, since a page can keep the browser's functions for later. `__xtmGuest()` says that a
+/// guest is about to press something. For as long as that press counts as the person's (5 s in
+/// Chromium; `site_input` may say it 2 s early), scripts get nothing from the computer's clipboard
+/// and put nothing on it: a Copy button, or a page that answers the press, would use the owner's.
+/// The owner's own Ctrl+C and Ctrl+V go on working. It answers whether a copy or paste key may go to
+/// what has the keyboard: a PDF copies by itself, past all of this, and a frame of another site that
+/// doesn't answer may be one.
+///
+/// `__xtmGuest(what, text, most)` does a copy, cut or paste as the browser would, but with the guest's
+/// text: the page's own handler comes first, then the default. The answer is the text copied (one
+/// character past `most` when there is more), or null when the caret is in a frame of another site.
+/// ponytail: a page written to get round it can, by way of a frame it makes at that moment.
+const GUEST: &str = r##"(() => {
+  const clock = performance, now = clock.now;
+  const hold = (w) => {
+    if (w.__xtmGuest) return;
+    let [until, pressed] = [0, null];
+    // Frames of other sites, and what each last answered.
+    const others = new WeakMap();
+    const guest = () => now.call(clock) < until;
+    for (const name of ["read", "readText", "write", "writeText"]) {
+      const proto = w.Clipboard?.prototype;
+      if (proto?.[name])
+        proto[name] = new Proxy(proto[name], {
+          apply: (f, self, args) => (guest() ? w.Promise.reject(new w.DOMException("Not while a guest drives this page.", "NotAllowedError")) : Reflect.apply(f, self, args)),
+        });
+    }
+    const exec = w.Document.prototype.execCommand;
+    w.Document.prototype.execCommand = new Proxy(exec, {
+      apply: (f, self, [name, ...rest]) => {
+        name = String(name);
+        return !(guest() && /^(copy|cut|paste)/i.test(name)) && Reflect.apply(f, self, [name, ...rest]);
+      },
+    });
+    const focused = () => {
+      let el = w.document.activeElement ?? w.document.body;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+      return el;
+    };
+    // What frame `f` has of this, held too, or null when it is of another site.
+    const inside = (f) => {
+      try {
+        hold(f);
+        return f.__xtmGuest;
+      } catch {
+        return null;
+      }
+    };
+    const coming = () => {
+      until = now.call(clock) + 8000;
+      const el = focused();
+      let safe = w.document.contentType !== "application/pdf" && !/^(EMBED|OBJECT)$/.test(el?.tagName);
+      for (let i = 0; i < w.length; i++) {
+        const f = w[i], own = inside(f);
+        const said = own ? own() : others.get(f);
+        if (!own) f.postMessage("xtm-guest", "*");
+        if (/^I?FRAME$/.test(el?.tagName) && el.contentWindow === f) safe = said === true;
+      }
+      return safe;
+    };
+    w.addEventListener("keydown", (e) => (pressed = e), true);
+    w.addEventListener(
+      "message",
+      (e) => {
+        if (!/^xtm-(guest|safe|unsafe)$/.test(e.data)) return;
+        e.stopImmediatePropagation();
+        if (e.data === "xtm-guest") w.parent.postMessage(coming() ? "xtm-safe" : "xtm-unsafe", "*");
+        else if (e.source) others.set(e.source, e.data === "xtm-safe");
+      },
+      true,
+    );
+    const clip = (what, text, most) => {
+      const el = focused(), paste = what === "paste";
+      if (/^I?FRAME$/.test(el?.tagName)) return inside(el.contentWindow)?.(what, text, most) ?? null;
+      // The page took the key for itself (a web terminal's Ctrl+V): the browser does nothing more then.
+      if (what !== "copy" && pressed?.defaultPrevented) return "";
+      if (!paste && el?.type === "password") return "";
+      const data = new w.DataTransfer();
+      if (paste) data.setData("text/plain", text);
+      const took = !(el ?? w.document).dispatchEvent(new w.ClipboardEvent(what, { clipboardData: data, bubbles: true, cancelable: true, composed: true }));
+      if (!paste) text = took ? data.getData("text/plain") : String(w.getSelection());
+      // (What is too long to copy whole stays in the page.)
+      if (took || what === "copy" || (!paste && new TextEncoder().encode(text).length > most)) return paste ? "" : text.slice(0, most + 1);
+      // Pages that type for themselves (a web terminal) tell a paste from typing by the name of its event.
+      const named = (e) => Object.defineProperty(e, "inputType", { value: paste ? "insertFromPaste" : "deleteByCut" });
+      const does = (name, value) => Reflect.apply(exec, w.document, [name, false, value]);
+      for (const t of ["beforeinput", "input"]) w.addEventListener(t, named, true);
+      try {
+        if (!paste) does("delete");
+        else {
+          text = text.replace(/\r\n?/g, "\n");
+          // Several lines go in as HTML: as text each is an edit of its own, half a minute for some thousands.
+          let html = text.replace(/[&<]/g, (c) => `&#${c.charCodeAt(0)};`);
+          if (el?.tagName !== "TEXTAREA") html = html.replace(/\n/g, "<br>").replace(/\t/g, "    ").replace(/ (?= )/g, "&nbsp;");
+          let done = false;
+          try {
+            done = text.includes("\n") && el?.tagName !== "INPUT" && does("insertHTML", html);
+          } catch {} // (a page that takes no HTML as text)
+          if (!done) does("insertText", text);
+        }
+      } finally {
+        for (const t of ["beforeinput", "input"]) w.removeEventListener(t, named, true);
+      }
+      return paste ? "" : text;
+    };
+    Object.defineProperty(w, "__xtmGuest", { value: (what, text, most) => (what ? clip(what, text, most) : coming()) });
+  };
+  hold(window);
+})();"##;
+
 // ---- website sessions' own profiles: <data folder>/websites/<profile> ----
 
 fn sites() -> PathBuf {
@@ -1687,32 +1844,34 @@ mod tests {
         assert_eq!((d.modifiers, d.buttons), (0, 0));
     }
 
-    /// Nothing a ring member presses in a shared website reaches the owner's clipboard.
+    /// Nothing a ring member presses in a shared website reaches the owner's clipboard: the page
+    /// gets the copy, cut and paste keys, the view's own command for them is replaced, and a PDF,
+    /// which copies by itself, gets none of them.
     #[cfg(windows)]
     #[test]
     fn ring_keys_leave_the_clipboard_alone() {
         let key = |code: &str, down| Input::Key { code: code.into(), down };
+        let harmless = |calls: Vec<(&str, String)>| calls.len() == 1 && calls[0].1.contains(r#""commands":["defaultParagraphSeparator"]"#);
         for (held, codes) in [
-            ("ControlLeft", &["KeyC", "KeyV", "Keyv", "KeyX", "Insert"][..]),
+            ("", &["Copy", "Cut", "Paste"][..]),
+            ("ControlLeft", &["KeyC", "KeyV", "Keyv", "KeyX", "Insert"]),
             ("MetaRight", &["KeyV"]),
             ("ShiftLeft", &["Insert", "Delete"]),
         ] {
-            let mut d = Drive::default();
+            let mut d = Drive { safe: true, ..Default::default() };
             d.event(key(held, true));
             for code in codes {
-                assert!(d.event(key(code, true)).is_empty(), "{held} + {code}");
+                assert!(harmless(d.event(key(code, true))), "{held} + {code}");
+                d.safe = false;
+                assert!(d.event(key(code, true)).is_empty(), "{held} + {code} in a PDF");
+                d.safe = true;
             }
         }
         let mut d = Drive::default();
-        for code in ["Copy", "Cut", "Paste"] {
-            assert!(d.event(key(code, true)).is_empty(), "{code}");
-        }
-        assert!(
-            !d.event(key("KeyV", true)).is_empty() && !d.event(key("Delete", true)).is_empty(),
-            "the keys by themselves"
-        );
+        let plain = |calls: Vec<(&str, String)>| calls.len() == 1 && !calls[0].1.contains("commands");
+        assert!(plain(d.event(key("KeyV", true))) && plain(d.event(key("Delete", true))), "the keys by themselves");
         d.event(key("ControlLeft", true));
-        assert!(!d.event(key("KeyA", true)).is_empty(), "other chords");
+        assert!(plain(d.event(key("KeyA", true))), "other chords");
     }
 
     /// A window the page asks for after an assistant's click opens as after a person's, for a

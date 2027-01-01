@@ -8,7 +8,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { dropPoint, optionSign } from "./actions";
   import { bytes, COOP_MSG_JPEG, type Meta, type Session } from "./api";
-  import { sharesAgain, throttle } from "./coop";
+  import { clipboardKey, sharesAgain, throttle } from "./coop";
   import AgentHand from "./AgentHand.svelte";
   import type { AgentWork } from "./agents.svelte";
   import CoopCursors from "./CoopCursors.svelte";
@@ -102,6 +102,8 @@
   const asks = $derived(ringTab ? app.coop.wants.filter((w) => w.tab === ringTab) : []);
   /** A guest drives only with control; the owner's own keys and pointer always go. */
   const mayDrive = $derived(!peer || (!!me && controller === me));
+  /** Someone else's website: what is copied and pasted there is this computer's (`clipboard`). */
+  const site = $derived(!!peer && !!app.coop.remote.find((r) => r.id === peer)?.site);
   const ask = (want: boolean) => invoke("coop_ask_control", { ringTab: peer, want }).catch(failed).finally(() => sink.focus());
   const give = (user: string) => invoke("coop_control", { tab: shared, user }).catch(failed).finally(() => sink.focus());
   const decline = (user: string) => invoke("coop_decline_control", { tab: shared, user }).catch(failed).finally(() => sink.focus());
@@ -263,8 +265,10 @@
    *  if that shows up in a profile. */
   let latest: Uint8Array | null = null;
   let decoding = false;
+  /** Its pictures come as JPEGs: someone else's website or BMC console, not a desktop. */
+  let paged = false;
   async function jpeg(data: Uint8Array) {
-    latest = data;
+    [latest, paged] = [data, true];
     if (decoding) return;
     decoding = true;
     while (latest) {
@@ -457,9 +461,9 @@
     // Shift+Insert / Ctrl+Shift+V: type the local clipboard into the session.
     const paste = (e.shiftKey && e.code === "Insert") || (e.ctrlKey && e.shiftKey && e.code === "KeyV");
     // Shared desktops take nothing to or from a clipboard (the owner's app refuses it too, coop.rs
-    // `desktop_ok`): a viewer's paste chord only says so.
-    if (paste && peer) return void (down && (app.status = _("Copy and paste aren't available in shared desktops.")));
-    if (paste) return down && send({ t: "paste" });
+    // `desktop_ok`): a viewer's paste chord only says so. A website's and a BMC console's get the keys.
+    if (paste && peer && !paged && !site) return void (down && (app.status = _("Copy and paste aren't available in shared desktops.")));
+    if (paste && !peer) return down && send({ t: "paste" });
     // Files copied here can't cross this desktop's clipboard: they're uploaded, and the desktop hears no Ctrl+V,
     // which would paste what it had before. What is typed next waits for the answer (`queue`).
     if (takesFiles && down && e.ctrlKey && !e.altKey && !e.shiftKey) {
@@ -507,6 +511,35 @@
       for (const [code, down] of [["ControlLeft", true], ["AltLeft", false], ["AltRight", false], ["ControlLeft", false]] as const) send({ t: "key", code, down });
     if (down && [...e.key].length === 1 && !chord) send({ t: "text", text: e.key, ...(!sign && { key: code }) });
     else send({ t: "key", code, down });
+    // The page heard the key; what it means for the clipboard comes after it.
+    const clips = site && down && !e.repeat && clipboardKey(e);
+    if (clips) clipboard(clips);
+  }
+
+  /** Copy, cut and paste in someone else's website: between its page and this computer's clipboard, never
+   *  the owner's (src/web.rs `GUEST`). In `queue`, so it stays between the keys before and after it. */
+  function clipboard(what: "copy" | "cut" | "paste", text?: string) {
+    if (!id || closed || !mayDrive) return;
+    const ringTab = peer;
+    queue = queue
+      .then(async () => {
+        if (what === "paste") {
+          text ??= await navigator.clipboard.readText().catch(() => "");
+          if (text) await invoke("coop_remote_paste", { ringTab, text });
+          return;
+        }
+        const picked = await invoke<{ cut: boolean }>("coop_remote_select", { ringTab, a: [0, 0], b: [0, 0], block: false, unit: what === "cut" ? 1 : 0, copy: true });
+        if (picked.cut) app.status = _("Copied the first 512 KB of the selection.");
+      })
+      .catch((e) => void (app.status = String(e)));
+  }
+  /** The same when it comes as such, not as keys: macOS gives ⌘C, ⌘X and ⌘V to the Edit menu before the page. */
+  function clipped(e: ClipboardEvent) {
+    if (!site || dialogTakesKeys()) return;
+    e.preventDefault();
+    const text = e.clipboardData?.getData("text/plain");
+    // (WebKit empties the clipboard once this returns: a copy goes there after that.)
+    setTimeout(() => clipboard(e.type as "copy" | "cut" | "paste", text));
   }
 
   // The Windows keys and the system's shortcuts (Win+E, Alt+Tab, Ctrl+Esc…) reach the desktop,
@@ -652,6 +685,9 @@
     onkeyup={(e) => key(e, false)}
     oninput={(e) => !(e as unknown as InputEvent).isComposing && composed()}
     oncompositionend={composed}
+    oncopy={clipped}
+    oncut={clipped}
+    onpaste={clipped}
     onfocus={() => !dialogTakesKeys() && ((focused = true), keys(), clip(), onfocus())}
     onblur={() => (send({ t: "release" }), win.clear(), (focused = false), keys(), fresh())}
   ></textarea>

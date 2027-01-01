@@ -49,6 +49,14 @@ What is left:
   and clicks read from inside a shared page.
 - A shared terminal drawn at each viewer's own font and zoom while the owner resizes or zooms.
 - The picture quality setting's three levels as a viewer sees them.
+- Copy, cut and paste by a guest in a shared website (2027-01-01): seen in WebView2 through the
+  owner's own code, without a ring: fields, text, a page's own copy handler, a password, a frame of
+  another site, 128 KB, and a page's Copy and Paste buttons, with the owner's clipboard neither read
+  nor changed; and the guest's window with a faked ring. Still to see: a real ring, ⌘C, ⌘X and ⌘V on
+  macOS, a guest on Linux, a web terminal, and an office page such as Google Docs.
+- Keys pressed in a BMC console by a guest, a broadcast or an assistant (Ctrl+C, Enter, arrows):
+  iLO, MegaRAC and iDRAC get them as page events since 2027-01-01 (before, only typed text and only
+  Supermicro's the keys). Seen on a page that listens as theirs do, not yet on a real one.
 - A pop-up or new-tab link of a shared website shared with the ring by itself, clicked by the
   owner and by a guest with control (checked here with a faked ring and a faked pop-up event).
 - The ring ending after the owner's idle time (Settings › Account and sync › End the ring when

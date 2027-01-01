@@ -110,7 +110,8 @@ wiki, https://github.com/xtermium/xtermium/wiki. This file is how it's built and
   selection travels as `Msg::Selected` for all windows to draw in the selecting person's ring
   colour; website tabs (Windows) and BMC consoles go to the ring as JPEG pictures, `web.rs`
   `page_jpeg` / `console_jpeg`; a guest given control drives a shared desktop, website or console,
-  `Msg::Control` / `Ask`, and clicks travel as `Msg::Click`, protocol 5), and a viewer's backend hands
+  `Msg::Control` / `Ask`, and clicks travel as `Msg::Click`, protocol 5; in a website it copies and pastes
+  with its own clipboard, and nothing it does may reach the owner's: web.rs `site_input` and `GUEST`), and a viewer's backend hands
   them unchanged to the channel `Terminal.svelte` / `Rdp.svelte` already decode; viewers' input goes
   through the owner's own key and mouse paths, never broadcast, and stops while xtermium is locked),
   **cloud sync** (`src/sync.rs`, end-to-end encrypted), **tray / keep running** (`src/tray.rs`),
