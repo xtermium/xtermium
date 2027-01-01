@@ -2014,7 +2014,8 @@ impl Ring {
                 let (ring, user) = (self.clone(), from.id.clone());
                 spawn(async move {
                     let got = tokio::time::timeout(SITE_COPY, got).await.ok().and_then(Result::ok);
-                    let (text, cut) = clip(got.filter(|_| !crate::lock::is_locked()).unwrap_or_default());
+                    // The page may have taken seconds, and the control may be someone else's by now.
+                    let (text, cut) = clip(got.filter(|_| ring.driven(tab, &user).is_some()).unwrap_or_default());
                     ring.give(&user, Msg::Selection { ask, a, b, text, cut });
                 });
             }
@@ -5233,6 +5234,57 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(500)).await;
             owners.close(KICKED.into(), b"removed");
             assert!(next_msg(&owners, &mut recv).await.is_none(), "read after the close");
+            for ep in [owner, viewer] {
+                ep.close().await;
+            }
+        });
+    }
+
+    /// A page that answers a copy late answers nobody who lost control, or the right to take part,
+    /// in between: what is selected by then is the owner's.
+    #[test]
+    #[ignore = "opens sockets on this computer"]
+    #[allow(clippy::await_holding_lock)] // the lock is the point: no other test may lock the app meanwhile
+    fn loopback_a_late_copy_from_a_website_needs_control_still() {
+        use crate::web::Act;
+        let _one = crate::lock::TESTING.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = crate::tests::app();
+        tauri::async_runtime::block_on(async {
+            let owner = bind(SecretKey::generate(), RelayMode::Disabled, Some(ALPN)).await.unwrap();
+            let viewer = bind(SecretKey::generate(), RelayMode::Disabled, None).await.unwrap();
+            let port = owner.bound_sockets().into_iter().find(|s| s.is_ipv4()).unwrap().port();
+            let to = EndpointAddr::new(owner.id()).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], port)));
+            let (conn, _theirs) = tokio::join!(async { owner.accept().await.unwrap().await.unwrap() }, viewer.connect(to, ALPN));
+            let person = |id: &str| Person { id: id.into(), name: id.into(), image: None };
+            let ring = Ring::new(handle, "r".into(), true, false, owner.clone(), person("owner"), person("owner"));
+            let (ctl, mut answers) = unbounded_channel();
+            let (sink, _frames) = unbounded_channel();
+            let site = Arc::new(SiteInput::default());
+            {
+                let mut st = ring.st();
+                st.members = vec![member("u1", "approved", "n")];
+                st.peers.insert("u1".into(), Peer { person: person("u1"), conn, ctl, queues: HashMap::new(), wire: WIRE });
+                let info = ShareInfo { tab: 7, title: String::new(), kind: Shape::Picture, cols: 0, rows: 0, w: 0, h: 0 };
+                let what = coop_log::Tab { id: 7, name: String::new(), kind: String::new(), host: String::new() };
+                st.hosted.insert(7, Hosted { info, sink: sink.downgrade(), force: Default::default(), tasks: vec![], controller: None, whole: Whole::default(), site: Some(site.clone()), what });
+            }
+            let control = |who: Option<&str>| ring.st().hosted.get_mut(&7).unwrap().controller = who.map(Into::into);
+            let watching = |on| ring.st().members[0].view_only = on;
+            for (ask, lose, gets) in [(1, None, "picked"), (2, Some("control"), ""), (3, Some("part"), "")] {
+                control(Some("u1"));
+                watching(false);
+                ring.on_peer(&person("u1"), Msg::Copy { ask, tab: 7, a: (0, 0), b: (0, 0), block: false, unit: 0 });
+                let Some(Act::Copy { to, cut: false }) = site.next().await else { panic!("no copy for the page") };
+                match lose {
+                    Some("control") => control(None),
+                    Some(_) => watching(true),
+                    None => {}
+                }
+                to.send("picked".into()).unwrap();
+                let got = tokio::time::timeout(Duration::from_secs(5), answers.recv()).await.unwrap();
+                let Some(Msg::Selection { ask: of, text, .. }) = got else { panic!("no answer") };
+                assert_eq!((of, text.as_str()), (ask, gets), "{lose:?}");
+            }
             for ep in [owner, viewer] {
                 ep.close().await;
             }

@@ -97,14 +97,27 @@ export function selectionRows(s: RingSelection, top: number, cols: number, rows:
 }
 
 /** What a key press in a shared website means for the clipboard, "" nothing: Ctrl or, on macOS, ⌘ with C, X
- *  or V, Ctrl+Insert, Shift+Delete, Shift+Insert, and the keys made for it. By the key's place, as the
- *  owner's app reads the press itself (src/web.rs `Drive`). */
+ *  or V, Ctrl+Insert, Shift+Delete, Shift+Insert, and the keys made for it. */
 export function clipboardKey(e: { key: string; code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): "copy" | "cut" | "paste" | "" {
   const own = ({ Copy: "copy", Cut: "cut", Paste: "paste" } as const)[e.key];
   if (own || e.altKey) return own ?? "";
-  if (e.ctrlKey || e.metaKey) return ({ KeyC: "copy", Insert: "copy", KeyX: "cut", KeyV: "paste" } as const)[e.code] ?? "";
+  if (e.ctrlKey || e.metaKey) return ({ KeyC: "copy", Insert: "copy", KeyX: "cut", KeyV: "paste" } as const)[letterCode(e.key, e.code)] ?? "";
   return (e.shiftKey && ({ Insert: "paste", Delete: "cut" } as const)[e.code]) || "";
 }
+
+/** A key press in a shared website with what it means for the clipboard. What is selected is copied before the
+ *  page hears the key, since a web terminal clears it at Ctrl+C; a cut and a paste come after it, since the
+ *  page may have taken the key for itself. */
+export function withClipboard(e: Parameters<typeof clipboardKey>[0], press: () => void, clip: (what: "copy" | "cut" | "paste") => void) {
+  const what = clipboardKey(e);
+  if (what === "copy") clip(what);
+  press();
+  if (what && what !== "copy") clip(what);
+}
+
+/** The code a key press goes to a shared website under: the owner's app reads codes as a US keyboard's, so a
+ *  Latin letter goes as its own key wherever this layout has it (Dvorak, AZERTY), and the rest by place. */
+export const letterCode = (key: string, code: string) => (/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : code);
 
 const hash = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 

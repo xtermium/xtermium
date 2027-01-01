@@ -1263,17 +1263,20 @@ pub async fn site_input(handle: &AppHandle, id: u32, act: Act) -> Res<()> {
             return Ok(());
         }
     };
-    // Before each press the page hears that a guest's is coming (`GUEST`), and now and then while
-    // the pointer moves, so that frames of other sites have heard by the time of one.
-    // (Letting go says nothing about where: it isn't held up, or lost, over the page's answer.)
-    let press = matches!(ev, Input::Key { down: true, .. } | Input::Button { .. });
-    let stale = !matches!(ev, Input::Release) && (press || DRIVE.lock().unwrap().get(&id).is_none_or(|d| d.measured.elapsed() > Duration::from_secs(2)));
-    if stale {
-        let said = eval(&view, "[devicePixelRatio, window.__xtmGuest?.() ?? false]".into()).await?;
-        let (dpr, safe): (f64, bool) = serde_json::from_str(&said).unwrap_or((1.0, false));
-        let mut all = DRIVE.lock().unwrap();
-        let d = all.entry(id).or_default();
-        (d.dpr, d.safe, d.measured) = (dpr.max(0.1), safe, std::time::Instant::now());
+    let since = DRIVE.lock().unwrap().get(&id).map_or(Duration::MAX, |d| d.measured.elapsed());
+    if let Some(wait) = heard(&ev, since) {
+        let said = tokio::time::timeout(wait, eval(&view, "[devicePixelRatio, window.__xtmGuest?.() ?? false]".into())).await;
+        match said.unwrap_or_else(|_| Err("the page didn't answer".into())) {
+            Ok(said) => {
+                let (dpr, safe): (f64, bool) = serde_json::from_str(&said).unwrap_or((1.0, false));
+                let mut all = DRIVE.lock().unwrap();
+                let d = all.entry(id).or_default();
+                (d.dpr, d.safe, d.measured) = (dpr.max(0.1), safe, std::time::Instant::now());
+            }
+            // What is held is let go whatever the page says.
+            Err(_) if matches!(ev, Input::Release) => {}
+            Err(e) => return Err(e),
+        }
     }
     let calls = DRIVE.lock().unwrap().entry(id).or_default().event(ev);
     let mut done = Ok(());
@@ -1281,6 +1284,20 @@ pub async fn site_input(handle: &AppHandle, id: u32, act: Act) -> Res<()> {
         done = done.and(devtools(&view, method, params).await.map(|_| ()));
     }
     done
+}
+
+/// How long `ev` waits for the page to hear that a guest's is coming (`GUEST`), last told `since` ago;
+/// None: it goes at once. The page hears it before each press, and now and then while the pointer
+/// moves, so that frames of other sites have heard by the time of one. It hears it before everything
+/// held is let go too, which may be a click long after the press, but a busy page holds that up for
+/// a moment only.
+#[cfg(windows)]
+fn heard(ev: &Input, since: Duration) -> Option<Duration> {
+    match ev {
+        Input::Release => Some(Duration::from_secs(1)),
+        Input::Key { down: true, .. } | Input::Button { .. } => Some(Duration::from_secs(5)),
+        _ => (since > Duration::from_secs(2)).then_some(Duration::from_secs(5)),
+    }
 }
 
 /// What a shared website's page has from the ring's input so far: the modifiers, buttons and keys held,
@@ -1634,8 +1651,8 @@ const AWAKE: &str = r##"(() => {
 /// Chromium; `site_input` may say it 2 s early), scripts get nothing from the computer's clipboard
 /// and put nothing on it: a Copy button, or a page that answers the press, would use the owner's.
 /// The owner's own Ctrl+C and Ctrl+V go on working. It answers whether a copy or paste key may go to
-/// what has the keyboard: a PDF copies by itself, past all of this, and a frame of another site that
-/// doesn't answer may be one.
+/// what has the keyboard: a PDF copies by itself, past all of this, and a frame that doesn't answer
+/// may be one.
 ///
 /// `__xtmGuest(what, text, most)` does a copy, cut or paste as the browser would, but with the guest's
 /// text: the page's own handler comes first, then the default. The answer is the text copied (one
@@ -1645,8 +1662,10 @@ const GUEST: &str = r##"(() => {
   const clock = performance, now = clock.now;
   const hold = (w) => {
     if (w.__xtmGuest) return;
-    let [until, pressed] = [0, null];
-    // Frames of other sites, and what each last answered.
+    let [until, pressed, spared] = [0, null, false];
+    // Every frame of this page that said it is here: `w[i]` leaves out those in a web component.
+    const here = new Set();
+    // Frames of other sites, and what each answered since it was last asked.
     const others = new WeakMap();
     const guest = () => now.call(clock) < until;
     for (const name of ["read", "readText", "write", "writeText"]) {
@@ -1679,28 +1698,53 @@ const GUEST: &str = r##"(() => {
     };
     const coming = () => {
       until = now.call(clock) + 8000;
-      const el = focused();
-      let safe = w.document.contentType !== "application/pdf" && !/^(EMBED|OBJECT)$/.test(el?.tagName);
-      for (let i = 0; i < w.length; i++) {
-        const f = w[i], own = inside(f);
+      const el = focused(), framed = /^I?FRAME$/.test(el?.tagName);
+      let safe = !framed && w.document.contentType !== "application/pdf" && !/^(EMBED|OBJECT)$/.test(el?.tagName);
+      for (const f of here) if (f.closed) here.delete(f);
+      const listed = Array.from({ length: w.length }, (_, i) => w[i]);
+      for (const f of new Set([...listed, ...here])) {
+        const own = inside(f);
         const said = own ? own() : others.get(f);
-        if (!own) f.postMessage("xtm-guest", "*");
-        if (/^I?FRAME$/.test(el?.tagName) && el.contentWindow === f) safe = said === true;
+        if (!own) {
+          // An answer counts once: the frame may show a PDF by the next press.
+          others.delete(f);
+          f.postMessage("xtm-guest", "*");
+        }
+        if (framed && el.contentWindow === f) safe = said === true;
+        // A closed web component doesn't say that the keyboard is in its frame.
+        else if (!framed && said !== true && !listed.includes(f)) safe = false;
       }
       return safe;
     };
-    w.addEventListener("keydown", (e) => (pressed = e), true);
+    w.addEventListener(
+      "keydown",
+      (e) => {
+        pressed = e;
+        if (spared && e.code === "KeyC") e.stopImmediatePropagation();
+      },
+      true,
+    );
+    w.addEventListener("keyup", () => (spared = false), true);
     w.addEventListener(
       "message",
       (e) => {
-        if (!/^xtm-(guest|safe|unsafe)$/.test(e.data)) return;
+        // (Every website's messages come by here: what isn't a string is not turned into one.)
+        if (typeof e.data !== "string" || !/^xtm-(here|guest|safe|unsafe)$/.test(e.data)) return;
         e.stopImmediatePropagation();
-        if (e.data === "xtm-guest") w.parent.postMessage(coming() ? "xtm-safe" : "xtm-unsafe", "*");
-        else if (e.source) others.set(e.source, e.data === "xtm-safe");
+        const from = e.source;
+        if (e.data === "xtm-guest") {
+          // Only from the page around this one: an advert can't keep the page from the clipboard.
+          if (from !== w && from === w.parent) from.postMessage(coming() ? "xtm-safe" : "xtm-unsafe", "*");
+        } else if (from && from !== w && from.parent === w) {
+          if (e.data === "xtm-here") (here.add(from), others.delete(from));
+          else others.set(from, e.data === "xtm-safe");
+        }
       },
       true,
     );
     const clip = (what, text, most) => {
+      // A copy comes before its key, and the page's own handler runs here.
+      until = now.call(clock) + 8000;
       const el = focused(), paste = what === "paste";
       if (/^I?FRAME$/.test(el?.tagName)) return inside(el.contentWindow)?.(what, text, most) ?? null;
       // The page took the key for itself (a web terminal's Ctrl+V): the browser does nothing more then.
@@ -1710,6 +1754,9 @@ const GUEST: &str = r##"(() => {
       if (paste) data.setData("text/plain", text);
       const took = !(el ?? w.document).dispatchEvent(new w.ClipboardEvent(what, { clipboardData: data, bubbles: true, cancelable: true, composed: true }));
       if (!paste) text = took ? data.getData("text/plain") : String(w.getSelection());
+      // The page copied what it draws as selected by itself, as a web terminal does: the C of this
+      // copy would clear that and interrupt the program, so the page doesn't hear it.
+      spared = what === "copy" && took && !!text && el?.tagName === "TEXTAREA" && el.selectionStart === el.selectionEnd;
       // (What is too long to copy whole stays in the page.)
       if (took || what === "copy" || (!paste && new TextEncoder().encode(text).length > most)) return paste ? "" : text.slice(0, most + 1);
       // Pages that type for themselves (a web terminal) tell a paste from typing by the name of its event.
@@ -1737,6 +1784,7 @@ const GUEST: &str = r##"(() => {
     Object.defineProperty(w, "__xtmGuest", { value: (what, text, most) => (what ? clip(what, text, most) : coming()) });
   };
   hold(window);
+  if (window.parent !== window) window.parent.postMessage("xtm-here", "*");
 })();"##;
 
 // ---- website sessions' own profiles: <data folder>/websites/<profile> ----
@@ -1872,6 +1920,20 @@ mod tests {
         assert!(plain(d.event(key("KeyV", true))) && plain(d.event(key("Delete", true))), "the keys by themselves");
         d.event(key("ControlLeft", true));
         assert!(plain(d.event(key("KeyA", true))), "other chords");
+    }
+
+    /// The page hears of everything a guest does that may be a click or a press, and of letting go
+    /// after a long hold among them, which a busy page doesn't hold up for long.
+    #[cfg(windows)]
+    #[test]
+    fn a_page_hears_before_a_guest_presses_or_lets_go() {
+        let just = Duration::from_millis(1);
+        let wait = |ev: Input, since| heard(&ev, since).map(|w| w.as_secs());
+        assert_eq!(wait(Input::Release, just), Some(1));
+        assert_eq!(wait(Input::Button { button: 0, down: false, x: 1, y: 1 }, just), Some(5));
+        assert_eq!(wait(Input::Key { code: "Space".into(), down: true }, just), Some(5));
+        assert_eq!((wait(Input::Move { x: 1, y: 1 }, just), wait(Input::Move { x: 1, y: 1 }, Duration::from_secs(3))), (None, Some(5)));
+        assert_eq!(wait(Input::Key { code: "Space".into(), down: false }, Duration::from_secs(9)), Some(5));
     }
 
     /// A window the page asks for after an assistant's click opens as after a person's, for a

@@ -8,7 +8,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { dropPoint, optionSign } from "./actions";
   import { bytes, COOP_MSG_JPEG, type Meta, type Session } from "./api";
-  import { clipboardKey, sharesAgain, throttle } from "./coop";
+  import { letterCode, sharesAgain, throttle, withClipboard } from "./coop";
   import AgentHand from "./AgentHand.svelte";
   import type { AgentWork } from "./agents.svelte";
   import CoopCursors from "./CoopCursors.svelte";
@@ -447,6 +447,7 @@
       cad = down;
       code = "Delete";
     }
+    if (site) code = letterCode(e.key, code);
     const isWin = code === "MetaLeft" || code === "MetaRight";
     if (isWin) down ? win.add(code) : win.delete(code);
     // A dialog is open over the window: the key is its (a release still goes, nothing stays held).
@@ -509,11 +510,9 @@
     // ponytail: Option held on for a chord after the sign (⌥F) is only the letter there until pressed again.
     if (down && sign)
       for (const [code, down] of [["ControlLeft", true], ["AltLeft", false], ["AltRight", false], ["ControlLeft", false]] as const) send({ t: "key", code, down });
-    if (down && [...e.key].length === 1 && !chord) send({ t: "text", text: e.key, ...(!sign && { key: code }) });
-    else send({ t: "key", code, down });
-    // The page heard the key; what it means for the clipboard comes after it.
-    const clips = site && down && !e.repeat && clipboardKey(e);
-    if (clips) clipboard(clips);
+    const press = () => send(down && [...e.key].length === 1 && !chord ? { t: "text", text: e.key, ...(!sign && { key: code }) } : { t: "key", code, down });
+    if (site && down && !e.repeat) withClipboard(e, press, clipboard);
+    else press();
   }
 
   /** Copy, cut and paste in someone else's website: between its page and this computer's clipboard, never
