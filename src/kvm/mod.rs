@@ -255,8 +255,8 @@ const INPUT: &str = r#"
     el.focus?.();
     return el;
   };
-  const fire = (type, key, code, keyCode, shiftKey) => {
-    const e = new KeyboardEvent(type, { key, code, shiftKey, bubbles: true, cancelable: true });
+  const fire = (type, key, code, keyCode, shiftKey, held) => {
+    const e = new KeyboardEvent(type, { key, code, shiftKey, ...held, bubbles: true, cancelable: true });
     for (const p of ["keyCode", "which"]) Object.defineProperty(e, p, { get: () => keyCode });
     target().dispatchEvent(e);
   };
@@ -287,6 +287,26 @@ const INPUT: &str = r#"
   const symOf = (code) =>
     CODES[code] ??
     (/^Key[A-Z]$/.test(code) ? code.toLowerCase().charCodeAt(3) : /^Digit\d$/.test(code) ? code.charCodeAt(5) : /^F([1-9]|1[0-2])$/.test(code) ? 0xffbd + +code.slice(1) : 0);
+  // The `key` and keyCode of such a key, for the consoles that take page events.
+  const PLAIN = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Insert: 45, Home: 36, End: 35, PageUp: 33, PageDown: 34,
+    ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Shift: 16, Control: 17, Alt: 18, Meta: 91 };
+  const named = (code, shift) => {
+    const name = code.replace(/^(Shift|Control|Alt|Meta)(Left|Right)$/, "$1");
+    if (PLAIN[name]) return [name, PLAIN[name]];
+    if (/^F\d+$/.test(code)) return [code, 111 + +code.slice(1)];
+    const c = /^(Key|Digit)/.test(code) ? code.at(-1).toLowerCase() : Object.keys(KEYS).find((c) => KEYS[c][1] === code);
+    return [!shift ? c : BASE.includes(c) ? SHIFTED[BASE.indexOf(c)] : c.toUpperCase(), keyOf(c)[0]];
+  };
+  // A key goes down or up, through the viewer or as a page event with the modifiers held.
+  const press = (code, down) => {
+    const sym = symOf(code);
+    if (!sym) return;
+    q.down[down ? "add" : "delete"](code);
+    if (viewer()) return viewer().sendKey(sym, down);
+    const on = (name) => q.down.has(name + "Left") || q.down.has(name + "Right");
+    const [key, keyCode] = named(code, on("Shift"));
+    fire(down ? "keydown" : "keyup", key, code, keyCode, on("Shift"), { ctrlKey: on("Control"), altKey: on("Alt"), metaKey: on("Meta") });
+  };
   // The queue outlives this call: input sent while earlier text is still being typed waits its turn.
   const q = (window.__xtmInput ??= { ops: [], busy: false, held: 0, down: new Set(), x: 0, y: 0 });
   // A mouse event on the picture at desktop pixel x, y: noVNC maps it back through its own scale.
@@ -304,18 +324,11 @@ const INPUT: &str = r#"
   const step = (f, pace = 25) => ops.push([f, pace]);
   for (const e of evs) {
     if (e.t === "text") for (const c of e.text) step(() => typeChar(c));
-    else if (e.t === "key")
-      step(() => {
-        const sym = symOf(e.code);
-        if (!viewer() || !sym) return;
-        q.down[e.down ? "add" : "delete"](sym);
-        viewer().sendKey(sym, e.down);
-      });
+    else if (e.t === "key") step(() => press(e.code, e.down));
     // Whoever pressed them is gone: every key and button still down is let go.
     else if (e.t === "release")
       step(() => {
-        for (const sym of q.down) viewer()?.sendKey(sym, false);
-        q.down.clear();
+        for (const code of [...q.down]) press(code, false);
         BITS.forEach((bit, button) => {
           if (!(q.held & bit)) return;
           q.held &= ~bit;
