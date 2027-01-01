@@ -2500,6 +2500,18 @@ fn tunnel_up(status: &str) -> Option<Result<Value, String>> {
 
 /// The running server's port and token, for agent tabs (`agent_launch`).
 pub static ENDPOINT: std::sync::Mutex<Option<(u16, Secret)>> = std::sync::Mutex::new(None);
+/// The server is on its way: `ENDPOINT` is about to be filled in, unless the port can't be had.
+pub static STARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `ENDPOINT`, once a server that is still starting listens: a tab reopened as xtermium starts gets
+/// it too. Waits up to 5 s, so never call it on the main thread.
+fn endpoint() -> Option<(u16, Secret)> {
+    let until = Instant::now() + Duration::from_secs(5);
+    while STARTING.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    ENDPOINT.lock().unwrap().clone()
+}
 
 /// An agent tab's command line and environment: the agent's command line (`Kind::agent_argv`),
 /// the servers and skills the session turned off (`off`, `skills_off`: `agent_mcp::turn_off`) and, while automation runs
@@ -2561,7 +2573,7 @@ fn toml_for_cmd(text: &str) -> String {
 
 /// Whether `agent_launch` gives the tool xtermium's server.
 pub fn has_own_server(tool: &str, off: &[String]) -> bool {
-    matches!(tool, "claude" | "codex") && ENDPOINT.lock().unwrap().is_some() && !off.iter().any(|n| n == crate::agent_mcp::OWN)
+    matches!(tool, "claude" | "codex") && !off.iter().any(|n| n == crate::agent_mcp::OWN) && endpoint().is_some()
 }
 
 /// Starts the agent from handoff note `id` ("": none) with a first prompt, the last of its command
@@ -2595,7 +2607,7 @@ pub fn with_handoff(tool: &str, id: &str, server: bool, argv: &mut Vec<String>) 
 /// goes in the environment only, never on the command line or on disk. omp takes servers only from
 /// its own `mcp.json` files, so it gets none here (the wiki says how to add one by hand).
 fn with_own_server(tool: &str, mut argv: Vec<String>) -> (Vec<String>, Vec<(String, String)>) {
-    let Some((port, token)) = ENDPOINT.lock().unwrap().clone() else { return (argv, vec![]) };
+    let Some((port, token)) = endpoint() else { return (argv, vec![]) };
     let url = format!("http://127.0.0.1:{port}/mcp");
     let env = vec![("XTERMIUM_TOKEN".to_string(), token.open().to_string())];
     match tool {
@@ -2648,11 +2660,18 @@ fn kind_name(k: &crate::Kind) -> &'static str {
 /// every interface, for assistants on other machines, over HTTPS; they name this computer as
 /// they please (no Host check; the token and the refusal of web pages still hold).
 pub async fn serve(handle: AppHandle, port: u16, token: Secret, network: bool) -> std::io::Result<()> {
+    // Windows lets one program have every interface and another loopback, at the same port, and
+    // this computer's own callers then reach the second. So loopback is taken first, and kept.
+    let loopback = if network && cfg!(windows) { Some(TcpListener::bind(("127.0.0.1", port)).await?) } else { None };
     let listener = TcpListener::bind((if network { "0.0.0.0" } else { "127.0.0.1" }, port)).await?;
     let tls = if network { Some(acceptor()?) } else { None };
+    crate::serving(&handle.state::<crate::App>(), port, &token, network);
     let mut conns = tokio::task::JoinSet::new();
     loop {
-        let (sock, peer) = listener.accept().await?;
+        let (sock, peer) = tokio::select! {
+            a = listener.accept() => a?,
+            a = async { loopback.as_ref().unwrap().accept().await }, if loopback.is_some() => a?,
+        };
         let (handle, token, tls) = (handle.clone(), token.clone(), tls.clone());
         conns.spawn(async move {
             let Some(tls) = tls else { return converse(sock, &handle, &token, port, false).await };
@@ -3207,6 +3226,55 @@ mod tests {
         *ENDPOINT.lock().unwrap() = None;
         // Automation off: the agent's own command line, nothing added.
         assert_eq!(agent_launch("claude", vec!["claude".into()], &[], &[], false, "", "", "").0, ["claude"]);
+
+        // Another program holds the port: no agent tab is pointed at it and given the token. Once
+        // the port is ours, it is. (Here, since `ENDPOINT` is one for all tests.)
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        let handle = crate::tests::app();
+        let app = handle.state::<crate::App>();
+        let set = |on: bool| {
+            {
+                let mut s = app.settings.lock().unwrap();
+                (s.automation, s.automation_port, s.automation_token) = (on, port, "tok".into());
+            }
+            crate::apply_automation(&app, &handle);
+        };
+        let wait = |done: &dyn Fn() -> bool| {
+            for _ in 0..250 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no answer from the server");
+        };
+        set(true);
+        assert!(ENDPOINT.lock().unwrap().is_none(), "not before it listens");
+        wait(&|| !app.automation_error.lock().unwrap().is_empty());
+        assert!(ENDPOINT.lock().unwrap().is_none());
+        assert!(with_own_server("claude", vec!["claude".into()]).1.is_empty(), "no token");
+        drop(other);
+        set(false);
+        set(true);
+        assert_eq!(with_own_server("claude", vec!["claude".into()]).1.len(), 1, "a tab opened while the server starts waits for it");
+        set(false);
+        assert!(ENDPOINT.lock().unwrap().is_none());
+        // On the network too, nobody else can have loopback's port, and this computer's callers are answered there.
+        #[allow(deprecated)] // ring on purpose; see main.rs.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        app.settings.lock().unwrap().automation_network = true;
+        set(true);
+        wait(&|| ENDPOINT.lock().unwrap().is_some());
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err(), "loopback's port is held while the server runs");
+        let mut caller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        caller.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        std::io::Write::write_all(&mut caller, format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        let mut said = [0u8; 8];
+        std::io::Read::read_exact(&mut caller, &mut said).unwrap();
+        assert_eq!(&said, b"HTTP/1.1");
+        set(false);
+        app.settings.lock().unwrap().automation_network = false;
     }
 
     /// Codex's prompt is one argument that an npm `.cmd` shim hands to cmd.exe: nothing in it may
