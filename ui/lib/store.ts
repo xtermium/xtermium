@@ -26,6 +26,17 @@ export function same(a: unknown, b: unknown): boolean {
   return Object.keys({ ...x, ...y }).every((k) => same(x[k], y[k]));
 }
 
+/** What the settings list of sessions and folders. A page lets go of it while xtermium is sealed (state.svelte.ts `letGo`). */
+export const LET_GO = ["open_in", "agent_grants"];
+
+/** The settings as stored (`now`), but for what the page (`mine`) changed since it last had them (`was`), which is
+ *  kept over them. What it let go of (`gone`) it didn't change. */
+export function takeSettings<T extends object>(now: T, mine: T, was: T | null, gone: string[]): T {
+  const [m, w] = [mine as Record<string, unknown>, was as Record<string, unknown> | null];
+  const kept = w ? Object.keys(now).filter((k) => !gone.includes(k) && JSON.stringify(m[k]) !== JSON.stringify(w[k])) : [];
+  return Object.assign(now, Object.fromEntries(kept.map((k) => [k, m[k]])));
+}
+
 /** Puts the sessions the backend changed (`stored`, what became of `sent`) in the list on screen,
  *  `live`, each by its id, and only where nobody changed it since it was sent. False, with nothing
  *  done, when more than sessions differ: then the whole store is to be taken. */

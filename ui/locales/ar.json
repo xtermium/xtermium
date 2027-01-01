@@ -2219,5 +2219,10 @@
   "Seal needs a password. A PIN, a passkey or Windows Hello can't open what is sealed.": "يحتاج الختم إلى كلمة مرور. لا يمكن لرمز PIN أو مفتاح مرور أو Windows Hello فتح ما هو مختوم.",
   "Seal doesn't go with \"Never\": sealed, xtermium asks for the password each time it starts.": "لا يجتمع الختم مع «أبدًا»: وهو مختوم يطلب xtermium كلمة المرور في كل بدء.",
   "While it's sealed they can use the tabs that are open and start local shells, but nothing you saved.": "أثناء الختم يمكنهم استخدام الألسنة المفتوحة وبدء أصداف محلية، لكن لا شيء مما حفظته.",
-  "Anything that has to ask you first is refused until you unlock it.": "كل ما يجب أن يسألك أولًا يُرفض حتى تفتح القفل."
+  "Anything that has to ask you first is refused until you unlock it.": "كل ما يجب أن يسألك أولًا يُرفض حتى تفتح القفل.",
+  "xtermium was locked but couldn't be sealed: {why}": "قُفل xtermium لكن تعذّر ختمه: {why}",
+  "Seal asks for your recovery passphrase once, to check that it opens your data.": "يطلب الختم عبارة المرور الاستردادية مرة واحدة، للتأكد من أنها تفتح بياناتك.",
+  "Opened with the recovery passphrase. If you forgot your password, set a new one in Settings › Security within five minutes. After that, xtermium asks for the old one first.": "فُتح بعبارة المرور الاستردادية. إن نسيت كلمة مرورك، فعيّن كلمة جديدة في الإعدادات › الأمان خلال خمس دقائق. بعد ذلك يطلب xtermium الكلمة القديمة أولًا.",
+  "Quit xtermium and start it again: then you can start over here. That ends the sessions that are running.": "أغلق xtermium وشغّله من جديد: عندها يمكنك البدء من جديد من هنا. ينهي ذلك الجلسات الجارية.",
+  "After a sleep, this computer seals as it wakes, not before.": "عند السكون، يُختم على هذا الحاسوب عند الاستيقاظ لا قبله."
 }

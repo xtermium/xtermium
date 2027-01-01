@@ -9,7 +9,7 @@
   import { _, N_ } from "./i18n.svelte";
   import Icon from "./Icon.svelte";
   import { passkeyAnswer, passkeysWork } from "./passkey";
-  import { app, loadLock, lock } from "./state.svelte";
+  import { app, loadLock, lock, toast } from "./state.svelte";
 
   const shown = $derived(lock.locked || !!lock.confirm);
   let mode = $state<"password" | "pin" | "passphrase">("password");
@@ -35,10 +35,17 @@
     }
     busy = false;
   }
-  const typed = () => secret && !busy && (mode === "passphrase" ? attempt(() => invoke("unlock", { passphrase: secret })) : unlock({ with: mode, secret }));
+  async function recover() {
+    await invoke("unlock", { passphrase: secret });
+    // (src/lock.rs `CHANGES`)
+    toast(_("Opened with the recovery passphrase. If you forgot your password, set a new one in Settings › Security within five minutes. After that, xtermium asks for the old one first."), { label: _("OK"), run: () => {} }, true);
+  }
+  const typed = () => secret && !busy && (mode === "passphrase" ? attempt(recover) : unlock({ with: mode, secret }));
   const pick = (m: typeof mode) => ([mode, secret, error] = [m, "", ""]);
   const NAMES = { password: N_("Password"), pin: N_("PIN"), passphrase: N_("Recovery passphrase") };
   const name = $derived(_(NAMES[mode]));
+  /** Said after what assistants can still do: nobody is there to answer them. */
+  const unasked = $derived(lock.info?.agents && app.settings?.agent_rule === "ask" ? _("Anything that has to ask you first is refused until you unlock it.") : "");
 
   /** Stays the last thing in the page: a dialog or menu opened under it can't take the keyboard. */
   function keepLast(el: HTMLElement) {
@@ -115,26 +122,31 @@
           {:else}
             {_("Your sessions keep running.")} {_("Your data opens with your password.")}
             {#if app.settings?.automation}
-              {lock.info?.agents ? _("AI assistants can still use the tabs that are open.") : _("The MCP server and the command line are locked too.")}
+              {lock.info?.agents ? _("AI assistants can still use the tabs that are open.") : _("The MCP server and the command line are locked too.")} {unasked}
             {/if}
           {/if}
         </p>
         {#if lock.info?.recovery}
           <button class="link quiet" disabled={busy} onclick={() => pick(mode === "passphrase" ? "password" : "passphrase")}>{mode === "passphrase" ? _("Use your password instead") : _("Use the recovery passphrase instead")}</button>
         {/if}
-        {#if fresh && (mode === "passphrase" || !lock.info?.recovery)}
-          <!-- Only before it was ever open: later there are sessions running behind this screen. -->
+        {#if mode === "passphrase" || !lock.info?.recovery}
           <details>
             <summary class="weak">{_("I have neither")}</summary>
             <p>{_("You can start over with an empty xtermium. Your sessions and settings stay on this computer in files that end in .unreadable, and nothing opens those without your password or passphrase.")}</p>
-            <button disabled={busy} onclick={() => attempt(() => invoke("start_over"))}><Icon name="trash" />{_("Start over")}</button>
+            <!-- Only before it was ever open: later there are sessions running behind this screen. -->
+            {#if fresh}
+              <button disabled={busy} onclick={() => attempt(() => invoke("start_over"))}><Icon name="trash" />{_("Start over")}</button>
+            {:else}
+              <p>{_("Quit xtermium and start it again: then you can start over here. That ends the sessions that are running.")}</p>
+            {/if}
           </details>
         {/if}
       {:else}
         <p class="weak">
           {_("Your sessions keep running.")}
-          {#if app.settings?.automation}{lock.info?.agents ? _("AI assistants and the command line keep working.") : _("The MCP server and the command line are locked too.")}{/if}
+          {#if app.settings?.automation}{lock.info?.agents ? _("AI assistants and the command line keep working.") : _("The MCP server and the command line are locked too.")} {unasked}{/if}
         </p>
+        {#if lock.info?.trouble}<p class="error">{_("xtermium was locked but couldn't be sealed: {why}", { why: lock.info.trouble })}</p>{/if}
       {/if}
     </div>
   </div>

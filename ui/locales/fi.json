@@ -2218,5 +2218,10 @@
   "Seal needs a password. A PIN, a passkey or Windows Hello can't open what is sealed.": "Sinetöinti vaatii salasanan. PIN, pääsyavain tai Windows Hello ei voi avata sinetöityä.",
   "Seal doesn't go with \"Never\": sealed, xtermium asks for the password each time it starts.": "Sinetöinti ei sovi yhteen valinnan ”Ei koskaan” kanssa: sinetöitynä xtermium kysyy salasanan joka käynnistyksellä.",
   "While it's sealed they can use the tabs that are open and start local shells, but nothing you saved.": "Sinetöitynä ne voivat käyttää avoimia välilehtiä ja käynnistää paikallisia komentotulkkeja, mutta eivät mitään tallentamaasi.",
-  "Anything that has to ask you first is refused until you unlock it.": "Kaikki, mikä vaatisi ensin vastauksesi, hylätään, kunnes avaat lukituksen."
+  "Anything that has to ask you first is refused until you unlock it.": "Kaikki, mikä vaatisi ensin vastauksesi, hylätään, kunnes avaat lukituksen.",
+  "xtermium was locked but couldn't be sealed: {why}": "xtermium lukittiin, mutta sitä ei voitu sinetöidä: {why}",
+  "Seal asks for your recovery passphrase once, to check that it opens your data.": "Sinetöinti kysyy palautustunnuslausettasi kerran varmistaakseen, että se avaa tietosi.",
+  "Opened with the recovery passphrase. If you forgot your password, set a new one in Settings › Security within five minutes. After that, xtermium asks for the old one first.": "Avattu palautustunnuslauseella. Jos unohdit salasanasi, aseta uusi kohdassa Asetukset › Tietoturva viiden minuutin kuluessa. Sen jälkeen xtermium kysyy ensin vanhaa.",
+  "Quit xtermium and start it again: then you can start over here. That ends the sessions that are running.": "Lopeta xtermium ja käynnistä se uudelleen: sitten voit aloittaa alusta tästä. Se päättää käynnissä olevat istunnot.",
+  "After a sleep, this computer seals as it wakes, not before.": "Lepotilan yhteydessä tämä tietokone sinetöi vasta herätessään, ei ennen sitä."
 }

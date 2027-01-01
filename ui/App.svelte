@@ -44,7 +44,7 @@
   import { shareBlock, sharesAgain } from "./lib/coop";
   import { heldBack } from "./lib/serial";
   import { app, failed, boot, dismiss, first, guideDone, lastWorkspace, lock, lookOf, mine, notify, opened, restoredGroups, saveStore, sendOver, shortcut, standingBy, stepWorkspace, tell, tip, toast, toasts, sessionId, sessionKey, siteIcon, syncNow, takeRestore, wins, workspaceOp, type SyncSide } from "./lib/state.svelte";
-  import { TOKEN } from "./lib/store";
+  import { LET_GO, takeSettings, TOKEN } from "./lib/store";
   import Terminal, { IGNORED } from "./lib/Terminal.svelte";
   import Appearance from "./lib/Appearance.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
@@ -392,10 +392,9 @@
   mine<string>("settings-trouble", ({ payload }) => failed(payload));
   mine<NonNullable<typeof app.settings>>("settings-changed", ({ payload }) => {
     // What was changed here in the last moment, not stored yet, is kept over the other window's.
-    const [mine, was] = [$state.snapshot(app.settings) as Record<string, unknown>, taken ? JSON.parse(taken) : null];
+    const [mine, was] = [$state.snapshot(app.settings)!, taken ? JSON.parse(taken) : null];
     taken = JSON.stringify(payload);
-    const kept = was ? Object.keys(payload).filter((k) => JSON.stringify(mine[k]) !== JSON.stringify(was[k])) : [];
-    app.settings = Object.assign(payload, Object.fromEntries(kept.map((k) => [k, mine[k]])));
+    app.settings = takeSettings(payload, mine, was, lock.sealed ? LET_GO : []);
   });
   $effect(() => {
     const settings = $state.snapshot(app.settings);

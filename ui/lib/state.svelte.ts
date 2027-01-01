@@ -290,6 +290,8 @@ let emptied = false;
  *  stays: the open tabs are in it, so their panes do too. */
 function letGo() {
   emptied = true;
+  // (`settings-changed` brings these back, before the page may save: store.ts `takeSettings`.)
+  if (app.settings) Object.assign(app.settings, { open_in: {}, agent_grants: [] });
   Object.assign(app, { workspaces: [], workspaceList: [], store: filled({ session: [], tunnel: [], id: app.store.id } as unknown as Store) });
 }
 
@@ -617,8 +619,9 @@ export async function boot(): Promise<boolean> {
 /** The ways to unlock that are set (never their secrets), and the lock's state. `passkey`: its
  *  credential id and relying party. `seal`: locking seals, and `sealed`: it is now, when only the password or the
  *  recovery passphrase opens it (`at_start`: and it hasn't been open since it started). `recovery`: there is one,
- *  which Seal needs. `agents`: AI assistants go on while locked. */
-export type LockInfo = { password: boolean; pin: boolean; passkey: [string, string] | null; biometrics: boolean; seal: boolean; sealed: boolean; at_start: boolean; recovery: boolean; agents: boolean; after: string; system: boolean; locked: boolean; confirmed: boolean; hello: boolean };
+ *  which Seal needs, and `proved`: it is known to open the data. `trouble`: why it's locked but couldn't be sealed, or
+ *  "". `agents`: AI assistants go on while locked. */
+export type LockInfo = { password: boolean; pin: boolean; passkey: [string, string] | null; biometrics: boolean; seal: boolean; sealed: boolean; trouble: string; at_start: boolean; recovery: boolean; proved: boolean; agents: boolean; after: string; system: boolean; locked: boolean; confirmed: boolean; hello: boolean };
 export const lock = $state({
   /** The lock screen covers this window: from boot, then the `lock` event. */
   locked: false,
@@ -636,7 +639,10 @@ listen<boolean>("lock", ({ payload }) => {
   lock.locked = payload;
   // Locked while Settings was asking who it is: the screen is the lock's now, and that question is over.
   if (payload) lock.confirm?.(false);
-  else if (syncDue) syncNow(void (syncDue = false));
+  else {
+    if (lock.info?.trouble) toast(_("xtermium was locked but couldn't be sealed: {why}", { why: lock.info.trouble }), { label: _("OK"), run: () => {} }, true);
+    if (syncDue) syncNow(void (syncDue = false));
+  }
   loadLock();
 });
 /** Who waits for xtermium to be open again (`opened`). */

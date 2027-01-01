@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session, Store } from "./api.ts";
-import { howPort, same, takeSaved } from "./store.ts";
+import { howPort, LET_GO, same, takeSaved, takeSettings } from "./store.ts";
 
 const session = (id: string, name: string, more = {}) => ({ id, name, folder: "", ...more }) as unknown as Session;
 const store = (sessions: Session[], more = {}) => ({ session: sessions, folder: [], id: "w", ...more }) as unknown as Store;
@@ -12,6 +12,16 @@ test("same whatever the order of fields", () => {
   assert.ok(!same([1, 2], [1]));
   assert.ok(!same([], {}));
   assert.ok(!same(null, {}));
+});
+
+test("settings let go of while sealed come back, and what was changed meanwhile stays", () => {
+  const was = { font_size: 14, sidebar_width: 280, open_in: { w: ["Prod"] }, agent_grants: [1] };
+  const mine = { font_size: 16, sidebar_width: 280, open_in: {}, agent_grants: [] };
+  const now = { ...was, sidebar_width: 300 };
+  assert.deepEqual(takeSettings({ ...now }, mine as unknown as typeof was, was, LET_GO), { ...now, font_size: 16 });
+  // Open, closing the last folder is a change like any other.
+  assert.deepEqual(takeSettings({ ...now }, mine as unknown as typeof was, was, []).open_in, {});
+  assert.deepEqual(takeSettings({ ...now }, mine as unknown as typeof was, null, []), now, "nothing stored yet");
 });
 
 test("only the sessions the backend changed are taken", () => {

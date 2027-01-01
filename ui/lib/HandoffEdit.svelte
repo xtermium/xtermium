@@ -14,16 +14,23 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { _ } from "./i18n.svelte";
   import { AGENTS } from "./api";
   import Discard from "./Discard.svelte";
   import Modal from "./Modal.svelte";
+  import { lock } from "./state.svelte";
 
   let discarding = $state(false);
   const drop = () => ([editing, discarding] = [null, false]);
   /** Closing with changes asks first. */
   const close = () => (editing && typed(editing) !== was ? (discarding = true) : drop());
+
+  // Sealed, a note that is only being read leaves the page; of one that was changed, what it was before does.
+  $effect(() => {
+    if (lock.sealed) untrack(() => editing && (typed(editing) === was ? drop() : (was = "")));
+  });
 
   async function save() {
     if (!editing) return;

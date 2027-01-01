@@ -2218,5 +2218,10 @@
   "Seal needs a password. A PIN, a passkey or Windows Hello can't open what is sealed.": "Zum Versiegeln brauchen Sie ein Passwort. Eine PIN, ein Passkey oder Windows Hello kann Versiegeltes nicht öffnen.",
   "Seal doesn't go with \"Never\": sealed, xtermium asks for the password each time it starts.": "Versiegeln geht nicht zusammen mit „Nie“: Versiegelt fragt xtermium bei jedem Start nach dem Passwort.",
   "While it's sealed they can use the tabs that are open and start local shells, but nothing you saved.": "Ist xtermium versiegelt, können sie die offenen Tabs benutzen und lokale Shells starten, aber nichts von dem, was Sie gespeichert haben.",
-  "Anything that has to ask you first is refused until you unlock it.": "Was Sie erst bestätigen müssten, wird abgelehnt, bis Sie entsperren."
+  "Anything that has to ask you first is refused until you unlock it.": "Was Sie erst bestätigen müssten, wird abgelehnt, bis Sie entsperren.",
+  "xtermium was locked but couldn't be sealed: {why}": "xtermium wurde gesperrt, ließ sich aber nicht versiegeln: {why}",
+  "Seal asks for your recovery passphrase once, to check that it opens your data.": "Zum Versiegeln wird Ihre Wiederherstellungs-Passphrase einmal abgefragt, um zu prüfen, dass sie Ihre Daten öffnet.",
+  "Opened with the recovery passphrase. If you forgot your password, set a new one in Settings › Security within five minutes. After that, xtermium asks for the old one first.": "Mit der Wiederherstellungs-Passphrase geöffnet. Wenn Sie Ihr Passwort vergessen haben, legen Sie innerhalb von fünf Minuten unter Einstellungen › Sicherheit ein neues fest. Danach fragt xtermium zuerst nach dem alten.",
+  "Quit xtermium and start it again: then you can start over here. That ends the sessions that are running.": "Beenden Sie xtermium und starten Sie es erneut: Dann können Sie hier neu beginnen. Das beendet die laufenden Sitzungen.",
+  "After a sleep, this computer seals as it wakes, not before.": "Bei Ruhezustand wird auf diesem Computer erst beim Aufwachen versiegelt, nicht vorher."
 }

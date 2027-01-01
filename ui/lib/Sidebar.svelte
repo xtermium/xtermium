@@ -127,13 +127,13 @@
   /** The workspace's open folders as they were left (Settings > General): each workspace has its own. */
   const kept = (id: string) => Object.fromEntries((app.settings?.remember_folders ? (app.settings.open_in[id] ?? []) : []).map((p) => [p, true]));
   /** The workspace `open` is of: its folders are loaded before they are stored again. */
-  let openOf = app.store.id;
+  let openOf: string | null = app.store.id;
   /** Open folders; they come back next time. */
-  let open = $state<Record<string, boolean>>(kept(openOf));
-  // Another workspace shows: its own folders open, before the tree is drawn.
+  let open = $state<Record<string, boolean>>(kept(app.store.id));
+  // Another workspace shows: its own folders open, before the tree is drawn. None while xtermium is sealed.
   $effect.pre(() => {
-    const id = app.store.id;
-    if (id !== openOf) untrack(() => ([open, openOf, query] = [kept(id), id, ""]));
+    const id = lock.sealed ? null : app.store.id;
+    if (id !== openOf) untrack(() => ([open, openOf, query] = [id === null ? {} : kept(id), id, ""]));
   });
 
   // ---- the field on top: the tree narrows to the sessions that have every word typed, in their

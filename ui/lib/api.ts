@@ -518,7 +518,8 @@ export type Boot = {
 // As it opens, in this order: `workspaces` and `settings-changed`, `seal` "open", `lock` false.
 
 /** The `seal` event, in every window. "sealing": send the saves that are held back, then call `seal_ready`; it goes
- *  on after 2 s without, and may not come to it (unlocked meanwhile, or the disk is full: then it's only locked).
+ *  on after 2 s without, and may not come to it (unlocked meanwhile, or the disk is full: then it's only locked,
+ *  "open" follows, `LockInfo.trouble` says why, and it is tried again every 10 s).
  *  "sealed": the page lets go of the sessions, and of whatever lists hosts beside the open tabs; the store it is
  *  left with is never saved (state.svelte.ts `emptied`). "open": the data is back; what waited (a reconnect, a sync) goes on, and a page that
  *  booted sealed boots again. `notice`: what went wrong as the data was read, or "". */
@@ -531,15 +532,16 @@ export const SEALED = "xtermium is sealed. Unlock it on this computer first.";
  *  to unlock; the password's turns Seal off first.
  *  `seal`: `secret` is the lock's password to turn it on. To turn it off, "": only where the computer has no
  *  credential store it is refused with a sentence that asks for the recovery passphrase, then given here. It
- *  needs a password and a recovery passphrase, and doesn't go with `after` "never".
+ *  needs a password and a recovery passphrase, and doesn't go with `after` "never". `passphrase`: that one, to turn
+ *  it on where `LockInfo.proved` is false.
  *  A first password also sets `after` to "system" ("15" where the system doesn't say), `agents`, and `seal` if there
- *  is a recovery passphrase. */
+ *  is a recovery passphrase that is `proved`. */
 export type LockChange =
   | { set: "password" | "pin"; secret: string }
   | { set: "passkey"; passkey: unknown }
   | { set: "biometrics" | "agents"; on: boolean }
   | { set: "after"; after: string }
-  | { set: "seal"; on: boolean; secret: string };
+  | { set: "seal"; on: boolean; secret: string; passphrase?: string };
 
 /** Tab state from the backend's frames. */
 export type Meta = {
