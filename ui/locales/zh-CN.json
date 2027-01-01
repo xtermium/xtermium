@@ -2190,5 +2190,6 @@
   "After that long without input, and when xtermium starts.": "这么久没有输入后锁定，xtermium 启动时也锁定。",
   "It locks when xtermium starts too.": "xtermium 启动时也会锁定。",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "这台电脑不会报告锁定状态：只有睡眠和重新启动会锁定。",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "锁定会隐藏所有 xtermium 窗口，直到解锁；会话继续运行。可用 {keys} 或标题栏菜单手动锁定。"
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "锁定会隐藏所有 xtermium 窗口，直到解锁；会话继续运行。可用 {keys} 或标题栏菜单手动锁定。",
+  "{host} wants to open a page.": "{host} 想打开一个页面。"
 }

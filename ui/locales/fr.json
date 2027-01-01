@@ -2189,5 +2189,6 @@
   "After that long without input, and when xtermium starts.": "Après ce délai sans saisie, et au démarrage de xtermium.",
   "It locks when xtermium starts too.": "Il se verrouille aussi au démarrage de xtermium.",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "Cet ordinateur ne signale pas son verrouillage : seuls la veille et le redémarrage verrouillent.",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Le verrou masque toutes les fenêtres de xtermium jusqu’au déverrouillage ; vos sessions continuent. Verrouillez-le avec {keys} ou depuis le menu de la barre de titre."
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Le verrou masque toutes les fenêtres de xtermium jusqu’au déverrouillage ; vos sessions continuent. Verrouillez-le avec {keys} ou depuis le menu de la barre de titre.",
+  "{host} wants to open a page.": "{host} veut ouvrir une page."
 }

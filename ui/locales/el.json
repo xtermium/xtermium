@@ -2189,5 +2189,6 @@
   "After that long without input, and when xtermium starts.": "Μετά από τόσο χρόνο χωρίς είσοδο, και όταν ξεκινά το xtermium.",
   "It locks when xtermium starts too.": "Κλειδώνει και όταν ξεκινά το xtermium.",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "Αυτός ο υπολογιστής δεν λέει πότε κλειδώνει: μόνο η αναστολή και η επανεκκίνηση το κλειδώνουν.",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Το κλείδωμα κρύβει κάθε παράθυρο του xtermium μέχρι να το ξεκλειδώσετε· οι συνεδρίες σας συνεχίζουν. Κλειδώστε το εσείς με {keys} ή από το μενού της γραμμής τίτλου."
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Το κλείδωμα κρύβει κάθε παράθυρο του xtermium μέχρι να το ξεκλειδώσετε· οι συνεδρίες σας συνεχίζουν. Κλειδώστε το εσείς με {keys} ή από το μενού της γραμμής τίτλου.",
+  "{host} wants to open a page.": "Το {host} θέλει να ανοίξει μια σελίδα."
 }

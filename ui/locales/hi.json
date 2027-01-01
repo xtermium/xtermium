@@ -2189,5 +2189,6 @@
   "After that long without input, and when xtermium starts.": "इतनी देर तक कोई इनपुट न होने पर, और xtermium शुरू होने पर।",
   "It locks when xtermium starts too.": "xtermium शुरू होने पर भी लॉक होता है।",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "यह कंप्यूटर नहीं बताता कि वह कब लॉक होता है: केवल स्लीप और दोबारा शुरू होने पर लॉक होता है।",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "लॉक खोलने तक xtermium की हर विंडो छिपी रहती है; आपके सत्र चलते रहते हैं। खुद लॉक करने के लिए {keys} या टाइटल बार का मेन्यू इस्तेमाल करें।"
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "लॉक खोलने तक xtermium की हर विंडो छिपी रहती है; आपके सत्र चलते रहते हैं। खुद लॉक करने के लिए {keys} या टाइटल बार का मेन्यू इस्तेमाल करें।",
+  "{host} wants to open a page.": "{host} एक पेज खोलना चाहता है।"
 }

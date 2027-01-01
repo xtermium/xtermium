@@ -12,6 +12,7 @@
   import Logo from "./lib/Logo.svelte";
   import Account from "./lib/Account.svelte";
   import AgentAsk from "./lib/AgentAsk.svelte";
+  import { hush, popupOpens } from "./lib/unasked";
   import { backgroundOf } from "./lib/backdrop";
   import Coop from "./lib/Coop.svelte";
   import Send from "./lib/Send.svelte";
@@ -838,11 +839,15 @@
     automationOpens.set(t.key, e.payload.req);
   });
   // A website's pop-up opens as a tab of its own, with the same login (and SSH gateway).
-  listen<{ id: number; url: string }>("web-popup", (e) => {
+  // One no click asked for is only offered: it must not take what is being typed (unasked.ts).
+  listen<{ id: number; url: string; click: boolean | null }>("web-popup", (e) => {
     const tab = tabs.find((t) => t.id === e.payload.id);
     const from = tab?.session;
-    if (from?.kind.type !== "browser") return;
-    open({ ...$state.snapshot(from), name: new URL(e.payload.url).host, kind: { ...$state.snapshot(from.kind), url: e.payload.url } }, tab);
+    if (!tab || from?.kind.type !== "browser") return;
+    const { host } = new URL(e.payload.url);
+    const popup = () => void (from.kind.type === "browser" && open({ ...$state.snapshot(from), name: host, kind: { ...$state.snapshot(from.kind), url: e.payload.url } }, tab));
+    if (popupOpens(e.payload.click, panes[focus] === tab.key)) popup();
+    else toast(_("{host} wants to open a page.", { host }), { label: _("Open"), run: popup });
   });
 
   /** A tab's backend is up: remember its id, and answer automation if it asked for this tab. */
@@ -3675,7 +3680,7 @@
       {#key p.id}
       <!-- A fingerprint is compared character by character: in the mono, on a line of its own. -->
       {@const lines = p.text.split("\n")}
-      <div class="prompt">
+      <div class="prompt" {@attach () => untrack(() => hush(p.input))}>
         {#each lines as line, i (i)}<div>{#if line.startsWith("SHA256:") || lines[i - 1]?.endsWith("SHA256:")}<code>{line}</code>{:else}{line || " "}{/if}</div>{/each}
       </div>
       {#if p.input !== null}

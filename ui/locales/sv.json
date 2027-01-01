@@ -2189,5 +2189,6 @@
   "After that long without input, and when xtermium starts.": "Efter så lång tid utan inmatning, och när xtermium startar.",
   "It locks when xtermium starts too.": "Låses även när xtermium startar.",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "Den här datorn säger inte när den låses: bara vila och omstart låser.",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Låset döljer alla xtermium-fönster tills du låser upp; dina sessioner fortsätter. Lås själv med {keys} eller från namnlistens meny."
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Låset döljer alla xtermium-fönster tills du låser upp; dina sessioner fortsätter. Lås själv med {keys} eller från namnlistens meny.",
+  "{host} wants to open a page.": "{host} vill öppna en sida."
 }

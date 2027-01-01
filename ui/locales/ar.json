@@ -2190,5 +2190,6 @@
   "After that long without input, and when xtermium starts.": "بعد هذه المدة دون إدخال، وعند بدء xtermium.",
   "It locks when xtermium starts too.": "ويُقفل أيضًا عند بدء xtermium.",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "لا يُبلغ هذا الحاسوب عن قفله: لا يقفله سوى السكون وإعادة التشغيل.",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "يخفي القفل كل نوافذ xtermium حتى تفتحه، وتبقى جلساتك تعمل. اقفله بنفسك بـ {keys} أو من قائمة شريط العنوان."
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "يخفي القفل كل نوافذ xtermium حتى تفتحه، وتبقى جلساتك تعمل. اقفله بنفسك بـ {keys} أو من قائمة شريط العنوان.",
+  "{host} wants to open a page.": "يريد {host} فتح صفحة."
 }

@@ -2189,5 +2189,6 @@
   "After that long without input, and when xtermium starts.": "Kun syötettä ei ole tullut sinä aikana, ja xtermiumin käynnistyessä.",
   "It locks when xtermium starts too.": "Lukittuu myös xtermiumin käynnistyessä.",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "Tämä tietokone ei kerro lukittumisestaan: vain lepotila ja uudelleenkäynnistys lukitsevat.",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Lukitus piilottaa kaikki xtermiumin ikkunat, kunnes avaat sen; istunnot jatkuvat. Lukitse itse: {keys} tai otsikkorivin valikko."
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Lukitus piilottaa kaikki xtermiumin ikkunat, kunnes avaat sen; istunnot jatkuvat. Lukitse itse: {keys} tai otsikkorivin valikko.",
+  "{host} wants to open a page.": "{host} haluaa avata sivun."
 }

@@ -2189,5 +2189,6 @@
   "After that long without input, and when xtermium starts.": "Nach dieser Zeit ohne Eingabe und beim Start von xtermium.",
   "It locks when xtermium starts too.": "Auch beim Start von xtermium.",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "Dieser Computer meldet nicht, wann er gesperrt wird: Nur Ruhezustand und Neustart sperren.",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Die Sperre verbirgt jedes xtermium-Fenster, bis Sie entsperren; Ihre Sitzungen laufen weiter. Selbst sperren: mit {keys} oder im Menü der Titelleiste."
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "Die Sperre verbirgt jedes xtermium-Fenster, bis Sie entsperren; Ihre Sitzungen laufen weiter. Selbst sperren: mit {keys} oder im Menü der Titelleiste.",
+  "{host} wants to open a page.": "{host} möchte eine Seite öffnen."
 }

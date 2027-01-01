@@ -2190,5 +2190,6 @@
   "After that long without input, and when xtermium starts.": "その時間入力がないとき、および xtermium の起動時にロックします。",
   "It locks when xtermium starts too.": "xtermium の起動時にもロックします。",
   "This computer doesn't say when it locks: only sleep and restarts lock it.": "このコンピューターはロックを通知しません。スリープと再起動でのみロックします。",
-  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "ロックすると、解除するまで xtermium のすべてのウィンドウが隠れます。セッションは動き続けます。{keys} またはタイトルバーのメニューで手動ロックできます。"
+  "The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.": "ロックすると、解除するまで xtermium のすべてのウィンドウが隠れます。セッションは動き続けます。{keys} またはタイトルバーのメニューで手動ロックできます。",
+  "{host} wants to open a page.": "{host} がページを開こうとしています。"
 }
