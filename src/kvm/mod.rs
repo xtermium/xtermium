@@ -263,20 +263,30 @@ const INPUT: &str = r#"
   const SYMS = { "\n": 0xff0d, "\t": 0xff09 };
   const typeChar = (c) => {
     const k = keyOf(c), rfb = viewer();
-    if (k && rfb) {
+    if (!k) return;
+    const [keyCode, code, shift] = k;
+    // Whoever types it may hold what their own layout has it under (a German / is Shift+7, an @
+    // AltGr+Q): the server would count that in, so only a Shift that the US key needs too stays down.
+    const held = [...q.down].filter((c) => /^(Shift|Control|Alt|Meta)/.test(c)).sort();
+    const shifted = held.some((c) => c.startsWith("Shift"));
+    const off = held.filter((c) => !(shift && c.startsWith("Shift")));
+    // (Alt or the Windows key pressed and let go alone opens a menu there: Ctrl goes in between.)
+    if (off.some((c) => /^(Alt|Meta)/.test(c)) && !off.some((c) => c.startsWith("Control"))) (press("ControlLeft", true), press("ControlLeft", false));
+    for (const c of off) press(c, false);
+    if (shift && !shifted) press("ShiftLeft", true);
+    if (rfb) {
       const sym = SYMS[c] ?? c.charCodeAt(0);
-      if (k[2]) rfb.sendKey(0xffe1, true);
       rfb.sendKey(sym, true);
       rfb.sendKey(sym, false);
-      if (k[2]) rfb.sendKey(0xffe1, false);
-    } else if (k) {
-      const [keyCode, code, shift] = k;
+    } else {
       const key = c === "\n" ? "Enter" : c === "\t" ? "Tab" : c;
-      if (shift) fire("keydown", "Shift", "ShiftLeft", 16, true);
       fire("keydown", key, code, keyCode, shift);
       fire("keyup", key, code, keyCode, shift);
-      if (shift) fire("keyup", "Shift", "ShiftLeft", 16, false);
     }
+    if (shift && !shifted) press("ShiftLeft", false);
+    // Shift is pressed again, for the arrows after it. AltGr isn't: its character is typed, and alone
+    // it would open that menu.
+    for (const c of off) if (c.startsWith("Shift")) press(c, true);
   };
   // X11 keysyms of DOM key codes, for keys pressed by name (automation, broadcast).
   const CODES = { Enter: 0xff0d, Tab: 0xff09, Escape: 0xff1b, Backspace: 0xff08, Delete: 0xffff, Insert: 0xff63, Home: 0xff50, End: 0xff57,
