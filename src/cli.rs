@@ -625,6 +625,7 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
     if token.is_empty() {
         return Err("Automation is off: turn it on in xtermium, Settings > MCP.".into());
     }
+    ours(&crate::config::dir(), port)?;
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments, "structured": true } }).to_string();
     let mut sock = TcpStream::connect(("127.0.0.1", port))
         .map_err(|e| format!("xtermium isn't running (or not on port {port}): {e}"))?;
@@ -650,6 +651,19 @@ fn call((tool, arguments): Call) -> Result<Value, String> {
         return Err(result["content"][0]["text"].as_str().unwrap_or("error").to_string());
     }
     Ok(result["structuredContent"].clone())
+}
+
+/// Whether what listens on `port` is the xtermium on `dir`, asked before the token is sent there:
+/// any user of the computer can take a port. The running app is asked over its own channel, whose
+/// secret is in the data folder. One from before it could say is taken at its word.
+fn ours(dir: &std::path::Path, port: u16) -> Result<(), String> {
+    if !crate::instance::running(dir) {
+        return Err("xtermium isn't running.".into());
+    }
+    match crate::instance::listening(dir) {
+        Some(p) if p != port => Err(format!("xtermium isn't listening on port {port}: see Settings > MCP.")),
+        _ => Ok(()),
+    }
 }
 
 /// The automation server's port, and its token ("" while automation is off).
@@ -711,6 +725,20 @@ fn attach_console() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The token goes only to a running xtermium that listens on that port itself.
+    #[test]
+    fn the_token_is_for_our_own_server() {
+        let dir = std::env::temp_dir().join(format!("xtermium-cli-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ours(&dir, 8721).is_err(), "no app runs: whoever has the port is a stranger");
+        let _app = crate::instance::claim_in(&dir, None).expect("the first start runs");
+        assert!(ours(&dir, 8721).is_ok(), "an app that can't be asked is taken at its word");
+        crate::instance::serve(&dir, || None, || 8721, |_| {});
+        assert!(ours(&dir, 8721).is_ok());
+        assert!(ours(&dir, 8722).is_err(), "it listens elsewhere, or not at all");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// A call over several sessions of which one failed isn't a success to a script.
     #[test]

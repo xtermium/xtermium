@@ -1414,7 +1414,7 @@ pub async fn tunnel(
     let listener = TcpListener::bind((t.bind.as_str(), t.listen_port)).await?;
     let dest = (t.kind != TunnelKind::Dynamic).then_some((t.dest_host, t.dest_port));
     let up = format!("listening on {}:{}", t.bind, t.listen_port);
-    keep_serving(listener, (&t.ssh, jump), conn, &prompt, dest, traffic, |s| status(s.unwrap_or_else(|| up.clone()))).await
+    keep_serving(listener, (&t.ssh, jump), conn, &prompt, (dest, false), traffic, |s| status(s.unwrap_or_else(|| up.clone()))).await
 }
 
 /// A local port that reaches a session's host through an SSH gateway (a shared login's).
@@ -1434,7 +1434,7 @@ pub async fn forward(gateway: &Endpoint, dest: Option<(String, u16)>, prompt: &P
     let task = tokio::spawn(async move {
         let traffic = Arc::new(Traffic::default());
         let _cut = Cut(traffic.clone());
-        let _ = keep_serving(listener, (&gateway, None), conn, &prompt, dest, traffic, |_| {}).await;
+        let _ = keep_serving(listener, (&gateway, None), conn, &prompt, (dest, true), traffic, |_| {}).await;
     });
     Ok(Forward { port, _task: Task(task) })
 }
@@ -1447,13 +1447,13 @@ async fn keep_serving(
     (ssh, jump): (&Endpoint, Option<&Endpoint>),
     mut conn: Conn,
     prompt: &Prompter,
-    dest: Option<(String, u16)>,
+    (dest, own_only): (Option<(String, u16)>, bool),
     traffic: Arc<Traffic>,
     status: impl Fn(Option<String>) + Sync,
 ) -> Result<()> {
     loop {
         status(None);
-        serve(&listener, Arc::new(conn), dest.clone(), traffic.clone()).await?;
+        serve(&listener, Arc::new(conn), (dest.clone(), own_only), traffic.clone()).await?;
         conn = reconnect(ssh, jump, prompt, None, &|s| status(Some(s))).await?;
     }
 }
@@ -1488,8 +1488,9 @@ pub fn refused(e: &anyhow::Error) -> bool {
 }
 
 /// Sends each connection to `listener` over `conn`: to `dest`, or with None, where its SOCKS5
-/// request asks. Returns once `conn` has closed.
-async fn serve(listener: &TcpListener, conn: Arc<Conn>, dest: Option<(String, u16)>, traffic: Arc<Traffic>) -> Result<()> {
+/// request asks. Returns once `conn` has closed. `own_only`: a port nobody asked for by name
+/// (`forward`), so only this user's programs may use it; a tunnel the person set up is theirs to share.
+async fn serve(listener: &TcpListener, conn: Arc<Conn>, (dest, own_only): (Option<(String, u16)>, bool), traffic: Arc<Traffic>) -> Result<()> {
     loop {
         // Wakes every second to notice a closed connection without waiting for a client.
         let (mut tcp, peer) = tokio::select! {
@@ -1513,6 +1514,9 @@ async fn serve(listener: &TcpListener, conn: Arc<Conn>, dest: Option<(String, u1
         };
         if conn.handle.is_closed() {
             return Ok(());
+        }
+        if own_only && !listener.local_addr().is_ok_and(|here| crate::peer::ours(peer, here)) {
+            continue;
         }
         // Small writes (keystrokes, RDP input) go out at once.
         let _ = tcp.set_nodelay(true);

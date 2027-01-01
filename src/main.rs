@@ -29,6 +29,7 @@ mod ports;
 mod broadcast;
 mod pane;
 mod paths;
+mod peer;
 mod picture;
 mod certs;
 mod fido;
@@ -156,6 +157,8 @@ fn apply_automation(app: &App, handle: &AppHandle) {
         task.abort();
     }
     app.automation_error.lock().unwrap().clear();
+    // Published by the new server once it listens (`serving`): until then the port may be anyone's.
+    *automation::ENDPOINT.lock().unwrap() = None;
     if let Some((port, token, network)) = want {
         let (h, error) = (handle.clone(), app.automation_error.clone());
         let t = token.clone();
@@ -165,12 +168,20 @@ fn apply_automation(app: &App, handle: &AppHandle) {
                 let _ = old.await;
             }
             if let Err(e) = automation::serve(h, port, t, network).await {
+                *automation::ENDPOINT.lock().unwrap() = None;
                 *error.lock().unwrap() = format!("port {port}: {e}");
             }
         });
         *running = Some((port, token, network, task));
     }
-    *automation::ENDPOINT.lock().unwrap() = running.as_ref().map(|(p, t, ..)| (*p, t.clone()));
+}
+
+/// The server listens: agent tabs may be given it now. Unless the settings have moved on meanwhile.
+fn serving(app: &App, port: u16, token: &str, network: bool) {
+    let running = app.automation.lock().unwrap();
+    if running.as_ref().is_some_and(|(p, t, n, _)| (*p, t.as_str(), *n) == (port, token, network)) {
+        *automation::ENDPOINT.lock().unwrap() = Some((port, token.into()));
+    }
 }
 
 /// The automation server running: its port, token, whether it's on the network, and its task.

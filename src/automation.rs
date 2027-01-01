@@ -2605,8 +2605,14 @@ fn kind_name(k: &crate::Kind) -> &'static str {
 /// every interface, for assistants on other machines, over HTTPS; they name this computer as
 /// they please (no Host check; the token and the refusal of web pages still hold).
 pub async fn serve(handle: AppHandle, port: u16, token: String, network: bool) -> std::io::Result<()> {
+    // Windows lets every interface be bound beside another program's loopback port, which would
+    // then get this computer's own callers, so loopback is tried first.
+    if network && cfg!(windows) {
+        drop(TcpListener::bind(("127.0.0.1", port)).await?);
+    }
     let listener = TcpListener::bind((if network { "0.0.0.0" } else { "127.0.0.1" }, port)).await?;
     let tls = if network { Some(acceptor()?) } else { None };
+    crate::serving(&handle.state::<crate::App>(), port, &token, network);
     let mut conns = tokio::task::JoinSet::new();
     loop {
         let (sock, peer) = listener.accept().await?;
@@ -3111,6 +3117,40 @@ mod tests {
         *ENDPOINT.lock().unwrap() = None;
         // Automation off: the agent's own command line, nothing added.
         assert_eq!(agent_launch("claude", vec!["claude".into()], &[], &[], false, "", "", "").0, ["claude"]);
+
+        // Another program holds the port: no agent tab is pointed at it and given the token. Once
+        // the port is ours, it is. (Here, since `ENDPOINT` is one for all tests.)
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        let handle = crate::tests::app();
+        let app = handle.state::<crate::App>();
+        let set = |on: bool| {
+            {
+                let mut s = app.settings.lock().unwrap();
+                (s.automation, s.automation_port, s.automation_token) = (on, port, "tok".into());
+            }
+            crate::apply_automation(&app, &handle);
+        };
+        let wait = |done: &dyn Fn() -> bool| {
+            for _ in 0..250 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no answer from the server");
+        };
+        set(true);
+        assert!(ENDPOINT.lock().unwrap().is_none(), "not before it listens");
+        wait(&|| !app.automation_error.lock().unwrap().is_empty());
+        assert!(ENDPOINT.lock().unwrap().is_none());
+        assert!(with_own_server("claude", vec!["claude".into()]).1.is_empty(), "no token");
+        drop(other);
+        set(false);
+        set(true);
+        wait(&|| ENDPOINT.lock().unwrap().is_some());
+        set(false);
+        assert!(ENDPOINT.lock().unwrap().is_none());
     }
 
     /// Codex's prompt is one argument that an npm `.cmd` shim hands to cmd.exe: nothing in it may

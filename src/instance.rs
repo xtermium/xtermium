@@ -85,6 +85,18 @@ pub fn automation(dir: &Path) -> Option<(u16, String)> {
     Some((port.parse().ok()?, token.into()))
 }
 
+/// The port the automation server of the xtermium on `dir` listens on, 0 for none. None from a
+/// version that can't say.
+pub fn listening(dir: &Path) -> Option<u16> {
+    let (mut s, secret) = reach(&port_file(dir)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    s.write_all(format!("{secret}\nlistening").as_bytes()).ok()?;
+    s.shutdown(std::net::Shutdown::Write).ok()?;
+    let mut said = String::new();
+    s.take(16).read_to_string(&mut said).ok()?;
+    said.parse().ok()
+}
+
 /// Asks the running one to show its window (and open a shell in `here`).
 fn wake(port_file: &Path, here: Option<&str>) -> std::io::Result<()> {
     let (mut s, secret) = reach(port_file)?;
@@ -120,7 +132,8 @@ pub fn listen(handle: AppHandle) {
         let s = app.settings.lock().unwrap();
         Some((s.automation_port, if s.automation { s.automation_token.clone() } else { String::new() }))
     };
-    serve(&crate::config::dir(), automation, move |here| {
+    let listening = || crate::automation::ENDPOINT.lock().unwrap().as_ref().map_or(0, |(port, _)| *port);
+    serve(&crate::config::dir(), automation, listening, move |here| {
         // Settings › General: another start is another window, unless it brings a folder.
         if here.is_none() && handle.state::<crate::App>().settings.lock().unwrap().start_new_window {
             let h = handle.clone();
@@ -134,9 +147,10 @@ pub fn listen(handle: AppHandle) {
     });
 }
 
-fn serve(
+pub(crate) fn serve(
     dir: &Path,
     automation: impl Fn() -> Option<(u16, String)> + Send + 'static,
+    listening: impl Fn() -> u16 + Send + 'static,
     show: impl Fn(Option<String>) + Send + 'static,
 ) {
     let Ok(listener) = TcpListener::bind("127.0.0.1:0") else { return };
@@ -159,6 +173,8 @@ fn serve(
                     if let Some((port, token)) = automation() {
                         let _ = s.write_all(format!("{port}\n{token}").as_bytes());
                     }
+                } else if rest == b"listening" {
+                    let _ = s.write_all(listening().to_string().as_bytes());
                 } else if let Some(rest) = rest.strip_prefix(b"show") {
                     show(rest.strip_prefix(b"\n").map(|d| String::from_utf8_lossy(d).to_string()));
                 }
@@ -182,7 +198,7 @@ mod tests {
         let (s2, a2) = (shown.clone(), asked.clone());
         let server = Arc::new(std::sync::Mutex::new(None));
         let s3 = server.clone();
-        serve(&dir, move || s3.lock().unwrap().clone(), move |here| {
+        serve(&dir, move || s3.lock().unwrap().clone(), || 0, move |here| {
             *a2.lock().unwrap() = here;
             s2.store(true, Relaxed);
         });

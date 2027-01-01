@@ -135,6 +135,7 @@ pub async fn web_open(
     };
     // As the page's `location.host` reads it: the port only when it isn't the scheme's own.
     let origin = format!("{}{}", url.host_str().unwrap_or_default(), url.port().map(|p| format!(":{p}")).unwrap_or_default());
+    let bmc = url.host_str().unwrap_or_default().to_string();
     // The console's certificate pin: `host:port` (kvm.rs `trust`).
     #[cfg(windows)]
     let (pin, home) = (format!("{}:{}", url.host_str().unwrap_or_default(), url.port_or_known_default().unwrap_or(443)), url.clone());
@@ -239,7 +240,11 @@ pub async fn web_open(
         });
     }
     if kvm {
-        let relay = crate::kvm::relay::address().await.unwrap_or_default();
+        // Only iDRAC's console goes through the relay, and only to the BMC it was opened for.
+        let relay = match vendor.as_deref() {
+            Some("idrac") => crate::kvm::relay::address(&bmc).await.unwrap_or_default(),
+            _ => String::new(),
+        };
         builder = builder.initialization_script_for_all_frames(crate::kvm::login_script(
             vendor.as_deref().unwrap_or_default(),
             &origin,
