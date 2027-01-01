@@ -339,6 +339,12 @@ pub async fn web_open(
     if let Some(f) = fwd {
         let proxy = format!("socks5://127.0.0.1:{}", f.port).parse().map_err(|_| "bad proxy address")?;
         builder = builder.proxy_url(proxy);
+        // Chromium goes past a proxy for this computer's own addresses, so a site at the gateway's 127.0.0.1 was
+        // looked for here. `<-loopback>` stops that. These arguments replace wry's, which are named again.
+        #[cfg(windows)]
+        {
+            builder = builder.additional_browser_args(&gateway_args(f.port));
+        }
         GATEWAYS.lock().unwrap().insert(id, f);
     }
     let view = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).map_err(|e| {
@@ -1617,9 +1623,26 @@ fn forget_profile(id: u32) {
     });
 }
 
+/// What WebView2's browser is started with for a website behind an SSH gateway: wry's own arguments, the
+/// gateway's SOCKS port as the proxy, and no exception to it.
+#[cfg(any(windows, test))]
+fn gateway_args(port: u16) -> String {
+    format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required \
+         --proxy-server=socks5://127.0.0.1:{port} --proxy-bypass-list=<-loopback>"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing goes past the gateway, this computer's own addresses included.
+    #[test]
+    fn a_gateway_takes_every_address() {
+        let args = gateway_args(4242);
+        assert!(args.contains(" --proxy-server=socks5://127.0.0.1:4242 ") && args.ends_with(" --proxy-bypass-list=<-loopback>"), "{args}");
+    }
 
     /// Website keys are named as the UI names shortcuts (no modifier is held during tests).
     #[cfg(windows)]
