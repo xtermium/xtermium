@@ -491,6 +491,8 @@
   "Switch to it": "Vaihda siihen",
   "Sync": "Synkronoi",
   "Sync conflict": "Synkronointiristiriita",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "Pilvikopion palautusavain ei ole se, jolla se tallennettiin. Jos et tiedä miksi, pidä tämän laitteen kopio.",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "Pilvikopio on vanhempi kuin tämän laitteen viimeisin synkronointi tai ei vastaa sitä, mitä tilillesi tallennettiin. Tarkista molemmat ennen kuin valitset.",
   "Sync now": "Synkronoi nyt",
   "Sync: {error}": "Synkronointi: {error}",
   "Synced at {time}": "Synkronoitu {time}",

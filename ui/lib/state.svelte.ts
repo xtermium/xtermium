@@ -69,7 +69,7 @@ export const app = $state({
     error: "",
     join: false,
     /** Both sides changed: the person picks one (App.svelte asks). */
-    conflict: null as { local: SyncSide; remote: SyncSide } | null,
+    conflict: null as SyncConflict | null,
     /** The recovery passphrase of a join waiting on that choice (memory only). */
     pass: "",
     /** Who is signed in and whether the account has Pro, as the server last said (`loadAccount`). */
@@ -358,7 +358,9 @@ export type SyncSide = { at: number | null; device: string; os: string; ip: stri
 export type Account = { email: string; name: string | null; image: string | null; pro: { active: boolean; plan: string | null; until: number | null } };
 /** Why nothing synced, when the app acts on it rather than only showing it (src/sync.rs `Trouble`). */
 type Trouble = { kind: "signed_out" } | { kind: "needs_pro"; message: string } | { kind: "later"; after: number };
-type SyncReply = { join: boolean; conflict: { local: SyncSide; remote: SyncSide } | null; pulled: boolean; pushed: boolean; quota: { used: number; total: number } | null; trouble: Trouble | null; settings: Settings | null } & Workspaces;
+/** Both sides of a conflict, and why the cloud's isn't taken without asking (src/sync.rs `doubt`). */
+type SyncConflict = { local: SyncSide; remote: SyncSide; warning: "recovery" | "stale" | null };
+type SyncReply = { join: boolean; conflict: SyncConflict | null; pulled: boolean; pushed: boolean; quota: { used: number; total: number } | null; trouble: Trouble | null; settings: Settings | null } & Workspaces;
 
 /** Where Pro is bought: the page signs the person in first, so the purchase lands on the account. */
 export const CHECKOUT = "https://account.xtermium.com/checkout/monthly";

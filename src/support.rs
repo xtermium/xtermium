@@ -2,6 +2,7 @@
 //! and the look for a newer release (Settings › About), the troubleshooting bundle (Settings ›
 //! Troubleshoot) and custom.css.
 
+use crate::settings::{Highlight, Settings};
 use crate::{App, Res, config};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -468,24 +469,8 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
 
     // The settings without anything secret or personal.
     let mut s = app.settings.lock().unwrap().clone();
-    for secret in [&mut s.automation_token, &mut s.sync_token, &mut s.sync_email, &mut s.ssh_password, &mut s.ssh_user, &mut s.ssh_key, &mut s.workspace] {
-        if !secret.is_empty() {
-            *secret = "(set)".into();
-        }
-    }
-    for shell in [&mut s.shell, &mut s.start_shell] {
-        if !crate::config::portable_unset(shell) {
-            *shell = "(set)".into();
-        }
-    }
-    s.custom_icons.clear();
-    s.agent_grants.clear();
-    s.open_in.clear();
-    for b in std::iter::once(&mut s.background).chain(s.workspace_backgrounds.values_mut()) {
-        b.name = if b.name.is_empty() { String::new() } else { "(set)".into() };
-    }
+    mask(&mut s);
     write("settings.json", serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?)?;
-
     // What's stored, as counts by kind: no names or addresses.
     let mut kinds = std::collections::BTreeMap::new();
     let (store, rest) = (app.store.lock().unwrap(), app.rest.lock().unwrap());
@@ -529,6 +514,39 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
     std::fs::write(&path, zip(&files, now.naive_local())).map_err(|e| format!("{}: {e}", path.display()))?;
     let _ = handle.opener().reveal_item_in_dir(&path);
     Ok(path.display().to_string())
+}
+
+/// Takes what is secret or personal out of the settings before they go in a troubleshooting bundle. Of what the
+/// person typed freely (their log patterns, highlight rules, links, scheme names) only that there is something
+/// stays: `Personal::redact` can't know a password or a host's name when it sees one.
+fn mask(s: &mut Settings) {
+    let set = |v: &mut String| {
+        if !v.is_empty() {
+            *v = "(set)".into();
+        }
+    };
+    for secret in [&mut s.automation_token, &mut s.sync_token, &mut s.sync_email, &mut s.ssh_password, &mut s.ssh_user, &mut s.ssh_key, &mut s.workspace, &mut s.logo_link] {
+        set(secret);
+    }
+    for shell in [&mut s.shell, &mut s.start_shell] {
+        if !crate::config::portable_unset(shell) {
+            *shell = "(set)".into();
+        }
+    }
+    s.custom_icons.clear();
+    s.agent_grants.clear();
+    s.open_in.clear();
+    for b in std::iter::once(&mut s.background).chain(s.workspace_backgrounds.values_mut()) {
+        set(&mut b.name);
+    }
+    s.log_leave_out.iter_mut().for_each(set);
+    let ours = Highlight::defaults();
+    s.highlights.iter_mut().filter(|h| !ours.contains(h)).for_each(|h| set(&mut h.pattern));
+    // A scheme in use may be one of theirs, by name.
+    if s.custom_schemes.iter().any(|c| c.name == s.scheme) {
+        s.scheme = "(set)".into();
+    }
+    s.custom_schemes.iter_mut().for_each(|c| c.name = "(set)".into());
 }
 
 /// What in a troubleshooting bundle could name the person or the computer (the home folder and
@@ -674,7 +692,26 @@ pub async fn pick_background(window: tauri::Window) -> Res<Option<(String, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{is_latest_nightly, Personal, latest, outside, semver, shell_env_lines, zip};
+    use super::{is_latest_nightly, Personal, latest, mask, outside, semver, shell_env_lines, zip};
+
+    /// What the person typed freely never reaches a troubleshooting bundle.
+    #[test]
+    fn typed_settings_stay_out_of_the_bundle() {
+        use super::{Highlight, Settings};
+        let mut s = Settings {
+            log_leave_out: vec!["hunter2".into()],
+            highlights: Highlight::defaults().into_iter().chain([Highlight { pattern: r"db01\.corp".into(), color: "#ff0000".into() }]).collect(),
+            logo_link: "https://intra.corp".into(),
+            ..Default::default()
+        };
+        let mine = crate::settings::Scheme { name: "corp-scheme".into(), ..s.scheme(true).clone() };
+        s.scheme = "corp-scheme".into();
+        s.custom_schemes.push(mine);
+        mask(&mut s);
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(!["hunter2", "db01", "intra", "corp-scheme"].iter().any(|t| text.contains(t)), "{text}");
+        assert_eq!((s.log_leave_out.len(), &s.highlights[0]), (1, &Highlight::defaults()[0]));
+    }
 
     /// What an AppImage set for its own program stays there; the person's own values come through.
     #[test]

@@ -75,6 +75,8 @@
   "OK": "确定",
   "Sync: {error}": "同步：{error}",
   "Sync conflict": "同步冲突",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "云端副本的恢复密钥与保存时使用的不一致。如果你不清楚原因，请保留此设备的副本。",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "云端副本比此设备上次同步时的更旧，或者不是保存到你账户中的内容。请检查两者后再选择。",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "自上次同步以来，你的会话在本设备和云端都发生了变化。请选择保留哪一份：另一份将被替换，不会合并任何内容。",
   "This device": "本设备",
   "Cloud": "云端",

@@ -75,6 +75,8 @@
   "OK": "OK",
   "Sync: {error}": "同期: {error}",
   "Sync conflict": "同期の競合",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "クラウドのコピーの復旧キーは、保存されたときのものと異なります。理由がわからない場合は、このデバイスのコピーを残してください。",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "クラウドのコピーは、このデバイスの前回の同期より古いか、アカウントに保存されたものと異なります。選ぶ前に両方を確認してください。",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "前回の同期以降、このデバイスとクラウドの両方でセッションが変更されました。残す方を選んでください。もう一方は置き換えられ、統合はされません。",
   "This device": "このデバイス",
   "Cloud": "クラウド",

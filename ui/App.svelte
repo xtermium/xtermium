@@ -3489,9 +3489,15 @@
       syncNow(pass, choice).catch((e) => (app.status = _("Sync: {error}", { error: String(e) })));
     }}
     <Modal title={_("Sync conflict")} width={610} onclose={() => (app.sync.conflict = null)}>
-      <p class="note">
-        {_("Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.")}
-      </p>
+      {#if c.warning === "recovery"}
+        <p class="warn">{_("The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.")}</p>
+      {:else if c.warning === "stale"}
+        <p class="warn">{_("The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.")}</p>
+      {:else}
+        <p class="note">
+          {_("Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.")}
+        </p>
+      {/if}
       <div class="sides">
         {@render syncSide(_("This device"), c.local, false)}
         {@render syncSide(_("Cloud"), c.remote, true)}

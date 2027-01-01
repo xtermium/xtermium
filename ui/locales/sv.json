@@ -75,6 +75,8 @@
   "OK": "OK",
   "Sync: {error}": "Synkronisering: {error}",
   "Sync conflict": "Synkroniseringskonflikt",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "Återställningsnyckeln i molnkopian är inte den som den sparades med. Behåll den här enhetens kopia om du inte vet varför.",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "Molnkopian är äldre än den här enhetens senaste synkronisering, eller är inte det som sparades på ditt konto. Kontrollera båda innan du väljer.",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "Dina sessioner har ändrats både på den här enheten och i molnet sedan de senast synkroniserades. Välj vilken kopia som ska behållas: den andra ersätts, inget slås ihop.",
   "This device": "Den här enheten",
   "Cloud": "Molnet",

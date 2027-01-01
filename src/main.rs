@@ -711,13 +711,14 @@ fn clone_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// workspace `to`; returns the workspace in use.
 #[tauri::command]
 fn move_to_workspace(app: State<App>, window: tauri::Window, to: String, sessions: Vec<usize>, folders: Vec<String>) -> Res<Workspaces> {
-    let w = move_op(&app, &to, &sessions, &folders)?;
+    let w = move_op(&app, &to, |_| Ok((sessions, folders)))?;
     wins::tell_others(window.app_handle(), window.label(), "workspaces", &w);
     Ok(w)
 }
 
-/// What `move_to_workspace` does; automation (automation.rs) moves sessions with it too.
-fn move_op(app: &App, to: &str, sessions: &[usize], folders: &[String]) -> Res<Workspaces> {
+/// What `move_to_workspace` does; automation (automation.rs) moves sessions with it too. `pick` says which
+/// from the store as it is under the lock: indices found before it could name other sessions by now.
+fn move_op(app: &App, to: &str, pick: impl FnOnce(&Store) -> Res<(Vec<usize>, Vec<String>)>) -> Res<Workspaces> {
     let _switching = SWITCHING.lock().unwrap();
     if to == config::workspace() {
         return Err("They're in that workspace already.".into());
@@ -725,7 +726,10 @@ fn move_op(app: &App, to: &str, sessions: &[usize], folders: &[String]) -> Res<W
     if !to.is_empty() && !app.workspaces().iter().any(|w| w == to) {
         return Err(format!("No workspace named {to}."));
     }
-    let moved = app.store.lock().unwrap().take_out(sessions, folders);
+    let mut held = app.store.lock().unwrap();
+    let (sessions, folders) = pick(&held)?;
+    let moved = held.take_out(&sessions, &folders);
+    drop(held);
     let mut rest = app.rest.lock().unwrap();
     let (mut there, others) = rest.clone().split(to);
     there.put_in(moved);
@@ -1336,7 +1340,7 @@ struct SyncReply {
 /// Syncs with the cloud (docs/sync.md); with `passphrase`, joins the account's data first.
 /// `choice` settles a conflict the previous call reported.
 #[tauri::command]
-async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<String>, choice: Option<sync::Choice>) -> Res<SyncReply> {
+async fn sync_now(handle: AppHandle, passphrase: Option<String>, choice: Option<sync::Choice>) -> Res<SyncReply> {
     static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one_at_a_time = SYNCING.lock().await;
     let app = handle.state::<App>();
@@ -1359,7 +1363,8 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         })
     };
     for _ in 0..5 {
-        let before = here(&s)?;
+        // Read again each time: a setting changed during a try is in the next one.
+        let before = here(&app.settings.lock().unwrap().clone())?;
         let mut dev = before.clone();
         let r = match &passphrase {
             Some(p) => sync::join(&mut dev, &api, p, choice).await,
@@ -1391,19 +1396,21 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
         if !land(&app, &before, &mut dev, out.pulled && !out.pushed)? {
             continue;
         }
-        let settings = apply_pulled(&app, &handle, window.label(), &before.extras, &dev.extras)?;
+        // Every window hears of what came, this one included: their copies are old, and a save from one
+        // during the upload below would put that back.
+        let settings = apply_pulled(&app, &handle, &before.extras, &dev.extras)?;
         dev.state.save().map_err(fail)?;
+        if out.pulled {
+            wins::tell_others(&handle, "", "workspaces", &app.in_use());
+        }
         let mut pushed = out.pushed;
-        if out.pulled && pick.ssh_keys {
+        if out.pulled && (pick.ssh_keys || out.kept_recovery) {
             let now = app.settings.lock().unwrap().clone();
             let mut again = here(&now)?;
-            if sync::push_keys(&mut again, &api, &out.cloud_keys).await {
+            if sync::push_keys(&mut again, &api, &out.cloud_keys, out.kept_recovery).await {
                 again.state.save().map_err(fail)?;
                 pushed = true;
             }
-        }
-        if out.pulled {
-            wins::tell_others(&handle, window.label(), "workspaces", &app.in_use());
         }
         return Ok(SyncReply {
             join: false,
@@ -1412,7 +1419,8 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
             pushed,
             quota: out.quota,
             trouble: None,
-            settings,
+            // As they are now: they may have been changed again during the upload.
+            settings: settings.map(|_| Page::from(&*app.settings.lock().unwrap())),
             data: app.in_use(),
         });
     }
@@ -1420,8 +1428,8 @@ async fn sync_now(handle: AppHandle, window: tauri::Window, passphrase: Option<S
 }
 
 /// Puts what a sync brought in place: its key, its recovery key and, when it pulled, its sessions and
-/// trusted servers. False, with nothing done, when those here are no longer what the sync started
-/// from. No save or workspace switch lands in between (`SWITCHING`).
+/// trusted servers. False, with nothing done, when what it would write over is no longer what the sync
+/// started from. No save or workspace switch lands in between (`SWITCHING`).
 fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool) -> Res<bool> {
     let _switching = SWITCHING.lock().unwrap();
     let text = |s: &Store, k: &config::Known| (toml::to_string(s).ok(), toml::to_string(k).ok());
@@ -1429,10 +1437,18 @@ fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool) 
     if pulled && text(&app.all(), &known) != text(&before.store, &before.known) {
         return Ok(false);
     }
+    // The same for what is written beside them: a login remembered or forgotten, a setting, a new passphrase.
+    // ponytail: these take no lock, so one saved in the moment before `apply_pulled` is still written over.
+    let pick = sync::Pick { ssh_keys: false, ..before.pick };
+    let here = sync::Extras::local(&app.settings.lock().unwrap().clone(), pick);
+    let recovery = dev.recovery != before.recovery;
+    if dev.extras.overwrites(&before.extras, &here) || (recovery && config::recovery_text() != before.recovery) {
+        return Ok(false);
+    }
     if dev.key != before.key {
         config::rekey(dev.key.clone()).map_err(fail)?;
     }
-    if dev.recovery.is_some() && dev.recovery != config::recovery_text() {
+    if recovery && dev.recovery.is_some() {
         config::set_recovery_text(dev.recovery.as_deref().unwrap_or_default()).map_err(fail)?;
     }
     if pulled {
@@ -1450,7 +1466,6 @@ fn land(app: &App, before: &sync::Device, dev: &mut sync::Device, pulled: bool) 
 fn apply_pulled(
     app: &App,
     handle: &AppHandle,
-    from: &str,
     sent: &sync::Extras,
     now: &sync::Extras,
 ) -> Res<Option<Page<Settings>>> {
@@ -1477,7 +1492,7 @@ fn apply_pulled(
     if settings == have {
         return Ok(None);
     }
-    commit_settings(app, handle, from, settings).map(Some)
+    commit_settings(app, handle, "", settings).map(Some)
 }
 
 /// Deletes everything the sync server holds for the account (this device keeps its data).
@@ -2137,7 +2152,7 @@ async fn unseal_file(window: tauri::Window) -> Res<Option<String>> {
     let pick = file_dialog(&window).set_directory(term::logs_dir()).add_filter("xtm", &["xtm"]);
     let Some(from) = pick.blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let data = std::fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
-    let plain = term::unsealed(&*config::key().map_err(fail)?, &data)?;
+    let plain = term::unsealed(&config::keys().map_err(fail)?, &data)?;
     let name = from.file_stem().and_then(|n| n.to_str()).unwrap_or("file").to_string();
     let Some(to) = file_dialog(&window).set_file_name(name).blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     std::fs::write(&to, plain).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -3686,6 +3701,38 @@ pub(crate) mod tests {
         assert_eq!(t(b"RIFF\0\0\0\0WEBPVP8"), Some("image/webp"));
         assert_eq!(t(b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>"), Some("image/svg+xml"));
         assert_eq!(t(b"<html>not an image</html>"), None);
+    }
+
+    /// A sync doesn't write over a login, a setting or a passphrase changed while it was on the network.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_change_made_during_a_sync_is_kept() {
+        use super::*;
+        let handle = app();
+        let app = handle.state::<App>();
+        let pick = sync::Pick { logins: true, ..Default::default() };
+        let now = || sync::Device {
+            key: config::key().unwrap(),
+            store: app.all(),
+            known: config::Known::with(|k| k.clone()).unwrap(),
+            recovery: config::recovery_text(),
+            state: Default::default(),
+            changed: None,
+            pick,
+            extras: sync::Extras::local(&Settings::default(), pick),
+        };
+        let mut before = now();
+        let mut dev = before.clone();
+        dev.extras.logins = Some("the cloud's".into());
+        assert!(land(&app, &before, &mut dev, false).unwrap());
+        // The logins here are no longer what was sent.
+        before.extras.logins = Some("as sent".into());
+        assert!(!land(&app, &before, &mut dev, false).unwrap());
+        // Nor is the passphrase: the file isn't what the sync started from.
+        let (mut before, mut dev) = (now(), now());
+        before.recovery = Some("as read".into());
+        dev.recovery = Some("the cloud's".into());
+        assert!(!land(&app, &before, &mut dev, false).unwrap());
     }
 
     /// A backup brings everything back but the device's sign-in; an import of sessions reads it.

@@ -75,6 +75,8 @@
   "OK": "OK",
   "Sync: {error}": "Συγχρονισμός: {error}",
   "Sync conflict": "Διένεξη συγχρονισμού",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "Το κλειδί ανάκτησης του αντιγράφου στο cloud δεν είναι αυτό με το οποίο αποθηκεύτηκε. Αν δεν ξέρετε τον λόγο, κρατήστε το αντίγραφο αυτής της συσκευής.",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "Το αντίγραφο στο cloud είναι παλιότερο από τον τελευταίο συγχρονισμό αυτής της συσκευής ή δεν είναι αυτό που αποθηκεύτηκε στον λογαριασμό σας. Ελέγξτε και τα δύο πριν επιλέξετε.",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "Οι συνεδρίες σας άλλαξαν και σε αυτή τη συσκευή και στο cloud από τον τελευταίο συγχρονισμό. Επιλέξτε ποιο αντίγραφο θα κρατηθεί: το άλλο αντικαθίσταται, τίποτα δεν συγχωνεύεται.",
   "This device": "Αυτή η συσκευή",
   "Cloud": "Cloud",

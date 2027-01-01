@@ -75,6 +75,8 @@
   "OK": "ठीक है",
   "Sync: {error}": "सिंक: {error}",
   "Sync conflict": "सिंक टकराव",
+  "The cloud copy's recovery key isn't the one it was saved with. Unless you know why, keep this device's copy.": "क्लाउड कॉपी की रिकवरी कुंजी वह नहीं है जिसके साथ वह सहेजी गई थी। अगर आपको कारण नहीं पता, तो इस डिवाइस की कॉपी रखें।",
+  "The cloud copy is older than this device's last sync, or isn't what was saved to your account. Check both before you choose.": "क्लाउड कॉपी इस डिवाइस के पिछले सिंक से पुरानी है, या वह नहीं है जो आपके खाते में सहेजी गई थी। चुनने से पहले दोनों को जाँच लें।",
   "Your sessions changed both on this device and in the cloud since they were last in sync. Choose which copy to keep: the other one is replaced, nothing is merged.": "पिछले सिंक के बाद से आपके सत्र इस डिवाइस और क्लाउड, दोनों पर बदल गए हैं। चुनें कि कौन-सी प्रति रखनी है: दूसरी बदल दी जाएगी, कुछ भी मिलाया नहीं जाता।",
   "This device": "यह डिवाइस",
   "Cloud": "क्लाउड",

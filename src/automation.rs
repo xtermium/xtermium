@@ -909,18 +909,27 @@ pub(crate) async fn asked(app: &App, handle: &AppHandle, window: Option<&str>, e
     }
 }
 
-/// Stores the sessions and has the window show them.
-fn store_changed(app: &App, handle: &AppHandle, mut store: crate::config::Store) -> Result<(), String> {
+/// Edits `held`, the store in use, and cleans what came of it. `SWITCHING` is held from reading it to putting
+/// it back, so calls made at once, a save, a switch or a pull can't come in between and be lost. `edit`
+/// mustn't take that lock.
+fn edit_held<T>(held: &std::sync::Mutex<crate::config::Store>, edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>) -> Result<T, String> {
+    let _switching = crate::SWITCHING.lock().unwrap();
+    let mut store = held.lock().unwrap().clone();
+    let out = edit(&mut store)?;
     store.sanitize();
-    {
-        let mut held = app.store.lock().unwrap();
-        store.stamp(&held, crate::config::now_ms());
-        *held = store;
-    }
+    let mut held = held.lock().unwrap();
+    store.stamp(&held, crate::config::now_ms());
+    *held = store;
+    Ok(out)
+}
+
+/// Edits the store in use (`edit_held`), stores it and has the windows show it.
+fn edit_store<T>(app: &App, handle: &AppHandle, edit: impl FnOnce(&mut crate::config::Store) -> Result<T, String>) -> Result<T, String> {
+    let out = edit_held(&app.store, edit)?;
     app.save_store()?;
     let store = app.store.lock().unwrap().clone();
     crate::wins::tell_others(handle, "", "store", crate::shown::Page::from(&store));
-    Ok(())
+    Ok(out)
 }
 
 /// A key chord ("ctrl+shift+t", "Enter", "alt+F4", "a") as the terminal (`key`, a DOM key name)
@@ -1813,7 +1822,6 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
                 return Err("name the folder, like \"Prod/Web\" (the top level isn't one)".into());
             }
             let icon = icon_arg(args.get("icon")).await?;
-            let mut store = app.store.lock().unwrap().clone();
             let to = match args.get("to").and_then(Value::as_str) {
                 Some(t) => crate::clean::folder(t),
                 None => from.clone(),
@@ -1824,33 +1832,35 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             if to.starts_with(&format!("{from}/")) {
                 return Err("a folder can't move into itself".into());
             }
-            store.move_folder(&from, &to);
-            let at = match store.folders.iter().position(|f| f.path == to) {
-                Some(i) => i,
-                None => {
-                    store.folders.push(crate::config::Folder { path: to.clone(), ..Default::default() });
-                    store.folders.len() - 1
+            edit_store(&app, handle, |store| {
+                store.move_folder(&from, &to);
+                let at = match store.folders.iter().position(|f| f.path == to) {
+                    Some(i) => i,
+                    None => {
+                        store.folders.push(crate::config::Folder { path: to.clone(), ..Default::default() });
+                        store.folders.len() - 1
+                    }
+                };
+                let f = &mut store.folders[at];
+                if let Some(c) = args.get("color").and_then(Value::as_str) {
+                    f.color = c.into();
                 }
-            };
-            let f = &mut store.folders[at];
-            if let Some(c) = args.get("color").and_then(Value::as_str) {
-                f.color = c.into();
-            }
-            if let Some(i) = icon {
-                f.icon = i;
-            }
-            if let Some(s) = args.get("still").and_then(Value::as_bool) {
-                f.still = s;
-            }
-            if let Some(t) = args.get("tags").and_then(Value::as_array) {
-                f.tags = t.iter().filter_map(Value::as_str).map(String::from).collect();
-            }
-            // As the sidebar keeps them: only folders with something to remember, or nothing in them.
-            let used = |p: &str| store.sessions.iter().any(|s| s.folder == p || s.folder.starts_with(&format!("{p}/")));
-            let keep: Vec<bool> = store.folders.iter().map(|f| !f.tags.is_empty() || !f.color.is_empty() || !f.icon.is_empty() || f.order > 0 || !used(&f.path)).collect();
-            let mut keep = keep.into_iter();
-            store.folders.retain(|_| keep.next().unwrap_or(true));
-            store_changed(&app, handle, store)?;
+                if let Some(i) = icon {
+                    f.icon = i;
+                }
+                if let Some(s) = args.get("still").and_then(Value::as_bool) {
+                    f.still = s;
+                }
+                if let Some(t) = args.get("tags").and_then(Value::as_array) {
+                    f.tags = t.iter().filter_map(Value::as_str).map(String::from).collect();
+                }
+                // As the sidebar keeps them: only folders with something to remember, or nothing in them.
+                let used = |p: &str| store.sessions.iter().any(|s| s.folder == p || s.folder.starts_with(&format!("{p}/")));
+                let keep: Vec<bool> = store.folders.iter().map(|f| !f.tags.is_empty() || !f.color.is_empty() || !f.icon.is_empty() || f.order > 0 || !used(&f.path)).collect();
+                let mut keep = keep.into_iter();
+                store.folders.retain(|_| keep.next().unwrap_or(true));
+                Ok(())
+            })?;
             let store = app.store.lock().unwrap();
             let f = store.folders.iter().find(|f| f.path == to).cloned().unwrap_or_else(|| crate::config::Folder { path: to.clone(), ..Default::default() });
             Ok(json!({ "saved": { "path": f.path, "color": f.color, "icon": icon_shown(&f.icon), "still": f.still, "tags": f.tags }, "moved": to != from }))
@@ -1864,19 +1874,20 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             }
             let mut args = args.clone();
             args["session"] = patch;
-            let mut store = app.store.lock().unwrap().clone();
-            let (at, session) = session_patched(&store, &args)?;
-            let (name, folder) = (session.name.clone(), crate::clean::folder(&session.folder));
-            if at.is_none_or(|i| store.sessions[i].name != name || store.sessions[i].folder != folder)
-                && store.sessions.iter().any(|s| s.name == name && s.folder == folder)
-            {
-                return Err(format!("a session named {name} is already in that folder"));
-            }
-            match at {
-                Some(i) => store.sessions[i] = session,
-                None => store.sessions.push(session),
-            }
-            store_changed(&app, handle, store)?;
+            let (name, folder, at) = edit_store(&app, handle, |store| {
+                let (at, session) = session_patched(store, &args)?;
+                let (name, folder) = (session.name.clone(), crate::clean::folder(&session.folder));
+                if at.is_none_or(|i| store.sessions[i].name != name || store.sessions[i].folder != folder)
+                    && store.sessions.iter().any(|s| s.name == name && s.folder == folder)
+                {
+                    return Err(format!("a session named {name} is already in that folder"));
+                }
+                match at {
+                    Some(i) => store.sessions[i] = session,
+                    None => store.sessions.push(session),
+                }
+                Ok((name, folder, at))
+            })?;
             // As stored: cleaned, defaults filled in.
             let store = app.store.lock().unwrap();
             let saved = store.sessions.iter().find(|s| s.name == name && s.folder == folder).map(|s| {
@@ -1889,10 +1900,11 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         }
         "session_delete" => {
             let want = text("session")?;
-            let mut store = app.store.lock().unwrap().clone();
-            let i = find_session(&store, want)?;
-            store.sessions.remove(i);
-            store_changed(&app, handle, store)?;
+            edit_store(&app, handle, |store| {
+                let i = find_session(store, want)?;
+                store.sessions.remove(i);
+                Ok(())
+            })?;
             Ok(json!({ "deleted": want }))
         }
         "logins" => {
@@ -1914,14 +1926,16 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
         }
         "move_to_workspace" => {
             let list = |k: &str| -> Vec<&str> { args.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect() };
-            let store = app.store.lock().unwrap().clone();
-            let sessions = list("sessions").into_iter().map(|want| find_session(&store, want)).collect::<Result<Vec<_>, _>>()?;
-            let folders: Vec<String> = list("folders").into_iter().map(crate::clean::folder).collect();
-            if let Some(f) = folders.iter().find(|f| f.is_empty() || !store.sessions.iter().any(|s| s.folder == **f || s.folder.starts_with(&format!("{f}/"))) && !store.folders.iter().any(|d| d.path == **f)) {
-                return Err(format!("no folder named {f}"));
-            }
-            let moved = sessions.len() + folders.len();
-            let w = crate::move_op(&app, text("to")?, &sessions, &folders)?;
+            let mut moved = 0;
+            let w = crate::move_op(&app, text("to")?, |store| {
+                let sessions = list("sessions").into_iter().map(|want| find_session(store, want)).collect::<Result<Vec<_>, _>>()?;
+                let folders: Vec<String> = list("folders").into_iter().map(crate::clean::folder).collect();
+                if let Some(f) = folders.iter().find(|f| f.is_empty() || !store.sessions.iter().any(|s| s.folder == **f || s.folder.starts_with(&format!("{f}/"))) && !store.folders.iter().any(|d| d.path == **f)) {
+                    return Err(format!("no folder named {f}"));
+                }
+                moved = sessions.len() + folders.len();
+                Ok((sessions, folders))
+            })?;
             crate::wins::tell_others(handle, "", "workspaces", &w);
             Ok(json!({ "moved": moved, "to": text("to")? }))
         }
@@ -2368,57 +2382,60 @@ async fn one(handle: &AppHandle, tool: &str, args: &Value) -> Result<Value, Stri
             if name.is_empty() {
                 return Err("the snippet needs a name".into());
             }
-            let mut store = app.store.lock().unwrap().clone();
             let run = args.get("run").and_then(Value::as_bool);
-            let created = match store.snippets.iter_mut().find(|s| s.name == name) {
-                Some(s) => {
-                    (s.text, s.run) = (body.into(), run.unwrap_or(s.run));
-                    false
-                }
-                None => {
-                    store.snippets.push(crate::config::Snippet { name: name.into(), text: body.into(), run: run.unwrap_or(true) });
-                    true
-                }
-            };
-            store_changed(&app, handle, store)?;
+            let created = edit_store(&app, handle, |store| {
+                Ok(match store.snippets.iter_mut().find(|s| s.name == name) {
+                    Some(s) => {
+                        (s.text, s.run) = (body.into(), run.unwrap_or(s.run));
+                        false
+                    }
+                    None => {
+                        store.snippets.push(crate::config::Snippet { name: name.into(), text: body.into(), run: run.unwrap_or(true) });
+                        true
+                    }
+                })
+            })?;
             Ok(json!({ "saved": name, "created": created }))
         }
         "snippet_delete" => {
             let name = text("name")?;
-            let mut store = app.store.lock().unwrap().clone();
-            let before = store.snippets.len();
-            store.snippets.retain(|s| s.name != name);
-            if store.snippets.len() == before {
-                return Err(format!("no snippet named {name}"));
-            }
-            store_changed(&app, handle, store)?;
+            edit_store(&app, handle, |store| {
+                let before = store.snippets.len();
+                store.snippets.retain(|s| s.name != name);
+                if store.snippets.len() == before {
+                    return Err(format!("no snippet named {name}"));
+                }
+                Ok(())
+            })?;
             Ok(json!({ "deleted": name }))
         }
         "tunnel_save" => {
-            let mut store = app.store.lock().unwrap().clone();
-            let (at, tunnel) = tunnel_patched(&store, args)?;
-            let saved = json!(tunnel);
-            // A running tunnel keeps what it started with: as in the window, it's stopped before it's changed.
-            if at.is_some() && app.tunnels.lock().unwrap().get(&tunnel.name).is_some_and(|r| r.live()) {
-                return Err(format!("the tunnel {} is running: tunnel_stop it first", tunnel.name));
-            }
-            match at {
-                Some(i) => store.tunnels[i] = tunnel,
-                None => store.tunnels.push(tunnel),
-            }
-            store_changed(&app, handle, store)?;
+            let (saved, at) = edit_store(&app, handle, |store| {
+                let (at, tunnel) = tunnel_patched(store, args)?;
+                let saved = json!(tunnel);
+                // A running tunnel keeps what it started with: as in the window, it's stopped before it's changed.
+                if at.is_some() && app.tunnels.lock().unwrap().get(&tunnel.name).is_some_and(|r| r.live()) {
+                    return Err(format!("the tunnel {} is running: tunnel_stop it first", tunnel.name));
+                }
+                match at {
+                    Some(i) => store.tunnels[i] = tunnel,
+                    None => store.tunnels.push(tunnel),
+                }
+                Ok((saved, at))
+            })?;
             Ok(json!({ "saved": saved, "created": at.is_none() }))
         }
         "tunnel_delete" => {
             let name = text("name")?;
-            let mut store = app.store.lock().unwrap().clone();
-            let before = store.tunnels.len();
-            store.tunnels.retain(|t| t.name != name);
-            if store.tunnels.len() == before {
-                return Err(format!("no tunnel named {name}"));
-            }
-            crate::tunnel_stop(handle.state(), name.into());
-            store_changed(&app, handle, store)?;
+            edit_store(&app, handle, |store| {
+                let before = store.tunnels.len();
+                store.tunnels.retain(|t| t.name != name);
+                if store.tunnels.len() == before {
+                    return Err(format!("no tunnel named {name}"));
+                }
+                crate::tunnel_stop(handle.state(), name.into());
+                Ok(())
+            })?;
             Ok(json!({ "deleted": name }))
         }
         "tunnel_start" => {
@@ -2991,6 +3008,27 @@ pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Calls that change the store at once each keep the others' change.
+    #[test]
+    fn edits_made_at_once_are_all_kept() {
+        let held = std::sync::Mutex::new(Store::default());
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let held = &held;
+                s.spawn(move || {
+                    super::edit_held(held, |store| {
+                        // Long enough that calls not held apart would all read the same store.
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        store.snippets.push(crate::config::Snippet { name: format!("at-once-{i}"), text: "x".into(), run: false });
+                        Ok(())
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert_eq!(held.lock().unwrap().snippets.len(), 8);
+    }
+
     use super::*;
 
     #[test]

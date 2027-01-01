@@ -17,7 +17,7 @@ All files are in the data folder (`~/.xtermium`, or `XTERMIUM_HOME`).
 | `logins.xtm` | only when ticked | passwords remembered at a prompt |
 | `background.xtm` | only when ticked | the window's background every workspace shows (a `data:` picture or shader source) |
 | `background-<workspace id>.xtm` | no | a workspace's own background; it stays on the device |
-| `sync.xtm` | no | the server revision this device last matched, and a digest of what was in sync then |
+| `sync.xtm` | no | the server revision this device last matched, a digest of what was in sync then and one of the recovery key |
 
 The **data key** is 32 random bytes. Each device keeps it in its OS keychain under service `xtermium` and account `data-key-<first 8 bytes of SHA-256 of the config dir path, hex>`.
 
@@ -80,7 +80,9 @@ There is no password. A person signs in with an account they already have at Goo
 | `DELETE /v1/vault` | | `204`; removes everything stored for the account |
 
 - **Revisions:** an integer that grows by one with every accepted `PUT`. The server stores whole files and never merges. Every accepted `PUT` is a new, immutable revision on the server; the last 10 are kept so the operator can roll a bad sync back.
-- **`meta`:** a sealed file (associated data `meta`, TOML `device`, `os`, `at`) naming the device that uploaded the revision. Stored and returned like the other files; older uploads may lack it.
+- **`meta`:** a sealed file (associated data `meta`, TOML `device`, `os`, `at`) naming the device that uploaded the revision, and saying what the upload was: `revision` (the number it was to become, `base` + 1), `recovery` (SHA-256 of the recovery text, hex) and `files` (SHA-256 of the base64 of `sessions`, `known`, `settings`, `logins`, `background` and `ssh-keys`, in that order, an absent one empty, joined by zero bytes, hex). Stored and returned like the other files; uploads of older versions lack the last three.
+- **Checked on the way down:** the client asks, with the conflict dialog and a warning, before taking a copy whose revision is below the one it last matched, whose `meta` says another revision or other files, or whose recovery key differs from its own and doesn't match `meta` (or has no `meta` that opens). So a revision the operator rolls back, or the first upload after Pro lapsed, is asked about once. What an older version's `meta` doesn't say isn't checked.
+- **The recovery key in a conflict:** the side that changed it since the last sync keeps it, whichever side's data wins; when both did, it goes with the data.
 - **`updated`:** what the server saw of the `PUT` that made the current revision: when, from which IP address, and the city and country it maps to. All fields optional.
 - **`quota`:** the account's storage, bytes held and bytes allowed. `used` counts the current revision's raw files; `total` is 10 MiB. The client shows it as a bar in the account menu and in Settings › Account and sync, warns from 95% that past 100% nothing more syncs, and at 100% that nothing does. Pictures used as session and folder icons are what takes the room: they travel inside `sessions`.
 - **Caps:** `sessions` up to 10 MiB, `known` 1 MiB, `meta` 16 KiB, `recovery` 4 KiB, and the optional files below; a `PUT` body up to 14 MiB. Over any of them, or over the total: `413`, and nothing is stored.
