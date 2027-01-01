@@ -1478,6 +1478,8 @@ fn put_all_aside(dir: &Path) -> Result<()> {
 
 /// Locked with no way back: set the unreadable files aside and start over with a new key.
 pub fn start_over() -> Result<()> {
+    // It would take the lock away with the rest: the lock screen has no way past it.
+    anyhow::ensure!(!crate::lock::is_locked(), "Unlock xtermium first.");
     put_all_aside(&dir())?;
     let k = Key::new(vault::random());
     set_key(k.clone());

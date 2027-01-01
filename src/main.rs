@@ -1538,11 +1538,31 @@ async fn lock_info() -> lock::Info {
 fn lock_now(handle: AppHandle) -> bool {
     let locked = lock::lock();
     if locked {
-        coop::locked();
-        agent_log::flush();
-        let _ = handle.emit("lock", true);
+        after_lock(&handle);
     }
     locked
+}
+
+/// What goes with locking, however it came about.
+fn after_lock(handle: &AppHandle) {
+    coop::locked();
+    agent_log::flush();
+    let _ = handle.emit("lock", true);
+}
+
+/// "Lock" in the window's, the tray's and the menu bar's menus: with no way to unlock set, it goes
+/// to where one is set instead.
+fn lock_picked(handle: &AppHandle) {
+    if !lock::is_locked() && !lock_now(handle.clone()) {
+        let window = wins::show(handle);
+        let _ = handle.emit_to(window, "lock-setup", ());
+    }
+}
+
+/// The title bar's menu drawn by the page (Linux) picked "Lock".
+#[tauri::command]
+fn lock_menu(handle: AppHandle) {
+    lock_picked(&handle);
 }
 
 /// The window Windows Hello's question goes over.
@@ -2179,13 +2199,15 @@ fn preview_open_page(app: AppHandle, path: String) -> Res<()> {
 /// the pointer with the items the window's state allows, and the pick goes to the window as the
 /// system would send it. `new_window` (its name there, from a window with tabs) adds "New window"
 /// above Close for as long as the menu is open: true when that was the pick, which the page then
-/// does (making a window from this synchronous command would deadlock).
+/// does (making a window from this synchronous command would deadlock). `lock` (its name there)
+/// goes right above Close, unless it's locked already.
 #[tauri::command]
-fn window_menu(window: tauri::Window, new_window: Option<String>) -> Res<bool> {
+fn window_menu(window: tauri::Window, new_window: Option<String>, lock: String) -> Res<bool> {
     #[cfg(windows)]
     unsafe {
         /// Ours, among the system's own (which are 0xF000 and up).
         const NEW_WINDOW: u32 = 0x0100;
+        const LOCK: u32 = 0x0101;
         use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{
             EnableMenuItem, GetCursorPos, GetSystemMenu, IsIconic, IsZoomed, PostMessageW, SetMenuDefaultItem, TrackPopupMenu, MF_ENABLED,
@@ -2209,10 +2231,18 @@ fn window_menu(window: tauri::Window, new_window: Option<String>) -> Res<bool> {
         if let Some(name) = new_window.as_deref().filter(|n| !n.is_empty()) {
             let _ = InsertMenuW(menu, SC_CLOSE, MF_BYCOMMAND | MF_STRING, NEW_WINDOW as usize, &windows::core::HSTRING::from(name));
         }
+        if !lock::is_locked() {
+            let _ = InsertMenuW(menu, SC_CLOSE, MF_BYCOMMAND | MF_STRING, LOCK as usize, &windows::core::HSTRING::from(lock.as_str()));
+        }
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, Some(0), hwnd, None);
         let _ = DeleteMenu(menu, NEW_WINDOW, MF_BYCOMMAND);
+        let _ = DeleteMenu(menu, LOCK, MF_BYCOMMAND);
+        if cmd.0 as u32 == LOCK {
+            lock_picked(window.app_handle());
+            return Ok(false);
+        }
         if cmd.0 as u32 == NEW_WINDOW {
             return Ok(true);
         }
@@ -2221,7 +2251,7 @@ fn window_menu(window: tauri::Window, new_window: Option<String>) -> Res<bool> {
         }
     }
     #[cfg(not(windows))]
-    let _ = (window, new_window);
+    let _ = (window, new_window, lock);
     Ok(false)
 }
 
@@ -2690,11 +2720,12 @@ fn menu_bar(h: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let name = &h.package_info().name;
     // Its id is the tray's Exit: that handler hears every menu (tray.rs).
     let quit = MenuItem::with_id(h, "exit", format!("Quit {name}"), true, Some("Cmd+Q"))?;
+    let lock = MenuItem::with_id(h, "lock", "Lock", true, None::<&str>)?;
     let about = Item::about(h, None, Some(Default::default()))?;
     Menu::with_items(
         h,
         &[
-            &Submenu::with_items(h, name, true, &[&about, &line()?, &Item::services(h, None)?, &line()?, &Item::hide(h, None)?, &Item::hide_others(h, None)?, &line()?, &quit])?,
+            &Submenu::with_items(h, name, true, &[&about, &line()?, &Item::services(h, None)?, &line()?, &Item::hide(h, None)?, &Item::hide_others(h, None)?, &line()?, &lock, &quit])?,
             &Submenu::with_items(
                 h,
                 "Edit",
@@ -3337,15 +3368,15 @@ fn main() {
             send::keeper(a.handle().clone());
             tray::setup(a)?;
             profiles::show_title(a.handle());
-            // The lock comes on after the minutes set without input (Settings › Security).
+            // The lock comes on by itself when Settings › Security says so. A thread of its own:
+            // asking the system whether it's locked can wait (D-Bus).
             let handle = a.handle().clone();
-            tauri::async_runtime::spawn(async move {
+            std::thread::spawn(move || {
+                let mut watch = lock::Watch::default();
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                    if lock::idle_check() {
-                        coop::locked();
-                        agent_log::flush();
-                        let _ = handle.emit("lock", true);
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                    if lock::idle_check(&mut watch) {
+                        after_lock(&handle);
                     }
                 }
             });
@@ -3466,6 +3497,7 @@ fn main() {
             ssh_keys,
             lock_info,
             lock_now,
+            lock_menu,
             lock_unlock,
             lock_challenge,
             lock_set,

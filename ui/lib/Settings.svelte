@@ -245,7 +245,7 @@
       N_("Sync now"),
       N_("Delete the cloud copy"),
     ],
-    security: [N_("Encryption"), N_("Recovery passphrase"), N_("Lock"), N_("PIN"), N_("Passkey"), N_("Windows Hello"), N_("Lock after"), N_("Lock now"), N_("Trusted server keys"), N_("Certificate authorities for SSH servers")],
+    security: [N_("Encryption"), N_("Recovery passphrase"), N_("Lock"), N_("PIN"), N_("Passkey"), N_("Windows Hello"), N_("Lock now"), N_("Trusted server keys"), N_("Certificate authorities for SSH servers")],
     automation: [N_("Let AI assistants and scripts control xtermium"), N_("Listen on"), N_("Port"), N_("Token"), N_("AI assistants (MCP)"), N_("Run"), N_("Command line")],
     permissions: [N_("What assistants and scripts may do"), N_("Sessions with a rule of their own"), N_("Always allowed")],
     activity: [N_("Keep a record of what AI assistants and scripts do through xtermium")],
@@ -726,6 +726,8 @@
   $effect(() => {
     if (page === "security") loadLock();
   });
+  /** The times the list offers, with a saved one that isn't among them in its place. */
+  const lockTimes = (after: string) => [...new Set([1, 5, 15, 30, 60, 240, Number(after) || 1])].sort((a, b) => a - b);
   const lockOn = $derived(!!lock.info && (lock.info.password || lock.info.pin || !!lock.info.passkey || lock.info.biometrics));
   /** Changes the lock (lock.rs `Change`); with one already set, after an unlock to confirm it's
    *  you. `passkey: true` makes a new passkey first. */
@@ -2011,7 +2013,7 @@ xtermium close 3`}</pre>
     </div>
     <h3>{_("Lock")}</h3>
     <p class="weak">
-      <Keys text={_("The lock hides every xtermium window until you unlock it; your sessions keep running. It locks at start, on {keys}, from the title bar, and after the time below without input.", { keys: shortcut("lock") || _("its shortcut") })} />
+      <Keys text={_("The lock hides every xtermium window until you unlock it; your sessions keep running. Lock it yourself with {keys} or from the title bar's menu.", { keys: shortcut("lock") || _("its shortcut") })} />
       <button class="link quiet" onclick={() => (page = "automation")}>{_("The MCP server and the command line lock with it.")}</button>
     </p>
     {#if lock.info}
@@ -2073,20 +2075,38 @@ xtermium close 3`}</pre>
             />{_("Your face, fingerprint or Windows PIN")}</label
           >
         {/if}
-        <span>{_("Lock after")}</span>
+        <span>{_("Lock")}</span>
         <select
-          value={i.idle}
+          value={i.after}
+          aria-label={_("Lock")}
           disabled={!lockOn || lockForm.busy}
           onchange={(e) => {
-            const minutes = Number(e.currentTarget.value);
-            e.currentTarget.value = String(i.idle);
-            lockSet({ set: "idle", minutes }, _("Saved."));
+            const after = e.currentTarget.value;
+            e.currentTarget.value = i.after;
+            lockSet({ set: "after", after }, _("Saved."));
           }}
         >
-          {#each [0, 1, 5, 10, 15, 30, 60] as m (m)}
-            <option value={m}>{m === 0 ? _("Never") : m === 1 ? _("1 minute without input") : _("{n} minutes without input", { n: m })}</option>
+          {#each lockTimes(i.after) as m (m)}
+            <option value={String(m)}>{m === 1 ? _("After 1 minute") : m === 60 ? _("After 1 hour") : m === 240 ? _("After 4 hours") : _("After {n} minutes", { n: m })}</option>
           {/each}
+          {#if i.system || i.after === "system"}<option value="system">{_("When the computer locks or sleeps")}</option>{/if}
+          <option value="restart">{_("Only when xtermium restarts")}</option>
+          <option value="never">{_("Never")}</option>
         </select>
+        {#if lockOn}
+          <span></span>
+          <span class="weak">
+            {i.after === "never"
+              ? _("Not even at start. Only when you lock it yourself.")
+              : i.after === "restart"
+                ? _("It locks when xtermium starts.")
+                : i.after !== "system"
+                  ? _("After that long without input, and when xtermium starts.")
+                  : i.system
+                    ? _("It locks when xtermium starts too.")
+                    : _("This computer doesn't say when it locks: only sleep and restarts lock it.")}
+          </span>
+        {/if}
         <span></span>
         <div class="row"><button disabled={!lockOn} onclick={() => invoke("lock_now")}><Icon name="lock-alt" />{_("Lock now")}</button></div>
       </div>

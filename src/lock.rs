@@ -1,7 +1,8 @@
 //! The lock (Settings › Security › Lock), for stepping away from the computer: every window hides
 //! behind a lock screen until a password, a PIN, a passkey or Windows Hello opens it, while the
-//! sessions keep running behind it. It locks when xtermium starts, on request (the `lock` action),
-//! and after a while without input. Its settings are `lock.xtm`, on this device only: hashes and
+//! sessions keep running behind it. It locks on request (the `lock` action and the menus' Lock) and,
+//! by the one choice in Settings, when xtermium starts and also after a while without input or when
+//! the computer locks or sleeps, or never by itself. Its settings are `lock.xtm`, on this device only: hashes and
 //! the passkey's public key, which never go to the UI. Changing them takes an unlock first, unless
 //! none is set yet.
 //!
@@ -18,7 +19,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long an unlock lets the lock's settings change.
 const CHANGES: Duration = Duration::from_secs(5 * 60);
@@ -37,9 +38,16 @@ struct Config {
     /// Windows Hello: a face, a fingerprint, or Windows' own PIN.
     #[serde(default)]
     biometrics: bool,
-    /// Minutes without input before it locks; 0 for never.
+    /// Minutes without input before it locks; 0 for none.
     #[serde(default)]
     idle: u32,
+    /// It locks when the computer locks or sleeps. Beside `idle`, not instead of it in one new
+    /// field, so that an older version still reads the file.
+    #[serde(default)]
+    system: bool,
+    /// It never locks by itself, not even at start.
+    #[serde(default)]
+    never: bool,
     /// Wrong passwords and PINs in a row, and when the last one was (Unix seconds): kept, so that
     /// quitting doesn't end the wait.
     #[serde(default)]
@@ -66,6 +74,38 @@ fn unix() -> u64 {
 impl Config {
     fn any(&self) -> bool {
         !self.password.is_empty() || !self.pin.is_empty() || self.passkey.is_some() || self.biometrics
+    }
+
+    /// When it locks, as Settings' list says it: minutes without input, "system", "restart" or
+    /// "never".
+    fn after(&self) -> String {
+        match (self.idle, self.system, self.never) {
+            (0, true, _) => "system".into(),
+            (0, _, true) => "never".into(),
+            (0, ..) => "restart".into(),
+            (minutes, ..) => minutes.to_string(),
+        }
+    }
+
+    fn set_after(&mut self, after: &str) -> Result<()> {
+        (self.idle, self.system, self.never) = match after {
+            "system" => (0, true, false),
+            "never" => (0, false, true),
+            "restart" => (0, false, false),
+            minutes => (minutes.parse::<u32>()?.clamp(1, 24 * 60), false, false),
+        };
+        Ok(())
+    }
+
+    fn at_start(&self) -> bool {
+        self.any() && !self.never
+    }
+
+    /// Whether it locks by itself now: `idle` is the time without input, `left` that the computer
+    /// was just locked or has slept.
+    fn due(&self, idle: Option<Duration>, left: bool) -> bool {
+        let after = Duration::from_secs(u64::from(self.idle) * 60);
+        self.any() && (self.system && left || self.idle > 0 && idle.is_some_and(|i| i >= after))
     }
 }
 
@@ -130,7 +170,7 @@ pub fn start() -> Option<String> {
     }
     let wait = wait_left(config.fails, config.tried, unix()).map(|d| Instant::now() + d);
     *STATE.lock().unwrap() =
-        Some(State { locked: config.any(), config, wait, active: Some(Instant::now()), ..Default::default() });
+        Some(State { locked: config.at_start(), config, wait, active: Some(Instant::now()), ..Default::default() });
     notice
 }
 
@@ -142,7 +182,10 @@ pub struct Info {
     /// The passkey's credential id and relying party, for `navigator.credentials.get`.
     passkey: Option<(String, String)>,
     biometrics: bool,
-    idle: u32,
+    /// When it locks by itself (`Config::after`).
+    after: String,
+    /// This computer says when it's locked, so "When the computer locks or sleeps" works fully.
+    system: bool,
     locked: bool,
     /// Unlocked lately: the lock's settings can change now.
     confirmed: bool,
@@ -152,6 +195,7 @@ pub struct Info {
 
 pub fn info() -> Info {
     let hello = hello_available();
+    let system = screen_locked().is_some();
     with(|s| {
         let c = &s.config;
         Info {
@@ -159,7 +203,8 @@ pub fn info() -> Info {
             pin: !c.pin.is_empty(),
             passkey: c.passkey.as_ref().map(|p| (p.id.clone(), p.rp.clone())),
             biometrics: c.biometrics,
-            idle: c.idle,
+            after: c.after(),
+            system,
             locked: s.locked,
             confirmed: !c.any() || s.confirmed.is_some_and(|t| t.elapsed() < CHANGES),
             hello,
@@ -191,17 +236,128 @@ pub fn activity() {
     with(|s| s.active = Some(Instant::now()));
 }
 
-/// Locks once the minutes set have gone by without input; true when this locked it.
-pub fn idle_check() -> bool {
+/// What the loop that locks by itself saw on its last turn.
+#[derive(Default)]
+pub struct Watch {
+    /// The wall clock and the time awake (`awake`).
+    at: Option<(SystemTime, Duration)>,
+    /// The computer was locked.
+    away: bool,
+}
+
+/// Whether the computer slept between two readings of the wall clock and of a clock that stands
+/// still in sleep. The slack is for a clock that is being set right.
+fn slept(before: (SystemTime, Duration), now: (SystemTime, Duration)) -> bool {
+    let wall = now.0.duration_since(before.0).unwrap_or_default();
+    wall.saturating_sub(now.1.saturating_sub(before.1)) > Duration::from_secs(15)
+}
+
+/// One turn of the loop: locks when the choice in Settings says so; true when this locked it.
+pub fn idle_check(watch: &mut Watch) -> bool {
+    let now = (SystemTime::now(), awake());
+    let slept = watch.at.replace(now).is_some_and(|before| slept(before, now));
+    // The system is asked only for the choice that needs it. Only the moment it locks counts: a
+    // desktop that goes on saying "locked" doesn't lock xtermium again after each unlock.
+    let away = with(|s| s.config.any() && s.config.system) && screen_locked() == Some(true);
+    let left = slept || (away && !watch.away);
+    watch.away = away;
     let idle = os_idle().or_else(|| with(|s| s.active.map(|a| a.elapsed())));
     with(|s| {
-        let after = Duration::from_secs(u64::from(s.config.idle) * 60);
-        let due = s.config.any() && !s.locked && s.config.idle > 0 && idle.is_some_and(|i| i >= after);
+        let due = !s.locked && s.config.due(idle, left);
         if due {
             (s.locked, s.confirmed) = (true, None);
         }
         due
     })
+}
+
+/// Time since some fixed moment, not counting sleep.
+#[cfg(windows)]
+fn awake() -> Duration {
+    // `Instant` counts sleep on Windows.
+    let mut time = 0;
+    // 100 ns units. It only fails without somewhere to write.
+    let _ = unsafe { windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime(&mut time) };
+    Duration::from_nanos(time * 100)
+}
+
+/// On Linux and macOS `Instant` stands still in sleep.
+#[cfg(not(windows))]
+fn awake() -> Duration {
+    static FIRST: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    FIRST.get_or_init(Instant::now).elapsed()
+}
+
+/// Whether the computer's session is locked; None where the system doesn't say.
+#[cfg(windows)]
+fn screen_locked() -> Option<bool> {
+    use windows::Win32::System::RemoteDesktop::{WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx};
+    let mut info = windows::core::PWSTR::null();
+    let mut len = 0;
+    unsafe {
+        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut info, &mut len).ok()?;
+        let flags = (len as usize >= size_of::<WTSINFOEXW>()).then(|| (*info.0.cast::<WTSINFOEXW>()).Data.WTSInfoExLevel1.SessionFlags);
+        WTSFreeMemory(info.0.cast());
+        flags.map(|f| f as u32 == WTS_SESSIONSTATE_LOCK)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn screen_locked() -> Option<bool> {
+    use std::ffi::{c_char, c_void};
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithCString(alloc: *const c_void, text: *const c_char, encoding: u32) -> *const c_void;
+        fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+    unsafe {
+        let session = CGSessionCopyCurrentDictionary();
+        if session.is_null() {
+            return None;
+        }
+        // 0x08000100: UTF-8. The key is there only while the screen is locked.
+        let key = CFStringCreateWithCString(std::ptr::null(), c"CGSSessionScreenIsLocked".as_ptr(), 0x0800_0100);
+        let locked = !CFDictionaryGetValue(session, key).is_null();
+        CFRelease(key);
+        CFRelease(session);
+        Some(locked)
+    }
+}
+
+/// logind's `LockedHint` and the screen saver, by whichever name the desktop gives it. Nothing is
+/// started to answer (`NO_AUTO_START`).
+#[cfg(target_os = "linux")]
+fn screen_locked() -> Option<bool> {
+    use gtk::{gio, glib::Variant, prelude::*};
+    let ask = |bus: gio::BusType, name: &str, path: &str, face: &str, method: &str, args: Option<&Variant>| {
+        let bus = gio::bus_get_sync(bus, gio::Cancellable::NONE).ok()?;
+        let reply = bus.call_sync(Some(name), path, face, method, args, None, gio::DBusCallFlags::NO_AUTO_START, 500, gio::Cancellable::NONE);
+        Some(reply.ok()?.child_value(0))
+    };
+    let hint = ("org.freedesktop.login1.Session", "LockedHint").to_variant();
+    let logind = ask(gio::BusType::System, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.DBus.Properties", "Get", Some(&hint))
+        .and_then(|v| v.as_variant()?.get::<bool>());
+    if logind == Some(true) {
+        return logind;
+    }
+    ["freedesktop", "gnome", "cinnamon", "xfce"]
+        .iter()
+        .find_map(|desktop| {
+            let name = format!("org.{desktop}.ScreenSaver");
+            let path = format!("/org/{desktop}/ScreenSaver");
+            ask(gio::BusType::Session, &name, &path, &name, "GetActive", None)?.get::<bool>()
+        })
+        .or(logind)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn screen_locked() -> Option<bool> {
+    None
 }
 
 /// A new challenge for a passkey to sign (an unlock) or to be made with, base64url.
@@ -291,7 +447,8 @@ pub enum Change {
     Pin { secret: String },
     Passkey { passkey: Option<NewPasskey> },
     Biometrics { on: bool },
-    Idle { minutes: u32 },
+    /// When it locks by itself (`Config::after`).
+    After { after: String },
 }
 
 pub fn set(change: Change, hwnd: isize) -> Result<()> {
@@ -325,7 +482,7 @@ pub fn set(change: Change, hwnd: isize) -> Result<()> {
             config.biometrics = true;
         }
         Change::Biometrics { on: false } => config.biometrics = false,
-        Change::Idle { minutes } => config.idle = minutes.min(24 * 60),
+        Change::After { after } => config.set_after(&after)?,
     }
     crate::config::write("lock", &toml::to_string(&config)?)?;
     with(|s| {
@@ -484,6 +641,52 @@ mod tests {
         assert!(start().is_some_and(|n| n.contains("lock.xtm.unreadable")));
         assert!(!is_locked() && !file.exists());
         assert_eq!(start(), None, "said once");
+        *STATE.lock().unwrap() = None;
+    }
+
+    /// A lock.xtm from an older version keeps its meaning, and each choice says whether it locks
+    /// at start, after a time without input, or with the computer.
+    #[test]
+    fn each_choice_of_when_it_locks() {
+        let read = |t: &str| toml::from_str::<Config>(t).unwrap();
+        let old = read("pin = \"x\"\nidle = 0\n");
+        assert_eq!((old.after().as_str(), old.at_start()), ("restart", true), "what was \"Never\" locked at start");
+        assert_eq!(read("pin = \"x\"\nidle = 10\n").after(), "10", "a number off the list stays");
+
+        let (hour, long) = (Duration::from_secs(3600), Some(Duration::from_secs(3600)));
+        for (choice, start, idle, system) in [("5", true, true, false), ("240", true, false, false), ("system", true, false, true), ("restart", true, false, false), ("never", false, false, false)] {
+            let mut c = Config { pin: "x".into(), ..Default::default() };
+            c.set_after(choice).unwrap();
+            let c = read(&toml::to_string(&c).unwrap());
+            assert_eq!(c.after(), choice);
+            assert_eq!((c.at_start(), c.due(long, false), c.due(None, true)), (start, idle, system), "{choice}");
+            assert_eq!(c.due(Some(hour * 4), false), c.idle > 0, "{choice}");
+        }
+        assert!(Config::default().set_after("soon").is_err());
+        assert!(!Config { system: true, ..Default::default() }.due(None, true), "nothing to unlock with");
+    }
+
+    #[test]
+    fn sleep_shows_as_the_wall_clock_running_ahead() {
+        let at = |wall: u64, awake: u64| (std::time::UNIX_EPOCH + Duration::from_secs(wall), Duration::from_secs(awake));
+        assert!(!slept(at(100, 50), at(110, 60)), "an ordinary turn");
+        assert!(!slept(at(100, 50), at(400, 350)), "a loop held up");
+        assert!(slept(at(100, 50), at(700, 61)), "ten minutes asleep");
+        assert!(!slept(at(700, 50), at(100, 60)), "the clock set back");
+    }
+
+    /// Starting over would take lock.xtm away with the rest, so not past the lock screen.
+    #[test]
+    fn no_starting_over_while_locked() {
+        let _one = TESTING.lock().unwrap();
+        crate::ssh::tests::test_home();
+        let file = crate::config::dir().join("lock.xtm");
+        let _ = std::fs::remove_file(&file);
+        start();
+        set(Change::Pin { secret: "1234".into() }, 0).unwrap();
+        assert!(lock());
+        assert!(crate::config::start_over().is_err() && file.exists());
+        let _ = std::fs::remove_file(&file);
         *STATE.lock().unwrap() = None;
     }
 
