@@ -291,7 +291,7 @@ fn one_line(s: &str) -> String {
 
 /// An RFC 3339 time as Unix milliseconds; 0 when it isn't one.
 fn millis(t: &str) -> u64 {
-    chrono::DateTime::parse_from_rfc3339(t).map(|d| d.timestamp_millis().max(0) as u64).unwrap_or(0)
+    t.parse::<jiff::Timestamp>().map(|d| d.as_millisecond().max(0) as u64).unwrap_or(0)
 }
 
 /// Every `.jsonl` under `root`, `depth` folders down at most.
@@ -311,6 +311,16 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>, depth: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The times Claude Code and Codex write, as milliseconds; 0 for what isn't one.
+    #[test]
+    fn times_are_read() {
+        assert_eq!(millis("2026-11-04T03:52:10.123Z"), 1_793_764_330_123);
+        assert_eq!(millis("2026-11-04T03:52:10.123456789+02:00"), 1_793_757_130_123);
+        for s in ["", "2026-11-04", "2026-11-04T03:52:10", "1969-01-01T00:00:00Z", "soon"] {
+            assert_eq!(millis(s), 0, "{s}");
+        }
+    }
 
     /// Claude's transcript gives its id, start, size and newest title; a subagent's file and one
     /// without a title (first prompt instead) are handled too. The title given here wins.

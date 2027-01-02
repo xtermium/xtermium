@@ -590,7 +590,7 @@ pub struct LogTo {
 /// (17-10-30), `{session}`, `{host}` and `{folder}` (the session's, its levels as folders) are
 /// filled in, every name is made one a file can have, `..` is dropped, and a path that isn't
 /// absolute is in the logs folder.
-fn log_path(template: &str, session: &Session, now: chrono::DateTime<chrono::Local>) -> std::path::PathBuf {
+fn log_path(template: &str, session: &Session, now: &jiff::ZonedDateTime) -> std::path::PathBuf {
     use std::path::Component;
     let host = match &session.kind {
         Kind::Ssh(s) => s.target.host.clone(),
@@ -605,8 +605,8 @@ fn log_path(template: &str, session: &Session, now: chrono::DateTime<chrono::Loc
     let one = |s: &str| crate::clean::file_name(s);
     let folder = session.folder.split('/').filter(|p| !p.trim().is_empty()).map(one).collect::<Vec<_>>().join("/");
     let filled = template
-        .replace("{date}", &now.format("%Y-%m-%d").to_string())
-        .replace("{time}", &now.format("%H-%M-%S").to_string())
+        .replace("{date}", &now.strftime(crate::clock::DAY).to_string())
+        .replace("{time}", &now.strftime(crate::clock::TIME).to_string())
         .replace("{session}", &one(&session.name))
         .replace("{host}", &one(&host))
         .replace("{folder}", &folder);
@@ -713,8 +713,8 @@ pub fn shots_dir() -> std::path::PathBuf {
 /// A new file in `dir`, `<local date and time> <name><ext>`, not overwriting one.
 pub fn new_file(dir: &std::path::Path, name: &str, ext: &str) -> Option<(std::path::PathBuf, std::io::BufWriter<std::fs::File>)> {
     std::fs::create_dir_all(dir).ok()?;
-    let now = chrono::Local::now();
-    let name = crate::clean::file_name(&format!("{} {}", now.format("%Y-%m-%d %H-%M-%S"), name));
+    let now = crate::clock::now();
+    let name = crate::clean::file_name(&format!("{} {}", now.strftime(crate::clock::FILE), name));
     let path = (1..100)
         .map(|n| dir.join(if n == 1 { format!("{name}{ext}") } else { format!("{name} ({n}){ext}") }))
         .find(|p| !p.exists())?;
@@ -997,12 +997,12 @@ impl Log {
     fn open(session: &Session, to: &LogTo) -> Option<Self> {
         use std::io::Seek;
         let key = if to.encrypt { Some(crate::config::shielded_key()?) } else { None };
-        let now = chrono::Local::now();
+        let now = crate::clock::now();
         let (mut pieces_before, mut held) = (0, None);
         let mut file = if to.path.trim().is_empty() {
             new_file(&logs_dir(), &session.name, if to.encrypt { ".log.txt.xtm" } else { ".log.txt" })?.1.into_inner().ok()?
         } else {
-            let (path, mine) = hold(&log_path(to.path.trim(), session, now), to.encrypt)?;
+            let (path, mine) = hold(&log_path(to.path.trim(), session, &now), to.encrypt)?;
             held = Some(mine);
             std::fs::create_dir_all(path.parent()?).ok()?;
             let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(!to.append).open(&path).ok()?;
@@ -1020,7 +1020,7 @@ impl Log {
         if key.is_some() && file.stream_position().ok()? == 0 {
             file.write_all(SEALED_LOG).ok()?;
         }
-        let when = now.format("%Y-%m-%d %H:%M:%S (UTC%:z)");
+        let when = now.strftime(crate::clock::LOG);
         let tx = writer(std::io::BufWriter::with_capacity(1 << 16, file), key, pieces_before, held);
         // A custom shell's or agent's command line can carry a key: left out as in the rows.
         let mut head = format!("xtermium log of {} ({}), started {when}", session.name, target(&session.kind));
@@ -1077,7 +1077,7 @@ impl Inner {
         if self.term.is_alt_screen_active() {
             self.term.advance_bytes("\x1b[?1049l");
         }
-        let when = chrono::Local::now().format("%H:%M:%S");
+        let when = crate::clock::now().strftime(crate::clock::CLOCK);
         self.term.advance_bytes(format!(
             "\x1b[0m\x1b7\x1b[r\x1b8\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>\
              \r\n\x1b[2m── reconnecting at {when} ──\x1b[0m\r\n"
@@ -5465,8 +5465,8 @@ mod tests {
     #[test]
     fn a_logs_path_fills_in_and_stays_put() {
         let s = Session::new("db/1", "Prod/DB", Kind::Telnet { host: "10.0.0.5".into(), port: 23 });
-        let now = chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2026, 12, 20, 17, 10, 30).unwrap();
-        let at = |t: &str| log_path(t, &s, now);
+        let now = jiff::civil::date(2026, 12, 20).at(17, 10, 30, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap();
+        let at = |t: &str| log_path(t, &s, &now);
         assert_eq!(at("{folder}/{host}/{date} {time} {session}.log"), logs_dir().join("Prod").join("DB").join("10.0.0.5").join("2026-12-20 17-10-30 db_1.log"));
         assert_eq!(at("../../{session}.txt"), logs_dir().join("db_1.txt"));
         // One tab a file: a second one gets a numbered name until the first lets go; and nothing

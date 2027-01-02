@@ -4106,7 +4106,7 @@ DEALINGS IN THE SOFTWARE.
 --------------------------------------------------------------------------------
 
 MIT License (MIT), for aho-corasick@1.1.5, byteorder-lite@0.1.0, byteorder@1.5.1, jiff-core@1.1.2,
-jiff@1.2.0, memchr@2.8.4, ucd-trie@0.1.8, walkdir@2.5.1
+jiff-tzdb-platform@1.0.0, jiff-tzdb@1.0.1, jiff@1.2.0, memchr@2.8.4, ucd-trie@0.1.8, walkdir@2.5.1
 
 The MIT License (MIT)
 

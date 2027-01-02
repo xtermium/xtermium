@@ -8,10 +8,8 @@ ignore = [
     # As in .cargo/audit.toml, where the reasons are.
     "RUSTSEC-2023-0071",
     "RUSTSEC-2026-0253",
-    # chrono is no longer maintained; nothing is wrong with it, and iroh (Co-op) brings it in any case.
-    "RUSTSEC-2026-0543",
 ]
-# Only of what xtermium names itself: Tauri's and wezterm's own are theirs to replace.
+# Only of what xtermium names itself: Tauri's, wezterm's and iroh's own (chrono) are theirs to replace.
 unmaintained = "workspace"
 
 [licenses]

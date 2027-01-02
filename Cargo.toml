@@ -15,7 +15,6 @@ argon2 = { version = "0.6", features = ["zeroize"] }
 base64 = "0.23"
 # Checks each file that is sent (send_files.rs); already in the build through iroh.
 blake3 = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 # The troubleshooting bundle (support.rs): its .zip's checksums, and the computer's name to take
 # out of it. Both are already in the build (flate2, wezterm).
@@ -29,6 +28,8 @@ dunce = "1"
 # On Wayland by its own protocol (KDE, sway…): there the X11 clipboard is only for X11 windows, and ours isn't one.
 arboard = { version = "3", features = ["wayland-data-control"] }
 fontdb = "0.24"
+# Dates and the computer's time zone (clock.rs); already in the build through suppaftp and russh-sftp.
+jiff = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 getrandom = "0.4"
 keyring = "4"
@@ -101,7 +102,7 @@ trash = { version = "5.4.2", default-features = false, features = ["coinit_apart
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 # WindowsWebServices: webauthn.h's types, for SSH security keys (fido.rs).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Memory", "Win32_System_Power", "Win32_System_ErrorReporting", "Win32_System_WindowsProgramming", "Win32_System_RemoteDesktop", "Win32_System_WinRT", "Security_Credentials_UI", "Win32_Security", "Win32_Security_Authorization", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Networking_WindowsWebServices", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_System_Memory", "Win32_System_Power", "Win32_System_ErrorReporting", "Win32_System_WindowsProgramming", "Win32_System_RemoteDesktop", "Win32_System_WinRT", "Security_Credentials_UI", "Win32_Security", "Win32_Security_Authorization", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 # Waits on Windows Hello's answer (lock.rs); the `windows` crate's own async types.
 windows-future = "0.3"
 
