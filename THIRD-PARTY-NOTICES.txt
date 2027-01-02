@@ -9,7 +9,7 @@ Rust crates, in the app and in its RDP helper
 ================================================================================
 
 Apache License 2.0 (Apache-2.0), for aws-lc-sys@0.48.0, blake3@1.8.9, constant_time_eq@0.6.2,
-dunce@1.0.5, pageant@0.2.5, russh-cryptovec@0.66.2, russh-util@0.66.0, russh@0.67.1, ryu@1.0.23,
+dunce@1.0.5, pageant@0.2.5, russh-cryptovec@0.66.2, russh-util@0.66.0, russh@0.67.1, ryu@1.0.24,
 serial2@0.2.41, sync_wrapper@1.0.3
 
 Apache License
@@ -1425,7 +1425,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -1497,7 +1497,7 @@ class CReadConfig {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -1563,7 +1563,7 @@ int32_t WelsMarkAsRef (PWelsDecoderContext pCtx, PPicture pLastDec = NULL);
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -1658,7 +1658,7 @@ class CWelsAutoLock {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -1736,7 +1736,7 @@ class IWelsTask {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -1828,7 +1828,7 @@ WELS_THREAD_ERROR_CODE CWelsTaskThread::SetTask (WelsCommon::IWelsTask* pTask) {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -1882,7 +1882,7 @@ CWelsBaseTask::~CWelsBaseTask() {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -1962,7 +1962,7 @@ class CWelsBaseTask : public WelsCommon::IWelsTask {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2023,7 +2023,7 @@ BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2111,7 +2111,7 @@ mov pc, lr
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2178,7 +2178,7 @@ WELS_ASM_FUNC_END
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2247,7 +2247,7 @@ class welsCodecTrace {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2304,7 +2304,7 @@ WELSVP_NAMESPACE_END
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2388,7 +2388,7 @@ ret
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2436,7 +2436,7 @@ BOOL WINAPI DllEntryPoint (HINSTANCE hInstance, DWORD dwReason, LPVOID lpReserve
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 /*!
  * \copy
@@ -2497,7 +2497,7 @@ typedef struct TagPrefixNalUnit {
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 ;*!
 ;* \copy
@@ -2574,7 +2574,7 @@ WELS_EXTERN WelsBlockZero8x8_sse2
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 ;*!
 ;* \copy
@@ -2615,7 +2615,7 @@ EXPORTS
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264-sys2@0.9.11
 
 Copyright (c) 2013, Cisco Systems
 All rights reserved.
@@ -2643,7 +2643,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
 
-BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264@0.9.10
+BSD 2-Clause "Simplified" License (BSD-2-Clause), for openh264@0.9.11
 
 Copyright (c) <year> <owner>
 
@@ -3901,9 +3901,9 @@ ISC License (ISC), for untrusted@0.9.0
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for adler@1.0.2, adler2@2.0.1, allocator-api2@0.2.22, anyhow@1.0.105,
+MIT License (MIT), for adler@1.0.2, adler2@2.0.1, allocator-api2@0.2.22, anyhow@1.0.106,
 async-channel@2.5.0, async-executor@1.14.1, async-io@2.7.0, async-lock@3.5.0, async-process@2.6.0,
-async-recursion@1.2.0, async-signal@0.2.15, async-task@4.8.0, async-trait@0.1.95,
+async-recursion@1.2.0, async-signal@0.2.15, async-task@4.8.0, async-trait@0.1.96,
 atomic-waker@1.1.2, blocking@1.7.0, camino@1.2.6, cargo_metadata@0.23.1, cargo-platform@0.3.3,
 concurrent-queue@2.5.0, curve25519-dalek-derive@0.1.1, deltae@0.3.2, displaydoc@0.2.7, dtoa@1.0.11,
 dyn-clone@1.0.20, endi@1.1.1, erased-serde@0.4.12, event-listener-strategy@0.5.4,
@@ -3922,9 +3922,9 @@ piper@0.2.5, polling@3.12.0, portable-atomic@1.15.0, proc-macro-crate@3.5.0, pro
 quote@1.0.47, rsa@0.10.0, rustc-hash@2.1.5, rustix@1.1.7, rustversion@1.0.23, semver@1.0.28,
 serde_bytes@0.11.19, serde_core@1.0.230, serde_derive_internals@0.29.1, serde_derive@1.0.230,
 serde_json@1.0.158, serde_repr@0.1.21, serde-untagged@0.1.9, serde@1.0.230, servo_arc@0.5.0,
-sspi@0.24.0, syn@1.0.109, syn@2.0.119, syn@3.0.12, thiserror-impl@1.0.69, thiserror-impl@2.0.27,
-thiserror@1.0.69, thiserror@2.0.27, typed-path@0.13.0, typeid@1.0.3, unicode-ident@1.0.27,
-wmi@0.18.4, x11-dl@2.21.0, x11@2.21.0, zmij@1.0.23, zvariant_utils@4.2.1
+sspi@0.24.0, syn@1.0.109, syn@2.0.119, syn@3.0.15, thiserror-impl@1.0.69, thiserror-impl@2.0.32,
+thiserror@1.0.69, thiserror@2.0.32, typed-path@0.13.0, typeid@1.0.3, unicode-ident@1.0.27,
+wmi@0.18.4, x11-dl@2.21.0, x11@2.21.0, zmij@1.0.23, zvariant_utils@4.2.2
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4105,8 +4105,8 @@ DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for aho-corasick@1.1.5, byteorder-lite@0.1.0, byteorder@1.5.1, jiff-core@1.1.1,
-jiff@1.1.1, memchr@2.8.4, ucd-trie@0.1.8, walkdir@2.5.1
+MIT License (MIT), for aho-corasick@1.1.5, byteorder-lite@0.1.0, byteorder@1.5.1, jiff-core@1.1.2,
+jiff@1.2.0, memchr@2.8.4, ucd-trie@0.1.8, walkdir@2.5.1
 
 The MIT License (MIT)
 
@@ -4475,7 +4475,7 @@ DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for asn1-rs-impl@0.2.0, block2@0.6.2, brotli-decompressor@6.4.2, chrono@0.4.46,
+MIT License (MIT), for asn1-rs-impl@0.2.0, block2@0.6.2, brotli-decompressor@6.4.3, chrono@0.4.46,
 dasp_sample@0.11.0, delegate@0.13.5, dispatch2@0.3.1, dlopen2_derive@0.4.3, dlopen2@0.8.2,
 dpi@0.1.2, enum-assoc@1.5.0, iroh-base@1.7.0, iroh-dns@1.7.0, iroh-metrics-derive@1.0.1,
 iroh-relay@1.7.0, iroh@1.7.0, ironrdp-bulk@0.2.0, ironrdp-core@0.3.1, ironrdp-egfx-native@0.3.0,
@@ -4930,7 +4930,7 @@ DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for bitflags@1.3.2, bitflags@2.13.3, glob@0.3.4, log@0.4.35, memmem@0.1.1,
+MIT License (MIT), for bitflags@1.3.2, bitflags@2.13.4, glob@0.3.4, log@0.4.35, memmem@0.1.1,
 num-bigint@0.4.8, num-bigint@0.5.1, num-complex@0.4.6, num-derive@0.4.2, num-derive@0.5.1,
 num-integer@0.1.47, num-iter@0.1.46, num-rational@0.4.2, num-traits@0.2.19, num@0.4.3,
 regex-automata@0.4.19, regex-syntax@0.8.12, regex@1.13.2
@@ -8319,7 +8319,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for lru@0.16.4, lru@0.18.5, lru@0.19.3
+MIT License (MIT), for lru@0.16.4, lru@0.18.5, lru@0.19.4
 
 MIT License
 
@@ -10943,7 +10943,7 @@ DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for smallvec@1.16.7
+MIT License (MIT), for smallvec@1.16.8
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -10999,7 +10999,7 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for smb2@0.46.1
+MIT License (MIT), for smb2@0.46.2
 
 MIT License
 
@@ -12001,7 +12001,7 @@ DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for uuid@1.30.0
+MIT License (MIT), for uuid@1.30.1
 
 Copyright (c) 2014 The Rust Project Developers
 Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
@@ -12661,8 +12661,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 --------------------------------------------------------------------------------
 
-MIT License (MIT), for zbus_macros@5.19.2, zbus_macros@6.11.1, zbus_names@4.3.5, zbus_utils@6.2.2,
-zbus@5.19.2, zbus@6.11.1, zvariant_derive@5.15.1, zvariant@5.15.2
+MIT License (MIT), for zbus_macros@5.19.3, zbus_macros@6.12.0, zbus_names@4.3.5, zbus_utils@6.3.0,
+zbus@5.19.3, zbus@6.12.0, zvariant_derive@5.15.1, zvariant@5.15.3
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 
@@ -13894,7 +13894,7 @@ the following restrictions:
 JavaScript and fonts in the interface
 ================================================================================
 
-@fontsource-variable/jetbrains-mono 6.0.2 (OFL-1.1)
+@fontsource-variable/jetbrains-mono 6.0.3 (OFL-1.1)
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 
