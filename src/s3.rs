@@ -8,7 +8,7 @@
 //! request is signed for the host it was made to.
 
 use crate::shield::Secret;
-use chrono::{DateTime, NaiveDateTime, Utc};
+use jiff::Timestamp;
 use reqwest::{Method, Response, header::HeaderMap};
 use ring::{digest, hmac};
 use std::sync::{Arc, Mutex};
@@ -253,13 +253,13 @@ pub fn canonical_query(q: &[(&str, &str)]) -> String {
 /// The `Authorization` header of a request (SigV4, for the service `s3`). `headers`: names in lower
 /// case, all of them signed; `path` and `query` as they are sent.
 #[allow(clippy::too_many_arguments)]
-pub fn sign(method: &str, path: &str, query: &str, headers: &[(String, String)], payload: &str, key_id: &str, secret: &str, region: &str, when: DateTime<Utc>) -> String {
+pub fn sign(method: &str, path: &str, query: &str, headers: &[(String, String)], payload: &str, key_id: &str, secret: &str, region: &str, when: Timestamp) -> String {
     let mut sorted: Vec<(&str, String)> = headers.iter().map(|(n, v)| (n.as_str(), v.split_whitespace().collect::<Vec<_>>().join(" "))).collect();
     sorted.sort();
     let names = sorted.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(";");
     let shown: String = sorted.iter().map(|(n, v)| format!("{n}:{v}\n")).collect();
     let request = format!("{method}\n{path}\n{query}\n{shown}\n{names}\n{payload}");
-    let (day, stamp) = (when.format("%Y%m%d").to_string(), when.format("%Y%m%dT%H%M%SZ").to_string());
+    let (day, stamp) = (when.strftime("%Y%m%d").to_string(), when.strftime(STAMP).to_string());
     let scope = format!("{day}/{region}/s3/aws4_request");
     let to_sign = format!("AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}", sha256_hex(request.as_bytes()));
     let mut key = mac(zeroize::Zeroizing::new(format!("AWS4{secret}")).as_bytes(), day.as_bytes());
@@ -270,17 +270,21 @@ pub fn sign(method: &str, path: &str, query: &str, headers: &[(String, String)],
     format!("AWS4-HMAC-SHA256 Credential={key_id}/{scope},SignedHeaders={names},Signature={signature}")
 }
 
+/// How AWS writes the time of a request, in UTC.
+const STAMP: &str = "%Y%m%dT%H%M%SZ";
+
 /// A time as AWS writes one: `20130524T000000Z`, ISO 8601, or an HTTP date.
-fn when(s: &str) -> Option<DateTime<Utc>> {
-    NaiveDateTime::parse_from_str(s.trim(), "%Y%m%dT%H%M%SZ")
+fn when(s: &str) -> Option<Timestamp> {
+    let s = s.trim();
+    jiff::civil::DateTime::strptime(STAMP, s)
+        .and_then(|d| jiff::tz::TimeZone::UTC.to_timestamp(d))
+        .or_else(|_| s.parse())
+        .or_else(|_| jiff::fmt::rfc2822::DateTimeParser::new().parse_timestamp(s))
         .ok()
-        .map(|n| n.and_utc())
-        .or_else(|| DateTime::parse_from_rfc3339(s.trim()).ok().map(Into::into))
-        .or_else(|| DateTime::parse_from_rfc2822(s.trim()).ok().map(Into::into))
 }
 
 fn secs(s: &str) -> u64 {
-    when(s).map_or(0, |t| t.timestamp().max(0) as u64)
+    when(s).map_or(0, |t| t.as_second().max(0) as u64)
 }
 
 /// The first element called `tag` anywhere in the document, its text.
@@ -502,8 +506,8 @@ impl S3 {
         let (host, path) = self.target(bucket, key);
         let url = self.url(bucket, key, &query);
         let payload = if body.is_empty() { EMPTY.to_string() } else { sha256_hex(&body) };
-        let now = Utc::now();
-        let mut headers: Vec<(String, String)> = vec![("host".into(), host), ("x-amz-content-sha256".into(), payload.clone()), ("x-amz-date".into(), now.format("%Y%m%dT%H%M%SZ").to_string())];
+        let now = Timestamp::now();
+        let mut headers: Vec<(String, String)> = vec![("host".into(), host), ("x-amz-content-sha256".into(), payload.clone()), ("x-amz-date".into(), now.strftime(STAMP).to_string())];
         headers.extend(extra.iter().map(|(n, v)| (n.to_lowercase(), v.clone())));
         let auth =
             sign(method, &path, &query, &headers, &payload, &self.key_id, &self.secret.open()?, &self.region, now);
@@ -549,7 +553,7 @@ impl S3 {
         if code == "RequestTimeTooSkewed"
             && let (Some(a), Some(b)) = (get("RequestTime").and_then(|t| when(&t)), get("ServerTime").and_then(|t| when(&t)))
         {
-            return clock((b - a).num_seconds());
+            return clock((b - a).as_secs());
         }
         // Another place the bucket is in, or another address: said, never gone to.
         let region = header("x-amz-bucket-region").or_else(|| get("Region"));
@@ -566,7 +570,7 @@ impl S3 {
             };
         }
         // A clock that is off may only show as a refusal: the server's own time is in its answer.
-        let skew = header("date").and_then(|d| when(&d)).map(|t| (t - Utc::now()).num_seconds()).filter(|s| s.abs() > 300);
+        let skew = header("date").and_then(|d| when(&d)).map(|t| t.duration_since(Timestamp::now()).as_secs()).filter(|s| s.abs() > 300);
         // Garage says it in the message of a plain refusal.
         let said = get("Message").unwrap_or_default().to_lowercase();
         let code = match (code.as_str(), said.as_str()) {
@@ -946,7 +950,7 @@ pub(crate) mod stub {
             let auth = self.header("authorization").unwrap_or_default();
             let names = auth.split("SignedHeaders=").nth(1).and_then(|s| s.split(',').next()).unwrap_or_default();
             let headers: Vec<(String, String)> = names.split(';').map(|n| (n.to_string(), self.header(n).unwrap_or_default().to_string())).collect();
-            let when = chrono::NaiveDateTime::parse_from_str(self.header("x-amz-date").unwrap_or_default(), "%Y%m%dT%H%M%SZ").unwrap().and_utc();
+            let when = super::when(self.header("x-amz-date").unwrap_or_default()).unwrap();
             super::sign(&self.method, self.path(), self.query(), &headers, self.header("x-amz-content-sha256").unwrap_or_default(), id, secret, region, when) == auth
         }
     }
@@ -1124,7 +1128,6 @@ pub(crate) mod stub {
 mod tests {
     use super::stub::{Reply, serve};
     use super::*;
-    use chrono::TimeZone;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -1140,12 +1143,24 @@ mod tests {
 
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+    /// Every way a server writes a time, and what isn't one.
+    #[test]
+    fn times_are_read() {
+        for s in ["20130524T000000Z", " 2013-05-24T00:00:00.000Z ", "2013-05-24T02:00:00+02:00", "Fri, 24 May 2013 00:00:00 GMT"] {
+            assert_eq!(secs(s), 1_369_353_600, "{s}");
+        }
+        for s in ["", "20130524", "20130230T000000Z", "2013-05-24T00:00:00", "yesterday", "1969-12-31T23:00:00Z"] {
+            assert_eq!(secs(s), 0, "{s}");
+        }
+        assert_eq!(when("20130524T000000Z").unwrap().strftime(STAMP).to_string(), "20130524T000000Z");
+    }
+
     /// AWS's documented examples of the signature of S3 requests ("Signature Calculations for the
     /// Authorization Header: Transferring Payload in a Single Chunk"): GET Object with a Range, PUT
     /// Object with a storage class, and GET Bucket (List Objects). The key is AWS's example one.
     #[test]
     fn sigv4_matches_the_published_vectors() {
-        let when = chrono::Utc.with_ymd_and_hms(2013, 5, 24, 0, 0, 0).unwrap();
+        let when = when("20130524T000000Z").unwrap();
         let key = (EXAMPLE_ID, "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY");
         let h = |all: &[(&str, &str)]| all.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>();
         let get = sign("GET", "/test.txt", "", &h(&[("host", "examplebucket.s3.amazonaws.com"), ("range", "bytes=0-9"), ("x-amz-content-sha256", EMPTY), ("x-amz-date", "20130524T000000Z")]), EMPTY, key.0, key.1, "us-east-1", when);

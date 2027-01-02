@@ -11,6 +11,7 @@ mod agent_mcp;
 mod automation;
 mod clean;
 mod cli;
+mod clock;
 mod config;
 mod containers;
 mod coop;
@@ -1301,7 +1302,7 @@ async fn backup_save(handle: AppHandle, window: tauri::Window, passphrase: Strin
         .await
         .map_err(|e| e.to_string())?
         .map_err(fail)?;
-    let file = format!("xtermium backup {}.xtermium", chrono::Local::now().format("%Y-%m-%d"));
+    let file = format!("xtermium backup {}.xtermium", clock::now().strftime(clock::DAY));
     let dialog = file_dialog(&window).set_file_name(file).add_filter("xtermium", &["xtermium"]);
     let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     std::fs::write(&path, data).map_err(|e| e.to_string())?;
@@ -2995,7 +2996,7 @@ async fn save_output(handle: AppHandle, window: tauri::Window, id: u32) -> Res<O
         Some(Tab::Term(t)) => (t.session.name.clone(), t.text(usize::MAX / 2)),
         _ => return Err("no such terminal".into()),
     };
-    let file = clean::file_name(&format!("{} {name}.txt", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
+    let file = clean::file_name(&format!("{} {name}.txt", clock::now().strftime(clock::FILE)));
     let dialog = file_dialog(&window).set_file_name(file).add_filter("txt", &["txt"]);
     let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     std::fs::write(&path, text + "\n").map_err(|e| e.to_string())?;

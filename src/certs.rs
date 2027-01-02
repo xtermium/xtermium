@@ -99,8 +99,8 @@ pub fn info(text: &str, key: &KeyData) -> Info {
 fn when(secs: u64) -> String {
     i64::try_from(secs)
         .ok()
-        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
-        .map_or("an unknown date".into(), |t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+        .and_then(|s| jiff::Timestamp::from_second(s).ok())
+        .map_or("an unknown date".into(), |t| crate::clock::local(t).strftime(crate::clock::MINUTE).to_string())
 }
 
 /// "The certificate of id_x wasn't used: it expired on …", for the password prompt and the error.

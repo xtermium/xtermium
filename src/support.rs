@@ -415,7 +415,7 @@ fn linux_packages() -> &'static [&'static str] {
 pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
     use tauri_plugin_opener::OpenerExt;
     let app = handle.state::<App>();
-    let now = chrono::Local::now();
+    let now = crate::clock::now();
     let mut files: Vec<(&str, String)> = Vec::new();
     let mut write = |name: &'static str, text: String| -> Res<()> {
         files.push((name, text));
@@ -510,8 +510,8 @@ pub fn troubleshoot_bundle(handle: AppHandle) -> Res<String> {
     let files: Vec<(&str, String)> = files.into_iter().map(|(name, text)| (name, names.redact(&text))).collect();
     let dir = config::dir().join("troubleshoot");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join(format!("xtermium-troubleshoot-{}.zip", now.format("%Y-%m-%d_%H-%M-%S")));
-    std::fs::write(&path, zip(&files, now.naive_local())).map_err(|e| format!("{}: {e}", path.display()))?;
+    let path = dir.join(format!("xtermium-troubleshoot-{}.zip", now.strftime(crate::clock::BUNDLE)));
+    std::fs::write(&path, zip(&files, now.datetime())).map_err(|e| format!("{}: {e}", path.display()))?;
     let _ = handle.opener().reveal_item_in_dir(&path);
     Ok(path.display().to_string())
 }
@@ -629,10 +629,9 @@ impl Personal {
 }
 
 /// A .zip holding `files` uncompressed (they are a few kilobytes of text), dated `when`.
-fn zip(files: &[(&str, String)], when: chrono::NaiveDateTime) -> Vec<u8> {
-    use chrono::{Datelike, Timelike};
-    let time = ((when.hour() << 11) | (when.minute() << 5) | (when.second() / 2)) as u16;
-    let date = ((when.year().clamp(1980, 2107) - 1980) as u32 * 512 + when.month() * 32 + when.day()) as u16;
+fn zip(files: &[(&str, String)], when: jiff::civil::DateTime) -> Vec<u8> {
+    let time = ((when.hour() as u16) << 11) | ((when.minute() as u16) << 5) | (when.second() as u16 / 2);
+    let date = (when.year().clamp(1980, 2107) - 1980) as u16 * 512 + when.month() as u16 * 32 + when.day() as u16;
     let (mut out, mut central) = (Vec::new(), Vec::new());
     for (name, text) in files {
         let (data, crc, offset) = (text.as_bytes(), crc32fast::hash(text.as_bytes()), out.len() as u32);
@@ -846,7 +845,7 @@ ciphers: chacha20-poly1305@openssh.com, curve25519-sha256@libssh.org
     #[test]
     fn bundle_zip_holds_the_files() {
         let files = vec![("about.txt", "xtermium 0.7.0\n".to_string()), ("settings.json", "{}".to_string())];
-        let when = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap().and_hms_opt(3, 52, 10).unwrap();
+        let when = jiff::civil::date(2026, 11, 4).at(3, 52, 10, 0);
         let z = zip(&files, when);
         // For a look with another tool: XTERMIUM_DUMP_ZIP=<path> cargo test bundle_zip.
         if let Ok(path) = std::env::var("XTERMIUM_DUMP_ZIP") {
@@ -863,6 +862,7 @@ ciphers: chacha20-poly1305@openssh.com, curve25519-sha256@libssh.org
             let (name_len, local) = (u16_at(at + 28), u32_at(at + 42));
             assert_eq!(&z[at + 46..at + 46 + name_len], name.as_bytes());
             assert_eq!(u32_at(local), 0x04034b50);
+            assert_eq!((u16_at(local + 10), u16_at(local + 12)), (3 << 11 | 52 << 5 | 5, 46 << 9 | 11 << 5 | 4), "dated 2026-11-04 03:52:10");
             let size = u32_at(local + 18);
             let data = &z[local + 30 + name_len..local + 30 + name_len + size];
             assert_eq!(data, text.as_bytes());

@@ -251,8 +251,8 @@ pub fn flush() {
 }
 
 fn iso(at: u64) -> String {
-    chrono::DateTime::from_timestamp_millis(at as i64)
-        .map(|t| t.with_timezone(&chrono::Local).to_rfc3339_opts(chrono::SecondsFormat::Secs, false))
+    jiff::Timestamp::from_millisecond(at as i64)
+        .map(|t| crate::clock::local(t).strftime(crate::clock::ISO).to_string())
         .unwrap_or_default()
 }
 
@@ -341,7 +341,7 @@ pub fn coop_log() -> Result<Vec<Shown>, String> {
 #[tauri::command]
 pub async fn coop_log_export(window: tauri::Window, ring: Option<String>, format: String) -> Result<Option<String>, String> {
     let text = readable(|l| written(&l.rings, ring.as_deref(), &format))??;
-    let file = format!("xtermium ring log {}.{format}", chrono::Local::now().format("%Y-%m-%d"));
+    let file = format!("xtermium ring log {}.{format}", crate::clock::now().strftime(crate::clock::DAY));
     let dialog = crate::file_dialog(&window).set_file_name(file).add_filter(&format, &[format.as_str()]);
     let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -464,7 +464,7 @@ mod tests {
         assert!(csv.contains(",shared,'=cmd,'=cmd,web1,1,ssh,web1.lan,,1\r\n"), "{csv}");
         let json: serde_json::Value = serde_json::from_str(&written(&l.rings, None, "json").unwrap()).unwrap();
         let time = json[0]["rows"][0]["time"].as_str().unwrap();
-        assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok() && !time.ends_with('Z'), "{time}");
+        assert!(time.parse::<jiff::Timestamp>().is_ok() && !time.ends_with('Z'), "{time}");
         assert_eq!(json[0]["rows"][0]["tab"]["host"], "web1.lan");
     }
 
